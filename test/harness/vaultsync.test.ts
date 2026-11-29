@@ -237,6 +237,26 @@ test("a failing GitHub backup is told in plain words, with git's message behind 
   assert.equal(vs.githubPlain(okReport as any), null);
 });
 
+test("no remote named github but origin on GitHub: the backup says it is off instead of nothing (summer's GitHub copy sat at 2026-09-13 for 77 days)", async () => {
+  const { githubNoRemoteWarning } = await import("../../src/boxSync/rules.ts");
+  const origin = "https://github.com/carlwilsn/summer.git";
+  const w = githubNoRemoteWarning(origin)!;
+  assert.match(w, /no git remote named "github"/);
+  assert.match(w, /git remote add github https:\/\/github\.com\/carlwilsn\/summer\.git/);
+  assert.ok(githubNoRemoteWarning("git@github.com:carlwilsn/summer.git"));
+  assert.equal(githubNoRemoteWarning(undefined), null, "no origin: nothing was ever backed up, nothing to say");
+  assert.equal(githubNoRemoteWarning("https://gitlab.com/me/v.git"), null);
+  const r = { ...okReport, github_problem: "no_remote", github_warning: w } as any;
+  const g = vs.githubPlain(r)!;
+  assert.equal(g.text, "No GitHub backup");
+  assert.match(g.line, /no git remote named github/);
+  assert.match(g.detail, /git remote add github/);
+  // Logged once in sync-log.jsonl, like any backup failure.
+  const a = vs.githubLogLine(null, r);
+  assert.equal(a.line?.level, "error");
+  assert.equal(vs.githubLogLine(a.sig, r).line, null);
+});
+
 test("a failing GitHub backup leaves git's own words in sync-log.jsonl, once, and its recovery (2026-10-29: the failure was unreadable once the retry worked)", () => {
   // Two laptop copies of one vault pushed master and box to GitHub at the same moment (school2's old
   // C:/Users/wada2/github/school2 and the folder's copy, 01:09:41Z). The real message was never kept; this one is the

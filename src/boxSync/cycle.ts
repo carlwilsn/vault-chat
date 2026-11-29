@@ -32,6 +32,7 @@ import {
   excludeWithBlock,
   fnv,
   fullErr,
+  githubNoRemoteWarning,
   githubProblem,
   githubSteps,
   isLfsHook,
@@ -847,7 +848,14 @@ async function githubUpload(repo: Repo, first: boolean, budget0: number, pending
  *  minutes (attempts too), a push only when GitHub's refs are behind (the first backup in a session always pushes).
  *  Every cycle reports the last outcome. */
 function githubBackup(repo: Repo, rc: RepoConfig, report: BoxSyncReport): void {
-  if (rc.get("remote.github.url") === undefined) return;
+  if (rc.get("remote.github.url") === undefined) {
+    const warning = githubNoRemoteWarning(rc.get("remote.origin.url"));
+    if (warning !== null) {
+      report.github_warning = warning;
+      report.github_problem = "no_remote";
+    }
+    return;
+  }
   const vault = repo.vault;
   let st = GITHUB_LAST.get(vault);
   if (!st) GITHUB_LAST.set(vault, (st = { attempted: null, pushedAt: null, warning: null, problem: null, pending: null, running: false, stepBudget: GITHUB_STEP_BYTES }));
