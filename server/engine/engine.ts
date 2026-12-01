@@ -893,8 +893,14 @@ export class Engine {
    */
   async intent(b: Record<string, any>, viewerRoot = this.d.vault): Promise<Record<string, unknown>> {
     switch (b?.type) {
-      case "send":
-        return (await this.message({ ...b, clientMsgId: b.clientId }, viewerRoot)) ?? { error: "legacy conversation" };
+      case "send": {
+        const out = (await this.message({ ...b, clientMsgId: b.clientId }, viewerRoot)) ?? { error: "legacy conversation" };
+        // A chat read aloud (vc.speak.follow): his new line while it talks is him cutting in, as on a call: the reply
+        // stops (Send now) and his line is answered at once, not after the rest of the old one.
+        const conv = String(out.convId ?? b.convId ?? "");
+        if ((out.steered || out.queued) && typeof b.clientId === "string" && conv && this.spokenNow(conv)) void this.sendNow(conv, b.clientId).catch(() => undefined);
+        return out;
+      }
       case "steer":
         return (await this.message({ ...b, clientMsgId: b.clientId, mode: "steer" }, viewerRoot)) ?? { error: "legacy conversation" };
       case "queue":
