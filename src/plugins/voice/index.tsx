@@ -12,7 +12,7 @@ import { createRoot } from "react-dom/client";
 import type { PluginApi } from "../../mountHost";
 import { useStore } from "../../store";
 import { onVoicePanelChanged, voicePanel } from "./panel";
-import { endVoiceCall, isVoiceSessionActive, sendVoiceUserText, toggleVoiceMute, toggleVoice } from "../../voiceCall";
+import { endVoiceCall, isVoiceCallPending, isVoiceSessionActive, sendVoiceUserText, toggleVoiceMute, toggleVoice } from "../../voiceCall";
 import { registerVoiceParts } from "../../voiceParts";
 import { InlineVoiceWaves, VoiceCockpit, VoiceMicGroup, VoiceMuteButton } from "./Controls";
 import { VoiceTextPanel } from "./TextPanel";
@@ -71,10 +71,10 @@ export function voiceOffers() {
         },
       },
       mute: {
-        description: "Mute (true) or unmute (false) the mic of the live call (as Mute, Ctrl+Shift+M); left out: toggle.",
+        description: "Mute (true) or unmute (false) the mic of the call (as Mute, Ctrl+Shift+M); left out: toggle. While it connects, applied when it connects.",
         args: { type: "object", properties: { muted: { type: "boolean" } }, additionalProperties: false },
         run: (a: Record<string, unknown>) => {
-          needCall();
+          if (!isVoiceCallPending()) needCall();
           // The Mute button's and Ctrl+Shift+M's own toggle (src/voiceCall.ts toggleVoiceMute): one path.
           if (typeof a.muted !== "boolean" || a.muted !== S().voiceMicMuted) toggleVoiceMute();
           return { muted: S().voiceMicMuted };

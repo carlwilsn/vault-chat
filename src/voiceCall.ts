@@ -50,7 +50,7 @@ function isMicProblem(e: unknown): boolean {
 function reportVoiceError(message: string): void {
   console.error("[voice] voice start failed:", message);
   // The waves turn red (VoiceCockpit) until the next start attempt or a successful connect.
-  useStore.setState({ voiceError: message, voiceMode: false });
+  useStore.setState({ voiceError: message, voiceMode: false, voiceMicMuted: false });
   useStore.getState().setVoiceConnecting(false);
 }
 
@@ -131,6 +131,8 @@ export async function startVoiceCall(): Promise<void> {
       return;
     }
     active = conv;
+    // A mute asked for while it connected (Mute, Ctrl+Shift+M, app/voice mute, the text box): applied now.
+    if (useStore.getState().voiceMicMuted) setVoiceMicMuted(true);
   } catch (e) {
     console.error("[voice] the voice did not start:", e);
     active = null;
@@ -188,7 +190,7 @@ export function toggleVoice(by: string = "toggle"): void {
     }
     askVoiceSignIn(false);
     vlog("voice start", { by: who });
-    useStore.setState({ voiceMode: true, voiceError: null });
+    useStore.setState({ voiceMode: true, voiceError: null, voiceMicMuted: false });
     void startVoiceCall();
   } else {
     void endVoiceCall(who);
@@ -199,10 +201,16 @@ export function isVoiceSessionActive(): boolean {
   return active !== null;
 }
 
+/** A call was started and is not live yet (reading the box, opening the mic, connecting). */
+export function isVoiceCallPending(): boolean {
+  return active === null && useStore.getState().voiceMode;
+}
+
 /** The mute toggle (the composer's Mute button, Ctrl+Shift+M): no audio leaves the laptop while the voice can still
- *  speak a result; unmuting is instant. No live call: nothing. */
+ *  speak a result; unmuting is instant. While the call connects it is kept as the wish and applied on connect. No
+ *  call at all: nothing. */
 export function toggleVoiceMute(): boolean {
-  if (!active) return false;
+  if (!active && !isVoiceCallPending()) return false;
   const next = !useStore.getState().voiceMicMuted;
   setVoiceMicMuted(next);
   vlog("voice mute", { on: next, by: "carl" });
@@ -210,7 +218,11 @@ export function toggleVoiceMute(): boolean {
 }
 
 export function setVoiceMicMuted(muted: boolean): void {
-  if (!active) return;
+  if (!active) {
+    // Connecting: the wish, applied when it connects (startVoiceCall).
+    if (isVoiceCallPending()) useStore.setState({ voiceMicMuted: muted });
+    return;
+  }
   try {
     active.setMicMuted(muted);
     useStore.setState({ voiceMicMuted: muted });

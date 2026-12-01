@@ -73,7 +73,8 @@ export function VoiceTextPanel() {
   // three check-ins.
   useEffect(() => {
     if (!open) return;
-    if (!isVoiceSessionActive()) return;
+    // Opened while the call connects: the mute is kept and applied on connect (src/voiceCall.ts setVoiceMicMuted).
+    if (!isVoiceSessionActive() && !useStore.getState().voiceMode) return;
     // Carl's own mute stays as he left it: the panel unmutes only what it muted.
     const wasMuted = useStore.getState().voiceMicMuted;
     setVoiceMicMuted(true);
@@ -139,6 +140,41 @@ export function VoiceTextPanel() {
     setMultiLine(measured > TEXTAREA_MIN_H + 2);
   }, [text, open]);
 
+  const removeImage = () => setPendingImage(null);
+
+  const send = async () => {
+    if (!isVoiceSessionActive()) return;
+    const t = text.trim();
+    if (!t && !pendingImage) return;
+    if (pendingImage) {
+      const ok = await sendVoiceUserMultimodal(t, pendingImage.imageDataUrl);
+      if (!ok) return;
+    } else {
+      const ok = sendVoiceUserText(t);
+      if (!ok) return;
+    }
+    setText("");
+    setPendingImage(null);
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  };
+
+  // What it holds and its controls, for app/voice's textPanel state and its type / send / removeImage actions.
+  const liveRef = useRef({ text, pendingImage, pos, setText, send, removeImage });
+  liveRef.current = { text, pendingImage, pos, setText, send, removeImage };
+  useEffect(
+    () =>
+      !open ? undefined : registerVoicePanel({
+        state: () => ({ text: liveRef.current.text, image: liveRef.current.pendingImage ? { source: liveRef.current.pendingImage.sourcePath, anchor: liveRef.current.pendingImage.sourceAnchor } : null, moved: !!liveRef.current.pos }),
+        type: (t) => liveRef.current.setText(t),
+        send: () => liveRef.current.send(),
+        removeImage: () => liveRef.current.removeImage(),
+      }),
+    [open],
+  );
+  useEffect(() => voicePanelChanged());
+
+  // Every hook above this line: one that runs only while open changes the hook count when the panel opens (React
+  // error #310, the voice part crashed when Carl opened it while the call connected).
   if (!open) return null;
 
   const defaultPos = (): { x: number; y: number } => {
@@ -190,38 +226,6 @@ export function VoiceTextPanel() {
     startCapture("voice");
   };
 
-  const removeImage = () => setPendingImage(null);
-
-  const send = async () => {
-    if (!isVoiceSessionActive()) return;
-    const t = text.trim();
-    if (!t && !pendingImage) return;
-    if (pendingImage) {
-      const ok = await sendVoiceUserMultimodal(t, pendingImage.imageDataUrl);
-      if (!ok) return;
-    } else {
-      const ok = sendVoiceUserText(t);
-      if (!ok) return;
-    }
-    setText("");
-    setPendingImage(null);
-    requestAnimationFrame(() => textareaRef.current?.focus());
-  };
-
-  // What it holds and its controls, for app/voice's textPanel state and its type / send / removeImage actions.
-  const liveRef = useRef({ text, pendingImage, pos, setText, send, removeImage });
-  liveRef.current = { text, pendingImage, pos, setText, send, removeImage };
-  useEffect(
-    () =>
-      registerVoicePanel({
-        state: () => ({ text: liveRef.current.text, image: liveRef.current.pendingImage ? { source: liveRef.current.pendingImage.sourcePath, anchor: liveRef.current.pendingImage.sourceAnchor } : null, moved: !!liveRef.current.pos }),
-        type: (t) => liveRef.current.setText(t),
-        send: () => liveRef.current.send(),
-        removeImage: () => liveRef.current.removeImage(),
-      }),
-    [],
-  );
-  useEffect(() => voicePanelChanged());
 
   const onTextareaKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key !== "Enter" || e.shiftKey) return;
