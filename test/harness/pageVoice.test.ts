@@ -121,13 +121,14 @@ test("vc.speak.follow: the reply is said sentence by sentence as it streams; a b
   let text = "";
   const more = async (d: string) => { text += d; chat({ type: "reply", text, delta: d }); await tick(); };
   await more("```stage\n{\"a\":1}\n```\nAdam keeps a running");
-  assert.deepEqual(asked, [], "nothing said before a sentence or clause ends");
+  assert.deepEqual(asked, [], "nothing said before four words or a clause");
   await more(" average of the gradient, the momentum. And");
   await more(" a second one: v.\n\n```stage\n{\"b\":2}\n```\n");
   await more("Last.");
   chat({ type: "done", text });
   await tick();
-  assert.deepEqual(asked, ["Adam keeps a running average of the gradient,", " the momentum.", " And a second one: v.", "Last."]);
+  // The first four words at once (the voice starts on them), then sentence by sentence.
+  assert.deepEqual(asked, ["Adam keeps a running", " average of the gradient, the momentum.", " And a second one: v.", "Last."]);
   assert.deepEqual(got, [], "no block before its sentence starts");
   const play = () => sent.filter((m) => m.op === "audio-play");
   const step = async () => { const p = play()[play().length - 1]; host({ id: p.id, ev: "started", at: 1 }); await tick(); host({ id: p.id, ev: "ended" }); await tick(); };

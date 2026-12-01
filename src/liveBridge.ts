@@ -381,7 +381,7 @@ function sstop(){sgen++;var all=sq.splice(0);for(var i=0;i<all.length;i++)sdone(
 vc.speak=function(text,o){
   var it={text:String(text==null?"":text)},p=new Promise(function(r,j){it.res=r;it.rej=j;});
   p.started=new Promise(function(r){it.on=r;});p.catch(function(){});
-  it.audio=ready.then(function(){return jfetch("/api/v1/brain/speak",{method:"POST",headers:JSONH,body:JSON.stringify(o&&o.md?{text:it.text,md:true}:{text:it.text})});});
+  it.audio=ready.then(function(){return jfetch("/api/v1/brain/speak",{method:"POST",headers:JSONH,body:JSON.stringify(o&&o.md?{text:it.text,md:true,prev:String(o.prev||"").slice(-300)}:{text:it.text})});});
   it.audio.catch(function(){});
   sq.push(it);spump();return p;
 };
@@ -394,25 +394,27 @@ vc.speak.warm=function(){return ready.then(function(){return jfetch("/api/v1/bra
 // voice reaches it (when the sentence after it starts; at the end when none follows). Carl's new message stops the
 // voice and drops the blocks not reached (onUser(e)). Returns {stop(), off()}.
 vc.speak.follow=function(h){
-  h=h||{};var buf="",pos=0,first=true,blocks=[],last=null,idleT=null,gen=0;
+  h=h||{};var buf="",pos=0,first=true,blocks=[],last=null,idleT=null,gen=0,prev="",FIRST_WORDS=h.firstWords||4;
   var F=/^ {0,3}(\x60{3,}|~{3,})([^\n]*)\n/;
   function fire(list,g){for(var i=0;i<list.length;i++){if(g!==gen)return;try{h.onBlock&&h.onBlock(list[i]);}catch(e){}}}
   function idle(){return !vc.speak.busy();}
   function flushBlocksSoon(){clearTimeout(idleT);if(!blocks.length)return;var g=gen;idleT=setTimeout(function(){if(g===gen&&blocks.length&&idle()){var b=blocks.splice(0);fire(b,g);}},600);}
   function say(t){
-    var bl=blocks.splice(0),g=gen,p=vc.speak(t,{md:true});last=p;
+    var bl=blocks.splice(0),g=gen,p=vc.speak(t,{md:true,prev:prev});last=p;prev=t;
     try{h.onSay&&h.onSay(t);}catch(e){}
     p.started.then(function(){fire(bl,g);});
     p.then(function(r){if(r&&r.stopped)return;flushBlocksSoon();},function(){fire(bl,g);flushBlocksSoon();});
   }
   function cutAt(t,firstPiece){
-    var math=false;
+    var math=false,words=0;
     for(var i=0;i<t.length;i++){
       var c=t[i];
       if(c==="\\"){i++;continue;}
       if(c==="$"){if(t[i+1]==="$")i++;math=!math;continue;}
       if(math)continue;
       if(c==="\n"&&t.slice(0,i).trim())return i+1;
+      // The reply's first words go at once (the voice starts on them; the next piece follows on without a gap).
+      if(firstPiece&&/\s/.test(c)&&i>0&&/[\w)\u00C0-\uFFFF]/.test(t[i-1])&&++words>=FIRST_WORDS&&!/^\s*[#>*\-+|]/.test(t))return i;
       var end=/[.!?]/.test(c)||(firstPiece&&i>=16&&/[,;:—]/.test(c));
       if(end&&i+1<t.length&&/\s/.test(t[i+1])){
         if(/(?:\be\.g|\bi\.e|\bvs|\bDr|\bMr|\bMs|\bSt|\bFig|\bEq|^\s*\d{1,3})\.$/i.test(t.slice(0,i+1)))continue;
@@ -443,7 +445,7 @@ vc.speak.follow=function(h){
       if(piece.trim()){first=false;say(piece);}
     }
   }
-  function reset(){gen++;clearTimeout(idleT);blocks=[];buf="";pos=0;first=true;vc.speak.stop();}
+  function reset(){gen++;clearTimeout(idleT);blocks=[];buf="";pos=0;first=true;prev="";vc.speak.stop();}
   // The box answers a chat read aloud without thinking first (the first word sooner); renewed while this runs.
   var spokenOn=true;ready.then(function(){if(spokenOn)post({op:"chat-spoken"});});
   var spokenT=setInterval(function(){if(spokenOn)post({op:"chat-spoken"});},60000);

@@ -253,12 +253,13 @@ export const SPEAK_LIMITS = { perMinute: 120, chars: 2_000 } as const;
 /** `speak`: the token's page has text said in Carl's voice (server/voiceBrain.ts speakText); only the text goes. */
 const speakHandler: Handler = async ({ c, method, path, body, vaultParam }) => {
   if (method !== "POST" || path !== "/api/v1/brain/speak") return null;
-  let text = "", md = false;
+  let text = "", md = false, prev = "";
   try {
     const b = JSON.parse(body?.toString("utf8") || "{}");
     if (b?.warm === true) return reply(await loopback("POST", "/api/v1/brain/speak", { "content-type": "application/json" }, Buffer.from('{"warm":true}'), vaultParam));
     text = String(b?.text ?? "");
     md = b?.md === true;
+    prev = typeof b?.prev === "string" ? b.prev.slice(-300) : "";
   } catch {
     return { status: 400, body: { error: "bad JSON" } };
   }
@@ -270,7 +271,7 @@ const speakHandler: Handler = async ({ c, method, path, body, vaultParam }) => {
   let times = speakTimes.get(page);
   if (!times) speakTimes.set(page, (times = []));
   if (!allowRate(times, SPEAK_LIMITS.perMinute)) return { status: 429, body: { error: `at most ${SPEAK_LIMITS.perMinute} speeches a minute` } };
-  return reply(await loopback("POST", "/api/v1/brain/speak", { "content-type": "application/json" }, Buffer.from(JSON.stringify({ text, page, ...(md ? { md } : {}) })), vaultParam));
+  return reply(await loopback("POST", "/api/v1/brain/speak", { "content-type": "application/json" }, Buffer.from(JSON.stringify({ text, page, ...(md ? { md } : {}), ...(prev ? { prev } : {}) })), vaultParam));
 };
 
 /** `catalog`: the registered services and the vault's plugins (read-only). */

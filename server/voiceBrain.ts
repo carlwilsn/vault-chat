@@ -1028,7 +1028,7 @@ export const SPEAK_MODEL = "eleven_flash_v2_5";
 
 /** Text said in Carl's voice for a page (vc.speak, src/liveBridge.ts): the ElevenLabs voice he picked when that voice is
  *  on, else the box's local voice. { audio (base64), mime, words (each word's start, ms; ElevenLabs only), ms }. */
-export async function speakText(d: Pick<BrainDeps, "elKey" | "voiceId" | "elevenlabsPluginOn" | "botUrl" | "pipelineState" | "pipelineReady" | "logDir">, text: string, page = ""): Promise<{ status: number; body: Record<string, unknown> }> {
+export async function speakText(d: Pick<BrainDeps, "elKey" | "voiceId" | "elevenlabsPluginOn" | "botUrl" | "pipelineState" | "pipelineReady" | "logDir">, text: string, page = "", prev = ""): Promise<{ status: number; body: Record<string, unknown> }> {
   const t0 = Date.now();
   const key = d.elKey();
   const provider = voiceProvider({ elevenlabsPluginOn: d.elevenlabsPluginOn?.() ?? true, elKey: key });
@@ -1040,7 +1040,8 @@ export async function speakText(d: Pick<BrainDeps, "elKey" | "voiceId" | "eleven
       const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(d.voiceId())}/stream/with-timestamps?output_format=mp3_44100_128`, {
         method: "POST",
         headers: { "xi-api-key": key, "content-type": "application/json" },
-        body: JSON.stringify({ text, model_id: SPEAK_MODEL }),
+        // What was said just before (the reply's previous piece): the voice carries on in the same breath.
+        body: JSON.stringify({ text, model_id: SPEAK_MODEL, ...(prev ? { previous_text: prev } : {}) }),
         signal: AbortSignal.timeout(20_000),
       });
       const chunks: Buffer[] = [];
@@ -1164,13 +1165,15 @@ export async function brainRoute(
     if (b?.warm === true) return json(res, 200, await warmSpeech(d)), true;
     let text = String(b?.text ?? "").slice(0, 2_000);
     // {md}: the text is a piece of a reply as written (markdown, math): said the way the call says it (server/speakable.ts).
+    let prev = typeof b?.prev === "string" ? b.prev.slice(-300) : "";
     if (b?.md === true) {
       await speechReady();
       text = toSpeech(text);
+      prev = prev ? toSpeech(prev) : "";
     }
     text = text.replace(/\s+/g, " ").trim();
     if (!text) return json(res, 400, { error: "text required" }), true;
-    const r = await speakText(d, text, typeof b?.page === "string" ? b.page.slice(0, 300) : "");
+    const r = await speakText(d, text, typeof b?.page === "string" ? b.page.slice(0, 300) : "", prev);
     json(res, r.status, r.body);
     return true;
   }
