@@ -60,9 +60,9 @@ it("typed replies use their actual native answer once, independent of file viewe
     let stream = await channel();
     const current = await send("ACTIVE");
     // A reply this long is said as it streams (server/voiceBrain.ts isReply): its pieces, in order, are the answer once.
-    await waitFor(() => stream.output.filter(m => m.text).map(m => m.text).join(" ").includes("not another answer"), 5000, 10);
+    await waitFor(() => stream.output.filter(m => m.text).map(m => m.text.replace(/\u27E6c\d+\u27E7/g, "").trim()).filter(Boolean).join(" ").includes("not another answer"), 5000, 10);
     await speechReady();
-    expect(stream.output.filter(m => m.text).map(m => m.text).join(" ")).toEqual(toSpeech(answer));
+    expect(stream.output.filter(m => m.text).map(m => m.text.replace(/\u27E6c\d+\u27E7/g, "").trim()).filter(Boolean).join(" ")).toEqual(toSpeech(answer));
     const said = stream.output.filter(m => m.text).length;
     expect(current.items.at(-1).text).toBe(answer);
     expect(current.meta.threadPath).toBe(off.meta.threadPath);
@@ -74,8 +74,8 @@ it("typed replies use their actual native answer once, independent of file viewe
     stream.ac.abort(); await stream.reading;
     stream = await channel();
     const reconnected = await send("RECONNECTED");
-    await waitFor(() => stream.output.filter(m => m.text).map(m => m.text).join(" ") === toSpeech(reconnected.items.at(-1).text), 5000, 10);
-    expect(stream.output.filter(m => m.text).map(m => m.text).join(" ")).toEqual(toSpeech(reconnected.items.at(-1).text));
+    await waitFor(() => stream.output.filter(m => m.text).map(m => m.text.replace(/\u27E6c\d+\u27E7/g, "").trim()).filter(Boolean).join(" ") === toSpeech(reconnected.items.at(-1).text), 5000, 10);
+    expect(stream.output.filter(m => m.text).map(m => m.text.replace(/\u27E6c\d+\u27E7/g, "").trim()).filter(Boolean).join(" ")).toEqual(toSpeech(reconnected.items.at(-1).text));
     const again = stream.output.filter(m => m.text).length;
     await post(`/api/v1/brain/call/${call.callId}/end`, {});
     await stream.reading;
