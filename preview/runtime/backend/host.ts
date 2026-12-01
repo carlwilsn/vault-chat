@@ -15,6 +15,7 @@ import { budgetSignal, desiredSignal, Supervisor } from "../../../src/pluginSupe
 import { BUILT_IN, changeSignal, landing } from "../../../src/pluginDrafts";
 import { autoUndoText, changeLineId, plainWhat, plainWhy } from "../../../src/changeFlow";
 import { coreBoxGet, coreChange, coreCommands, coreSignals, setCoreConfig, type CoreConfig } from "./core";
+import { fsCommands } from "../../../server/commands/fs";
 import { converseAfter, converseIntent } from "../../../src/pluginConverse";
 import { catalogAppPlugins, catalogPlugin, catalogReads, catalogServices } from "../../../src/pluginCatalog";
 
@@ -427,8 +428,38 @@ function fakeBox(u: URL): FakeBox {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** [roleplay] The laptop's copy of a real box's file (as the vault's sync brings it): a file the synthetic vault does not
+ *  have is read from the box (GET /api/v1/vault/file) and kept, so a page or code file the agent wrote opens. */
+async function mirrored(path: string): Promise<boolean> {
+  const box = cfg.sync?.box as { box?: string; vault?: string } | null | undefined;
+  if (!box?.box || new URL(box.box).hostname !== REALBOX_HOST || !laptopVault) return false;
+  const p = String(path).split("\\").join("/");
+  const root = laptopVault.split("\\").join("/").replace(/\/+$/, "");
+  if (!p.startsWith(root + "/")) return false;
+  const rel = p.slice(root.length + 1);
+  const r = await fetch(`${import.meta.env.BASE_URL}__realbox/api/v1/vault/file?path=${encodeURIComponent(rel)}${box.vault ? `&vault=${encodeURIComponent(box.vault)}` : ""}`);
+  const j = r.ok ? ((await r.json().catch(() => null)) as { base64?: string } | null) : null;
+  if (typeof j?.base64 !== "string") return false;
+  const bin = atob(j.base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  fs.mkdirSync(p.split("/").slice(0, -1).join("/"), { recursive: true });
+  fs.writeFileSync(p, bytes);
+  return true;
+}
+const withMirror = (cmd: string) => async (a: Record<string, any>) => {
+  try {
+    return await (fsCommands as Record<string, (a: Record<string, any>) => unknown>)[cmd]!(a);
+  } catch (e) {
+    if (await mirrored(String(a.path ?? "")).catch(() => false)) return (fsCommands as Record<string, (a: Record<string, any>) => unknown>)[cmd]!(a);
+    throw e;
+  }
+};
+
 export const hostCommands: Record<string, (a: Record<string, any>) => unknown> = {
   ...coreCommands,
+  read_text_file: withMirror("read_text_file"),
+  read_binary_file: withMirror("read_binary_file"),
   // ---- sync ----
   vault_box_config: ({ vault }) => {
     if (vault) laptopVault = String(vault);

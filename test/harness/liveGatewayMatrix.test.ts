@@ -146,6 +146,11 @@ test("the gateway's allow/deny matrix and the manifest parser are unchanged", as
         for (const method of ["GET", "POST", "PUT"]) await call(`${name} ${tpl}`, tokens[name]!, method, p, method === "POST" ? ask : null);
       }
       await call(`${name} persist`, tokens[name]!, "POST", "/api/v1/side", '{"text":"hi","persist":true}');
+      // speak (every page): only the text goes to the box's speech route; blank, bad and over-long are refused.
+      await call(`${name} speak`, tokens[name]!, "POST", "/api/v1/brain/speak", '{"text":"Hello there.","voice":"x"}');
+      await call(`${name} speak blank`, tokens[name]!, "POST", "/api/v1/brain/speak", '{"text":" "}');
+      await call(`${name} speak too long`, tokens[name]!, "POST", "/api/v1/brain/speak", JSON.stringify({ text: "x".repeat(2_001) }));
+      await call(`${name} speak GET`, tokens[name]!, "GET", "/api/v1/brain/speak", null);
       await call(`${name} blank`, tokens[name]!, "POST", "/api/v1/side", '{"text":"  "}');
       await call(`${name} bad json`, tokens[name]!, "POST", "/api/v1/side", "{");
       await call(`${name} too long`, tokens[name]!, "POST", "/api/v1/side", JSON.stringify({ text: "x".repeat(20_001) }));

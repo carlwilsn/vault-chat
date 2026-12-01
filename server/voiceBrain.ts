@@ -1001,6 +1001,23 @@ export function wordStarts(chars: string[], startsSec: number[]): number[] {
   return out;
 }
 
+let warmAt = 0;
+/** Open (or keep open) the HTTPS connection to ElevenLabs: a cheap read, at most once a second. Node's fetch keeps the
+ *  connection a few seconds, so the first sentence of a reply that follows skips the TLS handshake (~0.1 s). */
+export async function warmSpeech(d: Pick<BrainDeps, "elKey" | "elevenlabsPluginOn">): Promise<{ ok: boolean; ms?: number }> {
+  const key = d.elKey();
+  if (!key || voiceProvider({ elevenlabsPluginOn: d.elevenlabsPluginOn?.() ?? true, elKey: key }) !== "elevenlabs") return { ok: false };
+  if (Date.now() - warmAt < 1_000) return { ok: true };
+  warmAt = Date.now();
+  const t0 = Date.now();
+  try {
+    await fetch("https://api.elevenlabs.io/v1/models", { headers: { "xi-api-key": key }, signal: AbortSignal.timeout(5_000) }).then((r) => r.arrayBuffer());
+    return { ok: true, ms: Date.now() - t0 };
+  } catch {
+    return { ok: false };
+  }
+}
+
 /** The ElevenLabs model a page's speech uses: the call's (flash: ~0.2 s to audio). */
 export const SPEAK_MODEL = "eleven_flash_v2_5";
 
@@ -1113,7 +1130,15 @@ export async function brainRoute(
   // A page's speech (vc.speak through the live gateway, server/liveProxy.ts speak): the audio for the app to play.
   if (path === "/api/v1/brain/speak" && method === "POST") {
     const b = await readJson();
-    const text = String(b?.text ?? "").replace(/\s+/g, " ").trim().slice(0, 2_000);
+    // {warm}: open the connection to the voice now (a reply is coming), so its first sentence does not pay for it.
+    if (b?.warm === true) return json(res, 200, await warmSpeech(d)), true;
+    let text = String(b?.text ?? "").slice(0, 2_000);
+    // {md}: the text is a piece of a reply as written (markdown, math): said the way the call says it (server/speakable.ts).
+    if (b?.md === true) {
+      await speechReady();
+      text = toSpeech(text);
+    }
+    text = text.replace(/\s+/g, " ").trim();
     if (!text) return json(res, 400, { error: "text required" }), true;
     const r = await speakText(d, text, typeof b?.page === "string" ? b.page.slice(0, 300) : "");
     json(res, r.status, r.body);

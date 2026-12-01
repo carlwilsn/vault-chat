@@ -253,20 +253,24 @@ export const SPEAK_LIMITS = { perMinute: 120, chars: 2_000 } as const;
 /** `speak`: the token's page has text said in Carl's voice (server/voiceBrain.ts speakText); only the text goes. */
 const speakHandler: Handler = async ({ c, method, path, body, vaultParam }) => {
   if (method !== "POST" || path !== "/api/v1/brain/speak") return null;
-  let text = "";
+  let text = "", md = false;
   try {
-    text = String(JSON.parse(body?.toString("utf8") || "{}")?.text ?? "");
+    const b = JSON.parse(body?.toString("utf8") || "{}");
+    if (b?.warm === true) return reply(await loopback("POST", "/api/v1/brain/speak", { "content-type": "application/json" }, Buffer.from('{"warm":true}'), vaultParam));
+    text = String(b?.text ?? "");
+    md = b?.md === true;
   } catch {
     return { status: 400, body: { error: "bad JSON" } };
   }
-  text = text.replace(/\s+/g, " ").trim();
+  // Markdown keeps its lines (the box reads it by its blocks); plain text is one line.
+  text = md ? text.trim() : text.replace(/\s+/g, " ").trim();
   if (!text) return { status: 400, body: { error: "text required" } };
   if (text.length > SPEAK_LIMITS.chars) return { status: 413, body: { error: `at most ${SPEAK_LIMITS.chars} characters at once` } };
   const page = pluginId(c.p);
   let times = speakTimes.get(page);
   if (!times) speakTimes.set(page, (times = []));
   if (!allowRate(times, SPEAK_LIMITS.perMinute)) return { status: 429, body: { error: `at most ${SPEAK_LIMITS.perMinute} speeches a minute` } };
-  return reply(await loopback("POST", "/api/v1/brain/speak", { "content-type": "application/json" }, Buffer.from(JSON.stringify({ text, page })), vaultParam));
+  return reply(await loopback("POST", "/api/v1/brain/speak", { "content-type": "application/json" }, Buffer.from(JSON.stringify({ text, page, ...(md ? { md } : {}) })), vaultParam));
 };
 
 /** `catalog`: the registered services and the vault's plugins (read-only). */

@@ -11,7 +11,7 @@ function pageWith(fetchJson: (path: string, init: any) => any) {
   const sent: any[] = [];
   const parent = { postMessage: (m: any) => sent.push(m) };
   const win: any = { innerWidth: 300, innerHeight: 200, document: { documentElement: { style: { setProperty() {} } } }, parent };
-  vm.runInNewContext(src, { ...win, window: win, parent, setInterval: () => 1, clearInterval() {}, setTimeout, addEventListener: (k: string, f: any) => k === "message" && (onMsg = f), Promise, Symbol, Headers: class {}, Response: class {}, Blob: class {}, TextEncoder, JSON, Error, atob, URL: { createObjectURL: () => "blob:x" } });
+  vm.runInNewContext(src, { ...win, window: win, parent, setInterval: () => 1, clearInterval() {}, setTimeout, clearTimeout, addEventListener: (k: string, f: any) => k === "message" && (onMsg = f), Promise, Symbol, Headers: class {}, Response: class {}, Blob: class {}, TextEncoder, JSON, Error, atob, RegExp, URL: { createObjectURL: () => "blob:x" } });
   const vc = win.vc;
   vc.fetch = async (p: string, i: any = {}) => { const j = await fetchJson(p, i); return { ok: !j.error, status: j.error ? 403 : 200, json: async () => j }; };
   onMsg!({ source: parent, data: { "vc-live": 1, ev: "env", caps: [], services: [], refused: [], mode: "dark" } });
@@ -104,6 +104,46 @@ test("the chat follower: his new line, the reply as it streams (deltas), its end
   ]);
   const mid: PageChatEvent[] = [];
   chatFollower((e) => mid.push(e)).update({ messages: [u("3", "teach me Adam")], live: "Adam keeps", running: true });
-  assert.deepEqual(mid, [{ type: "reply", text: "Adam keeps", delta: "Adam keeps" }]);
+  assert.deepEqual(mid, [{ type: "reply", text: "Adam keeps", delta: "Adam keeps", initial: true }]);
   assert.equal(replyOf({ messages: [u("1", "q")], live: "", running: true }), "");
+});
+
+test("vc.speak.follow: the reply is said sentence by sentence as it streams; a block runs when the voice reaches it; his new line stops it", async () => {
+  const asked: string[] = [];
+  const { vc, sent, host } = pageWith((p, i) => { const b = JSON.parse(i.body); if (b.warm) return { ok: true }; asked.push(b.text); return { audio: "AAAA", mime: "audio/mpeg" }; });
+  const got: string[] = [];
+  vc.speak.follow({ onBlock: (b: any) => got.push(`block ${b.lang} ${b.body}`), onDone: () => got.push("done") });
+  await tick();
+  const sub = sent.find((m) => m.op === "chat-sub");
+  const chat = (event: any) => host({ id: sub.id, ev: "chat", event });
+  chat({ type: "reply", text: "Old reply.", delta: "Old reply.", initial: true });
+  chat({ type: "user", id: "u1", text: "teach me" });
+  let text = "";
+  const more = async (d: string) => { text += d; chat({ type: "reply", text, delta: d }); await tick(); };
+  await more("```stage\n{\"a\":1}\n```\nAdam keeps a running");
+  assert.deepEqual(asked, [], "nothing said before a sentence or clause ends");
+  await more(" average of the gradient, the momentum. And");
+  await more(" a second one: v.\n\n```stage\n{\"b\":2}\n```\n");
+  await more("Last.");
+  chat({ type: "done", text });
+  await tick();
+  assert.deepEqual(asked, ["Adam keeps a running average of the gradient,", " the momentum.", " And a second one: v.", "Last."]);
+  assert.deepEqual(got, [], "no block before its sentence starts");
+  const play = () => sent.filter((m) => m.op === "audio-play");
+  const step = async () => { const p = play()[play().length - 1]; host({ id: p.id, ev: "started", at: 1 }); await tick(); host({ id: p.id, ev: "ended" }); await tick(); };
+  await step();
+  assert.deepEqual(got, ['block stage {"a":1}'], "the first block with the first sentence");
+  await step(); await step();
+  assert.deepEqual(got, ['block stage {"a":1}']);
+  await step();
+  assert.deepEqual(got, ['block stage {"a":1}', 'block stage {"b":2}', "done"]);
+  // His new line: the voice stops, blocks not reached never run.
+  chat({ type: "user", id: "u2", text: "wait" });
+  await tick();
+  chat({ type: "reply", text: "Because v is squared.\n```stage\n{\"c\":3}\n```\n", delta: "x" });
+  await tick();
+  chat({ type: "user", id: "u3", text: "stop" });
+  await tick(700);
+  assert.ok(!got.includes('block stage {"c":3}'));
+  assert.ok(sent.filter((m) => m.op === "audio-stop").length >= 1);
 });

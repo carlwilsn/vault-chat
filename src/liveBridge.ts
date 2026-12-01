@@ -379,12 +379,82 @@ function sstop(){sgen++;var all=sq.splice(0);for(var i=0;i<all.length;i++)sdone(
 vc.speak=function(text,o){
   var it={text:String(text==null?"":text)},p=new Promise(function(r,j){it.res=r;it.rej=j;});
   p.started=new Promise(function(r){it.on=r;});p.catch(function(){});
-  it.audio=ready.then(function(){return jfetch("/api/v1/brain/speak",{method:"POST",headers:JSONH,body:JSON.stringify({text:it.text})});});
+  it.audio=ready.then(function(){return jfetch("/api/v1/brain/speak",{method:"POST",headers:JSONH,body:JSON.stringify(o&&o.md?{text:it.text,md:true}:{text:it.text})});});
   it.audio.catch(function(){});
   sq.push(it);spump();return p;
 };
 vc.speak.stop=function(){sstop();return Promise.resolve();};
 vc.speak.busy=function(){return !!scur||sq.length>0;};
+vc.speak.warm=function(){return ready.then(function(){return jfetch("/api/v1/brain/speak",{method:"POST",headers:JSONH,body:'{"warm":true}'});}).catch(function(){});};
+// vc.speak.follow({onBlock, onSay, onUser, onDone}): read this chat's replies aloud as they stream, the call's way: the
+// text is cut into sentences (the first may end at a clause, so the voice starts early), each said in order (markdown
+// and math read as words, on the box); a fenced block is never said: onBlock({lang, info, body}) runs the moment the
+// voice reaches it (when the sentence after it starts; at the end when none follows). Carl's new message stops the
+// voice and drops the blocks not reached (onUser(e)). Returns {stop(), off()}.
+vc.speak.follow=function(h){
+  h=h||{};var buf="",pos=0,first=true,blocks=[],last=null,idleT=null,gen=0;
+  var F=/^ {0,3}(\x60{3,}|~{3,})([^\n]*)\n/;
+  function fire(list,g){for(var i=0;i<list.length;i++){if(g!==gen)return;try{h.onBlock&&h.onBlock(list[i]);}catch(e){}}}
+  function idle(){return !vc.speak.busy();}
+  function flushBlocksSoon(){clearTimeout(idleT);if(!blocks.length)return;var g=gen;idleT=setTimeout(function(){if(g===gen&&blocks.length&&idle()){var b=blocks.splice(0);fire(b,g);}},600);}
+  function say(t){
+    var bl=blocks.splice(0),g=gen,p=vc.speak(t,{md:true});last=p;
+    try{h.onSay&&h.onSay(t);}catch(e){}
+    p.started.then(function(){fire(bl,g);});
+    p.then(function(r){if(r&&r.stopped)return;flushBlocksSoon();},function(){fire(bl,g);flushBlocksSoon();});
+  }
+  function cutAt(t,firstPiece){
+    var math=false;
+    for(var i=0;i<t.length;i++){
+      var c=t[i];
+      if(c==="\\"){i++;continue;}
+      if(c==="$"){if(t[i+1]==="$")i++;math=!math;continue;}
+      if(math)continue;
+      if(c==="\n"&&t.slice(0,i).trim())return i+1;
+      var end=/[.!?]/.test(c)||(firstPiece&&i>=16&&/[,;:—]/.test(c));
+      if(end&&i+1<t.length&&/\s/.test(t[i+1])){
+        if(/(?:\be\.g|\bi\.e|\bvs|\bDr|\bMr|\bMs|\bSt|\bFig|\bEq|^\s*\d{1,3})\.$/i.test(t.slice(0,i+1)))continue;
+        return i+1;
+      }
+    }
+    return -1;
+  }
+  function pump(final){
+    for(;;){
+      var rest=buf.slice(pos);if(!rest)break;
+      var bol=pos===0||buf[pos-1]==="\n";
+      var m=bol?F.exec(rest):null;
+      if(m){
+        var tick=m[1][0],n=m[1].length,lines=rest.slice(m[0].length).split("\n"),body=[],k=0,closed=false,used=m[0].length;
+        for(;k<lines.length;k++){if(new RegExp("^ {0,3}"+(tick==="~"?"~":"\\x60")+"{"+n+",}\\s*$").test(lines[k])&&(k<lines.length-1||final)){closed=true;used+=lines[k].length+(k<lines.length-1?1:0);break;}body.push(lines[k]);used+=lines[k].length+1;}
+        if(!closed&&!final)break;
+        var info=m[2].trim();blocks.push({lang:info.split(/\s+/)[0]||"",info:info,body:body.join("\n")});
+        pos+=Math.min(used,rest.length);
+        if(idle())flushBlocksSoon();
+        continue;
+      }
+      if(bol&&!final&&/^ {0,3}(\x60{1,3}|~{1,3})[^\n]*$/.test(rest))break;
+      var f=/\n {0,3}(\x60{3,}|~{3,})/.exec(rest),prose=f?rest.slice(0,f.index+1):rest,complete=!!f||final;
+      var at=cutAt(prose,first);
+      if(at<0){if(!complete)break;at=prose.length;}
+      var piece=prose.slice(0,at);pos+=at;
+      if(piece.trim()){first=false;say(piece);}
+    }
+  }
+  function reset(){gen++;clearTimeout(idleT);blocks=[];buf="";pos=0;first=true;vc.speak.stop();}
+  var off=vc.chat.subscribe(function(e){
+    if(e.type==="user"){reset();vc.speak.warm();try{h.onUser&&h.onUser(e);}catch(x){}return;}
+    if(e.type==="reply"){
+      if(e.initial&&h.fromStart!==true){buf=e.text;pos=e.text.length;return;}
+      if(e.reset||e.text.indexOf(buf)!==0){buf=e.text;pos=Math.min(pos,buf.length);}else buf=e.text;
+      pump(false);return;
+    }
+    if(e.type==="done"){if(e.text&&e.text.indexOf(buf)===0)buf=e.text;pump(true);var g=gen;
+      var end=function(){if(g!==gen)return;var b=blocks.splice(0);fire(b,g);try{h.onDone&&h.onDone(e);}catch(x){}};
+      if(last&&!idle())last.then(end,end);else end();}
+  });
+  return {stop:function(){reset();},off:function(){reset();off();}};
+};
 // vc.media(name) → a blob: URL of a file in the page's folder (or below it), whenever the script asks.
 var mcache={};
 vc.media=function(ref){

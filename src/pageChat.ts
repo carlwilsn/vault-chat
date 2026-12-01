@@ -3,8 +3,9 @@
 // something new. The events come from what the chat itself shows (the app's store; a test host's own view of the
 // box's log), never a second stream:
 //   {type: "user", id, text}                     Carl's new message (shown the moment he sends it)
-//   {type: "reply", text, delta, reset?}         the reply of the running turn so far; `delta` is what is new
-//                                                (reset: the text was rewritten, `text` is the whole of it)
+//   {type: "reply", text, delta, reset?, initial?} the reply of the running turn so far; `delta` is what is new
+//                                                (reset: the text was rewritten, `text` is the whole of it; initial:
+//                                                what was already written when the page subscribed)
 //   {type: "done", text}                         the turn ended; `text` its whole reply
 // Shared by the app and its tests: no imports.
 
@@ -18,7 +19,7 @@ export type ChatSnapshot = {
 
 export type PageChatEvent =
   | { type: "user"; id: string; text: string }
-  | { type: "reply"; text: string; delta: string; reset?: boolean }
+  | { type: "reply"; text: string; delta: string; reset?: boolean; initial?: boolean }
   | { type: "done"; text: string };
 
 const textOf = (c: unknown): string =>
@@ -46,7 +47,7 @@ export function chatFollower(emit: (e: PageChatEvent) => void): { update(s: Chat
         seen = new Set(users.map((m, i) => m.id ?? `#${i}`));
         running = s.running;
         text = running ? replyOf(s) : "";
-        if (text) emit({ type: "reply", text, delta: text });
+        if (text) emit({ type: "reply", text, delta: text, initial: true });
         return;
       }
       for (const [i, m] of users.entries()) {
