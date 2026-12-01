@@ -61,6 +61,8 @@ export function chatFollower(emit: (e: PageChatEvent) => void): { update(s: Chat
   let since: { id: string; text: string } | undefined;
   /** The reply that was streaming when he sent his line: its rest is not the answer to it. */
   let stale = "";
+  /** The live text when he sent it (the old reply still streaming). */
+  let staleLive = "";
   let call = false;
   let cueAt = 0;
   return {
@@ -88,11 +90,16 @@ export function chatFollower(emit: (e: PageChatEvent) => void): { update(s: Chat
         seen.add(id);
         // A new line from him: the reply that follows is a new one.
         stale = replyOf(s) || text;
+        staleLive = s.live.trim();
         text = "";
         since = { id, text: textOf(m.content) };
         emit({ type: "user", id, text: since.text });
       }
       let now = replyOf(s, since);
+      // His line is answered before the chat shows it delivered (it waited in the queue while the old turn ended):
+      // new live text that is not the old reply's is the answer.
+      const live = s.live.trim();
+      if (!now && since && s.running && live && !(staleLive && live.startsWith(staleLive.slice(0, 40))) && !stale.includes(live.slice(0, 40))) now = live;
       if (stale && now && (stale.startsWith(now.slice(0, 40)) || now.startsWith(stale.slice(0, 40)))) now = "";
       else if (now) stale = "";
       if (now !== text && (s.running || now.length > text.length || !now.startsWith(text))) {

@@ -168,6 +168,25 @@ test("the chat follower: his line sent while a reply streams waits in the queue;
   ]);
 });
 
+test("the chat follower: his line queued as the old turn ends is answered by the new turn's text before the chat shows it delivered", () => {
+  const ev: PageChatEvent[] = [];
+  const f = chatFollower((e) => ev.push(e));
+  const u = (id: string, content: string) => ({ id, role: "user", content });
+  const a = (id: string, content: string) => ({ id, role: "assistant", content });
+  const said = [u("1", "teach me"), a("2", "Adam keeps a running average.")];
+  f.update({ messages: said, live: "", running: true });
+  f.update({ messages: [...said, u("c2", "wait, why?")], live: "", running: true });
+  // Queued (not in the messages) while the old turn ends; the new turn streams its answer.
+  f.update({ messages: said, live: "", running: true });
+  f.update({ messages: said, live: "Because v", running: true });
+  f.update({ messages: [...said, u("c2", "wait, why?")], live: "Because v is squared.", running: true });
+  assert.deepEqual(plain(ev).slice(1), [
+    { type: "user", id: "c2", text: "wait, why?" },
+    { type: "reply", text: "Because v", delta: "Because v" },
+    { type: "reply", text: "Because v is squared.", delta: " is squared." },
+  ]);
+});
+
 test("vc.speak.follow on a voice call: the call is the voice; each JSON block is drawn when the call's voice reaches it", async () => {
   const asked: string[] = [];
   const { vc, sent, host } = pageWith((p, i) => { const b = JSON.parse(i.body); if (!b.warm) asked.push(b.text); return { audio: "AAAA" }; });
