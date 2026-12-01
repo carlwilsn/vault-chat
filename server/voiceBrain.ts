@@ -1030,15 +1030,29 @@ export async function speakText(d: Pick<BrainDeps, "elKey" | "voiceId" | "eleven
   let out: { status: number; body: Record<string, unknown> };
   if (provider === "elevenlabs" && key) {
     try {
-      const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(d.voiceId())}/with-timestamps?output_format=mp3_44100_128`, {
+      // The streaming endpoint (audio as it is made, with its timings): the whole clip is here sooner than from the
+      // one-shot endpoint (measured on the box: report in the change).
+      const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(d.voiceId())}/stream/with-timestamps?output_format=mp3_44100_128`, {
         method: "POST",
         headers: { "xi-api-key": key, "content-type": "application/json" },
         body: JSON.stringify({ text, model_id: SPEAK_MODEL }),
         signal: AbortSignal.timeout(20_000),
       });
-      const j = (await r.json().catch(() => ({}))) as { audio_base64?: string; alignment?: { characters?: string[]; character_start_times_seconds?: number[] }; detail?: unknown };
-      out = r.ok && typeof j.audio_base64 === "string"
-        ? { status: 200, body: { audio: j.audio_base64, mime: "audio/mpeg", words: wordStarts(j.alignment?.characters ?? [], j.alignment?.character_start_times_seconds ?? []), provider } }
+      const chunks: Buffer[] = [];
+      const chars: string[] = [];
+      const starts: number[] = [];
+      if (r.ok) {
+        for (const line of (await r.text()).split("\n")) {
+          if (!line.trim()) continue;
+          let c: { audio_base64?: string; alignment?: { characters?: string[]; character_start_times_seconds?: number[] } | null };
+          try { c = JSON.parse(line); } catch { continue; }
+          if (typeof c.audio_base64 === "string") chunks.push(Buffer.from(c.audio_base64, "base64"));
+          chars.push(...(c.alignment?.characters ?? []));
+          starts.push(...(c.alignment?.character_start_times_seconds ?? []));
+        }
+      }
+      out = r.ok && chunks.length
+        ? { status: 200, body: { audio: Buffer.concat(chunks).toString("base64"), mime: "audio/mpeg", words: wordStarts(chars, starts), provider } }
         : { status: 502, body: { error: `the voice refused (${r.status})` } };
     } catch (e) {
       out = { status: 502, body: { error: `the voice did not answer (${(e as Error).message})` } };

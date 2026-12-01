@@ -80,6 +80,8 @@ export class PiFeed {
   /** The assistant messages whose message_end came (their timestamps). */
   private ended = new Set<number>();
   private buf: { ev: any; ci: number; type: string } | null = null;
+  /** The text blocks of the streaming message that have sent their first words. */
+  private said = new Set<number>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private partialAt = new Map<string, number>();
   private written = new Set<number>();
@@ -226,6 +228,12 @@ export class PiFeed {
       this.flush();
       this.buf = { ci, type: ae.type, ev: { type: "message_update", assistantMessageEvent: { type: ae.type, contentIndex: ci, delta: String(ae.delta ?? "") } } };
     }
+    // A reply's first words, and each sentence or clause as it ends, go out at once: a voice reading the reply as it
+    // streams (a page's vc.speak.follow, a call) starts on them (the 120 ms wait was most of the first word's delay).
+    if (ae.type === "text_delta" && (!this.said.has(ci) || /[.!?,;:\n]\s*$/.test(String(ae.delta ?? "")))) {
+      this.said.add(ci);
+      return this.flush();
+    }
     if (!this.timer) {
       this.timer = setTimeout(() => {
         this.timer = null;
@@ -240,6 +248,7 @@ export class PiFeed {
     const t = ev?.type;
     if (t === "message_update" && DELTAS.has(ev.assistantMessageEvent?.type) && (this.o.flushMs ?? 120) > 0) return this.delta(ev);
     this.flush();
+    if (t === "message_start" || t === "message_end") this.said.clear();
     if (t === "message_end" && ev.message?.role === "assistant" && typeof ev.message.timestamp === "number") this.ended.add(ev.message.timestamp);
     // What pi wrote before this event is in the feed before it.
     this.sync();
