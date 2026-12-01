@@ -12,7 +12,8 @@
 //   ![alt](src)          "an image: <alt>" (no alt: nothing)
 //   math                 in words (server/speakMath.ts: Speech Rule Engine, ClearSpeak)
 //   ``` code ```         "There's a code block in the chat." ("a python code block" when it is labelled)
-//   ``` {json} ```       nothing: data for a page (a JSON object or array, whatever its label)
+//   ``` {json} ```       nothing said: data for a page (a JSON object or array, whatever its label): PAGE_MARK + the
+//                        block in its place, so a call can say when its voice reaches it (vc.speak.follow draws it then)
 //   ```board ```         nothing said: a piece of its own (BOARD_MARK + the block), in its place among the
 //                        sentences, which the voice draws on the board as the sentence after it starts (server/board.ts)
 //   | table |            "There's a table in the chat."
@@ -28,6 +29,11 @@ export const CODE_LINE = "There's a code block in the chat.";
 export const BOARD_MARK = "\u0000board\u0000";
 export const isBoardPiece = (p: string): boolean => p.startsWith(BOARD_MARK);
 export const boardSource = (p: string): string => p.slice(BOARD_MARK.length);
+/** Data for a page (a fenced JSON block a page draws, vc.speak.follow): never said, a cue in its place like a board block. */
+export const PAGE_MARK = "\u0000page\u0000";
+export const isPagePiece = (p: string): boolean => p.startsWith(PAGE_MARK);
+/** A piece the voice does not say but marks where it falls (a board block, a page's block). */
+export const isCuePiece = (p: string): boolean => isBoardPiece(p) || isPagePiece(p);
 export const TABLE_LINE = "There's a table in the chat.";
 
 const EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}]/gu;
@@ -83,7 +89,7 @@ export function ownLines(t: string): string {
 
 /** The whole reply, as spoken (a board block says nothing). */
 export function toSpeech(md: string): string {
-  return fold(blocks(ownLines(md.replace(/\r\n?/g, "\n")).split("\n"), true).out.filter((p) => !isBoardPiece(p)).join(" "));
+  return fold(blocks(ownLines(md.replace(/\r\n?/g, "\n")).split("\n"), true).out.filter((p) => !isCuePiece(p)).join(" "));
 }
 
 /** The whole reply as the pieces Speakable streams: sentences and board blocks, in order. */
@@ -92,7 +98,7 @@ export function speechPieces(md: string): string[] {
 }
 
 /** A spoken piece folded to one line; a board block keeps its lines. */
-const foldPiece = (p: string): string => (isBoardPiece(p) ? (boardSource(p).trim() ? p : "") : fold(p));
+const foldPiece = (p: string): string => (isBoardPiece(p) ? (boardSource(p).trim() ? p : "") : isPagePiece(p) ? p : fold(p));
 
 /**
  * Lines → speech, block by block. `final`: the text is complete (an open code block or table ends here);
@@ -110,7 +116,7 @@ function blocks(lines: string[], final: boolean): { out: string[]; rest: number 
       if (j >= lines.length && !final) return { out, rest: i };
       const body = lines.slice(i + 1, j).join("\n");
       // Data for a page (a JSON block a page draws from, src/pageChat.ts) says nothing: "a code block" would be noise.
-      out.push(f[2]?.toLowerCase() === "board" ? BOARD_MARK + body : /^\s*[[{]/.test(body) ? "" : codeLine(f[2] ?? ""));
+      out.push(f[2]?.toLowerCase() === "board" ? BOARD_MARK + body : /^\s*[[{]/.test(body) ? PAGE_MARK + body : codeLine(f[2] ?? ""));
       i = j + 1;
       continue;
     }
@@ -209,7 +215,7 @@ export class Speakable {
       }
     }
     const said = out.map(foldPiece).filter(Boolean);
-    if (said.some((p) => !isBoardPiece(p))) this.said = true;
+    if (said.some((p) => !isCuePiece(p))) this.said = true;
     return said;
   }
 

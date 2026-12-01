@@ -13,10 +13,11 @@ function chatNow(conv: string | null): ChatSnapshot | null {
   const s = useStore.getState();
   const id = conv ?? s.activeConversationId;
   if (!id) return null;
-  if (id === s.activeConversationId) return { messages: s.messages, live: s.streamingText ?? "", running: !!s.busy };
   const c = s.conversations.find((x) => x.id === id);
+  const voice = { call: !!c?.voiceCall, ...(c?.voiceCue ? { cue: c.voiceCue } : {}) };
+  if (id === s.activeConversationId) return { messages: s.messages, live: s.streamingText ?? "", running: !!s.busy, ...voice };
   if (!c) return null;
-  return { messages: c.messages ?? [], live: s.convRuntime[id]?.streamingText ?? "", running: c.status === "running" };
+  return { messages: c.messages ?? [], live: s.convRuntime[id]?.streamingText ?? "", running: c.status === "running", ...voice };
 }
 
 export const appLiveHost: LiveHost = {
@@ -64,7 +65,7 @@ export const appLiveHost: LiveHost = {
       }
       const snap = chatNow(conv);
       // Most store changes are not this chat's: only a new list, live text or run state is read.
-      if (!snap || (snap.messages === last?.messages && snap.live === last.live && snap.running === last.running)) return;
+      if (!snap || (snap.messages === last?.messages && snap.live === last.live && snap.running === last.running && snap.call === last.call && snap.cue === last.cue)) return;
       last = snap;
       f.update(snap);
     };

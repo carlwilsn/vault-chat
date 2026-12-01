@@ -166,3 +166,25 @@ test("the chat follower: his line sent while a reply streams waits in the queue;
     { type: "reply", text: "Because", delta: "Because" },
   ]);
 });
+
+test("vc.speak.follow on a voice call: the call is the voice; each JSON block is drawn when the call's voice reaches it", async () => {
+  const asked: string[] = [];
+  const { vc, sent, host } = pageWith((p, i) => { const b = JSON.parse(i.body); if (!b.warm) asked.push(b.text); return { audio: "AAAA" }; });
+  const got: string[] = [];
+  vc.speak.follow({ onBlock: (b: any) => got.push(b.body) });
+  await tick();
+  const sub = sent.find((m) => m.op === "chat-sub");
+  const chat = (event: any) => host({ id: sub.id, ev: "chat", event });
+  chat({ type: "call", on: true });
+  chat({ type: "user", id: "u1", text: "teach me" });
+  const t = 'First.\n```stage\n{"a":1}\n```\nSecond.\n```stage\n{"b":2}\n```\nThird.';
+  chat({ type: "reply", text: t, delta: t });
+  chat({ type: "done", text: t });
+  await tick(700);
+  assert.deepEqual(asked, [], "the page says nothing: the call does");
+  assert.deepEqual(got, [], "nothing drawn before the voice reaches it");
+  chat({ type: "cue", k: 0 });
+  assert.deepEqual(got, ['{"a":1}']);
+  chat({ type: "cue", k: 1 });
+  assert.deepEqual(got, ['{"a":1}', '{"b":2}']);
+});

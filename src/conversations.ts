@@ -114,6 +114,9 @@ export type Conversation = {
   // conversation that already carries it still reads (and the per-turn
   // `costUsd` on an assistant message likewise).
   costUsd?: number;
+  /** A voice call speaks this chat, and where its voice is among a page's blocks of the reply (server/voiceBrain.ts). */
+  voiceCall?: boolean;
+  voiceCue?: { k: number; at: number };
   // Model calls whose response carried no cost, so a total already recorded is
   // never read as complete when it was not.
   costMissingCalls?: number;

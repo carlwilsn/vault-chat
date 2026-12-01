@@ -394,12 +394,14 @@ vc.speak.warm=function(){return ready.then(function(){return jfetch("/api/v1/bra
 // voice reaches it (when the sentence after it starts; at the end when none follows). Carl's new message stops the
 // voice and drops the blocks not reached (onUser(e)). Returns {stop(), off()}.
 vc.speak.follow=function(h){
-  h=h||{};var buf="",pos=0,first=true,blocks=[],last=null,idleT=null,gen=0,prev="",FIRST_WORDS=h.firstWords||4;
+  h=h||{};var buf="",pos=0,first=true,blocks=[],last=null,idleT=null,gen=0,prev="",FIRST_WORDS=h.firstWords||4,callOn=false,nblock=0;
   var F=/^ {0,3}(\x60{3,}|~{3,})([^\n]*)\n/;
   function fire(list,g){for(var i=0;i<list.length;i++){if(g!==gen)return;try{h.onBlock&&h.onBlock(list[i]);}catch(e){}}}
   function idle(){return !vc.speak.busy();}
-  function flushBlocksSoon(){clearTimeout(idleT);if(!blocks.length)return;var g=gen;idleT=setTimeout(function(){if(g===gen&&blocks.length&&idle()){var b=blocks.splice(0);fire(b,g);}},600);}
+  function flushBlocksSoon(){clearTimeout(idleT);if(!blocks.length||callOn)return;var g=gen;idleT=setTimeout(function(){if(g===gen&&blocks.length&&idle()){var b=blocks.splice(0);fire(b,g);}},600);}
   function say(t){
+    // On a voice call the call is the voice: the page draws when it says (its cues), it does not speak too.
+    if(callOn){try{h.onSay&&h.onSay(t);}catch(e){}return;}
     var bl=blocks.splice(0),g=gen,p=vc.speak(t,{md:true,prev:prev});last=p;prev=t;
     try{h.onSay&&h.onSay(t);}catch(e){}
     p.started.then(function(){fire(bl,g);});
@@ -432,7 +434,7 @@ vc.speak.follow=function(h){
         var tick=m[1][0],n=m[1].length,lines=rest.slice(m[0].length).split("\n"),body=[],k=0,closed=false,used=m[0].length;
         for(;k<lines.length;k++){if(new RegExp("^ {0,3}"+(tick==="~"?"~":"\\x60")+"{"+n+",}\\s*$").test(lines[k])&&(k<lines.length-1||final)){closed=true;used+=lines[k].length+(k<lines.length-1?1:0);break;}body.push(lines[k]);used+=lines[k].length+1;}
         if(!closed&&!final)break;
-        var info=m[2].trim();blocks.push({lang:info.split(/\s+/)[0]||"",info:info,body:body.join("\n")});
+        var info=m[2].trim(),bd=body.join("\n");blocks.push({lang:info.split(/\s+/)[0]||"",info:info,body:bd,k:/^\s*[\[{]/.test(bd)?nblock++:-1});
         pos+=Math.min(used,rest.length);
         if(idle())flushBlocksSoon();
         continue;
@@ -445,11 +447,13 @@ vc.speak.follow=function(h){
       if(piece.trim()){first=false;say(piece);}
     }
   }
-  function reset(){gen++;clearTimeout(idleT);blocks=[];buf="";pos=0;first=true;prev="";vc.speak.stop();}
+  function reset(){gen++;clearTimeout(idleT);blocks=[];buf="";pos=0;first=true;prev="";nblock=0;vc.speak.stop();}
   // The box answers a chat read aloud without thinking first (the first word sooner); renewed while this runs.
   var spokenOn=true;ready.then(function(){if(spokenOn)post({op:"chat-spoken"});});
   var spokenT=setInterval(function(){if(spokenOn)post({op:"chat-spoken"});},60000);
   var off=vc.chat.subscribe(function(e){
+    if(e.type==="call"){callOn=!!e.on;if(callOn)vc.speak.stop();return;}
+    if(e.type==="cue"){if(!callOn)return;var due=[],keep=[];for(var i=0;i<blocks.length;i++)(blocks[i].k>=0&&blocks[i].k<=e.k||blocks[i].k<0&&due.length?due:keep).push(blocks[i]);blocks=keep;fire(due,gen);return;}
     if(e.type==="user"){reset();vc.speak.warm();try{h.onUser&&h.onUser(e);}catch(x){}return;}
     if(e.type==="reply"){
       if(e.initial&&h.fromStart!==true){buf=e.text;pos=e.text.length;return;}
@@ -457,6 +461,7 @@ vc.speak.follow=function(h){
       pump(false);return;
     }
     if(e.type==="done"){if(e.text&&e.text.indexOf(buf)===0)buf=e.text;pump(true);var g=gen;
+      if(callOn){try{h.onDone&&h.onDone(e);}catch(x){}return;}
       var end=function(){if(g!==gen)return;var b=blocks.splice(0);fire(b,g);try{h.onDone&&h.onDone(e);}catch(x){}};
       if(last&&!idle())last.then(end,end);else end();}
   });

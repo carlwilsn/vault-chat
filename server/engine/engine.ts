@@ -1943,6 +1943,10 @@ export class Engine {
   /** Chats read aloud by a page (vc.speak.follow): until when. Their turns answer without thinking first, as a call's do
    *  (a silence before the first word is what he hears), on the chat's own model, files and tools as always. */
   private spoken = new Map<string, number>();
+  /** A voice's fields on the conversation (server/voiceBrain.ts: voiceCall, voiceCue), as a meta record. */
+  voiceNote(convId: string, patch: Record<string, unknown>): void {
+    if (this.picture(convId)) this.emit(convId, { type: "meta", patch });
+  }
   setSpoken(convId: string, ms: number): void {
     if (ms > 0) this.spoken.set(convId, Date.now() + Math.min(ms, 10 * 60_000));
     else this.spoken.delete(convId);

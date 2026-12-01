@@ -7,6 +7,8 @@
 //                                                (reset: the text was rewritten, `text` is the whole of it; initial:
 //                                                what was already written when the page subscribed)
 //   {type: "done", text}                         the turn ended; `text` its whole reply
+//   {type: "call", on}                           a voice call speaks this chat (on), or no longer
+//   {type: "cue", k}                             the call's voice reached the k-th fenced data block of the reply
 // Shared by the app and its tests: no imports.
 
 export type ChatSnapshot = {
@@ -15,12 +17,18 @@ export type ChatSnapshot = {
   /** The running turn's live text (not yet a message). */
   live: string;
   running: boolean;
+  /** A voice call speaks this chat (the call is the voice: a page draws, it does not speak too). */
+  call?: boolean;
+  /** The call's voice reached the k-th page block of the reply now playing. */
+  cue?: { k: number; at: number };
 };
 
 export type PageChatEvent =
   | { type: "user"; id: string; text: string }
   | { type: "reply"; text: string; delta: string; reset?: boolean; initial?: boolean }
-  | { type: "done"; text: string };
+  | { type: "done"; text: string }
+  | { type: "call"; on: boolean }
+  | { type: "cue"; k: number };
 
 const textOf = (c: unknown): string =>
   typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => (p && typeof p === "object" && typeof (p as { text?: unknown }).text === "string" ? (p as { text: string }).text : "")).join("") : "";
@@ -52,8 +60,19 @@ export function chatFollower(emit: (e: PageChatEvent) => void): { update(s: Chat
   let since: { id: string; text: string } | undefined;
   /** The reply that was streaming when he sent his line: its rest is not the answer to it. */
   let stale = "";
+  let call = false;
+  let cueAt = 0;
   return {
     update(s) {
+      if (!!s.call !== call) {
+        call = !!s.call;
+        emit({ type: "call", on: call });
+      }
+      if (s.cue && s.cue.at > cueAt) {
+        const first = cueAt === 0 && !seen;
+        cueAt = s.cue.at;
+        if (!first) emit({ type: "cue", k: s.cue.k });
+      }
       const users = s.messages.filter((m) => m.role === "user");
       if (!seen) {
         seen = new Set(users.map((m, i) => m.id ?? `#${i}`));
