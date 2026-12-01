@@ -45,6 +45,11 @@ export const appLiveHost: LiveHost = {
       return link ? fetchBoxFile(link, path).catch(() => null) : null;
     }
   },
+  spoken(conv) {
+    const id = conv ?? useStore.getState().activeConversationId;
+    if (!id) return;
+    void appLiveHost.post("/api/v1/brain/spoken", { convId: id, on: true }).catch(() => undefined);
+  },
   chat(conv, fn) {
     // The viewer's page follows whichever chat is open: a switch starts it over on that chat.
     let on = useStore.getState().activeConversationId;

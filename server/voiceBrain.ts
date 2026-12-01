@@ -42,6 +42,8 @@ export type BrainEngine = {
   tap(convId: string, fn: (ev: any) => void): () => void;
   isRunning(convId: string): boolean;
   interrupt(convId: string, byUser: boolean): Promise<boolean>;
+  /** A page reads this chat aloud for `ms` more (0: no longer): its turns answer without thinking first. */
+  setSpoken?(convId: string, ms: number): void;
   /** Stop the running turn and the work started since `since` (his previous line; server/engine stopWork). */
   stopWork?(convId: string, since?: number, stopped?: string[]): Promise<number>;
   /** What a voice on the conversation waits on (the waiting line's inputs). */
@@ -1018,6 +1020,9 @@ export async function warmSpeech(d: Pick<BrainDeps, "elKey" | "elevenlabsPluginO
   }
 }
 
+/** A page's mark that it reads a chat aloud lasts this long; the page renews it each minute while it does. */
+export const SPOKEN_MS = 150_000;
+
 /** The ElevenLabs model a page's speech uses: the call's (flash: ~0.2 s to audio). */
 export const SPEAK_MODEL = "eleven_flash_v2_5";
 
@@ -1139,6 +1144,17 @@ export async function brainRoute(
     if (!text) return json(res, 400, { error: "text required" }), true;
     const r = await sayLocal(d, text);
     json(res, r.status, r.body);
+    return true;
+  }
+  // A page reads a chat aloud (vc.speak.follow, from the app that shows it): that chat answers without thinking first.
+  if (path === "/api/v1/brain/spoken" && method === "POST") {
+    const b = await readJson();
+    const convId = String(b?.convId ?? "");
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(convId)) return json(res, 400, { error: "convId required" }), true;
+    const e = await d.engine();
+    e.setSpoken?.(convId, b?.on === false ? 0 : SPOKEN_MS);
+    log(d, { ev: "spoken", convId, on: b?.on !== false });
+    json(res, 200, { ok: true, convId, on: b?.on !== false, ms: b?.on === false ? 0 : SPOKEN_MS });
     return true;
   }
   // A page's speech (vc.speak through the live gateway, server/liveProxy.ts speak): the audio for the app to play.

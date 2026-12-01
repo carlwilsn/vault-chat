@@ -187,6 +187,8 @@ export type LiveHost = {
   readFile?(path: string): Promise<Uint8Array | null>;
   /** Follow a chat as it is shown (null: the one active now): vc.chat.subscribe (src/pageChat.ts). Returns the undo. */
   chat?(conv: string | null, fn: (e: PageChatEvent) => void): () => void;
+  /** A page reads that chat aloud (null: the active one): the box answers it without thinking first, for a while. */
+  spoken?(conv: string | null): void;
 };
 
 /** The frame's attribute naming the chat it is shown in (an inline page); none: the active chat (the viewer). */
@@ -442,6 +444,9 @@ vc.speak.follow=function(h){
     }
   }
   function reset(){gen++;clearTimeout(idleT);blocks=[];buf="";pos=0;first=true;vc.speak.stop();}
+  // The box answers a chat read aloud without thinking first (the first word sooner); renewed while this runs.
+  var spokenOn=true;ready.then(function(){if(spokenOn)post({op:"chat-spoken"});});
+  var spokenT=setInterval(function(){if(spokenOn)post({op:"chat-spoken"});},60000);
   var off=vc.chat.subscribe(function(e){
     if(e.type==="user"){reset();vc.speak.warm();try{h.onUser&&h.onUser(e);}catch(x){}return;}
     if(e.type==="reply"){
@@ -453,7 +458,7 @@ vc.speak.follow=function(h){
       var end=function(){if(g!==gen)return;var b=blocks.splice(0);fire(b,g);try{h.onDone&&h.onDone(e);}catch(x){}};
       if(last&&!idle())last.then(end,end);else end();}
   });
-  return {stop:function(){reset();},off:function(){reset();off();}};
+  return {stop:function(){reset();},off:function(){spokenOn=false;clearInterval(spokenT);reset();off();}};
 };
 // vc.media(name) → a blob: URL of a file in the page's folder (or below it), whenever the script asks.
 var mcache={};
@@ -919,6 +924,11 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
           undo();
           noteFollowing(page, id, null);
         });
+        return;
+      }
+      case "chat-spoken": {
+        // vc.speak.follow: this frame's chat is read aloud (renewed each minute by the page).
+        host.spoken?.(f.getAttribute(LIVE_CONV_ATTR) || null);
         return;
       }
       case "chat-unsub": {

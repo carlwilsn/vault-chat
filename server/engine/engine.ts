@@ -1931,6 +1931,19 @@ export class Engine {
     else this.talkers.delete(convId);
   }
 
+  /** Chats read aloud by a page (vc.speak.follow): until when. Their turns answer without thinking first, as a call's do
+   *  (a silence before the first word is what he hears), on the chat's own model, files and tools as always. */
+  private spoken = new Map<string, number>();
+  setSpoken(convId: string, ms: number): void {
+    if (ms > 0) this.spoken.set(convId, Date.now() + Math.min(ms, 10 * 60_000));
+    else this.spoken.delete(convId);
+  }
+  spokenNow(convId: string): boolean {
+    const until = this.spoken.get(convId);
+    if (until && until < Date.now()) this.spoken.delete(convId);
+    return !!until && until >= Date.now();
+  }
+
   /** pi's events of `convId`'s turns as they happen, plus {type: "vc_turn_end"} at each turn's end. Returns the unsubscribe. */
   tap(convId: string, fn: (ev: any) => void): () => void {
     const set = this.taps.get(convId) ?? new Set();
@@ -2292,7 +2305,7 @@ export class Engine {
         // An adopted turn is already running in the backend: it gets no prompt,
         // and what it was started for (a queued message it took, a background
         // task that finished) is already in the transcript.
-        if (!opts.adopt) await this.d.backend.startTurn(threadId, { texts, completion: kind === "user" ? undefined : opts.completion, context: [rules, ...context].filter(Boolean).join("\n\n"), ...(kind === "user" ? { request: { v: 1 as const, clientId, via: shownInput.via, ...(opts.device ?? validDevice(opts.origin) ? { device: opts.device ?? opts.origin } : {}), ...(opts.itemImages?.length ? { images: opts.itemImages.map(({ path }) => ({ path })) } : {}) } } : {}), images: opts.images ?? [], model, turnId, ...(talker?.thinking ? { thinking: talker.thinking } : {}) });
+        if (!opts.adopt) await this.d.backend.startTurn(threadId, { texts, completion: kind === "user" ? undefined : opts.completion, context: [rules, ...context].filter(Boolean).join("\n\n"), ...(kind === "user" ? { request: { v: 1 as const, clientId, via: shownInput.via, ...(opts.device ?? validDevice(opts.origin) ? { device: opts.device ?? opts.origin } : {}), ...(opts.itemImages?.length ? { images: opts.itemImages.map(({ path }) => ({ path })) } : {}) } } : {}), images: opts.images ?? [], model, turnId, ...(talker?.thinking ? { thinking: talker.thinking } : this.spokenNow(convId) ? { thinking: "off" } : {}) });
         live.started = true;
         // Stop may arrive before the prompt itself reached pi (model/context
         // setup). Honor it at native acceptance too, without a fresh prompt.
