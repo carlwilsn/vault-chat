@@ -1,0 +1,53 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="vc-lesson" content="__LESSON_VERSION__"><title>Lesson</title>
+<!-- The lesson page (server/lessonPage.ts keeps it in every vault): it reads the chat's reply aloud as it streams
+     (vc.speak.follow) and draws each fenced block when the voice reaches it: ```math (LaTeX, a line each), ```svg,
+     ```text (words, $math$ inline), any other language as code. So a lesson needs no page written first. -->
+<style>/*__KATEX_CSS__*/
+html,body{margin:0;height:100%;background:#000;color:#e8e8e8}
+body{font:20px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:auto}
+#b{max-width:980px;margin:0 auto;padding:20px 40px 40vh}
+#h{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#777;padding-bottom:10px;border-bottom:1px solid #2a2a2a}
+.it{padding:16px 0;border-bottom:1px solid #2a2a2a;opacity:0;transition:opacity .15s}
+.it.on{opacity:1}
+.math .katex-display{margin:.2em 0}.math .katex{font-size:1.25em}
+.text{white-space:pre-wrap}
+pre{margin:0;font:15px/1.55 ui-monospace,"Cascadia Code",Consolas,monospace;white-space:pre-wrap;color:#d4d4d4}
+.k{color:#569cd6}.c{color:#6a9955}.s{color:#ce9178}.n{color:#b5cea8}.f{color:#dcdcaa}.t{color:#4ec9b0}
+.svg svg{display:block;max-width:100%;height:auto;margin:0 auto;color:#e8e8e8}
+.q{color:#777;font-size:14px;padding:14px 0 0}
+</style></head><body><div id="b"><div id="h">Lesson</div></div>
+<script>/*__KATEX_JS__*/</script>
+<script>
+(function(){
+var b=document.getElementById("b"),n=0;
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];});}
+function tex(t,display){try{return katex.renderToString(t,{displayMode:display,throwOnError:false});}catch(e){return esc(t);}}
+function inline(s){return String(s).split(/(\$\$[^$]+\$\$|\$[^$\n]+\$)/).map(function(p,i){return i%2?tex(p.replace(/^\$+|\$+$/g,""),/^\$\$/.test(p)):esc(p);}).join("");}
+var KW=/^(?:def|class|return|if|elif|else|for|while|in|not|and|or|is|import|from|as|with|try|except|finally|raise|lambda|yield|pass|break|continue|None|True|False|function|const|let|var|new|this|of|async|await|export|fn|pub|struct|impl|use|mut|match|int|float|double|void|bool|auto|null|true|false|self)$/;
+function code(src){
+  var out="",re=/(#[^\n]*|\/\/[^\n]*|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`[^`]*`|\b\d+(?:\.\d+)?(?:e-?\d+)?\b|[A-Za-z_]\w*)/g,last=0,m;
+  while((m=re.exec(src))){
+    out+=esc(src.slice(last,m.index));var w=m[0],c="";
+    if(/^(#|\/\/)/.test(w))c="c";else if(/^["'`]/.test(w))c="s";else if(/^\d/.test(w))c="n";
+    else if(KW.test(w))c="k";else if(src[re.lastIndex]==="(")c="f";else if(/^[A-Z]/.test(w))c="t";
+    out+=c?'<span class="'+c+'">'+esc(w)+"</span>":esc(w);last=re.lastIndex;
+  }
+  return "<pre>"+out+esc(src.slice(last))+"</pre>";
+}
+function add(cls,html){
+  var d=document.createElement("div");d.className="it "+cls;d.innerHTML=html;b.appendChild(d);
+  requestAnimationFrame(function(){d.classList.add("on");});
+  d.scrollIntoView({behavior:"smooth",block:"end"});return d;
+}
+function draw(blk){
+  var lang=(blk.lang||"").toLowerCase(),body=blk.body||"";
+  if(/^(math|tex|latex|katex)$/.test(lang))add("math",body.split(/\n+/).filter(function(l){return l.trim();}).map(function(l){return tex(l.replace(/^\$+|\$+$/g,""),true);}).join(""));
+  else if(lang==="svg"||/^\s*<svg[\s>]/i.test(body))add("svg",/^\s*<svg[\s>]/i.test(body)?body:"");
+  else if(/^(text|md|markdown|note|words)$/.test(lang))add("text",inline(body));
+  else add("code",code(body));
+  n++;vc.state.set("drawn",n);
+}
+vc.speak.follow({onBlock:draw,onUser:function(e){var q=document.createElement("div");q.className="q";q.textContent=e.text;b.appendChild(q);}});
+})();
+</script>
+</body></html>

@@ -120,15 +120,16 @@ test("vc.speak.follow: the reply is said sentence by sentence as it streams; a b
   chat({ type: "user", id: "u1", text: "teach me" });
   let text = "";
   const more = async (d: string) => { text += d; chat({ type: "reply", text, delta: d }); await tick(); };
-  await more("```stage\n{\"a\":1}\n```\nAdam keeps a running");
-  assert.deepEqual(asked, [], "nothing said before four words or a clause");
+  await more("```stage\n{\"a\":1}\n```\nAdam");
+  assert.deepEqual(asked, [], "nothing said before two words or a clause");
+  await more(" keeps a running");
   await more(" average of the gradient, the momentum. And");
   await more(" a second one: v.\n\n```stage\n{\"b\":2}\n```\n");
   await more("Last.");
   chat({ type: "done", text });
   await tick();
-  // The first four words at once (the voice starts on them), then sentence by sentence.
-  assert.deepEqual(asked, ["Adam keeps a running", " average of the gradient, the momentum.", " And a second one: v.", "Last."]);
+  // The first two words at once (the voice starts on them), then sentence by sentence.
+  assert.deepEqual(asked, ["Adam keeps", " a running average of the gradient, the momentum.", " And a second one: v.", "Last."]);
   assert.deepEqual(got, [], "no block before its sentence starts");
   const play = () => sent.filter((m) => m.op === "audio-play");
   const step = async () => { const p = play()[play().length - 1]; host({ id: p.id, ev: "started", at: 1 }); await tick(); host({ id: p.id, ev: "ended" }); await tick(); };
@@ -197,4 +198,20 @@ test("the chat follower reads what the agent said beside its tool calls, even fo
   f.update({ messages: [u("1", "old"), u("2", "code it live")], live: "", running: true });
   f.update({ messages: [u("1", "old"), u("2", "code it live"), { id: "3", role: "assistant", content: "", thinking: "First the class.", said: true } as any, { id: "4", role: "assistant", content: "", thinking: "(reasoning)" } as any], live: "Now the step.", running: true });
   assert.deepEqual(plain(ev.filter((e) => e.type === "reply").map((e: any) => e.text)), ["First the class.\n\nNow the step."]);
+});
+
+test("vc.speak.follow: a page the running reply just put in the chat says that reply from its start, not the line that shows it", async () => {
+  const asked: string[] = [];
+  const { vc, sent, host } = pageWith((p, i) => { const b = JSON.parse(i.body); if (b.warm) return { ok: true }; asked.push(b.text); return { audio: "AAAA", mime: "audio/mpeg" }; });
+  vc.speak.follow({});
+  await tick();
+  const sub = sent.find((m) => m.op === "chat-sub");
+  const chat = (event: any) => host({ id: sub.id, ev: "chat", event });
+  // What the host marks `mine`: the reply so far shows this page (src/liveBridge.ts chat-sub).
+  chat({ type: "reply", text: "![](.vault-chat/local/pages/lesson.html)\nAdam and AdamW", delta: "", initial: true, mine: true });
+  await tick();
+  chat({ type: "reply", text: "![](.vault-chat/local/pages/lesson.html)\nAdam and AdamW differ in one line.", delta: " differ in one line." });
+  chat({ type: "done", text: "![](.vault-chat/local/pages/lesson.html)\nAdam and AdamW differ in one line." });
+  await tick();
+  assert.deepEqual(asked, ["Adam and", " AdamW differ in one line."]);
 });

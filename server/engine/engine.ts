@@ -14,6 +14,7 @@ import { globalCutover } from '../convlog/globalCutover';
 import { vaultPath } from "../vaultPath";
 import { conversationRoot } from "../context/config";
 import { chatVaults, convLog, ownerVault } from "../convlog/log";
+import { ensureLessonPage } from "../lessonPage";
 import { all, folded, watchDir } from "../model/watch";
 import { appendFileSync, existsSync, readFileSync, statSync, mkdirSync, writeFileSync } from "node:fs";
 import { LIVE_LIMITS, allowRate, liveAskText } from "../../src/liveBridge";
@@ -2293,6 +2294,8 @@ export class Engine {
         // A chat a page reads aloud: what he hears first is the first words, so they come at once (the model's own
         // deliberation before them was the largest part of the wait, 2026-12-01).
         if (kind === "user" && !talker && this.spokenNow(convId)) context.push(SPOKEN_NOTE);
+        // The lesson page is there before the reply that shows it (a lesson writes no page first).
+        if (kind === "user") ensureLessonPage(this.d.vault);
         // A live voice call: its rules once per call, in front of its first turn (they stay in the session after).
         if (talker && !talker.sent) {
           talker.sent = true;

@@ -394,18 +394,21 @@ vc.speak.warm=function(){return ready.then(function(){return jfetch("/api/v1/bra
 // voice reaches it (when the sentence after it starts; at the end when none follows). Carl's new message stops the
 // voice and drops the blocks not reached (onUser(e)). Returns {stop(), off()}.
 vc.speak.follow=function(h){
-  h=h||{};var buf="",pos=0,first=true,blocks=[],last=null,idleT=null,gen=0,prev="",FIRST_WORDS=h.firstWords||4,callOn=false,nblock=0;
+  h=h||{};var buf="",pos=0,first=true,blocks=[],last=null,idleT=null,gen=0,prev="",FIRST_WORDS=h.firstWords||2,callOn=false,nblock=0;
   var F=/^ {0,3}(\x60{3,}|~{3,})([^\n]*)\n/;
   function fire(list,g){for(var i=0;i<list.length;i++){if(g!==gen)return;try{h.onBlock&&h.onBlock(list[i]);}catch(e){}}}
   function idle(){return !vc.speak.busy();}
   function flushBlocksSoon(){clearTimeout(idleT);if(!blocks.length||callOn)return;var g=gen;idleT=setTimeout(function(){if(g===gen&&blocks.length&&idle()){var b=blocks.splice(0);fire(b,g);}},600);}
   function say(t){
     // On a voice call the call is the voice: the page draws when it says (its cues), it does not speak too.
-    if(callOn){try{h.onSay&&h.onSay(t);}catch(e){}return;}
+    // A line that only puts a page or a picture in the chat is not said (nor is it the reply's first words).
+    t=t.replace(/^[ \t]*!\[[^\]\n]*\]\([^)\n]*\)[ \t]*$/gm,"");if(!t.trim())return false;
+    if(callOn){try{h.onSay&&h.onSay(t);}catch(e){}return true;}
     var bl=blocks.splice(0),g=gen,p=vc.speak(t,{md:true,prev:prev});last=p;prev=t;
     try{h.onSay&&h.onSay(t);}catch(e){}
     p.started.then(function(){fire(bl,g);});
     p.then(function(r){if(r&&r.stopped)return;flushBlocksSoon();},function(){fire(bl,g);flushBlocksSoon();});
+    return true;
   }
   function cutAt(t,firstPiece){
     var math=false,words=0;
@@ -444,7 +447,7 @@ vc.speak.follow=function(h){
       var at=cutAt(prose,first);
       if(at<0){if(!complete)break;at=prose.length;}
       var piece=prose.slice(0,at);pos+=at;
-      if(piece.trim()){first=false;say(piece);}
+      if(piece.trim()&&say(piece))first=false;
     }
   }
   function reset(){gen++;clearTimeout(idleT);blocks=[];buf="";pos=0;first=true;prev="";nblock=0;vc.speak.stop();}
@@ -456,7 +459,7 @@ vc.speak.follow=function(h){
     if(e.type==="cue"){if(!callOn)return;var due=[],keep=[];for(var i=0;i<blocks.length;i++)(blocks[i].k>=0&&blocks[i].k<=e.k||blocks[i].k<0&&due.length?due:keep).push(blocks[i]);blocks=keep;fire(due,gen);return;}
     if(e.type==="user"){reset();vc.speak.warm();try{h.onUser&&h.onUser(e);}catch(x){}return;}
     if(e.type==="reply"){
-      if(e.initial&&h.fromStart!==true){buf=e.text;pos=e.text.length;return;}
+      if(e.initial&&h.fromStart!==true&&!e.mine){buf=e.text;pos=e.text.length;return;}
       if(e.reset||e.text.indexOf(buf)!==0){buf=e.text;pos=Math.min(pos,buf.length);}else buf=e.text;
       pump(false);return;
     }
@@ -925,7 +928,10 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
         if (!host.chat) return void fail(id, "vc.chat: this app shows no chat");
         st.subs.get(id)?.();
         const conv = f.getAttribute(LIVE_CONV_ATTR) || null;
-        const undo = host.chat(conv, (event) => reply(f, { id, ev: "chat", event }));
+        // A page the running reply has just put in the chat hears that reply from its start (its first words are
+        // said, not skipped as said before it came): the reply so far shows this page.
+        const name = page.split("/").pop() ?? "";
+        const undo = host.chat(conv, (event) => reply(f, { id, ev: "chat", event: event.type === "reply" && event.initial && name && event.text.includes(name) ? { ...event, mine: true } : event }));
         noteFollowing(page, id, conv ?? "active");
         st.subs.set(id, () => {
           undo();

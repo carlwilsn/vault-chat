@@ -35,6 +35,8 @@ export type TurnLine = {
   end: string;
   ms: number;
   ttft_ms: number | null;
+  /** The first words of its reply (the first text delta): what a reply read aloud waits on. */
+  words_ms?: number | null;
   calls: number;
   tools: TurnTool[];
   stop: string | null;
@@ -58,6 +60,7 @@ const MAX_QUEUE = 40;
 
 export class TurnRecorder {
   private firstAt: number | null = null;
+  private wordsAt: number | null = null;
   private calls = 0;
   private model: string | null = null;
   private stop: string | null = null;
@@ -79,6 +82,7 @@ export class TurnRecorder {
   /** One of pi's events, as the engine received it. */
   pi(ev: any): void {
     const t = ev?.type;
+    if (t === "message_update" && this.wordsAt === null && ev.assistantMessageEvent?.type === "text_delta") this.wordsAt = this.now();
     if (t === "message_update" && this.firstAt === null) {
       const k = ev.assistantMessageEvent?.type;
       if (k === "text_delta" || k === "thinking_delta" || k === "toolcall_start" || k === "toolcall_delta" || k === "text_start" || k === "thinking_start") this.firstAt = this.now();
@@ -159,6 +163,7 @@ export class TurnRecorder {
       end: new Date(now).toISOString(),
       ms: now - this.o.start,
       ttft_ms: this.firstAt === null ? null : this.firstAt - this.o.start,
+      words_ms: this.wordsAt === null ? null : this.wordsAt - this.o.start,
       calls: this.calls,
       tools,
       stop: this.stop,
