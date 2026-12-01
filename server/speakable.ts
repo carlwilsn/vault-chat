@@ -116,7 +116,13 @@ function blocks(lines: string[], final: boolean): { out: string[]; rest: number 
       if (j >= lines.length && !final) return { out, rest: i };
       const body = lines.slice(i + 1, j).join("\n");
       // Data for a page (a JSON block a page draws from, src/pageChat.ts) says nothing: "a code block" would be noise.
-      out.push(f[2]?.toLowerCase() === "board" ? BOARD_MARK + body : /^\s*[[{]/.test(body) ? PAGE_MARK + body : codeLine(f[2] ?? ""));
+      // Any other block is something a page may draw (vc.speak.follow): a cue in its place, so a call says when its
+      // voice reaches it; code is still said to be there ("There's a python code block in the chat"), data is not.
+      if (f[2]?.toLowerCase() === "board") out.push(BOARD_MARK + body);
+      else {
+        out.push(PAGE_MARK + body);
+        if (!/^\s*[[{]/.test(body)) out.push(codeLine(f[2] ?? ""));
+      }
       i = j + 1;
       continue;
     }

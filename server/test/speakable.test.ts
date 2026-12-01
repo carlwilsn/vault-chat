@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { BOARD_MARK, CODE_LINE, Speakable, TABLE_LINE, boardSource, isBoardPiece, speechPieces, toSpeech } from "../speakable";
+import { BOARD_MARK, CODE_LINE, PAGE_MARK, Speakable, TABLE_LINE, boardSource, isBoardPiece, isCuePiece, speechPieces, toSpeech } from "../speakable";
 import { speechReady } from "../speakMath";
 
 const REAL: string[] = JSON.parse(readFileSync(join(__dirname, "voiceReplies.json"), "utf8"));
@@ -18,7 +18,7 @@ function streamed(md: string, n: number): string {
   const out: string[] = [];
   for (let i = 0; i < md.length; i += n) out.push(...s.push(md.slice(i, i + n)));
   out.push(...s.flush());
-  return out.join(" ").replace(/\s+/g, " ").trim();
+  return out.filter((p) => !isCuePiece(p)).join(" ").replace(/\s+/g, " ").trim();
 }
 
 beforeAll(async () => {
@@ -97,7 +97,7 @@ describe("streaming says exactly the whole rendering", () => {
     expect(s.push(" here. ")).toHaveLength(1);
     const c = new Speakable();
     expect(c.push("```\nprint('a. b')\n")).toEqual([]);
-    expect(c.push("```\n")).toEqual([CODE_LINE]);
+    expect(c.push("```\n")).toEqual([PAGE_MARK + "print('a. b')", CODE_LINE]);
   });
 });
 
@@ -120,13 +120,14 @@ describe("board blocks: drawn, never said", () => {
       for (let i = 0; i < lecture.length; i += size) out.push(...s.push(lecture.slice(i, i + size)));
       out.push(...s.flush());
       expect(shown(out).filter((p) => p.startsWith("["))).toEqual(want.filter((p) => p.startsWith("[")));
-      expect(out.filter((p) => !isBoardPiece(p)).join(" ")).toBe(toSpeech(lecture));
+      expect(out.filter((p) => !isCuePiece(p)).join(" ")).toBe(toSpeech(lecture));
     }
   });
 
   it("an empty block says and draws nothing; other fences are still a code block", () => {
     expect(speechPieces("```board\n```\nHi.")).toEqual(["Hi."]);
-    expect(speechPieces("```python\nx=1\n```")).toEqual(["There's a python code block in the chat."]);
+    // Any other block is a cue for a page (drawn when the voice reaches it), and code is still said to be there.
+    expect(speechPieces("```python\nx=1\n```")).toEqual([PAGE_MARK + "x=1", "There's a python code block in the chat."]);
     expect(BOARD_MARK.startsWith("\u0000")).toBe(true); // no text a model writes starts so
   });
 });

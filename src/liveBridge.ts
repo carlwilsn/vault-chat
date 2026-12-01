@@ -434,7 +434,7 @@ vc.speak.follow=function(h){
         var tick=m[1][0],n=m[1].length,lines=rest.slice(m[0].length).split("\n"),body=[],k=0,closed=false,used=m[0].length;
         for(;k<lines.length;k++){if(new RegExp("^ {0,3}"+(tick==="~"?"~":"\\x60")+"{"+n+",}\\s*$").test(lines[k])&&(k<lines.length-1||final)){closed=true;used+=lines[k].length+(k<lines.length-1?1:0);break;}body.push(lines[k]);used+=lines[k].length+1;}
         if(!closed&&!final)break;
-        var info=m[2].trim(),bd=body.join("\n");blocks.push({lang:info.split(/\s+/)[0]||"",info:info,body:bd,k:/^\s*[\[{]/.test(bd)?nblock++:-1});
+        var info=m[2].trim(),bd=body.join("\n");blocks.push({lang:info.split(/\s+/)[0]||"",info:info,body:bd,k:nblock++});
         pos+=Math.min(used,rest.length);
         if(idle())flushBlocksSoon();
         continue;
