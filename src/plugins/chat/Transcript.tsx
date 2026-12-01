@@ -33,6 +33,7 @@ import { isPopout } from "../../windowKind";
 import { emitChatEvent, paneScrolled, setPaneScroll } from "./model";
 import { scopedState, useChatScope, useScopedStore } from "../../chatScope";
 import { Composer } from "../composer/Composer";
+import { gateReply, useDrawn } from "../../voiceGate";
 
 const NO_SUBAGENTS: SubagentRec[] = [];
 
@@ -84,6 +85,9 @@ export function Transcript() {
   const openableThreadIds = useStore(useShallow((s) => s.conversations.map((c) => c.id)));
   const activeConversationId = useScopedStore((s) => s.activeConversationId);
   const activeConv = conversations.find((c) => c.id === activeConversationId);
+  // A page reading the reply aloud: its blocks show here no earlier than the page draws them (src/voiceGate.ts).
+  const drawn = useDrawn(activeConversationId, useStore((s) => s.activeConversationId));
+  const shown = useMemo(() => gateReply(messages, streamingText, drawn), [messages, streamingText, drawn]);
   // What the thread shows beside the text (chatExtras.tsx; uiChoices.ts picks
   // where each goes while Carl decides). Stable props, so the bubbles' memo
   // holds while a reply streams.
@@ -355,7 +359,7 @@ export function Transcript() {
         {parentConv && <button data-offer="app/chat.openParent" type="button" data-el="worker-parent" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => openSubagent(parentConv.id)}>Back to {parentConv.title || "parent chat"}</button>}
 
         <HistoryList
-          messages={messages}
+          messages={shown.messages as ChatMessage[]}
           windowStart={windowStart}
           lastVisible={lastVisible}
           busy={busy}
@@ -378,7 +382,7 @@ export function Transcript() {
             it. Gone at the first text, thinking or tool line. */}
 
         {/* What streams now: the live tail's rows (src/plugins/chat-rows/tail.tsx), each drawn by its kind's renderer. */}
-        <LiveTail text={streamingText} reasoning={streamingReasoning} tools={liveTools} busy={busy} />
+        <LiveTail text={shown.live} reasoning={streamingReasoning} tools={liveTools} busy={busy} />
 
         </div>
       </div>

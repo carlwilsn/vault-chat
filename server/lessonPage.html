@@ -1,11 +1,13 @@
 <!doctype html><html><head><meta charset="utf-8"><meta name="vc-lesson" content="__LESSON_VERSION__"><title>Lesson</title>
 <!-- The lesson page (server/lessonPage.ts keeps it in every vault): it reads the chat's reply aloud as it streams
      (vc.speak.follow) and draws each fenced block when the voice reaches it: ```math (LaTeX, a line each), ```svg,
-     ```text (words, $math$ inline), any other language as code. So a lesson needs no page written first. -->
+     ```text (words, $math$ inline), any other language as code. So a lesson needs no page written first.
+     It never scrolls: what is being said is always on screen. Older blocks give way to new ones (hidden, back when the
+     frame grows), a block wider or taller than the frame is scaled down to fit (fit()). -->
 <style>/*__KATEX_CSS__*/
-html,body{margin:0;height:100%;background:#000;color:#e8e8e8}
-body{font:20px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:auto}
-#b{max-width:980px;margin:0 auto;padding:20px 40px 40vh}
+html,body{margin:0;height:100%;background:#000;color:#e8e8e8;overflow:hidden}
+body{font:20px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+#b{box-sizing:border-box;max-width:980px;height:100%;margin:0 auto;padding:16px 40px;overflow:hidden}
 #h{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#777;padding-bottom:10px;border-bottom:1px solid #2a2a2a}
 .it{padding:16px 0;border-bottom:1px solid #2a2a2a;opacity:0;transition:opacity .15s}
 .it.on{opacity:1}
@@ -34,10 +36,31 @@ function code(src){
   }
   return "<pre>"+out+esc(src.slice(last))+"</pre>";
 }
+// What fits, newest first: each block scaled to the frame's width, the newest also to its height; the older ones that
+// no longer fit are hidden. No scrolling (a scroll here moved the chat the frame is in as well).
+function fit(){
+  var its=[].slice.call(b.children).filter(function(e){return e.id!=="h";});if(!its.length)return;
+  var hb=document.getElementById("h").getBoundingClientRect().height,cs=getComputedStyle(b);
+  var avail=window.innerHeight-hb-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom),used=0,i;
+  for(i=its.length-1;i>=0;i--){
+    var d=its[i];d.style.display="";d.style.zoom="";
+    var w=d.clientWidth,sw=d.scrollWidth,z=w>0&&sw>w+1?w/sw:1;if(z<1)d.style.zoom=z;
+    var hh=d.getBoundingClientRect().height;
+    if(i===its.length-1&&hh>avail&&avail>0){z=z*avail/hh;d.style.zoom=z;hh=d.getBoundingClientRect().height;}
+    if(i<its.length-1&&used+hh>avail)break;
+    used+=hh;
+  }
+  for(;i>=0;i--)its[i].style.display="none";
+  vc.state.set("shown",its.filter(function(e){return e.style.display!=="none";}).length);
+}
+var fitT=0;function fitSoon(){cancelAnimationFrame(fitT);fitT=requestAnimationFrame(fit);}
+addEventListener("resize",fitSoon);
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(fitSoon);
 function add(cls,html){
   var d=document.createElement("div");d.className="it "+cls;d.innerHTML=html;b.appendChild(d);
+  fit();setTimeout(fitSoon,250);
   requestAnimationFrame(function(){d.classList.add("on");});
-  d.scrollIntoView({behavior:"smooth",block:"end"});return d;
+  return d;
 }
 function draw(blk){
   var lang=(blk.lang||"").toLowerCase(),body=blk.body||"";
@@ -47,7 +70,7 @@ function draw(blk){
   else add("code",code(body));
   n++;vc.state.set("drawn",n);
 }
-vc.speak.follow({onBlock:draw,onUser:function(e){var q=document.createElement("div");q.className="q";q.textContent=e.text;b.appendChild(q);}});
+vc.speak.follow({onBlock:draw,onUser:function(e){var q=document.createElement("div");q.className="q";q.textContent=e.text;b.appendChild(q);fit();}});
 })();
 </script>
 </body></html>

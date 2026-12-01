@@ -43,6 +43,7 @@
 
 import { PAGE_INPUT_KEY, PAGE_INPUT_LIMITS, inputRecorderJs } from "./pageInput";
 import { noteFollowing, noteMic, notePlayed, notePrompt, noteRequests, noteSpeaking } from "./livePagesState";
+import { dropDrawnSoon, setDrawn } from "./voiceGate";
 import type { PageChatEvent } from "./pageChat";
 import { pageFunctions, readNeed, serviceNamed, serviceOfCap, servicesFor, toolAllowed } from "./liveServices";
 import { pluginIdOf } from "./pluginSupervisor";
@@ -392,11 +393,14 @@ vc.speak.warm=function(){return ready.then(function(){return jfetch("/api/v1/bra
 // text is cut into sentences (the first may end at a clause, so the voice starts early), each said in order (markdown
 // and math read as words, on the box); a fenced block is never said: onBlock({lang, info, body}) runs the moment the
 // voice reaches it (when the sentence after it starts; at the end when none follows). Carl's new message stops the
-// voice and drops the blocks not reached (onUser(e)). Returns {stop(), off()}.
+// voice and drops the blocks not reached (onUser(e)). The chat shows a block of the reply it reads no earlier than this
+// (op chat-drawn: the blocks drawn so far; null when the voice was stopped: src/voiceGate.ts). Returns {stop(), off()}.
 vc.speak.follow=function(h){
-  h=h||{};var buf="",pos=0,first=true,blocks=[],last=null,idleT=null,gen=0,prev="",FIRST_WORDS=h.firstWords||2,callOn=false,nblock=0;
+  h=h||{};var buf="",pos=0,first=true,blocks=[],last=null,idleT=null,gen=0,prev="",FIRST_WORDS=h.firstWords||2,callOn=false,nblock=0,gated=false;
   var F=/^ {0,3}(\x60{3,}|~{3,})([^\n]*)\n/;
-  function fire(list,g){for(var i=0;i<list.length;i++){if(g!==gen)return;try{h.onBlock&&h.onBlock(list[i]);}catch(e){}}}
+  function fire(list,g){for(var i=0;i<list.length;i++){if(g!==gen)return;try{h.onBlock&&h.onBlock(list[i]);}catch(e){}drawn(list[i].k+1);}}
+  function drawn(n){gated=n!==null;post({op:"chat-drawn",n:n});}
+  function fences(t){var re=/^ {0,3}(\x60{3,}|~{3,})/,ls=t.split("\n"),k=0,open=null;for(var i=0;i<ls.length;i++){var m=re.exec(ls[i]);if(!m)continue;if(open===null){open=m[1];k++;}else if(m[1][0]===open[0]&&m[1].length>=open.length&&!/\S/.test(ls[i].replace(/^ {0,3}[\x60~]+/,"")))open=null;}return k;}
   function idle(){return !vc.speak.busy();}
   function flushBlocksSoon(){clearTimeout(idleT);if(!blocks.length||callOn)return;var g=gen;idleT=setTimeout(function(){if(g===gen&&blocks.length&&idle()){var b=blocks.splice(0);fire(b,g);}},600);}
   function say(t,from,to){
@@ -407,7 +411,7 @@ vc.speak.follow=function(h){
     var bl=blocks.splice(0),g=gen,p=vc.speak(t,{md:true,prev:prev,span:[from,to]});last=p;prev=t;
     try{h.onSay&&h.onSay(t);}catch(e){}
     p.started.then(function(){fire(bl,g);});
-    p.then(function(r){if(r&&r.stopped)return;flushBlocksSoon();},function(){fire(bl,g);flushBlocksSoon();});
+    p.then(function(r){if(r&&r.stopped){if(g===gen&&gated)drawn(null);return;}flushBlocksSoon();},function(){fire(bl,g);flushBlocksSoon();});
     return true;
   }
   function cutAt(t,firstPiece){
@@ -450,7 +454,7 @@ vc.speak.follow=function(h){
       if(piece.trim()&&say(piece,from,pos))first=false;
     }
   }
-  function reset(){gen++;clearTimeout(idleT);blocks=[];buf="";pos=0;first=true;prev="";nblock=0;vc.speak.stop();}
+  function reset(){gen++;clearTimeout(idleT);blocks=[];buf="";pos=0;first=true;prev="";nblock=0;vc.speak.stop();if(gated)drawn(0);}
   // The box answers a chat read aloud without thinking first (the first word sooner); renewed while this runs.
   var spokenOn=true;ready.then(function(){if(spokenOn)post({op:"chat-spoken"});});
   var spokenT=setInterval(function(){if(spokenOn)post({op:"chat-spoken"});},60000);
@@ -460,8 +464,9 @@ vc.speak.follow=function(h){
     if(e.type==="user"){reset();vc.speak.warm();try{h.onUser&&h.onUser(e);}catch(x){}return;}
     if(e.type==="reply"){
       // The same page shown again (its frame was drawn anew, as when the reply's turn ends): on from where it was.
-      if(e.initial&&typeof e.resumeAt==="number"){buf=e.text;pos=Math.max(0,Math.min(e.resumeAt,buf.length));if(pos>0)first=false;pump(!!e.ended);return;}
+      if(e.initial&&typeof e.resumeAt==="number"){buf=e.text;pos=Math.max(0,Math.min(e.resumeAt,buf.length));if(pos>0)first=false;nblock=fences(buf.slice(0,pos));drawn(nblock);pump(!!e.ended);return;}
       if(e.initial&&(e.ended||h.fromStart!==true&&!e.mine)){buf=e.text;pos=e.text.length;return;}
+      if(!gated)drawn(nblock);
       if(e.reset||e.text.indexOf(buf)!==0){buf=e.text;pos=Math.min(pos,buf.length);}else buf=e.text;
       pump(false);return;
     }
@@ -957,7 +962,13 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
         st.subs.set(id, () => {
           undo();
           noteFollowing(page, id, null);
+          dropDrawnSoon(conv ?? "active");
         });
+        return;
+      }
+      case "chat-drawn": {
+        // vc.speak.follow: the blocks of the reply it reads that it has drawn (the chat shows no more: src/voiceGate.ts).
+        setDrawn(f.getAttribute(LIVE_CONV_ATTR) || "active", typeof d.n === "number" && Number.isFinite(d.n) ? d.n : null);
         return;
       }
       case "chat-spoken": {
