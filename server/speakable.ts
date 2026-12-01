@@ -12,6 +12,7 @@
 //   ![alt](src)          "an image: <alt>" (no alt: nothing)
 //   math                 in words (server/speakMath.ts: Speech Rule Engine, ClearSpeak)
 //   ``` code ```         "There's a code block in the chat." ("a python code block" when it is labelled)
+//   ``` {json} ```       nothing: data for a page (a JSON object or array, whatever its label)
 //   ```board ```         nothing said: a piece of its own (BOARD_MARK + the block), in its place among the
 //                        sentences, which the voice draws on the board as the sentence after it starts (server/board.ts)
 //   | table |            "There's a table in the chat."
@@ -107,7 +108,9 @@ function blocks(lines: string[], final: boolean): { out: string[]; rest: number 
       let j = i + 1;
       while (j < lines.length && !new RegExp(`^\\s{0,3}${f[1]![0]}{${f[1]!.length},}\\s*$`).test(lines[j]!)) j++;
       if (j >= lines.length && !final) return { out, rest: i };
-      out.push(f[2]?.toLowerCase() === "board" ? BOARD_MARK + lines.slice(i + 1, j).join("\n") : codeLine(f[2] ?? ""));
+      const body = lines.slice(i + 1, j).join("\n");
+      // Data for a page (a JSON block a page draws from, src/pageChat.ts) says nothing: "a code block" would be noise.
+      out.push(f[2]?.toLowerCase() === "board" ? BOARD_MARK + body : /^\s*[[{]/.test(body) ? "" : codeLine(f[2] ?? ""));
       i = j + 1;
       continue;
     }

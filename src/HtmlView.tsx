@@ -633,6 +633,7 @@ export function HtmlView({ content, path }: { content: string; path?: string | n
           data-look-frame
           {...(live && path ? { "data-vc-live": vaultRelative(path, vaultRoot) } : {})}
           sandbox="allow-scripts"
+          allow="autoplay"
           srcDoc={srcDoc}
           {...{ [PAGE_FRAME_ATTR]: "" }}
           // The page follows the app's theme (src/pageTheme.ts): --vc-* variables, its own color-scheme, and a

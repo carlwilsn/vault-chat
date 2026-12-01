@@ -247,11 +247,33 @@ const converseHandler: Handler = async ({ c, method, path, body, vaultParam }) =
   return reply(await loopback("POST", "/api/v2/intent", { "content-type": "application/json" }, Buffer.from(JSON.stringify(made.intent)), vaultParam));
 };
 
+/** Speeches per page path in the last minute (a sentence each). */
+const speakTimes = new Map<string, number[]>();
+export const SPEAK_LIMITS = { perMinute: 120, chars: 2_000 } as const;
+/** `speak`: the token's page has text said in Carl's voice (server/voiceBrain.ts speakText); only the text goes. */
+const speakHandler: Handler = async ({ c, method, path, body, vaultParam }) => {
+  if (method !== "POST" || path !== "/api/v1/brain/speak") return null;
+  let text = "";
+  try {
+    text = String(JSON.parse(body?.toString("utf8") || "{}")?.text ?? "");
+  } catch {
+    return { status: 400, body: { error: "bad JSON" } };
+  }
+  text = text.replace(/\s+/g, " ").trim();
+  if (!text) return { status: 400, body: { error: "text required" } };
+  if (text.length > SPEAK_LIMITS.chars) return { status: 413, body: { error: `at most ${SPEAK_LIMITS.chars} characters at once` } };
+  const page = pluginId(c.p);
+  let times = speakTimes.get(page);
+  if (!times) speakTimes.set(page, (times = []));
+  if (!allowRate(times, SPEAK_LIMITS.perMinute)) return { status: 429, body: { error: `at most ${SPEAK_LIMITS.perMinute} speeches a minute` } };
+  return reply(await loopback("POST", "/api/v1/brain/speak", { "content-type": "application/json" }, Buffer.from(JSON.stringify({ text, page })), vaultParam));
+};
+
 /** `catalog`: the registered services and the vault's plugins (read-only). */
 const catalogHandler: Handler = async ({ vault, method, path }) => (method === "GET" && path === "/api/v2/plugin/catalog" ? reply(json(200, pluginCatalog(vault))) : null);
 
 /** The box side of every registered box service that opens routes (src/liveServices.ts). */
-export const HANDLERS: Readonly<Record<string, Handler>> = { ask: askHandler, "voice-lab": voiceLabHandler, state: stateHandler, log: logHandler, converse: converseHandler, catalog: catalogHandler };
+export const HANDLERS: Readonly<Record<string, Handler>> = { ask: askHandler, "voice-lab": voiceLabHandler, state: stateHandler, log: logHandler, converse: converseHandler, catalog: catalogHandler, speak: speakHandler };
 
 /** The services a call may go to: granted by the token (or every page's: state, log), opened by the box, with a declared
  *  route matching the call. */

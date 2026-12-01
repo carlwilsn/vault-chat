@@ -11,7 +11,8 @@ import { useStore } from "./store";
 import { readChatImage } from "./chatImage";
 import { localPathFromUrl } from "./mdPipeline";
 import { boxLinkFor, fetchBoxFile } from "./boxChat";
-import { pageIsLive, parseLiveMount } from "./liveBridge";
+import { LIVE_CONV_ATTR, pageIsLive, parseLiveMount } from "./liveBridge";
+import { useChatScope } from "./chatScope";
 import { PluginMount } from "./PluginMount";
 import { PluginOff } from "./PluginOff";
 import { usePluginDesired } from "./pluginSupervisorApp";
@@ -82,7 +83,7 @@ function useFrameHeight(frame: React.RefObject<HTMLIFrameElement | null>, hint: 
 
 const focusFrame = (f: HTMLIFrameElement | null) => { f?.focus(); try { f?.contentWindow?.focus(); } catch { /* sandboxed: the page focuses itself on click */ } };
 
-function Frame({ doc, title, live, hint, fallback, big, drag }: { doc: string; title: string; live?: string; hint: FrameHint | null; fallback?: FrameHint | null; big: boolean; drag: number | null }) {
+function Frame({ doc, title, live, conv, hint, fallback, big, drag }: { doc: string; title: string; live?: string; conv?: string | null; hint: FrameHint | null; fallback?: FrameHint | null; big: boolean; drag: number | null }) {
   const ref = useRef<HTMLIFrameElement | null>(null);
   const h = useFrameHeight(ref, hint, drag, fallback);
   return (
@@ -91,10 +92,12 @@ function Frame({ doc, title, live, hint, fallback, big, drag }: { doc: string; t
       srcDoc={doc}
       title={title}
       sandbox="allow-scripts"
+      allow="autoplay"
       referrerPolicy="no-referrer"
       data-el="chat-html"
       {...{ [PAGE_FRAME_ATTR]: "" }}
       {...(live ? { "data-vc-live": live } : {})}
+      {...(live && conv ? { [LIVE_CONV_ATTR]: conv } : {})}
       className={`w-full block border-0 bg-background ${big ? "flex-1 min-h-0" : ""}`}
       style={big ? undefined : { height: h }}
     />
@@ -150,6 +153,8 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
   const vaultPath = useStore((s) => s.vaultPath);
   const files = useStore((s) => s.files);
   const convId = useStore((s) => s.activeConversationId);
+  // The chat this copy is shown in (a chat tile's own, else the open one): the page's vc.chat follows it.
+  const chatOf = useChatScope() ?? convId;
   // Collapse only while chat and the viewer showing this file are on screen together (inlineHtmlCollapses).
   const inViewer = useStore((s) => {
     if (!foldInViewer) return false;
@@ -329,7 +334,7 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
         // A page that declares an in-process mount runs in the app itself (src/mountHost.ts), not in a frame.
         <PluginMount html={live.html ?? ""} path={pagePath ?? localPathFromUrl(src)} className="block bg-background" />
       ) : (
-        <Frame doc={doc} title={title} live={pagePath ?? undefined} hint={hint} fallback={fallback} big={big} drag={drag} />
+        <Frame doc={doc} title={title} live={pagePath ?? undefined} conv={chatOf} hint={hint} fallback={fallback} big={big} drag={drag} />
       )}
       {!big && !inProcess && (
         <span className="block h-1.5 cursor-ns-resize bg-muted/40 hover:bg-muted border-t border-border/40 touch-none" data-el="chat-html-resize" title="Drag to resize" onPointerDown={startDrag} onDoubleClick={() => setDrag(null)} />

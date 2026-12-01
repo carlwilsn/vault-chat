@@ -986,6 +986,55 @@ export async function sayLocal(d: Pick<BrainDeps, "botUrl" | "pipelineState" | "
   }
 }
 
+/** Where each spoken word starts (ms), from ElevenLabs' character timings: a word starts at its first letter or digit. */
+export function wordStarts(chars: string[], startsSec: number[]): number[] {
+  const out: number[] = [];
+  let inWord = false;
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i] ?? "";
+    if (/\s/.test(ch)) inWord = false;
+    else if (!inWord && /[\p{L}\p{N}]/u.test(ch)) {
+      inWord = true;
+      out.push(Math.round((startsSec[i] ?? 0) * 1000));
+    }
+  }
+  return out;
+}
+
+/** The ElevenLabs model a page's speech uses: the call's (flash: ~0.2 s to audio). */
+export const SPEAK_MODEL = "eleven_flash_v2_5";
+
+/** Text said in Carl's voice for a page (vc.speak, src/liveBridge.ts): the ElevenLabs voice he picked when that voice is
+ *  on, else the box's local voice. { audio (base64), mime, words (each word's start, ms; ElevenLabs only), ms }. */
+export async function speakText(d: Pick<BrainDeps, "elKey" | "voiceId" | "elevenlabsPluginOn" | "botUrl" | "pipelineState" | "pipelineReady" | "logDir">, text: string, page = ""): Promise<{ status: number; body: Record<string, unknown> }> {
+  const t0 = Date.now();
+  const key = d.elKey();
+  const provider = voiceProvider({ elevenlabsPluginOn: d.elevenlabsPluginOn?.() ?? true, elKey: key });
+  let out: { status: number; body: Record<string, unknown> };
+  if (provider === "elevenlabs" && key) {
+    try {
+      const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(d.voiceId())}/with-timestamps?output_format=mp3_44100_128`, {
+        method: "POST",
+        headers: { "xi-api-key": key, "content-type": "application/json" },
+        body: JSON.stringify({ text, model_id: SPEAK_MODEL }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      const j = (await r.json().catch(() => ({}))) as { audio_base64?: string; alignment?: { characters?: string[]; character_start_times_seconds?: number[] }; detail?: unknown };
+      out = r.ok && typeof j.audio_base64 === "string"
+        ? { status: 200, body: { audio: j.audio_base64, mime: "audio/mpeg", words: wordStarts(j.alignment?.characters ?? [], j.alignment?.character_start_times_seconds ?? []), provider } }
+        : { status: 502, body: { error: `the voice refused (${r.status})` } };
+    } catch (e) {
+      out = { status: 502, body: { error: `the voice did not answer (${(e as Error).message})` } };
+    }
+  } else {
+    const l = await sayLocal(d, text);
+    out = l.status === 200 ? { status: 200, body: { audio: l.body.wav, mime: "audio/wav", words: [], provider: "local" } } : l;
+  }
+  out.body.ms = Date.now() - t0;
+  log(d, { ev: "speak", page, provider, chars: text.length, ms: out.body.ms, status: out.status });
+  return out;
+}
+
 function json(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
   res.end(JSON.stringify(body));
@@ -1058,6 +1107,15 @@ export async function brainRoute(
     const text = String((await readJson())?.text ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
     if (!text) return json(res, 400, { error: "text required" }), true;
     const r = await sayLocal(d, text);
+    json(res, r.status, r.body);
+    return true;
+  }
+  // A page's speech (vc.speak through the live gateway, server/liveProxy.ts speak): the audio for the app to play.
+  if (path === "/api/v1/brain/speak" && method === "POST") {
+    const b = await readJson();
+    const text = String(b?.text ?? "").replace(/\s+/g, " ").trim().slice(0, 2_000);
+    if (!text) return json(res, 400, { error: "text required" }), true;
+    const r = await speakText(d, text, typeof b?.page === "string" ? b.page.slice(0, 300) : "");
     json(res, r.status, r.body);
     return true;
   }

@@ -274,7 +274,7 @@ test("Carl's real pages (html-lab, voice-chat) declare the same grant as before 
 test("the registry: one entry per service, every box route has a handler, every page function exists", async () => {
   const { LIVE_SERVICES, serviceNamed, serviceOfCap, servicesFor } = await import("../../src/liveServices.ts");
   const { HANDLERS } = await import("../../server/liveProxy.ts");
-  assert.deepEqual(LIVE_SERVICES.map((s) => s.name), ["ask", "mic", "persist", "voice-lab", "theme", "state", "log", "converse", "catalog"]);
+  assert.deepEqual(LIVE_SERVICES.map((s) => s.name), ["ask", "mic", "persist", "voice-lab", "theme", "state", "log", "speak", "chat", "media", "converse", "catalog"]);
   for (const s of LIVE_SERVICES) {
     assert.ok(s.description.length > 10, s.name);
     if (s.supplier === "box" && s.grantable && s.routes.length) assert.equal(typeof HANDLERS[s.name], "function", `${s.name} has a box handler`);
@@ -288,7 +288,7 @@ test("the registry: one entry per service, every box route has a handler, every 
   assert.equal(serviceOfCap("tool:voice-lab.tts")?.name, "voice-lab");
   assert.equal(serviceOfCap("tool:other.thing"), null);
   assert.equal(serviceNamed("voice-lab")?.name, "voice-lab");
-  assert.deepEqual(servicesFor(["ask", "tool:voice-lab.tts"]).map((s) => s.name), ["ask", "voice-lab", "theme", "state", "log"]);
+  assert.deepEqual(servicesFor(["ask", "tool:voice-lab.tts"]).map((s) => s.name), ["ask", "voice-lab", "theme", "state", "log", "speak", "chat", "media"]);
   // The page script has every function the registry points at.
   const src = /<script data-vc-live-script>([\s\S]*?)<\/script>/.exec(liveScript())![1]!;
   const win: any = { innerWidth: 300, innerHeight: 200, document: { documentElement: { style: { setProperty() {} } } }, parent: { postMessage() {} } };
@@ -399,7 +399,7 @@ test("the host: the prompt lists the registry's lines, the grant is remembered p
   await tick();
   const env = lab.posted.find((m: any) => m.ev === "env");
   assert.deepEqual(env.caps, ["ask", "mic", "tool:voice-lab.*"]);
-  assert.deepEqual(env.services.map((s: any) => s.name), ["ask", "mic", "voice-lab", "theme", "state", "log"]);
+  assert.deepEqual(env.services.map((s: any) => s.name), ["ask", "mic", "voice-lab", "theme", "state", "log", "speak", "chat", "media"]);
   assert.deepEqual(env.refused, []);
   assert.deepEqual(JSON.parse(store["vc-live-grants"]!), { "lab.html|h1": ["ask", "mic", "tool:voice-lab.*"] }, "remembered as before");
   stop();
@@ -418,7 +418,7 @@ test("the host: the prompt lists the registry's lines, the grant is remembered p
   await tick();
   assert.equal(prompts.length, 1, "nothing to allow");
   const uenv = u.posted.find((m: any) => m.ev === "env");
-  assert.deepEqual([uenv.caps, uenv.refused, uenv.services.map((s: any) => s.name)], [[], ["calendar"], ["theme", "state", "log"]]);
+  assert.deepEqual([uenv.caps, uenv.refused, uenv.services.map((s: any) => s.name)], [[], ["calendar"], ["theme", "state", "log", "speak", "chat", "media"]]);
   stop();
 });
 
@@ -431,7 +431,7 @@ test("state and log are registered services every page has: named in a manifest 
   assert.deepEqual(parseLiveNeeds('<meta name="vc-capabilities" content="State">'), { caps: [], refused: [] });
   assert.equal(describeCap("state"), "Keep its own saved state on the box (the same in every place the page is open)");
   assert.equal(describeCap("log"), "Add records of what it does to your vault's log");
-  assert.deepEqual(servicesFor([]).map((s) => s.name), ["theme", "state", "log"]);
+  assert.deepEqual(servicesFor([]).map((s) => s.name), ["theme", "state", "log", "speak", "chat", "media"]);
   const state = serviceNamed("state")!;
   const ok = (m: "GET" | "POST", p: string) => state.routes.some((r) => r.methods.includes(m) && r.path.test(p));
   assert.ok(ok("GET", "/api/v2/plugin/state") && ok("GET", "/api/v2/plugin/state?after=3&wait=20000") && ok("POST", "/api/v2/plugin/state"));
@@ -509,8 +509,8 @@ test("converse is a registered service: declared, described, granted under its n
   // The older `persist` is unchanged: its own word, not converse.
   assert.deepEqual(parseLiveNeeds('<meta name="vc-capabilities" content="persist">'), { caps: ["persist"], refused: [] });
   assert.equal(describeCap("converse"), "Start conversations in your chat list, send messages to them, and read your chats");
-  assert.deepEqual(servicesFor(["converse"]).map((s) => s.name), ["theme", "state", "log", "converse"]);
-  assert.deepEqual(servicesFor(["persist"]).map((s) => s.name), ["persist", "theme", "state", "log"]);
+  assert.deepEqual(servicesFor(["converse"]).map((s) => s.name), ["theme", "state", "log", "speak", "chat", "media", "converse"]);
+  assert.deepEqual(servicesFor(["persist"]).map((s) => s.name), ["persist", "theme", "state", "log", "speak", "chat", "media"]);
   const conv = serviceNamed("converse")!;
   assert.ok(conv.grantable && conv.supplier === "box");
   const ok = (m: "GET" | "POST", p: string) => conv.routes.some((r) => r.methods.includes(m) && r.path.test(p));
@@ -596,7 +596,7 @@ test("catalog is a registered service: declared, described, granted under its na
   assert.deepEqual(parseLiveNeeds('<meta name="vc-capabilities" content="Catalog, ask">'), { caps: ["ask", "catalog"], refused: [] });
   assert.deepEqual(parseLiveNeeds('<meta name="vc-capabilities" content="catalogue, catalog:x">'), { caps: [], refused: ["catalog:x", "catalogue"] });
   assert.match(describeCap("catalog"), /services pages can use and the plugin pages in your vault/);
-  assert.deepEqual(servicesFor(["catalog"]).map((s) => s.name), ["theme", "state", "log", "catalog"]);
+  assert.deepEqual(servicesFor(["catalog"]).map((s) => s.name), ["theme", "state", "log", "speak", "chat", "media", "catalog"]);
   const cat = serviceNamed("catalog")!;
   assert.ok(cat.grantable && cat.supplier === "box" && cat.page === "catalog");
   const ok = (m: "GET" | "POST", p: string) => cat.routes.some((r) => r.methods.includes(m) && r.path.test(p));
@@ -676,7 +676,7 @@ test("the box's catalog walks the vault: pages in folders and .vault-chat/visual
     put("proj/node_modules/pkg/x.html", '<meta name="vc-capabilities" content="ask">');
     const c = pluginCatalog(dir);
     assert.equal(c.truncated, undefined);
-    assert.deepEqual(c.services.map((s) => s.name), ["ask", "mic", "persist", "voice-lab", "theme", "state", "log", "converse", "catalog"]);
+    assert.deepEqual(c.services.map((s) => s.name), ["ask", "mic", "persist", "voice-lab", "theme", "state", "log", "speak", "chat", "media", "converse", "catalog"]);
     assert.deepEqual(c.plugins, [
       { id: ".vault-chat/visuals/html-lab.html", name: "HTML lab", mount: "iframe", needs: ["ask", "voice-lab"], refused: [] },
       { id: "Apps/clock.htm", name: "clock.htm", mount: "in-process", needs: [], refused: [] },

@@ -1,0 +1,109 @@
+// A page that talks and follows its chat (src/liveBridge.ts vc.speak / vc.media / vc.chat, src/pageChat.ts).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { liveScript, pageFilePath } from "../../src/liveBridge.ts";
+import { chatFollower, replyOf, type PageChatEvent } from "../../src/pageChat.ts";
+
+function pageWith(fetchJson: (path: string, init: any) => any) {
+  const src = /<script data-vc-live-script>([\s\S]*?)<\/script>/.exec(liveScript())![1]!;
+  let onMsg: ((e: any) => void) | null = null;
+  const sent: any[] = [];
+  const parent = { postMessage: (m: any) => sent.push(m) };
+  const win: any = { innerWidth: 300, innerHeight: 200, document: { documentElement: { style: { setProperty() {} } } }, parent };
+  vm.runInNewContext(src, { ...win, window: win, parent, setInterval: () => 1, clearInterval() {}, setTimeout, addEventListener: (k: string, f: any) => k === "message" && (onMsg = f), Promise, Symbol, Headers: class {}, Response: class {}, Blob: class {}, TextEncoder, JSON, Error, atob, URL: { createObjectURL: () => "blob:x" } });
+  const vc = win.vc;
+  vc.fetch = async (p: string, i: any = {}) => { const j = await fetchJson(p, i); return { ok: !j.error, status: j.error ? 403 : 200, json: async () => j }; };
+  onMsg!({ source: parent, data: { "vc-live": 1, ev: "env", caps: [], services: [], refused: [], mode: "dark" } });
+  const host = (m: any) => onMsg!({ source: parent, data: { "vc-live": 1, ...m } });
+  return { vc, sent, host };
+}
+const plain = (v: unknown) => JSON.parse(JSON.stringify(v));
+const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
+
+test("vc.speak: each text's audio is asked for at once, played by the host in call order; stop drops the rest", async () => {
+  const asked: string[] = [];
+  const { vc, sent, host } = pageWith((p, i) => { asked.push(JSON.parse(i.body).text); return { audio: "AAAA", mime: "audio/mpeg", words: [0, 300], ms: 200 }; });
+  const a = vc.speak("One.");
+  const b = vc.speak("Two.");
+  const c = vc.speak("Three.");
+  await tick();
+  assert.deepEqual(asked, ["One.", "Two.", "Three."], "all three fetched at once");
+  const plays = () => sent.filter((m) => m.op === "audio-play");
+  assert.deepEqual(plays().map((m) => m.text), ["One."], "one at a time");
+  host({ id: plays()[0].id, ev: "started", at: 123 });
+  assert.deepEqual(plain(await a.started), { at: 123, words: [0, 300], ms: 200 });
+  host({ id: plays()[0].id, ev: "ended", stopped: false });
+  assert.deepEqual(plain(await a), { stopped: false });
+  await tick();
+  assert.deepEqual(plays().map((m) => m.text), ["One.", "Two."]);
+  assert.equal(vc.speak.busy(), true);
+  await vc.speak.stop();
+  assert.deepEqual(plain(await b), { stopped: true });
+  assert.deepEqual(plain(await c), { stopped: true });
+  assert.ok(sent.some((m) => m.op === "audio-stop"), "the host stops the sound");
+  assert.equal(vc.speak.busy(), false);
+  await tick();
+  assert.equal(plays().length, 2, "nothing after the stop");
+});
+
+test("vc.speak: the host's own stop (stopSpeaking) drops what the page had queued too", async () => {
+  const { vc, sent, host } = pageWith(() => ({ audio: "AAAA", mime: "audio/mpeg" }));
+  const a = vc.speak("One.");
+  const b = vc.speak("Two.");
+  await tick();
+  host({ id: sent.find((m) => m.op === "audio-play").id, ev: "ended", stopped: true });
+  assert.deepEqual(plain([await a, await b]), [{ stopped: true }, { stopped: true }]);
+});
+
+test("vc.chat.subscribe and vc.media go to the host; unsubscribe tells it", async () => {
+  const { vc, sent, host } = pageWith(() => ({}));
+  const heard: any[] = [];
+  const off = vc.chat.subscribe((e: any) => heard.push(e));
+  await tick();
+  const sub = sent.find((m) => m.op === "chat-sub");
+  host({ id: sub.id, ev: "chat", event: { type: "user", id: "u1", text: "hi" } });
+  assert.deepEqual(heard, [{ type: "user", id: "u1", text: "hi" }]);
+  off();
+  assert.ok(sent.some((m) => m.op === "chat-unsub" && m.sub === sub.id));
+  const url = vc.media("clip.mp3");
+  await tick();
+  const req = sent.find((m) => m.op === "media");
+  assert.equal(req.ref, "clip.mp3");
+  host({ id: req.id, ev: "media", buf: new ArrayBuffer(2), mime: "audio/mpeg" });
+  assert.equal(await url, "blob:x");
+  assert.equal(vc.media("clip.mp3"), url, "asked once");
+});
+
+test("a page's files: its folder and below, never out of it", () => {
+  assert.equal(pageFilePath(".vault-chat/local/pages/a.html", "clip.mp3"), ".vault-chat/local/pages/clip.mp3");
+  assert.equal(pageFilePath(".vault-chat/local/pages/a.html", "./img/x.png"), ".vault-chat/local/pages/img/x.png");
+  assert.equal(pageFilePath("a.html", "x.png"), "x.png");
+  for (const bad of ["../x.png", "/etc/passwd", "a//b.png", "https://x/y.png", "img/../../x.png", ""]) assert.equal(pageFilePath("p/a.html", bad), null, bad);
+});
+
+test("the chat follower: his new line, the reply as it streams (deltas), its end; a mid-reply start gets the reply so far", () => {
+  const ev: PageChatEvent[] = [];
+  const f = chatFollower((e) => ev.push(e));
+  const u = (id: string, content: string) => ({ id, role: "user", content });
+  const a = (id: string, content: string) => ({ id, role: "assistant", content });
+  f.update({ messages: [u("1", "old"), a("2", "old answer")], live: "", running: false });
+  assert.deepEqual(ev, [], "nothing before a change");
+  f.update({ messages: [u("1", "old"), a("2", "old answer"), u("3", "teach me Adam")], live: "", running: true });
+  f.update({ messages: [u("1", "old"), a("2", "old answer"), u("3", "teach me Adam")], live: "Adam keeps", running: true });
+  f.update({ messages: [u("1", "old"), a("2", "old answer"), u("3", "teach me Adam")], live: "Adam keeps a running average.", running: true });
+  // The streamed message becomes a message; a tool ran; more text streams.
+  f.update({ messages: [u("1", "old"), a("2", "old answer"), u("3", "teach me Adam"), a("4", "Adam keeps a running average.")], live: "Then AdamW.", running: true });
+  f.update({ messages: [u("1", "old"), a("2", "old answer"), u("3", "teach me Adam"), a("4", "Adam keeps a running average."), a("5", "Then AdamW.")], live: "", running: false });
+  assert.deepEqual(ev, [
+    { type: "user", id: "3", text: "teach me Adam" },
+    { type: "reply", text: "Adam keeps", delta: "Adam keeps" },
+    { type: "reply", text: "Adam keeps a running average.", delta: " a running average." },
+    { type: "reply", text: "Adam keeps a running average.\n\nThen AdamW.", delta: "\n\nThen AdamW." },
+    { type: "done", text: "Adam keeps a running average.\n\nThen AdamW." },
+  ]);
+  const mid: PageChatEvent[] = [];
+  chatFollower((e) => mid.push(e)).update({ messages: [u("3", "teach me Adam")], live: "Adam keeps", running: true });
+  assert.deepEqual(mid, [{ type: "reply", text: "Adam keeps", delta: "Adam keeps" }]);
+  assert.equal(replyOf({ messages: [u("1", "q")], live: "", running: true }), "");
+});

@@ -121,6 +121,21 @@ export const LIVE_SERVICES: readonly LiveService[] = [
     grantable: true,
     page: "log",
   }),
+  // Speech in Carl's voice (the ElevenLabs voice he picked, else the box's local voice): vc.speak(text) gets the audio
+  // from the box and the app plays it (the app has his activation: no click in the page). Every page has it.
+  always({
+    name: "speak",
+    description: "Say text aloud in your voice",
+    supplier: "box",
+    routes: [{ methods: ["POST"], path: /^\/api\/v1\/brain\/speak$/ }],
+    grantable: true,
+    page: "speak",
+  }),
+  // The chat the page is shown with, as it streams (src/pageChat.ts): Carl's new lines and the reply's text. The app
+  // supplies it from what it already shows (no box route).
+  always({ name: "chat", description: "Follow this chat as it streams: your messages and the reply", supplier: "host", routes: [], grantable: true, page: "chat" }),
+  // Files from the page's own folder, fetched by script whenever it likes (vc.media(name) → a blob: URL).
+  always({ name: "media", description: "Load images, sound and video from its own folder", supplier: "host", routes: [], grantable: true, page: "media" }),
   // Real conversations in Carl's chat list (src/pluginConverse.ts): start one, send to one, list them, read one.
   named({
     name: "converse",

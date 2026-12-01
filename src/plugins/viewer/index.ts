@@ -33,7 +33,7 @@ import { onZoomMoved, setZoomOf, zoomOf } from "./zoom";
 import { onVideoChanged, videoNamed, videosNow } from "../../videoState";
 import { onTexChanged, recompileTex, texOf } from "../../texState";
 import { captureNow, startCapture, type CaptureFor } from "../../capture";
-import { answerPrompt, livePagesNow, onLivePagesChanged, stopPageMic } from "../../livePagesState";
+import { answerPrompt, livePagesNow, onLivePagesChanged, stopPageMic, stopPageSpeaking } from "../../livePagesState";
 import { textOfFrame } from "../../pageSnap";
 import { closeTracked } from "../../trackedOpen";
 import { onOutsideOpened, openOutside, outsideOpened, type OutsideHow } from "../../opener";
@@ -217,7 +217,7 @@ export function viewerOffers(): Offers {
         read: () => ({ for: captureNow() }),
       },
       pages: {
-        description: "The live vault pages doing something beyond their own state: a capability prompt waiting for Carl (asking: what it wants), recording from the mic, requests in flight to the box (vc.ask, vc.fetch), the last sound it played. Answer a prompt with grant; stop a recording with stopMic. A page's own state: PluginRead {plugin: <its path>}; its text: pageText.",
+        description: "The live vault pages doing something beyond their own state: a capability prompt waiting for Carl (asking: what it wants), recording from the mic, requests in flight to the box (vc.ask, vc.fetch), the last sound it played, what it is saying aloud now (speaking: vc.speak) and the chats it follows (following: vc.chat; \"active\" = the chat open now). Answer a prompt with grant; stop a recording with stopMic; stop its speech with stopSpeaking. A page's own state: PluginRead {plugin: <its path>}; its text: pageText.",
         read: () => livePagesNow(),
       },
       outside: {
@@ -430,6 +430,14 @@ export function viewerOffers(): Offers {
         args: { type: "object", properties: { page: { type: "string" } }, required: ["page"], additionalProperties: false },
         run: (a) => {
           if (!stopPageMic(String(a.page ?? ""))) throw new Error(`${String(a.page)} is not recording`);
+          return { stopped: a.page };
+        },
+      },
+      stopSpeaking: {
+        description: "Stop what a live page is saying aloud (vc.speak) and what it had queued, as its own vc.speak.stop().",
+        args: { type: "object", properties: { page: { type: "string" } }, required: ["page"], additionalProperties: false },
+        run: (a) => {
+          if (!stopPageSpeaking(String(a.page ?? ""))) throw new Error(`${String(a.page)} is not speaking`);
           return { stopped: a.page };
         },
       },

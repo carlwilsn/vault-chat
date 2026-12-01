@@ -27,6 +27,11 @@
 //          vc.catalog() → Promise<{services, plugins}>   (cap: catalog) every registered service {name, description,
 //                                   supplier, grantable, always, call} and the vault's plugins {id, name, mount, needs,
 //                                   refused} (pages with a vc-capabilities / vc-mount manifest). src/pluginCatalog.ts
+//          vc.speak(text) → Promise<{stopped}> (.started → {at, words})   (every page) said aloud in Carl's voice
+//                                   (server/voiceBrain.ts speakText), in call order, played by the app (no click);
+//                                   vc.speak.stop() stops it and drops the rest; vc.speak.busy()
+//          vc.media(name) → Promise<blob: URL>   (every page) a file from the page's folder, whenever the script asks
+//          vc.chat.subscribe(fn) → unsubscribe   (every page) the chat it is shown with, as it streams (src/pageChat.ts)
 //          vc.offer({name?, state: {n: {description, read}}, actions: {n: {description, args, run}}, events: {n: {description}}})
 //                                   → {emit(event, payload)}   (every live page, no grant) what the page offers the agent:
 //                                   the same contract as a plugin's api.offer (src/pluginOffers.ts). The host registers it
@@ -37,7 +42,8 @@
 //          has the box mint the token, and answers only that iframe's window (event.source, origin "null").
 
 import { PAGE_INPUT_KEY, PAGE_INPUT_LIMITS, inputRecorderJs } from "./pageInput";
-import { noteMic, notePlayed, notePrompt, noteRequests } from "./livePagesState";
+import { noteFollowing, noteMic, notePlayed, notePrompt, noteRequests, noteSpeaking } from "./livePagesState";
+import type { PageChatEvent } from "./pageChat";
 import { pageFunctions, readNeed, serviceNamed, serviceOfCap, servicesFor, toolAllowed } from "./liveServices";
 import { pluginIdOf } from "./pluginSupervisor";
 import { OFFER_TIMEOUT_MS, declareOffers, markPageMounted, type Offers, type OffersHandle } from "./pluginOffers";
@@ -175,7 +181,30 @@ export function liveAskText(page: string, system: string, prompt: string): strin
 }
 
 /** The host app's only need: a JSON POST to the box (authenticated as the app). */
-export type LiveHost = { post(path: string, body: unknown): Promise<{ status: number; json: any }> };
+export type LiveHost = {
+  post(path: string, body: unknown): Promise<{ status: number; json: any }>;
+  /** A vault file's bytes (vault-relative path): vc.media. Absent: a host with no files for pages. */
+  readFile?(path: string): Promise<Uint8Array | null>;
+  /** Follow a chat as it is shown (null: the one active now): vc.chat.subscribe (src/pageChat.ts). Returns the undo. */
+  chat?(conv: string | null, fn: (e: PageChatEvent) => void): () => void;
+};
+
+/** The frame's attribute naming the chat it is shown in (an inline page); none: the active chat (the viewer). */
+export const LIVE_CONV_ATTR = "data-vc-conv";
+/** The most bytes one vc.media file brings (as a handed-off video, src/inlineHtml.ts MEDIA_HANDOFF_MAX). */
+export const MEDIA_MAX_BYTES = 50 * 1024 * 1024;
+const MEDIA_TYPES: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", avif: "image/avif",
+  mp4: "video/mp4", m4v: "video/mp4", mov: "video/mp4", webm: "video/webm", mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", oga: "audio/ogg", m4a: "audio/mp4",
+  json: "application/json", txt: "text/plain", csv: "text/csv", md: "text/markdown",
+};
+/** A page's file by its name relative to the page (its folder or below; never climbing out), as a vault path; else null. */
+export function pageFilePath(page: string, ref: string): string | null {
+  const r = ref.replace(/\\/g, "/").replace(/^\.\//, "");
+  if (!r || r.length > 500 || r.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(r) || r.split("/").some((seg) => seg === ".." || seg === "")) return null;
+  const dir = page.replace(/\\/g, "/").split("/").slice(0, -1).join("/");
+  return dir ? `${dir}/${r}` : r;
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // The page side: window.vc. Plain script (no build step), injected first in <head> of a page that declares capabilities.
@@ -329,6 +358,49 @@ vc.play=function(src){
     a.play().catch(rej);
   });
 };
+// vc.speak(text): said aloud in Carl's voice, in call order (each one's audio is fetched at once, so the next is ready
+// when the last ends). The app plays it (no click in the page). Returns a promise that settles when it has been said
+// ({stopped}); .started settles when its sound starts ({at, words: each word's start in ms}). vc.speak.stop() stops
+// what is playing and drops the rest. src/liveBridge.ts host "audio-play".
+var sq=[],scur=null,sgen=0;
+function b64buf(b){var bin=atob(b),u=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u.buffer;}
+function sdone(it,v){if(it.over)return;it.over=1;it.res(v);}
+function spump(){
+  if(scur||!sq.length)return;var it=scur=sq.shift(),g=sgen;
+  it.audio.then(function(j){
+    if(g!==sgen||scur!==it)return;var buf=b64buf(j.audio);
+    call({op:"audio-play",buf:buf,mime:j.mime||"audio/mpeg",text:it.text.slice(0,500)},[buf],function(m){
+      if(m.ev==="started"){it.on({at:m.at,words:j.words||[],ms:j.ms});}
+      else{delete wait[m.id];if(scur===it){scur=null;}if(m.ev==="error")it.rej(new Error(m.error||"could not play"));else sdone(it,{stopped:!!m.stopped});if(m.stopped)sstop();else spump();}
+    });
+  },function(e){if(scur===it)scur=null;it.over=1;it.rej(e);spump();});
+}
+function sstop(){sgen++;var all=sq.splice(0);for(var i=0;i<all.length;i++)sdone(all[i],{stopped:true});var c=scur;if(c){scur=null;sdone(c,{stopped:true});post({op:"audio-stop"});}}
+vc.speak=function(text,o){
+  var it={text:String(text==null?"":text)},p=new Promise(function(r,j){it.res=r;it.rej=j;});
+  p.started=new Promise(function(r){it.on=r;});p.catch(function(){});
+  it.audio=ready.then(function(){return jfetch("/api/v1/brain/speak",{method:"POST",headers:JSONH,body:JSON.stringify({text:it.text})});});
+  it.audio.catch(function(){});
+  sq.push(it);spump();return p;
+};
+vc.speak.stop=function(){sstop();return Promise.resolve();};
+vc.speak.busy=function(){return !!scur||sq.length>0;};
+// vc.media(name) → a blob: URL of a file in the page's folder (or below it), whenever the script asks.
+var mcache={};
+vc.media=function(ref){
+  ref=String(ref);if(mcache[ref])return mcache[ref];
+  return mcache[ref]=ready.then(function(){return new Promise(function(res,rej){
+    var id=call({op:"media",ref:ref},[],function(m){delete wait[id];if(m.ev==="error"){delete mcache[ref];rej(new Error(m.error||"no such file"));}else res(URL.createObjectURL(new Blob([m.buf],{type:m.mime||""})));});
+  });});
+};
+// vc.chat.subscribe(fn): the chat this page is shown with, as it streams (src/pageChat.ts): fn({type:"user",id,text}),
+// fn({type:"reply",text,delta,reset?}), fn({type:"done",text}). Returns the unsubscribe.
+vc.chat=function(fn){return vc.chat.subscribe(fn);};
+vc.chat.subscribe=function(fn){
+  var id=0,off=false;
+  ready.then(function(){if(off)return;id=call({op:"chat-sub"},[],function(m){if(m.ev==="chat"){try{fn(m.event);}catch(e){}}else if(m.ev==="error"){delete wait[id];try{fn({type:"error",error:m.error});}catch(e){}}});});
+  return function(){off=true;if(id){delete wait[id];post({op:"chat-unsub",sub:id});}};
+};
 // Carl's input, kept by itself (src/pageInput.ts, the one recorder every kind of page gets): the form fields and his
 // last clicks, picks, typing, keys and drags, one state write after each burst, once the host has answered.
 flushInput=${inputRecorderJs('function(rec){vc.state.set(KEY,rec).catch(function(){});}', "function(){return vc.live;}")}.flush;
@@ -413,7 +485,19 @@ type PageState = {
   calls: Map<number, (r: { ok?: unknown; value?: unknown; error?: unknown }) => void>;
   /** Undo the mark that the page is open here (PluginRead's list). */
   unmark: (() => void) | null;
+  /** vc.speak's sound playing now, in the app (its request id, and how to stop it). */
+  audio: { id: number; stop: (why: "stopped" | "gone") => void } | null;
+  /** vc.chat subscriptions: sub id → undo. */
+  subs: Map<number, () => void>;
 };
+
+/** What a page holds in the app beyond its offers (its speech, the chats it follows) goes with its frame. */
+function dropLive(st: PageState): void {
+  st.audio?.stop("gone");
+  st.audio = null;
+  for (const undo of st.subs.values()) undo();
+  st.subs.clear();
+}
 
 const isId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 
@@ -506,7 +590,7 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
   };
   const stateOf = (w: Window): PageState => {
     let s = pages.get(w);
-    if (!s) pages.set(w, (s = { grant: null, denied: false, askTimes: [], active: 0, mic: null, ro: null, offer: null, calls: new Map(), unmark: null }));
+    if (!s) pages.set(w, (s = { grant: null, denied: false, askTimes: [], active: 0, mic: null, ro: null, offer: null, calls: new Map(), unmark: null, audio: null, subs: new Map() }));
     return s;
   };
   const env = (f: HTMLIFrameElement, g: NonNullable<Grant>) => {
@@ -596,6 +680,7 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
       if (x.isConnected !== false) continue;
       held.delete(x);
       dropOffers(xs);
+      dropLive(xs);
     }
     const fail = (id: unknown, error: string) => isId(id) && reply(f, { id, ev: "error", error });
 
@@ -689,6 +774,91 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
         notePlayed(page, typeof d.what === "string" ? d.what : "a sound");
         return;
       }
+      case "audio-play": {
+        // vc.speak: its sound played by the app (the app has Carl's activation; the page needs no click).
+        if (!isId(d.id)) return;
+        const id = d.id;
+        if (!(d.buf instanceof ArrayBuffer) || !d.buf.byteLength) return void fail(id, "vc.speak: no sound");
+        st.audio?.stop("stopped");
+        const mime = typeof d.mime === "string" && /^audio\/[\w.+-]{1,40}$/.test(d.mime) ? d.mime : "audio/mpeg";
+        const url = URL.createObjectURL(new Blob([d.buf], { type: mime }));
+        const el = new Audio(url);
+        const text = typeof d.text === "string" ? d.text : "";
+        let over = false;
+        const watch = setInterval(() => {
+          // Its frame went (closed, another chat): the sound goes with it.
+          if (f.isConnected === false) mine.stop("gone");
+        }, 400);
+        const end = (m: Record<string, unknown> | null) => {
+          if (over) return;
+          over = true;
+          clearInterval(watch);
+          el.pause();
+          URL.revokeObjectURL(url);
+          if (st.audio === mine) {
+            st.audio = null;
+            noteSpeaking(page, null);
+          }
+          if (m) reply(f, { id, ...m });
+        };
+        const mine: NonNullable<PageState["audio"]> = { id, stop: (why) => end(why === "gone" ? null : { ev: "ended", stopped: true }) };
+        st.audio = mine;
+        el.onplaying = () => {
+          if (over) return;
+          noteSpeaking(page, text, () => mine.stop("stopped"));
+          reply(f, { id, ev: "started", at: Date.now() });
+          el.onplaying = null;
+        };
+        el.onended = () => end({ ev: "ended", stopped: false });
+        el.onerror = () => end({ ev: "error", error: "vc.speak: the sound could not play" });
+        el.play().catch((e) => end({ ev: "error", error: `vc.speak: the app could not play it (${(e as Error)?.name ?? "error"})` }));
+        return;
+      }
+      case "audio-stop": {
+        st.audio?.stop("stopped");
+        return;
+      }
+      case "media": {
+        // vc.media: a file from the page's folder, by script, whenever it asks.
+        if (!isId(d.id)) return;
+        const id = d.id;
+        const at = typeof d.ref === "string" ? pageFilePath(page, d.ref) : null;
+        if (!at) return void fail(id, "vc.media: a file in the page's folder, by its relative name");
+        if (!host.readFile) return void fail(id, "vc.media: this app has no files for pages");
+        void host.readFile(at).then(
+          (b) => {
+            if (!b) return fail(id, `vc.media: no file ${String(d.ref)}`);
+            if (b.byteLength > MEDIA_MAX_BYTES) return fail(id, `vc.media: over ${MEDIA_MAX_BYTES} bytes`);
+            const buf = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+            reply(f, { id, ev: "media", buf, mime: MEDIA_TYPES[at.split(".").pop()!.toLowerCase()] ?? "" }, [buf]);
+          },
+          (e) => fail(id, `vc.media: ${String((e as Error)?.message ?? e)}`),
+        );
+        return;
+      }
+      case "chat-sub": {
+        // vc.chat.subscribe: the chat the frame is shown in (an inline page), else the active one (the viewer).
+        if (!isId(d.id)) return;
+        const id = d.id;
+        if (!host.chat) return void fail(id, "vc.chat: this app shows no chat");
+        st.subs.get(id)?.();
+        const conv = f.getAttribute(LIVE_CONV_ATTR) || null;
+        const undo = host.chat(conv, (event) => reply(f, { id, ev: "chat", event }));
+        noteFollowing(page, id, conv ?? "active");
+        st.subs.set(id, () => {
+          undo();
+          noteFollowing(page, id, null);
+        });
+        return;
+      }
+      case "chat-unsub": {
+        const undo = typeof d.sub === "number" ? st.subs.get(d.sub) : undefined;
+        if (undo) {
+          undo();
+          st.subs.delete(d.sub as number);
+        }
+        return;
+      }
       case "mic-stop": {
         if (st.mic && st.mic.id === d.id) st.mic.stop();
         return;
@@ -760,6 +930,7 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
     st.mic?.stop();
     st.grant = null;
     dropOffers(st);
+    dropLive(st);
   };
   const onStopped = (e: Event) => {
     const plugin = pluginIdOf(String((e as CustomEvent<{ plugin?: unknown }>).detail?.plugin ?? ""));

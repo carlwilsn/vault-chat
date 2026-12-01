@@ -1,0 +1,70 @@
+// A page follows the chat it is shown with (vc.chat.subscribe, src/liveBridge.ts): Carl's new lines and the agent's
+// reply as it streams, so a page can speak and draw the reply while it is still being written, and stop when he sends
+// something new. The events come from what the chat itself shows (the app's store; a test host's own view of the
+// box's log), never a second stream:
+//   {type: "user", id, text}                     Carl's new message (shown the moment he sends it)
+//   {type: "reply", text, delta, reset?}         the reply of the running turn so far; `delta` is what is new
+//                                                (reset: the text was rewritten, `text` is the whole of it)
+//   {type: "done", text}                         the turn ended; `text` its whole reply
+// Shared by the app and its tests: no imports.
+
+export type ChatSnapshot = {
+  /** The chat's messages in order (role and text), as shown. */
+  messages: readonly { id?: string; role: string; content?: unknown }[];
+  /** The running turn's live text (not yet a message). */
+  live: string;
+  running: boolean;
+};
+
+export type PageChatEvent =
+  | { type: "user"; id: string; text: string }
+  | { type: "reply"; text: string; delta: string; reset?: boolean }
+  | { type: "done"; text: string };
+
+const textOf = (c: unknown): string =>
+  typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => (p && typeof p === "object" && typeof (p as { text?: unknown }).text === "string" ? (p as { text: string }).text : "")).join("") : "";
+
+/** The reply since Carl's last message: the agent's messages after it, then the live text. */
+export function replyOf(s: ChatSnapshot): string {
+  let i = s.messages.length;
+  while (i > 0 && s.messages[i - 1]!.role !== "user") i--;
+  const parts = s.messages.slice(i).filter((m) => m.role === "assistant").map((m) => textOf(m.content).trim());
+  if (s.live.trim()) parts.push(s.live.trim());
+  return parts.filter(Boolean).join("\n\n");
+}
+
+/** Feed it each snapshot of the chat; it says what is new since the last one. The first snapshot only sets the start
+ *  (a page that subscribes mid-reply gets that reply so far as one `reply` event). */
+export function chatFollower(emit: (e: PageChatEvent) => void): { update(s: ChatSnapshot): void } {
+  let seen: Set<string> | null = null;
+  let text = "";
+  let running = false;
+  return {
+    update(s) {
+      const users = s.messages.filter((m) => m.role === "user");
+      if (!seen) {
+        seen = new Set(users.map((m, i) => m.id ?? `#${i}`));
+        running = s.running;
+        text = running ? replyOf(s) : "";
+        if (text) emit({ type: "reply", text, delta: text });
+        return;
+      }
+      for (const [i, m] of users.entries()) {
+        const id = m.id ?? `#${i}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        // A new line from him: the reply that follows is a new one.
+        text = "";
+        emit({ type: "user", id, text: textOf(m.content) });
+      }
+      const now = replyOf(s);
+      if (now !== text && (s.running || now.length > text.length || !now.startsWith(text))) {
+        if (now.startsWith(text)) emit({ type: "reply", text: now, delta: now.slice(text.length) });
+        else emit({ type: "reply", text: now, delta: now, reset: true });
+        text = now;
+      }
+      if (running && !s.running) emit({ type: "done", text: now });
+      running = s.running;
+    },
+  };
+}

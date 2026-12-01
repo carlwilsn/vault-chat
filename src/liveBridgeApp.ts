@@ -1,10 +1,23 @@
-// The laptop app's side of live pages (src/liveBridge.ts): the bridge needs one thing, a JSON POST to the box.
+// The laptop app's side of live pages (src/liveBridge.ts): a JSON POST to the box, a page's files (vc.media), and the
+// chat a page follows as the app shows it (vc.chat, src/pageChat.ts).
 import { installLiveBridge, type LiveHost } from "./liveBridge";
 import { invoke } from "@tauri-apps/api/core";
 import { boxLinkFor, vaultPath } from "./boxChat";
 import { useStore } from "./store";
 import { ONE_RETRY_MS, withRetry } from "./boxRetry";
 import { installPageTheme } from "./pageTheme";
+import { chatFollower, type ChatSnapshot } from "./pageChat";
+
+/** A chat as the app shows it now (null: not in this app's list). */
+function chatNow(conv: string | null): ChatSnapshot | null {
+  const s = useStore.getState();
+  const id = conv ?? s.activeConversationId;
+  if (!id) return null;
+  if (id === s.activeConversationId) return { messages: s.messages, live: s.streamingText ?? "", running: !!s.busy };
+  const c = s.conversations.find((x) => x.id === id);
+  if (!c) return null;
+  return { messages: c.messages ?? [], live: s.convRuntime[id]?.streamingText ?? "", running: c.status === "running" };
+}
 
 export const appLiveHost: LiveHost = {
   async post(path, body) {
@@ -19,6 +32,39 @@ export const appLiveHost: LiveHost = {
       /* not JSON */
     }
     return { status: r.status, json };
+  },
+  async readFile(path) {
+    const vault = useStore.getState().vaultPath;
+    if (!vault) return null;
+    // The laptop's copy of the vault first; the box's for a file not synced here yet.
+    try {
+      return new Uint8Array(await invoke<number[]>("read_binary_file", { path: `${vault.replace(/[\\/]+$/, "")}/${path}` }));
+    } catch {
+      const { fetchBoxFile } = await import("./boxChat");
+      const link = await boxLinkFor(vault);
+      return link ? fetchBoxFile(link, path).catch(() => null) : null;
+    }
+  },
+  chat(conv, fn) {
+    // The viewer's page follows whichever chat is open: a switch starts it over on that chat.
+    let on = useStore.getState().activeConversationId;
+    let f = chatFollower(fn);
+    let last: ChatSnapshot | null = null;
+    const tick = () => {
+      const id = conv ?? useStore.getState().activeConversationId;
+      if (id !== (conv ?? on)) {
+        on = id;
+        f = chatFollower(fn);
+        last = null;
+      }
+      const snap = chatNow(conv);
+      // Most store changes are not this chat's: only a new list, live text or run state is read.
+      if (!snap || (snap.messages === last?.messages && snap.live === last.live && snap.running === last.running)) return;
+      last = snap;
+      f.update(snap);
+    };
+    tick();
+    return useStore.subscribe(tick);
   },
 };
 
