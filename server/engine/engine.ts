@@ -448,6 +448,9 @@ const TITLE_INSTRUCTIONS =
   "You name chats. Read the conversation and answer with only a short title (2 to 6 words) that says what it is about, " +
   "like a heading: no quotes, no trailing punctuation, no \"Title:\". Not a question, and not a copy of the first message.";
 
+/** In front of each line of his in a chat a page reads aloud (vc.speak.follow). */
+export const SPOKEN_NOTE = "[This chat is read aloud as you write: begin your reply with its first words at once, then think as you go.]";
+
 export class Engine {
   private live = new Map<string, Live>(); // convId → live turn
   private byThread = new Map<string, string>(); // threadId → convId
@@ -2276,6 +2279,9 @@ export class Engine {
           context.push(tell.map((t) => `[${t}]`).join("\n"));
           this.emit(convId, { type: "meta", patch: { tellAgent: null } });
         }
+        // A chat a page reads aloud: what he hears first is the first words, so they come at once (the model's own
+        // deliberation before them was the largest part of the wait, 2026-12-01).
+        if (kind === "user" && !talker && this.spokenNow(convId)) context.push(SPOKEN_NOTE);
         // A live voice call: its rules once per call, in front of its first turn (they stay in the session after).
         if (talker && !talker.sent) {
           talker.sent = true;
