@@ -49,6 +49,7 @@ export function useDrawn(chat: string | null, activeChat: string | null): number
       return () => void subs.delete(f);
     },
     () => drawnOf(chat, activeChat),
+    () => drawnOf(chat, activeChat),
   );
 }
 
