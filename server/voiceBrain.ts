@@ -42,6 +42,8 @@ export type BrainEngine = {
   tap(convId: string, fn: (ev: any) => void): () => void;
   isRunning(convId: string): boolean;
   interrupt(convId: string, byUser: boolean): Promise<boolean>;
+  /** A page reads this chat aloud now (vc.speak.follow): on a call, that page is the board. */
+  spokenNow?(convId: string): boolean;
   /** A page reads this chat aloud for `ms` more (0: no longer): its turns answer without thinking first. */
   setSpoken?(convId: string, ms: number): void;
   /** A field of the conversation a voice keeps current (voiceCall: a call speaks this chat; voiceCue: its voice reached
@@ -117,8 +119,11 @@ type Device = "laptop" | "phone";
 const DEVICES: Device[] = ["laptop", "phone"];
 
 /** What pi is told once, in front of the call's first turn (it stays in the session). */
-export function voiceCallRules(device: Device): string {
+export function voiceCallRules(device: Device, page = false): string {
   const where = device === "phone" ? "his phone" : "his laptop";
+  // A page already follows this chat (vc.speak.follow): it is the board. Its blocks are drawn when the call's voice
+  // reaches them, so the reply keeps the chat's own way of showing things.
+  if (page) return `[A voice call is live on ${where}: your replies are shown as always and also read aloud as written. Keep them short: two or three spoken sentences answer what he asked (offer more, don't give it). Anything that takes more than a few seconds goes to the Agent tool in background mode. A page on his screen follows this chat and draws each fenced block when your voice reaches it: keep putting each visual in its own fenced block, as before the call, right before the sentence about it (no \`\`\`board blocks). When he cuts you off, what you had not said yet was not drawn either.]`;
   // One reply, written as always (markdown); the voice reads it aloud as written (server/speakable.ts). Only a light
   // nudge on length, and the one rule a live call needs: slow work goes to the Agent tool, so the voice never goes quiet.
   return `[A voice call is live on ${where}: your replies are shown as always and also read aloud as written. Keep them short: two or three spoken sentences answer what he asked (offer more, don't give it); when he is thinking aloud rather than asking, a line at most. A lookup in his notes is one Lookup {query} call (it finds and reads together); independent calls go at once, not one after another. Anything that takes more than a few seconds goes to the Agent tool in background mode (it notifies you when it completes or fails). A change to a file (making, editing or rebuilding one: a PDF, a sheet, a page) always does, at once: start an Agent in the background with his words and the file — don't read or edit it yourself first. Say in a line that you've sent it and carry on; when it reports back, tell him the result. Say something was done only when it was.
@@ -344,7 +349,7 @@ export async function startCall(d: BrainDeps, b: { convId?: unknown; device?: un
     heldCues: [],
     undrawn: 0,
   };
-  engine.setTalker(convId, { model: call.model, rules: voiceCallRules(device), thinking });
+  engine.setTalker(convId, { model: call.model, rules: voiceCallRules(device, !!engine.spokenNow?.(convId)), thinking });
   call.untap = engine.tap(convId, (ev) => onPi(d, call, ev));
   engine.voiceNote?.(convId, { voiceCall: true });
   calls.set(call.id, call);
@@ -408,7 +413,7 @@ export function followCall(vault: string, convId: string, from?: string): boolea
   if (callByConv.get(callOwner(c.vault, c.convId)) === c.id) callByConv.delete(callOwner(c.vault, c.convId));
   log(c.deps, { ev: "call.follow", call: c.id, from: c.convId, to: convId });
   c.convId = convId;
-  c.engine.setTalker(convId, { model: c.model, rules: voiceCallRules(c.device), thinking: c.thinking });
+  c.engine.setTalker(convId, { model: c.model, rules: voiceCallRules(c.device, !!c.engine.spokenNow?.(convId)), thinking: c.thinking });
   c.untap = c.engine.tap(convId, (ev) => onPi(c.deps, c, ev));
   c.engine.voiceNote?.(convId, { voiceCall: true });
   callByConv.set(callOwner(c.vault, convId), c.id);
@@ -587,10 +592,10 @@ function say(c: Call, list: string[]): void {
     if (isCuePiece(p)) {
       if (!c.armed) continue;
       const id = ++c.cueSeq;
-      if (isBoardPiece(p)) {
+      if (isBoardPiece(p) && !c.engine.spokenNow?.(c.convId)) {
         c.boardCues++;
         c.cues.set(id, { src: boardSource(p), utt: c.utt, at: Date.now() });
-      } else c.cues.set(id, { src: p.slice(PAGE_MARK.length), utt: c.utt, at: Date.now(), page: c.pageBlocks++ });
+      } else c.cues.set(id, { src: isBoardPiece(p) ? boardSource(p) : p.slice(PAGE_MARK.length), utt: c.utt, at: Date.now(), page: c.pageBlocks++ });
       p = cueMark(id);
     }
     // The answer to the words he went on from: shown in the chat, never said (his newest words get the answer).
