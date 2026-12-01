@@ -71,6 +71,9 @@ function textOf(content: unknown): string {
     .join("\n");
 }
 
+/** A text block's first characters stream delta by delta (the voice starts on them); later ones are coalesced. */
+export const FIRST_CHARS = 120;
+
 export class PiFeed {
   private tail: SessionTail;
   private expected: Expected[] = [];
@@ -80,8 +83,8 @@ export class PiFeed {
   /** The assistant messages whose message_end came (their timestamps). */
   private ended = new Set<number>();
   private buf: { ev: any; ci: number; type: string } | null = null;
-  /** The text blocks of the streaming message that have sent their first words. */
-  private said = new Set<number>();
+  /** Characters each text block of the streaming message has streamed. */
+  private said = new Map<number, number>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private partialAt = new Map<string, number>();
   private written = new Set<number>();
@@ -228,11 +231,13 @@ export class PiFeed {
       this.flush();
       this.buf = { ci, type: ae.type, ev: { type: "message_update", assistantMessageEvent: { type: ae.type, contentIndex: ci, delta: String(ae.delta ?? "") } } };
     }
-    // A reply's first words, and each sentence or clause as it ends, go out at once: a voice reading the reply as it
-    // streams (a page's vc.speak.follow, a call) starts on them (the 120 ms wait was most of the first word's delay).
-    if (ae.type === "text_delta" && (!this.said.has(ci) || /[.!?,;:\n]\s*$/.test(String(ae.delta ?? "")))) {
-      this.said.add(ci);
-      return this.flush();
+    // A reply's first sentence goes out as it comes (each delta, up to FIRST_CHARS), then each sentence or clause as
+    // it ends: a voice reading the reply as it streams (a page's vc.speak.follow, a call) starts on its first words
+    // (the 120 ms wait was most of their delay on the box, 2026-12-01).
+    if (ae.type === "text_delta") {
+      const n = (this.said.get(ci) ?? 0) + String(ae.delta ?? "").length;
+      this.said.set(ci, n);
+      if (n <= FIRST_CHARS || /[.!?,;:\n]\s*$/.test(String(ae.delta ?? ""))) return this.flush();
     }
     if (!this.timer) {
       this.timer = setTimeout(() => {

@@ -224,8 +224,9 @@ test("the feed coalesces deltas: a few records a second, never one per token", (
   const log = new Log();
   created(log);
   turn(log, "t1", "Long one.", [...userMsg("Long one."), ...assistant([{ text: "x".repeat(400) }], { chunks: 100 })], { flushMs: 1e9 });
-  // The reply's first words go out at once (a voice starts on them), the other 99 deltas in one record.
-  assert.equal(lives(log.recs, "text_delta").length, 2, "100 deltas in two records (the next event flushed the second)");
+  // The reply's first 120 characters go out as they come (a voice starts on them: 30 deltas of 4), the other 70 deltas
+  // in one record.
+  assert.equal(lives(log.recs, "text_delta").length, 31, "100 deltas in 31 records (the next event flushed the last)");
   assert.equal(lives(log.recs, "text_delta").map((r) => r.ev.assistantMessageEvent.delta).join(""), "x".repeat(400));
   assert.deepEqual(view(log.recs), ["user:Long one.", `assistant:${"x".repeat(400)}`]);
   // pi wrote the message before its message_end reached the feed: the end is not repeated.
