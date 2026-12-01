@@ -88,7 +88,8 @@ test("the chat follower: his new line, the reply as it streams (deltas), its end
   const u = (id: string, content: string) => ({ id, role: "user", content });
   const a = (id: string, content: string) => ({ id, role: "assistant", content });
   f.update({ messages: [u("1", "old"), a("2", "old answer")], live: "", running: false });
-  assert.deepEqual(ev, [], "nothing before a change");
+  assert.deepEqual(plain(ev), [{ type: "reply", text: "old answer", delta: "old answer", initial: true, ended: true }], "only the last reply, as over");
+  ev.length = 0;
   f.update({ messages: [u("1", "old"), a("2", "old answer"), u("3", "teach me Adam")], live: "", running: true });
   f.update({ messages: [u("1", "old"), a("2", "old answer"), u("3", "teach me Adam")], live: "Adam keeps", running: true });
   f.update({ messages: [u("1", "old"), a("2", "old answer"), u("3", "teach me Adam")], live: "Adam keeps a running average.", running: true });
@@ -233,4 +234,21 @@ test("vc.speak.follow: a page the running reply just put in the chat says that r
   chat({ type: "done", text: "![](.vault-chat/local/pages/lesson.html)\nAdam and AdamW differ in one line." });
   await tick();
   assert.deepEqual(asked, ["Adam and", " AdamW differ in one line."]);
+});
+
+test("vc.speak.follow: a page drawn anew (its reply's turn ended and the row was redrawn) goes on from the piece it was saying", async () => {
+  const asked: { text: string; span?: number[] }[] = [];
+  const { vc, sent, host } = pageWith((p, i) => { const b = JSON.parse(i.body); if (b.warm) return { ok: true }; asked.push({ text: b.text }); return { audio: "AAAA", mime: "audio/mpeg" }; });
+  vc.speak.follow({});
+  await tick();
+  const sub = sent.find((m) => m.op === "chat-sub");
+  const chat = (event: any) => host({ id: sub.id, ev: "chat", event });
+  const text = "First one. Second one. Third one.";
+  // The host knew the last frame of this page was saying "Second one." (it starts at 10).
+  chat({ type: "reply", text, delta: text, initial: true, ended: true, resumeAt: 10 });
+  await tick();
+  assert.deepEqual(asked.map((a) => a.text), [" Second one.", " Third one."]);
+  const plays = () => sent.filter((m) => m.op === "audio-play");
+  await tick();
+  assert.deepEqual(plain(plays()[0]?.span), [10, 22], "each piece tells the app where it is in the reply");
 });

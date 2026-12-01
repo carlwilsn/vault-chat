@@ -3,9 +3,10 @@
 // something new. The events come from what the chat itself shows (the app's store; a test host's own view of the
 // box's log), never a second stream:
 //   {type: "user", id, text}                     Carl's new message (shown the moment he sends it)
-//   {type: "reply", text, delta, reset?, initial?} the reply of the running turn so far; `delta` is what is new
-//                                                (reset: the text was rewritten, `text` is the whole of it; initial:
-//                                                what was already written when the page subscribed)
+//   {type: "reply", text, delta, reset?, initial?, ended?} the reply of the running turn so far; `delta` is what is
+//                                                new (reset: the text was rewritten, `text` is the whole of it; initial:
+//                                                what was already written when the page subscribed; ended: that reply's
+//                                                turn is over)
 //   {type: "done", text}                         the turn ended; `text` its whole reply
 //   {type: "call", on}                           a voice call speaks this chat (on), or no longer
 //   {type: "cue", k}                             the call's voice reached the k-th fenced data block of the reply
@@ -25,7 +26,7 @@ export type ChatSnapshot = {
 
 export type PageChatEvent =
   | { type: "user"; id: string; text: string }
-  | { type: "reply"; text: string; delta: string; reset?: boolean; initial?: boolean }
+  | { type: "reply"; text: string; delta: string; reset?: boolean; initial?: boolean; ended?: boolean }
   | { type: "done"; text: string }
   | { type: "call"; on: boolean }
   | { type: "cue"; k: number };
@@ -80,8 +81,9 @@ export function chatFollower(emit: (e: PageChatEvent) => void): { update(s: Chat
       if (!seen) {
         seen = new Set(users.map((m, i) => m.id ?? `#${i}`));
         running = s.running;
-        text = running ? replyOf(s) : "";
-        if (text) emit({ type: "reply", text, delta: text, initial: true });
+        text = replyOf(s);
+        // The reply so far (initial), or the last one, ended (a page drawn again just after its turn ended goes on with it).
+        if (text) emit({ type: "reply", text, delta: text, initial: true, ...(running ? {} : { ended: true }) });
         return;
       }
       for (const [i, m] of users.entries()) {

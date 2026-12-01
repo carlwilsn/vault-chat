@@ -371,7 +371,7 @@ function spump(){
   if(scur||!sq.length)return;var it=scur=sq.shift(),g=sgen;
   it.audio.then(function(j){
     if(g!==sgen||scur!==it)return;var buf=b64buf(j.audio);
-    call({op:"audio-play",buf:buf,mime:j.mime||"audio/mpeg",text:it.text.slice(0,500)},[buf],function(m){
+    call({op:"audio-play",buf:buf,mime:j.mime||"audio/mpeg",text:it.text.slice(0,500),span:it.span},[buf],function(m){
       if(m.ev==="started"){it.on({at:m.at,words:j.words||[],ms:j.ms});}
       else{delete wait[m.id];if(scur===it){scur=null;}if(m.ev==="error")it.rej(new Error(m.error||"could not play"));else sdone(it,{stopped:!!m.stopped});if(m.stopped)sstop();else spump();}
     });
@@ -379,7 +379,7 @@ function spump(){
 }
 function sstop(){sgen++;var all=sq.splice(0);for(var i=0;i<all.length;i++)sdone(all[i],{stopped:true});var c=scur;if(c){scur=null;sdone(c,{stopped:true});post({op:"audio-stop"});}}
 vc.speak=function(text,o){
-  var it={text:String(text==null?"":text)},p=new Promise(function(r,j){it.res=r;it.rej=j;});
+  var it={text:String(text==null?"":text),span:o&&o.span},p=new Promise(function(r,j){it.res=r;it.rej=j;});
   p.started=new Promise(function(r){it.on=r;});p.catch(function(){});
   it.audio=ready.then(function(){return jfetch("/api/v1/brain/speak",{method:"POST",headers:JSONH,body:JSON.stringify(o&&o.md?{text:it.text,md:true,prev:String(o.prev||"").slice(-300)}:{text:it.text})});});
   it.audio.catch(function(){});
@@ -399,12 +399,12 @@ vc.speak.follow=function(h){
   function fire(list,g){for(var i=0;i<list.length;i++){if(g!==gen)return;try{h.onBlock&&h.onBlock(list[i]);}catch(e){}}}
   function idle(){return !vc.speak.busy();}
   function flushBlocksSoon(){clearTimeout(idleT);if(!blocks.length||callOn)return;var g=gen;idleT=setTimeout(function(){if(g===gen&&blocks.length&&idle()){var b=blocks.splice(0);fire(b,g);}},600);}
-  function say(t){
+  function say(t,from,to){
     // On a voice call the call is the voice: the page draws when it says (its cues), it does not speak too.
     // A line that only puts a page or a picture in the chat is not said (nor is it the reply's first words).
     t=t.replace(/^[ \t]*!\[[^\]\n]*\]\([^)\n]*\)[ \t]*$/gm,"");if(!t.trim())return false;
     if(callOn){try{h.onSay&&h.onSay(t);}catch(e){}return true;}
-    var bl=blocks.splice(0),g=gen,p=vc.speak(t,{md:true,prev:prev});last=p;prev=t;
+    var bl=blocks.splice(0),g=gen,p=vc.speak(t,{md:true,prev:prev,span:[from,to]});last=p;prev=t;
     try{h.onSay&&h.onSay(t);}catch(e){}
     p.started.then(function(){fire(bl,g);});
     p.then(function(r){if(r&&r.stopped)return;flushBlocksSoon();},function(){fire(bl,g);flushBlocksSoon();});
@@ -446,8 +446,8 @@ vc.speak.follow=function(h){
       var f=/\n {0,3}(\x60{3,}|~{3,})/.exec(rest),prose=f?rest.slice(0,f.index+1):rest,complete=!!f||final;
       var at=cutAt(prose,first);
       if(at<0){if(!complete)break;at=prose.length;}
-      var piece=prose.slice(0,at);pos+=at;
-      if(piece.trim()&&say(piece))first=false;
+      var piece=prose.slice(0,at),from=pos;pos+=at;
+      if(piece.trim()&&say(piece,from,pos))first=false;
     }
   }
   function reset(){gen++;clearTimeout(idleT);blocks=[];buf="";pos=0;first=true;prev="";nblock=0;vc.speak.stop();}
@@ -459,7 +459,9 @@ vc.speak.follow=function(h){
     if(e.type==="cue"){if(!callOn)return;var due=[],keep=[];for(var i=0;i<blocks.length;i++)(blocks[i].k>=0&&blocks[i].k<=e.k||blocks[i].k<0&&due.length?due:keep).push(blocks[i]);blocks=keep;fire(due,gen);return;}
     if(e.type==="user"){reset();vc.speak.warm();try{h.onUser&&h.onUser(e);}catch(x){}return;}
     if(e.type==="reply"){
-      if(e.initial&&h.fromStart!==true&&!e.mine){buf=e.text;pos=e.text.length;return;}
+      // The same page shown again (its frame was drawn anew, as when the reply's turn ends): on from where it was.
+      if(e.initial&&typeof e.resumeAt==="number"){buf=e.text;pos=Math.max(0,Math.min(e.resumeAt,buf.length));if(pos>0)first=false;pump(!!e.ended);return;}
+      if(e.initial&&(e.ended||h.fromStart!==true&&!e.mine)){buf=e.text;pos=e.text.length;return;}
       if(e.reset||e.text.indexOf(buf)!==0){buf=e.text;pos=Math.min(pos,buf.length);}else buf=e.text;
       pump(false);return;
     }
@@ -557,6 +559,11 @@ export function forgetLiveGrant(path: string): void {
 
 /** caps: the grant entries; refused: what the page named that no service registry knows; token "": nothing granted (only refusals to report). */
 type Grant = { caps: string[]; refused: string[]; token: string; exp: number } | null;
+/** What each page last said in each chat (`page|conv`): the piece's place in the reply, and whether it finished. */
+const heard = new Map<string, { span: [number, number]; done: boolean; at: number }>();
+/** A page drawn again this soon after its voice goes on from there (a reply's turn ending redraws its row). */
+const RESUME_MS = 8_000;
+
 type PageState = {
   grant: Promise<Grant> | null;
   denied: boolean;
@@ -862,6 +869,8 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
       case "audio-play": {
         // vc.speak: its sound played by the app (the app has Carl's activation; the page needs no click).
         if (!isId(d.id)) return;
+        const span = Array.isArray(d.span) && d.span.length === 2 && d.span.every((n: unknown) => typeof n === "number") ? (d.span as [number, number]) : null;
+        const heardKey = `${page}|${f.getAttribute(LIVE_CONV_ATTR) || "active"}`;
         const id = d.id;
         if (!(d.buf instanceof ArrayBuffer) || !d.buf.byteLength) return void fail(id, "vc.speak: no sound");
         st.audio?.stop("stopped");
@@ -890,16 +899,22 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
         st.audio = mine;
         el.onplaying = () => {
           if (over) return;
+          if (span) heard.set(heardKey, { span, done: false, at: Date.now() });
           noteSpeaking(page, text, () => mine.stop("stopped"));
           reply(f, { id, ev: "started", at: Date.now() });
           el.onplaying = null;
         };
-        el.onended = () => end({ ev: "ended", stopped: false });
+        el.onended = () => {
+          const h = heard.get(heardKey);
+          if (span && h && h.span === span) heard.set(heardKey, { span, done: true, at: Date.now() });
+          end({ ev: "ended", stopped: false });
+        };
         el.onerror = () => end({ ev: "error", error: "vc.speak: the sound could not play" });
         el.play().catch((e) => end({ ev: "error", error: `vc.speak: the app could not play it (${(e as Error)?.name ?? "error"})` }));
         return;
       }
       case "audio-stop": {
+        heard.delete(`${page}|${f.getAttribute(LIVE_CONV_ATTR) || "active"}`);
         st.audio?.stop("stopped");
         return;
       }
@@ -931,7 +946,13 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
         // A page the running reply has just put in the chat hears that reply from its start (its first words are
         // said, not skipped as said before it came): the reply so far shows this page.
         const name = page.split("/").pop() ?? "";
-        const undo = host.chat(conv, (event) => reply(f, { id, ev: "chat", event: event.type === "reply" && event.initial && name && event.text.includes(name) ? { ...event, mine: true } : event }));
+        // Drawn again within moments of its voice (the frame was made anew): it goes on from the piece it was saying.
+        const was = heard.get(`${page}|${conv ?? "active"}`);
+        const resumeAt = was && Date.now() - was.at < RESUME_MS ? (was.done ? was.span[1] : was.span[0]) : null;
+        const undo = host.chat(conv, (event) => {
+          if (event.type !== "reply" || !event.initial) return reply(f, { id, ev: "chat", event });
+          reply(f, { id, ev: "chat", event: resumeAt !== null ? { ...event, resumeAt } : !event.ended && name && event.text.includes(name) ? { ...event, mine: true } : event });
+        });
         noteFollowing(page, id, conv ?? "active");
         st.subs.set(id, () => {
           undo();
