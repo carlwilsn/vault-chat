@@ -67,7 +67,7 @@ describe("the catalog", () => {
     const r = await fetch(srv.base + "/api/v2/plugin/catalog");
     expect(r.status).toBe(200);
     const c = (await r.json()) as any;
-    expect(c.services.map((s: any) => s.name)).toEqual(["ask", "mic", "persist", "voice-lab", "theme", "state", "log", "converse", "catalog"]);
+    expect(c.services.map((s: any) => s.name)).toEqual(["ask", "mic", "persist", "voice-lab", "theme", "state", "log", "speak", "chat", "media", "converse", "catalog"]);
     expect(c.services.find((s: any) => s.name === "converse")).toMatchObject({ supplier: "box", grantable: true, always: false, call: "vc.converse" });
     expect(c.plugins).toEqual(expected);
     // Stage 2: the app's own parts that are plugins, by id (box:pages turns them off and on).
