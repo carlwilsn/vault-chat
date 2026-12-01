@@ -148,3 +148,21 @@ test("vc.speak.follow: the reply is said sentence by sentence as it streams; a b
   assert.ok(!got.includes('block stage {"c":3}'));
   assert.ok(sent.filter((m) => m.op === "audio-stop").length >= 1);
 });
+
+test("the chat follower: his line sent while a reply streams waits in the queue; the old reply is not its answer", () => {
+  const ev: PageChatEvent[] = [];
+  const f = chatFollower((e) => ev.push(e));
+  const u = (id: string, content: string) => ({ id, role: "user", content });
+  const a = (id: string, content: string) => ({ id, role: "assistant", content });
+  f.update({ messages: [u("1", "teach me")], live: "Adam keeps", running: true });
+  // He sends: shown at once (his outgoing line), then held in the queue (not in the messages) while the old reply streams.
+  f.update({ messages: [u("1", "teach me"), u("c2", "wait, why?")], live: "Adam keeps a", running: true });
+  f.update({ messages: [u("1", "teach me")], live: "Adam keeps a running average", running: true });
+  // The old turn is cut; his line is delivered and answered.
+  f.update({ messages: [u("1", "teach me"), a("2", "Adam keeps a running average"), u("c2", "wait, why?")], live: "Because", running: true });
+  assert.deepEqual(plain(ev), [
+    { type: "reply", text: "Adam keeps", delta: "Adam keeps", initial: true },
+    { type: "user", id: "c2", text: "wait, why?" },
+    { type: "reply", text: "Because", delta: "Because" },
+  ]);
+});

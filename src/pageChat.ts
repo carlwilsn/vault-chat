@@ -25,10 +25,19 @@ export type PageChatEvent =
 const textOf = (c: unknown): string =>
   typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => (p && typeof p === "object" && typeof (p as { text?: unknown }).text === "string" ? (p as { text: string }).text : "")).join("") : "";
 
-/** The reply since Carl's last message: the agent's messages after it, then the live text. */
-export function replyOf(s: ChatSnapshot): string {
+/** The reply since Carl's last message (or since his line `since`: nothing until it is in the chat, as a line sent while
+ *  a turn runs waits in the queue, and the text streaming then is the old reply's): the agent's messages after it, then
+ *  the live text. */
+export function replyOf(s: ChatSnapshot, since?: { id: string; text: string }): string {
   let i = s.messages.length;
   while (i > 0 && s.messages[i - 1]!.role !== "user") i--;
+  if (since) {
+    let at = s.messages.length - 1;
+    while (at >= 0 && !(s.messages[at]!.role === "user" && (s.messages[at]!.id === since.id || textOf(s.messages[at]!.content).trim() === since.text.trim()))) at--;
+    if (at < 0) return "";
+    i = at + 1;
+    while (i < s.messages.length && s.messages[i]!.role === "user") i++;
+  }
   const parts = s.messages.slice(i).filter((m) => m.role === "assistant").map((m) => textOf(m.content).trim());
   if (s.live.trim()) parts.push(s.live.trim());
   return parts.filter(Boolean).join("\n\n");
@@ -40,6 +49,9 @@ export function chatFollower(emit: (e: PageChatEvent) => void): { update(s: Chat
   let seen: Set<string> | null = null;
   let text = "";
   let running = false;
+  let since: { id: string; text: string } | undefined;
+  /** The reply that was streaming when he sent his line: its rest is not the answer to it. */
+  let stale = "";
   return {
     update(s) {
       const users = s.messages.filter((m) => m.role === "user");
@@ -55,10 +67,14 @@ export function chatFollower(emit: (e: PageChatEvent) => void): { update(s: Chat
         if (seen.has(id)) continue;
         seen.add(id);
         // A new line from him: the reply that follows is a new one.
+        stale = replyOf(s) || text;
         text = "";
-        emit({ type: "user", id, text: textOf(m.content) });
+        since = { id, text: textOf(m.content) };
+        emit({ type: "user", id, text: since.text });
       }
-      const now = replyOf(s);
+      let now = replyOf(s, since);
+      if (stale && now && (stale.startsWith(now.slice(0, 40)) || now.startsWith(stale.slice(0, 40)))) now = "";
+      else if (now) stale = "";
       if (now !== text && (s.running || now.length > text.length || !now.startsWith(text))) {
         if (now.startsWith(text)) emit({ type: "reply", text: now, delta: now.slice(text.length) });
         else emit({ type: "reply", text: now, delta: now, reset: true });
