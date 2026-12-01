@@ -4,6 +4,7 @@
 // never-prompt env, and the "no file over 50 MB" staging rule.
 import { spawn } from "node:child_process";
 import { realpathSync, statSync, rmSync, readFileSync, appendFileSync, mkdirSync, existsSync } from "node:fs";
+import { isLfsHook } from "../src/boxSync/rules";
 import { join, dirname } from "node:path";
 import { killTree } from "./commands/proc";
 import { LFS_MIN_BYTES, lfsFilterConfig, releaseExcludedBig, syncLfsAttributes, writeLfsFilterScript } from "./lfsAttrs";
@@ -235,6 +236,23 @@ export async function stageForCommit(repo: string, gitArgs: string[] = [], opts:
 
 const lfsConfigured = new Map<string, string>();
 
+/** The hooks a machine-wide git-lfs leaves in a box working copy (it ran once, before the repo's own filter):
+ * each runs git-lfs, whose pre-push asks the bare repo for an LFS locking API it does not have and fails every
+ * push. The box has no git-lfs; a hook that is git-lfs's alone goes, a hook of anyone else's stays. */
+function dropLfsHooks(repo: string): void {
+  for (const name of ["pre-push", "post-checkout", "post-commit", "post-merge"]) {
+    const p = join(repo, ".git", "hooks", name);
+    try {
+      if (isLfsHook(readFileSync(p, "utf8"))) {
+        rmSync(p, { force: true });
+        console.warn(`[sync] removed git-lfs's ${name} hook from ${repo} (the box uses its own LFS filter)`);
+      }
+    } catch {
+      /* none */
+    }
+  }
+}
+
 /** The box's own Git LFS filter for `repo` (server/lfsAttrs.ts): the script in .git and the repo's filter.lfs
  * config, written only when they differ (the config checked once per process). */
 export async function ensureLfsFilter(repo: string): Promise<void> {
@@ -251,6 +269,7 @@ export async function ensureLfsFilter(repo: string): Promise<void> {
     const r = await runGit(repo, ["config", "--local", "--get", k]);
     if (r.stdout.replace(/\r?\n$/, "") !== v) await git(repo, ["config", "--local", k, v]);
   }
+  dropLfsHooks(repo);
   lfsConfigured.set(lockKey(repo), key);
 }
 

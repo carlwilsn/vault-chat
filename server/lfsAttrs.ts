@@ -143,25 +143,30 @@ const lfs = join(dirname(fileURLToPath(import.meta.url)), "lfs");
 const RE = /^version https:\\/\\/git-lfs\\.github\\.com\\/spec\\/v1\\noid sha256:([0-9a-f]{64})\\nsize ([0-9]+)\\n$/;
 const objPath = (oid) => join(lfs, "objects", oid.slice(0, 2), oid.slice(2, 4), oid);
 const pointer = (oid, size) => "version https://git-lfs.github.com/spec/v1\\noid sha256:" + oid + "\\nsize " + size + "\\n";
-async function clean() {
+async function cleanTo(input) {
   mkdirSync(join(lfs, "tmp"), { recursive: true });
   const tmp = join(lfs, "tmp", randomBytes(8).toString("hex"));
   const out = createWriteStream(tmp);
   const h = createHash("sha256");
   let size = 0;
   const head = [];
-  for await (const c of process.stdin) {
-    h.update(c);
-    size += c.length;
-    if (size <= 1024) head.push(c);
-    if (!out.write(c)) await new Promise((r) => out.once("drain", r));
+  try {
+    for await (const c of input) {
+      h.update(c);
+      size += c.length;
+      if (size <= 1024) head.push(c);
+      if (!out.write(c)) await new Promise((r) => out.once("drain", r));
+    }
+    await new Promise((r, j) => out.end((e) => (e ? j(e) : r())));
+  } catch (e) {
+    out.destroy();
+    rmSync(tmp, { force: true });
+    throw e;
   }
-  await new Promise((r, j) => out.end((e) => (e ? j(e) : r())));
   const small = size <= 1024 ? Buffer.concat(head).toString("utf8") : null;
   if (small !== null && RE.test(small)) {
     rmSync(tmp, { force: true });
-    process.stdout.write(small);
-    return;
+    return small;
   }
   const oid = h.digest("hex");
   const dst = objPath(oid);
@@ -170,22 +175,132 @@ async function clean() {
     mkdirSync(dirname(dst), { recursive: true });
     renameSync(tmp, dst);
   }
-  process.stdout.write(pointer(oid, size));
+  return pointer(oid, size);
 }
-async function smudge() {
+/** The object a pointer names when its bytes are here, else the input itself. */
+async function smudgeFrom(input) {
   const chunks = [];
   let n = 0;
-  for await (const c of process.stdin) {
+  for await (const c of input) {
     chunks.push(c);
     n += c.length;
   }
   const buf = Buffer.concat(chunks);
   const m = n <= 1024 ? RE.exec(buf.toString("utf8")) : null;
   const obj = m ? objPath(m[1]) : null;
-  if (obj && existsSync(obj) && statSync(obj).size === Number(m[2])) await pipeline(createReadStream(obj), process.stdout);
-  else process.stdout.write(buf);
+  if (obj && existsSync(obj) && statSync(obj).size === Number(m[2])) return { file: obj };
+  return { buf };
 }
-(process.argv[2] === "clean" ? clean() : smudge()).catch((e) => {
+async function clean() {
+  process.stdout.write(await cleanTo(process.stdin));
+}
+async function smudge() {
+  const r = await smudgeFrom(process.stdin);
+  if (r.file) await pipeline(createReadStream(r.file), process.stdout);
+  else process.stdout.write(r.buf);
+}
+// git's long-running filter protocol (gitattributes(5), version 2). A machine-wide filter.lfs.process (git lfs
+// install) outranks a repo's clean/smudge, so the box sets this one in the repo, where it outranks that one.
+const MAX_PKT = 65516;
+let inBuf = Buffer.alloc(0);
+const inIt = process.stdin[Symbol.asyncIterator]();
+async function need(n) {
+  while (inBuf.length < n) {
+    const r = await inIt.next();
+    if (r.done) return false;
+    inBuf = inBuf.length ? Buffer.concat([inBuf, r.value]) : r.value;
+  }
+  return true;
+}
+/** A packet's payload; null for a flush; undefined at the end of input. */
+async function pkt() {
+  if (!(await need(4))) {
+    if (inBuf.length) throw new Error("truncated packet header");
+    return undefined;
+  }
+  const len = parseInt(inBuf.subarray(0, 4).toString("ascii"), 16);
+  if (!Number.isFinite(len) || (len > 0 && len < 4)) throw new Error("bad packet length");
+  if (len === 0) {
+    inBuf = inBuf.subarray(4);
+    return null;
+  }
+  if (!(await need(len))) throw new Error("truncated packet");
+  const d = inBuf.subarray(4, len);
+  inBuf = inBuf.subarray(len);
+  return d;
+}
+async function readList() {
+  const o = [];
+  for (;;) {
+    const p = await pkt();
+    if (p === undefined) return o.length ? Promise.reject(new Error("input ended mid-list")) : undefined;
+    if (p === null) return o;
+    o.push(p.toString("utf8").replace(/\\n$/, ""));
+  }
+}
+async function send(b) {
+  if (!process.stdout.write(b)) await new Promise((r) => process.stdout.once("drain", r));
+}
+async function sendData(d) {
+  for (let i = 0; i < d.length; i += MAX_PKT) {
+    const part = d.subarray(i, i + MAX_PKT);
+    await send(Buffer.concat([Buffer.from((part.length + 4).toString(16).padStart(4, "0"), "ascii"), part]));
+  }
+}
+const sendText = (s) => sendData(Buffer.from(s + "\\n"));
+const sendFlush = () => send(Buffer.from("0000", "ascii"));
+async function serve() {
+  const hello = await readList();
+  if (!hello || hello[0] !== "git-filter-client" || !hello.includes("version=2")) throw new Error("not a git filter client");
+  await sendText("git-filter-server");
+  await sendText("version=2");
+  await sendFlush();
+  const caps = (await readList()) || [];
+  for (const c of ["capability=clean", "capability=smudge"]) if (caps.includes(c)) await sendText(c);
+  await sendFlush();
+  for (;;) {
+    const req = await readList();
+    if (req === undefined) return;
+    const cmd = (req.find((l) => l.startsWith("command=")) || "").slice(8);
+    let ended = false;
+    const body = (async function* () {
+      for (;;) {
+        const p = await pkt();
+        if (p === undefined) throw new Error("input ended mid-file");
+        if (p === null) {
+          ended = true;
+          return;
+        }
+        yield p;
+      }
+    })();
+    let result;
+    try {
+      if (cmd === "clean") result = { buf: Buffer.from(await cleanTo(body)) };
+      else if (cmd === "smudge") result = await smudgeFrom(body);
+      else throw new Error("unknown command " + JSON.stringify(cmd));
+    } catch (e) {
+      process.stderr.write("vault-chat lfs filter: " + (e && e.message ? e.message : e) + "\\n");
+      while (!ended) {
+        const p = await pkt();
+        if (p === undefined) throw e;
+        if (p === null) ended = true;
+      }
+      await sendText("status=error");
+      await sendFlush();
+      continue;
+    }
+    await sendText("status=success");
+    await sendFlush();
+    if (result.file) {
+      for await (const c of createReadStream(result.file, { highWaterMark: MAX_PKT })) await sendData(c);
+    } else await sendData(result.buf);
+    await sendFlush();
+    await sendFlush();
+  }
+}
+const mode = process.argv[2];
+(mode === "process" ? serve() : mode === "clean" ? clean() : smudge()).catch((e) => {
   process.stderr.write("vault-chat lfs filter: " + (e && e.message ? e.message : e) + "\\n");
   process.exit(1);
 });
@@ -200,7 +315,14 @@ function shQuote(s: string): string {
 /** The filter commands the box configures for a repo's .git. */
 export function lfsFilterConfig(gitDir: string, node = process.execPath): Record<string, string> {
   const base = `${shQuote(node)} ${shQuote(join(gitDir, LFS_FILTER_NAME))}`;
-  return { "filter.lfs.clean": `${base} clean`, "filter.lfs.smudge": `${base} smudge`, "filter.lfs.required": "true" };
+  return {
+    "filter.lfs.clean": `${base} clean`,
+    "filter.lfs.smudge": `${base} smudge`,
+    // Set here, in the repo: it outranks a machine-wide git-lfs `filter.lfs.process`, which would take the files
+    // over, install git-lfs's hooks and fail every push to the bare repo.
+    "filter.lfs.process": `${base} process`,
+    "filter.lfs.required": "true",
+  };
 }
 
 /** Write the filter script into `<repo>/.git` when it differs (a file read when it does not). */
