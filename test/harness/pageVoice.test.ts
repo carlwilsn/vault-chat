@@ -188,3 +188,13 @@ test("vc.speak.follow on a voice call: the call is the voice; each JSON block is
   chat({ type: "cue", k: 1 });
   assert.deepEqual(got, ['{"a":1}', '{"b":2}']);
 });
+
+test("the chat follower reads what the agent said beside its tool calls, even folded under Thought", () => {
+  const ev: PageChatEvent[] = [];
+  const f = chatFollower((e) => ev.push(e));
+  const u = (id: string, content: string) => ({ id, role: "user", content });
+  f.update({ messages: [u("1", "old")], live: "", running: false });
+  f.update({ messages: [u("1", "old"), u("2", "code it live")], live: "", running: true });
+  f.update({ messages: [u("1", "old"), u("2", "code it live"), { id: "3", role: "assistant", content: "", thinking: "First the class.", said: true } as any, { id: "4", role: "assistant", content: "", thinking: "(reasoning)" } as any], live: "Now the step.", running: true });
+  assert.deepEqual(plain(ev.filter((e) => e.type === "reply").map((e: any) => e.text)), ["First the class.\n\nNow the step."]);
+});

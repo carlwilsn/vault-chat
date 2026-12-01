@@ -24,6 +24,8 @@ export type ViewMessage = {
   decision?: boolean;
   failed?: boolean;
   thinking?: string;
+  /** Text beside a tool call folded under Thought: what the agent said (a page reads it aloud), not its reasoning. */
+  said?: boolean;
   costUsd?: number;
   toolCalls?: { id?: string; name: string; input: any; result?: string; subagents?: string[] }[];
   attachments?: { imageDataUrl: string; capturedFilePath?: string; sourcePath?: string }[];
@@ -54,7 +56,9 @@ export type ViewTool = { id: string; name: string; input: any; result?: string; 
 export type ChatView = {
   messages: ViewMessage[];
   /** The open tail: what streams now. */
-  live: { text: string; reasoning: string; tools: ViewTool[]; items: string[] };
+  /** said: what the agent is saying in the running turn (its reply and the text beside its tool calls), however the
+   *  chat shows it: what a page that follows the chat reads aloud (src/pageChat.ts). */
+  live: { text: string; reasoning: string; tools: ViewTool[]; items: string[]; said: string };
   running: boolean;
   /** Waiting on Carl's answer to a question. */
   waiting: boolean;
@@ -175,7 +179,7 @@ registerBuiltinTranslator("thinking", ({ item: it }) => ((it.text ?? "").trim() 
 registerBuiltinTranslator("commentary", ({ item: it }) => ((it.text ?? "").trim() ? [{ role: "assistant", content: it.text ?? "", mid: it.id }] : []), {
   description: "Text the agent writes beside a tool call, shown as what it said (as Claude Code shows it).",
 });
-registerBuiltinTranslator("commentary", ({ item: it }) => ((it.text ?? "").trim() ? [{ role: "assistant", content: "", thinking: it.text, mid: it.id }] : []), {
+registerBuiltinTranslator("commentary", ({ item: it }) => ((it.text ?? "").trim() ? [{ role: "assistant", content: "", thinking: it.text, said: true, mid: it.id }] : []), {
   alt: "thought",
   description: "Text the agent writes beside a tool call, folded under Thought with its reasoning (the chat's earlier rule; choose it with useTranslator).",
 });
@@ -365,7 +369,7 @@ export function makeChatView(): (p: Picture, opts?: { split?: boolean }) => Chat
     const asking = !!p.meta.asking;
     return {
       messages,
-      live: { text, reasoning, tools, items: tail.map((x) => x.id) },
+      live: { text, reasoning, tools, items: tail.map((x) => x.id), said: tail.filter((x) => x.kind === "assistant" || (x.kind === "thinking" && commentary.has(x.id))).map((x) => x.text ?? "").filter((s) => s.trim()).join("\n\n") },
       running: !!p.meta.running && !asking && !p.meta.clearing,
       waiting: asking,
       startedAt: p.meta.running?.startedAt ?? null,

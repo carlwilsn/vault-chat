@@ -194,6 +194,8 @@ export type TodoItem = { content: string; status: TodoStatus; activeForm?: strin
 // keep a backgrounded run's progress visible across leave/return.
 export type ConvRuntime = {
   streamingText: string;
+  /** What the agent is saying in the running turn, however the chat shows it (src/convlog/view.ts live.said). */
+  streamingSaid?: string;
   streamingReasoning: string;
   liveTools: LiveTool[];
   // Live thought-by-thought steps for a background worker/supervisor turn,
@@ -447,6 +449,8 @@ type State = {
   // keeps counting correctly across a leave/return. null when idle.
   busyStartedAt: number | null;
   streamingText: string;
+  /** What the agent is saying in the running turn, however the chat shows it (a page reads it aloud). */
+  streamingSaid?: string;
   streamingReasoning: string;
   liveTools: LiveTool[];
   // Per-conversation live-run buffer. A run that's backgrounded (the user
@@ -725,7 +729,7 @@ export const useStore = create<State>((set) => ({
   viewport: null,
   lastContext: 0,
   busyStartedAt: null,
-  streamingText: "",
+  streamingText: "", streamingSaid: "",
   streamingReasoning: "",
   liveTools: [],
   convRuntime: {},
@@ -1406,11 +1410,11 @@ export const useStore = create<State>((set) => ({
       // reason a laptop with no box opened a vault and was told to connect a
       // box, with the server it carries never started at all.
       if (useStore.getState().vaultPath !== vault) return;
-      useStore.setState({ boxChat: bc.STARTING_STATE, conversations: [], activeConversationId: null, messages: [], streamingText: "", streamingReasoning: "", liveTools: [] });
+      useStore.setState({ boxChat: bc.STARTING_STATE, conversations: [], activeConversationId: null, messages: [], streamingText: "", streamingSaid: "", streamingReasoning: "", liveTools: [] });
       const started = await bc.ensureLocalServer(vault).catch(() => null);
       if (useStore.getState().vaultPath !== vault) return;
       if (!started) {
-        useStore.setState({ boxChat: { on: false, reachable: null, reason: "" }, conversations: [], activeConversationId: null, conversationsLoaded: true, messages: [], streamingText: "", streamingReasoning: "", liveTools: [] });
+        useStore.setState({ boxChat: { on: false, reachable: null, reason: "" }, conversations: [], activeConversationId: null, conversationsLoaded: true, messages: [], streamingText: "", streamingSaid: "", streamingReasoning: "", liveTools: [] });
         return;
       }
     }
@@ -1426,7 +1430,7 @@ export const useStore = create<State>((set) => ({
       activeConversationId: saved ?? MAIN_ID,
       conversationsLoaded: true,
       messages: [],
-      streamingText: "",
+      streamingText: "", streamingSaid: "",
       streamingReasoning: "",
       liveTools: [],
     });
@@ -1457,7 +1461,7 @@ export const useStore = create<State>((set) => ({
         lastContext: 0,
         tokenUsage: { prompt: 0, completion: 0, total: 0 },
         agentTodos: [],
-        streamingText: "",
+        streamingText: "", streamingSaid: "",
         streamingReasoning: "",
         liveTools: [],
       };
@@ -1550,7 +1554,7 @@ export const useStore = create<State>((set) => ({
           lastContext: 0,
           tokenUsage: { prompt: 0, completion: 0, total: 0 },
           agentTodos: [],
-          streamingText: "",
+          streamingText: "", streamingSaid: "",
           streamingReasoning: "",
           liveTools: [],
         };
@@ -1565,7 +1569,7 @@ export const useStore = create<State>((set) => ({
         lastContext: lastReportedContext(target.messages),
         tokenUsage: { prompt: 0, completion: 0, total: 0 },
         agentTodos: [],
-        streamingText: "",
+        streamingText: "", streamingSaid: "",
         streamingReasoning: "",
         liveTools: [],
       };

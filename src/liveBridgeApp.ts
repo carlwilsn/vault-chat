@@ -15,9 +15,9 @@ function chatNow(conv: string | null): ChatSnapshot | null {
   if (!id) return null;
   const c = s.conversations.find((x) => x.id === id);
   const voice = { call: !!c?.voiceCall, ...(c?.voiceCue ? { cue: c.voiceCue } : {}) };
-  if (id === s.activeConversationId) return { messages: s.messages, live: s.streamingText ?? "", running: !!s.busy, ...voice };
+  if (id === s.activeConversationId) return { messages: s.messages, live: s.streamingSaid ?? s.streamingText ?? "", running: !!s.busy, ...voice };
   if (!c) return null;
-  return { messages: c.messages ?? [], live: s.convRuntime[id]?.streamingText ?? "", running: c.status === "running", ...voice };
+  return { messages: c.messages ?? [], live: s.convRuntime[id]?.streamingSaid ?? s.convRuntime[id]?.streamingText ?? "", running: c.status === "running", ...voice };
 }
 
 export const appLiveHost: LiveHost = {

@@ -952,6 +952,7 @@ class BoxChatSession {
             busy: running,
             busyStartedAt: running ? (next.runStartedAt ?? Date.now()) : null,
             streamingText: live?.text ?? "",
+            streamingSaid: live?.said ?? "",
             streamingReasoning: live?.reasoning ?? "",
             liveTools: (live?.tools ?? []) as LiveTool[],
             // 0 after a compaction whose size is not known: the old figure is not shown (the dial waits for the next reply).
@@ -961,7 +962,7 @@ class BoxChatSession {
         // A background run's live view (the chats list's dot, a switch back to it).
         if (view && running && s.activeConversationId !== id) {
           runtime ??= { ...s.convRuntime };
-          runtime[id] = { streamingText: view.live.text, streamingReasoning: view.live.reasoning, liveTools: view.live.tools as LiveTool[], ...(view.startedAt ? { startedAt: view.startedAt } : {}), ...(view.context !== null ? { lastContext: view.context } : {}), ...(view.window ? { contextWindow: view.window } : {}) };
+          runtime[id] = { streamingText: view.live.text, streamingSaid: view.live.said, streamingReasoning: view.live.reasoning, liveTools: view.live.tools as LiveTool[], ...(view.startedAt ? { startedAt: view.startedAt } : {}), ...(view.context !== null ? { lastContext: view.context } : {}), ...(view.window ? { contextWindow: view.window } : {}) };
         } else if (id in (runtime ?? s.convRuntime)) {
           runtime ??= { ...s.convRuntime };
           delete runtime[id];
