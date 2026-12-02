@@ -14,7 +14,6 @@ import { globalCutover } from '../convlog/globalCutover';
 import { vaultPath } from "../vaultPath";
 import { conversationRoot } from "../context/config";
 import { chatVaults, convLog, ownerVault } from "../convlog/log";
-import { ensureLessonPage } from "../lessonPage";
 import { all, folded, watchDir } from "../model/watch";
 import { appendFileSync, existsSync, readFileSync, statSync, mkdirSync, writeFileSync } from "node:fs";
 import { LIVE_LIMITS, allowRate, liveAskText } from "../../src/liveBridge";
@@ -1114,7 +1113,7 @@ export class Engine {
     for (const im of itemImages.filter((x) => x.path.startsWith(".vault-chat/captures/")))
       appendActivity(this.d.vault, { kind: "capture", modality: "chat", text: `pasted into "${title}"`, path: im.path, convId: id, ...(device ? { device } : {}) });
     // A new line from him while a voice says the reply is him cutting in (typed or spoken): what he did not hear yet is
-    // never said (said(): the chat, the board's queue and the agent's context lose it).
+    // never said (said(): the chat and the agent's context lose it).
     if (this.saying.has(id) && !body.continues) this.said(id, { end: "cut" });
     // Typed on a live call: the call's voice stops now (a spoken line has stopped it already).
     if (body.source !== "voice" && this.talkers.has(id) && this.taps.has(id)) this.tapEmit(id, { type: "vc_hush" });
@@ -2084,7 +2083,7 @@ export class Engine {
     if (!!until && until >= Date.now()) return true;
     // A new chat while he is in a spoken session (a page read a chat aloud in this vault a moment ago, or a call is
     // live): its first reply is read aloud too, so it answers as one does (its first words at once). Without this a
-    // new chat's lesson thought for 10 s before its first word (test box, 2026-12-01: Opus, words at 14.7 s).
+    // new chat's first spoken reply thought for 10 s before its first word (test box, 2026-12-01: Opus, words at 14.7 s).
     const fresh = !(this.picture(convId)?.items ?? []).some((it) => it.kind === "assistant");
     return fresh && (Date.now() - this.spokenAt < SPOKEN_SESSION_MS || this.talkers.size > 0);
   }
@@ -2478,8 +2477,6 @@ export class Engine {
         // A chat a page reads aloud: what he hears first is the first words, so they come at once (the model's own
         // deliberation before them was the largest part of the wait, 2026-12-01).
         if (kind === "user" && !talker && this.spokenNow(convId)) context.push(SPOKEN_NOTE);
-        // The lesson page is there before the reply that shows it (a lesson writes no page first).
-        if (kind === "user") ensureLessonPage(this.d.vault);
         // A live voice call: its rules once per call, in front of its first turn (they stay in the session after).
         if (talker && !talker.sent) {
           talker.sent = true;
@@ -2635,7 +2632,7 @@ export class Engine {
   }
 
   /**
-   * Warm start: this chat's Claude Code session is started now, before the turn that needs it (a call or a board opened on
+   * Warm start: this chat's Claude Code session is started now, before the turn that needs it (a call or a page following
    * it; on a call, his first line while the talker speaks), so a new chat answers as fast as one mid-conversation: no
    * spare claim, process start or resume on its first turn. `first`: his first line of a chat not made yet (the chat is
    * made with it, as his message would make it). Never runs a turn.

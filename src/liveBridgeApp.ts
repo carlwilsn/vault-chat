@@ -14,7 +14,7 @@ function chatNow(conv: string | null): ChatSnapshot | null {
   const id = conv ?? s.activeConversationId;
   if (!id) return null;
   const c = s.conversations.find((x) => x.id === id);
-  const voice = { call: !!c?.voiceCall, ...(c?.voiceCue ? { cue: c.voiceCue } : {}), saying: !!c?.saying };
+  const voice = { call: !!c?.voiceCall, ...(c?.voiceCue ? { cue: c.voiceCue } : {}) };
   if (id === s.activeConversationId) return { messages: s.messages, live: s.streamingSaid ?? s.streamingText ?? "", running: !!s.busy, ...voice };
   if (!c) return null;
   return { messages: c.messages ?? [], live: s.convRuntime[id]?.streamingSaid ?? s.convRuntime[id]?.streamingText ?? "", running: c.status === "running", ...voice };
@@ -61,11 +61,6 @@ export const appLiveHost: LiveHost = {
     let on = useStore.getState().activeConversationId;
     let f = chatFollower(fn);
     let last: ChatSnapshot | null = null;
-    // Which chat it follows (a board keeps one scene per chat: server/lessonPage.html).
-    let told: string | null = null;
-    const tell = (id: string | null) => {
-      if (id && id !== told) fn({ type: "chat", id: (told = id) });
-    };
     const tick = () => {
       const id = conv ?? useStore.getState().activeConversationId;
       if (id !== (conv ?? on)) {
@@ -73,10 +68,9 @@ export const appLiveHost: LiveHost = {
         f = chatFollower(fn);
         last = null;
       }
-      tell(id);
       const snap = chatNow(conv);
       // Most store changes are not this chat's: only a new list, live text or run state is read.
-      if (!snap || (snap.messages === last?.messages && snap.live === last.live && snap.running === last.running && snap.call === last.call && snap.cue === last.cue && snap.saying === last.saying)) return;
+      if (!snap || (snap.messages === last?.messages && snap.live === last.live && snap.running === last.running && snap.call === last.call && snap.cue === last.cue)) return;
       last = snap;
       f.update(snap);
     };

@@ -10,7 +10,6 @@
 //   {type: "done", text}                         the turn ended; `text` its whole reply
 //   {type: "call", on}                           a voice call speaks this chat (on), or no longer
 //   {type: "cue", k}                             the call's voice reached the k-th fenced data block of the reply
-//   {type: "chat", id}                           which chat it follows (first, and again when the open chat changes)
 // Shared by the app and its tests: no imports.
 
 export type ChatSnapshot = {
@@ -23,8 +22,6 @@ export type ChatSnapshot = {
   call?: boolean;
   /** The call's voice reached the k-th page block of the reply now playing. */
   cue?: { k: number; at: number };
-  /** A voice is still saying the reply (its captions run): on a call it plays on well after the turn has ended. */
-  saying?: boolean;
 };
 
 export type PageChatEvent =
@@ -32,8 +29,7 @@ export type PageChatEvent =
   | { type: "reply"; text: string; delta: string; reset?: boolean; initial?: boolean; ended?: boolean }
   | { type: "done"; text: string }
   | { type: "call"; on: boolean }
-  | { type: "cue"; k: number }
-  | { type: "chat"; id: string };
+  | { type: "cue"; k: number };
 
 const textOf = (c: unknown): string =>
   typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => (p && typeof p === "object" && typeof (p as { text?: unknown }).text === "string" ? (p as { text: string }).text : "")).join("") : "";
@@ -88,11 +84,7 @@ export function chatFollower(emit: (e: PageChatEvent) => void): { update(s: Chat
         running = s.running;
         text = replyOf(s);
         // The reply so far (initial), or the last one, ended (a page drawn again just after its turn ended goes on with it).
-        // On a call the reply is still playing while the voice says it, though its turn may be over.
-        const playing = running || (call && !!s.saying);
-        if (text) emit({ type: "reply", text, delta: text, initial: true, ...(playing ? {} : { ended: true }) });
-        // A board that comes up mid-reply on a call (shown at the voice's first block): the blocks the voice has reached.
-        if (text && playing && call && s.cue) emit({ type: "cue", k: s.cue.k });
+        if (text) emit({ type: "reply", text, delta: text, initial: true, ...(running ? {} : { ended: true }) });
         return;
       }
       for (const [i, m] of users.entries()) {

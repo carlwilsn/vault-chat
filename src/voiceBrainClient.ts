@@ -318,8 +318,8 @@ export class BrainConversation {
     });
   }
 
-  /** The box hears of a local barge-in at once, so the board holds still with the voice (server/voiceBrain.ts duck):
-   *  on, its strokes finish and what the voice reaches meanwhile waits; off, the board goes on with the voice (at once
+  /** The box hears of a local barge-in at once, so a page's blocks hold still with the voice (server/voiceBrain.ts duck):
+   *  on, what the voice reaches meanwhile waits; off, they go on with the voice (at once
    *  when the reply is still playing; after a moment when it went quiet, unless the box cut it). */
   private duck(on: boolean, resumed = false): void {
     void this.o.post(`/api/v1/brain/call/${encodeURIComponent(this.callId)}/duck`, { on, resumed, ...(on && this.playoutMs !== null ? { playoutMs: this.playoutMs } : {}) }).catch(() => {});

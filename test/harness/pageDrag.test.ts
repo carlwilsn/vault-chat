@@ -71,11 +71,11 @@ fake.setHandler("conversations_write_all", () => null);
 fs.writeFileSync(`${vault}/a.md`, "# A\n");
 
 // Only the box has these: a machine-local page and two the sync has not brought here.
-const LOCAL = ".vault-chat/local/pages/lesson.html";
+const LOCAL = ".vault-chat/local/pages/demo.html";
 const UNSYNCED = "CS 336/Homework/hw8 graphs.html";
 const DRAGGED = "CS 336/Homework/hw8 whiteboard.html";
 const html = (t: string) => `<!doctype html><html><head><title>${t}</title></head><body><h1>${t}</h1></body></html>`;
-box.files.set(LOCAL, Buffer.from(html("lesson")));
+box.files.set(LOCAL, Buffer.from(html("demo")));
 box.files.set(UNSYNCED, Buffer.from(html("graphs")));
 box.files.set(DRAGGED, Buffer.from(html("whiteboard")));
 
@@ -126,7 +126,7 @@ test("openInPane of a machine-local page (.vault-chat/local/pages, never synced)
   const r = await Layout({ action: "openInPane", path: LOCAL, spot: "left" });
   assert.equal(r.ok, true, r.text);
   assert.match(spots(layoutOf(r.text)), new RegExp(`left=${LOCAL.replace(/\./g, "\\.")}`));
-  assert.equal(shown(LOCAL), html("lesson"), "the tile shows the box's page");
+  assert.equal(shown(LOCAL), html("demo"), "the tile shows the box's page");
 });
 
 test("openInPane of a page the sync has not brought yet: the box's copy now, by spot and by pane", async () => {

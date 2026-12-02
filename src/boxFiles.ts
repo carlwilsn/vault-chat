@@ -49,7 +49,7 @@ export async function writeTextAt(path: string, contents: string): Promise<void>
   if (!r.ok) throw new Error(r.error ?? "the box refused the write");
 }
 
-/** Machine-local: the box keeps it, no sync ever brings it (pages the agent shows, lesson.html: server/lessonPage.ts). */
+/** Machine-local: the box keeps it, no sync ever brings it (pages the agent shows). */
 const LOCAL_ONLY = /^\.vault-chat\/local\//;
 
 const onDisk = async (path: string): Promise<boolean> => {

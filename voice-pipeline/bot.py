@@ -150,7 +150,7 @@ def make_tts(call: dict):
         return ElevenLabsTTSService(
             api_key=call["elKey"],
             voice_id=call.get("voiceId") or "nPczCjzI2devNBz1zQrb",
-            # A teacher's pace: at its own speed the voice ran 187-201 words a minute (the live-agency bench, 2026-12-01);
+            # A slower pace: at its own speed the voice ran 187-201 words a minute (the live-agency bench, 2026-12-01);
             # Carl's bench asks 140-170.
             settings=ElevenLabsTTSService.Settings(model="eleven_flash_v2_5", speed=SPEECH_SPEED),
             # The brain already sends whole speakable pieces (server/speakable.ts): synthesise each as it comes, no
@@ -187,7 +187,7 @@ def make_brain(call: dict):
 
 class HoldClock(SystemClock):
     """The task's clock, stopped while the reply is held: the TTS's word timings (pts) and the transport's release of
-    them follow the audio, so a held reply's captions, board cues and heard-word count wait with its sound."""
+    them follow the audio, so a held reply's captions, page-block cues and heard-word count wait with its sound."""
 
     def __init__(self):
         super().__init__()
@@ -731,7 +731,7 @@ class SpeechCut(FrameProcessor):
         await self.push_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
 
 
-# A board block's place in the speech (server/voiceBrain.ts cueMark): never said, drawn as the voice reaches it.
+# A page block's place in the speech (server/voiceBrain.ts cueMark): never said, cued as the voice reaches it.
 CUE_MARK = re.compile("\u27E6c(\\d+)\u27E7")
 
 
@@ -752,7 +752,7 @@ BREAK_TAG = re.compile(r"<break\b[^>]*/?>")
 
 
 class CueTrack:
-    """The board in step with the voice. `pre` (just before the TTS) takes each cue mark out of the text and notes
+    """A page's blocks in step with the voice. `pre` (just before the TTS) takes each cue mark out of the text and notes
     after how many words it falls; `post` (after the transport, where the TTS's word frames come out as each word starts
     playing) counts the words played and tells the box a cue the moment its first word starts (POST .../cue {cue}). An
     interruption drops the cues not reached and tells the box how many words were heard ({cut: {words}}); both counts
@@ -905,7 +905,7 @@ def cue_sender(call: dict):
             async with state["s"].post(url, json=body, headers=headers) as r:
                 await r.read()
         except Exception as e:  # the box restarted: that stroke is lost, the call goes on
-            logger.warning(f"board cue: {e}")
+            logger.warning(f"cue: {e}")
 
     async def close() -> None:
         if state.get("s") is not None:
@@ -1024,7 +1024,7 @@ def backchannel_word(w: str) -> bool:
 
 def listener_sound(text: str, final: bool) -> str | None:
     """While the reply plays: "listening" for his backchannel ("mm-hmm", "yeah", "okay") and for one stray word that is
-    neither a question nor one of TAKES_TURN (a "mm-hmm" the STT heard as "Adam." stopped the lesson and restarted it:
+    neither a question nor one of TAKES_TURN (a "mm-hmm" the STT heard as "Adam." stopped the reply and restarted it:
     the live-agency bench, 2026-12-01); "wait" for a single word still being heard (the next word decides); None: his
     turn. A question ("What?", "Why?") or two words of anything else take the turn."""
     w = _words(text)
@@ -1055,7 +1055,7 @@ class FreshWordsStartStrategy(MinWordsUserTurnStartStrategy):
     """
 
     ECHO_SECS = 1.5
-    # A pause inside a reply (between two sentences, a board block's place) is still the reply: a "mm-hmm" in it is him
+    # A pause inside a reply (between two sentences, a page block's place) is still the reply: a "mm-hmm" in it is him
     # listening too (the simulated lecture, 2026-11-27: "Mm-hmm." 0.3 s into such a gap was taken as his turn and cut
     # the lecture off at word 17 of 64).
     REPLY_GAP_SECS = 1.0

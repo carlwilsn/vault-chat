@@ -226,7 +226,7 @@ def test_a_providers_error_is_kept_without_the_calls_secrets():
     assert "secret" not in repr(errors) and "Token" not in repr(errors)
 
 
-def test_a_board_cue_fires_as_the_first_word_after_it_starts_playing():
+def test_a_page_cue_fires_as_the_first_word_after_it_starts_playing():
     t = CueTrack()
     # The box's pieces as the TTS gets them: a cue before the first sentence, one between, one at the end.
     assert t.strip(" \u27E6c1\u27E7") == " "

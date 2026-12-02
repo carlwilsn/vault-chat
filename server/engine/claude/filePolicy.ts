@@ -19,7 +19,7 @@ import { guardToolCall, isUnder, realish, resolveList } from "../policy.mjs";
 /**
  * A live voice call protects one thing: the voice never goes quiet behind a long step the talker runs itself (Carl
  * hears silence while it waits). Writing is not that: a Write or Edit is one quick step, and work in a background Agent
- * is not the talker's at all. So on a call the agent and its workers write as always (a file, a page, the board); only
+ * is not the talker's at all. So on a call the agent and its workers write as always (a file, a page); only
  * the talker's own foreground shell line is held to CALL_STEP_MS (Claude Code stops it there; anything longer runs in
  * the background, run_in_background: true, and wakes the turn when it ends).
  */

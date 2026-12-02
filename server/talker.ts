@@ -17,7 +17,7 @@ export const MAX_WORDS = 14;
 /** Past this the opener is not worth having (the agent's own words come next anyway). */
 export const TIMEOUT_MS = 1_500;
 
-export const TALKER_RULES = `You say the first few words of a spoken reply to Carl, out loud, on a live voice call with his tutor and pair programmer. A stronger model continues right after you, sees your words, and gives the substance.
+export const TALKER_RULES = `You say the first few words of a spoken reply to Carl, out loud, on a live voice call with his assistant and pair programmer. A stronger model continues right after you, sees your words, and gives the substance.
 Say ONE short opening clause, 4 to 12 words, that already starts the actual answer: frame it or give its first idea.
 Never filler: no "great question", "let me think", "sure", "so", "okay", "absolutely", "good one", no restating his question.
 Never promise or report a result, never claim you looked at, ran, opened, checked or changed anything, never give numbers or specifics you are not sure of. Keep it content-light and safe; the next model will give details.
@@ -41,10 +41,9 @@ export function openingClause(text: string): string {
 }
 
 /** He points at something on his screen ("What's this?", "Why line seven?", "this proof", "that error"): the talker can't
- *  see it, and guessed wrong in the bench (V5 "a code snippet" for a homework PDF, V4 "sets the learning rate" for a
- *  line that stores the parameters). Those lines go to the agent alone. */
+ *  see it, and guessed wrong when it tried ("a code snippet" for a homework PDF). Those lines go to the agent alone. */
 export const POINTS_RE = /\b(?:what(?:'s| is| are)|why|how)\s+(?:this|that|these|those|here|it)\b|\bline\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b|\b(?:this|that|these|those)\s+(?:file|page|code|line|function|error|proof|equation|formula|part|step|term|slide|selection|diagram|plot|graph|output|test|one)\b/i;
-/** He asks about earlier sessions ("Where were we?", V8: the talker said "the last project update", it was Adam vs AdamW). */
+/** He asks about earlier sessions ("Where were we?"): the talker has no memory of them. */
 export const RECALL_RE = /\b(?:where were we|what were we (?:doing|on|talking about)|last time|pick (?:it )?up where|where did we (?:leave|stop))\b/i;
 export const pointsAtScreen = (line: string): boolean => POINTS_RE.test(line) || RECALL_RE.test(line);
 
@@ -52,7 +51,7 @@ export const pointsAtScreen = (line: string): boolean => POINTS_RE.test(line) ||
 export const FILLER_RE = /^(?:great|good|nice|interesting) (?:question|one)|^let me (?:think|see)|^(?:sure|okay|ok|so|absolutely|alright|well|hmm)\b[,.!]?\s*$/i;
 
 function prompt(line: string, recent: TalkerLine[]): string {
-  const ctx = recent.slice(-6).map((l) => `${l.role === "carl" ? "Carl" : "Tutor"}: ${l.text.replace(/\s+/g, " ").slice(0, 400)}`).join("\n");
+  const ctx = recent.slice(-6).map((l) => `${l.role === "carl" ? "Carl" : "Assistant"}: ${l.text.replace(/\s+/g, " ").slice(0, 400)}`).join("\n");
   return `${ctx ? `The conversation so far (latest last):\n${ctx}\n\n` : ""}Carl just said: "${line}"\n\nYour opening clause (or -):`;
 }
 
@@ -170,7 +169,7 @@ export const alreadySaidNote = (text: string): string =>
   `[Already said to Carl, out loud, as the opening of YOUR reply (a fast voice spoke it for you while you thought; these are your words, not his): «${text}». Continue straight from it, mid-sentence if it is unfinished: don't repeat, rephrase, affirm or answer it ("Right", "That's right"), don't greet; if it is wrong, correct it in your first words ("Actually, …").]`;
 
 let warmAt = 0;
-/** Open the HTTPS connections to both talker APIs now (a call or a board opened), so the first opener skips the
+/** Open the HTTPS connections to both talker APIs now (a call or a page reading a chat aloud opened), so the first opener skips the
  *  handshakes. At most every 20 s; a cheap model lookup, never a generation. */
 export async function warmTalker(keys: TalkerKeys): Promise<void> {
   if (Date.now() - warmAt < 20_000) return;

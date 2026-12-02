@@ -8,7 +8,6 @@ import { inlineChanged, registerInlineFrame } from "./inlineFrames";
 import { invoke } from "@tauri-apps/api/core";
 import { Maximize2, Minimize2, PanelRight } from "lucide-react";
 import { useStore } from "./store";
-import { useTiles } from "./tiles";
 import { readChatImage } from "./chatImage";
 import { localPathFromUrl } from "./mdPipeline";
 import { boxLinkFor, fetchBoxFile } from "./boxChat";
@@ -21,7 +20,7 @@ import { isNewestEmbed, newestEmbed, registerEmbed, subscribeEmbeds } from "./in
 import { changedRev, useChangedFiles } from "./liveReload";
 import { appPageTheme, PAGE_FRAME_ATTR, PAGE_FRAME_ALLOW } from "./pageTheme";
 import { isTheme } from "./firstTheme";
-import { embedRelativeImages, joinPagePath, relativeAssetRefs, planPageAssets, pageMediaRequest, assetMime, PAGE_MEDIA_MSG, frameHeight, boardGoesBig, inlineHtmlCollapses, inlineHtmlDocument, isBoardPage, inlineHtmlReport, parseFrameHint, parseFrameHintFromHtml, HTML_MAX_H, HTML_MIN_FRAME_H, type FrameHint, type FrameReport } from "./inlineHtml";
+import { embedRelativeImages, joinPagePath, relativeAssetRefs, planPageAssets, pageMediaRequest, assetMime, PAGE_MEDIA_MSG, frameHeight, inlineHtmlCollapses, inlineHtmlDocument, inlineHtmlReport, parseFrameHint, parseFrameHintFromHtml, HTML_MAX_H, HTML_MIN_FRAME_H, type FrameHint, type FrameReport } from "./inlineHtml";
 
 let appStyles: Promise<string> | null = null;
 
@@ -126,9 +125,6 @@ function openInViewer(src: string, html: string, vault: string | null): void {
   if (pane) st.setActivePane(pane.id);
   else st.setCurrentFile(path, html);
 }
-
-/** Boards already sent to the viewer this run (chat|page): one move each, so closing it there keeps it closed. */
-const sentBig = new Set<string>();
 
 /** What the inline-html renderer decides (its options, src/plugins/chat-rows/options.ts); absent: as it always was. */
 export type InlineHtmlChoices = {
@@ -256,25 +252,6 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
   const title = alt || name;
   // A vault page is a plugin: stopped by the supervisor (src/pluginSupervisorApp.ts), its copy here is taken down too.
   const desired = usePluginDesired(pagePath);
-  // A board the running reply just put here opens big in the viewer when there is room (boardGoesBig), by the
-  // agent's own action (box:workspace openInPane): this copy is never started, the chat keeps the captions.
-  const bigKey = `${chatOf ?? ""}|${viewerPath(src, vaultPath)}`;
-  const goesBig = useStore((s) => {
-    if (placement !== "inline" || !foldInViewer || pagePath === null || !live || sentBig.has(bigKey)) return false;
-    const c = s.conversations.find((x) => x.id === chatOf);
-    return boardGoesBig({ board: isBoardPage(live.html), replyRunning: !!(c?.runStartedAt || c?.saying), chatFullscreen: s.chatFullscreen, popoutOpen: s.popoutOpen, tiles: useTiles.getState().slots, fileOpen: !!s.currentFile || s.panes.length > 0 });
-  });
-  const [movingBig, setMovingBig] = useState(false);
-  useEffect(() => {
-    if (!goesBig || sentBig.has(bigKey)) return;
-    sentBig.add(bigKey);
-    setMovingBig(true);
-    const rel = localPathFromUrl(src).replace(/^\.\/+/, "");
-    void import("./layoutOnLaptop")
-      .then(({ layoutOnLaptop }) => layoutOnLaptop({ type: "layout", id: "", ops: [{ op: "openInPane", path: rel }] }))
-      .then((a) => { if (!a.ok) console.warn("[board] open big:", a.error); setTimeout(() => setMovingBig(false), a.ok ? 1500 : 0); })
-      .catch(() => setMovingBig(false));
-  }, [goesBig, bigKey, src]);
   // What it shows and its buttons, for app/chat-rows' inline state and action (src/inlineFrames.ts).
   const idRef = useRef(`html:${Math.random().toString(36).slice(2, 9)}`);
   const liveRef = useRef({ src, title, big, drag, inViewer, placement, live, vaultPath });
@@ -321,7 +298,7 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
   }
   // Chat and viewer both showing this file: one live copy, not two. Closing the file or hiding either side brings the
   // inline page back. Placed in the viewer: always this one row.
-  if (inViewer || goesBig || movingBig || placement === "viewer") return <OpenInViewerRow name={name} onOpen={() => openInViewer(src, (live.media?.size ? live.raw : live.html) ?? "", vaultPath)} />;
+  if (inViewer || placement === "viewer") return <OpenInViewerRow name={name} onOpen={() => openInViewer(src, (live.media?.size ? live.raw : live.html) ?? "", vaultPath)} />;
   const inProcess = live.html != null && parseLiveMount(live.html) === "in-process";
   const hint = parseFrameHint(sizeHint) ?? parseFrameHintFromHtml(live.html ?? "");
   // The renderer's size: only when neither the reply nor the page (its meta, or what it reports) asks one.

@@ -1,5 +1,5 @@
 // One voice per reply. A voice call on a chat Carl had not written in yet (a new chat he calls into before his first
-// line) never reached the chat: its voiceCall field was dropped while the chat had no record, so the lesson page
+// line) never reached the chat: its voiceCall field was dropped while the chat had no record, so a page
 // following the chat read every reply aloud too, over the call (bench V1, 2026-12-02: two voices at once).
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { EventEmitter } from "node:events";
@@ -106,7 +106,7 @@ describe("a call on a chat not made yet", () => {
     const id = "newchat-onevoice-1";
     engine.voiceNote(id, { voiceCall: true });
     expect(pictureOf(vault, id)).toBe(null);
-    await engine.message({ convId: id, text: "Teach me Adam versus AdamW." });
+    await engine.message({ convId: id, text: "Explain Adam versus AdamW." });
     await until(() => call(id) === true);
     engine.voiceNote(id, { voiceCall: null, voiceCue: null });
     await until(() => call(id) === null);

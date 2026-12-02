@@ -1,7 +1,7 @@
 // A reply read aloud by a page (vc.speak.follow, src/liveBridge.ts) shows each fenced block in the chat no earlier than
 // the page draws it: the page says how many of the reply's blocks it has drawn (op "chat-drawn"), and the chat hides
-// the reply's later blocks until then. Seen 2026-12-01 (tutor-chat-v2.mp4): the chat showed the lesson's math and code
-// while the voice was still sentences behind. No gate (no page reading that chat, or the voice was stopped): all shows.
+// the reply's later blocks until then. Seen 2026-12-01: the chat showed a reply's math and code while the voice was
+// still sentences behind. No gate (no page reading that chat, or the voice was stopped): all shows.
 import { useSyncExternalStore } from "react";
 import { embedLines } from "./convlog/reduce";
 
@@ -117,7 +117,7 @@ export function captionAt(s: Saying, seenAt: number, now: number): string {
 
 /**
  * The chat as captions while a voice says its reply (Carl 12-01: the chat shows only what was already said, never the
- * reply ahead of the voice, never a board's raw blocks). `voice`: a voice reads this chat (a call, or a page reading it
+ * reply ahead of the voice, never its raw blocks). `voice`: a voice reads this chat (a call, or a page reading it
  * aloud). The reply's text messages give way to one caption (what was said so far); a reply already said shows its
  * record (its `caption` mark) as it is. Unchanged (the same objects) with no voice.
  */
@@ -128,7 +128,7 @@ export function captionReply<M extends Msg>(messages: readonly M[], live: string
   if (at < 0) for (let i = messages.length - 1; i >= 0; i--) if (messages[i]!.role === "user" && !messages[i]!.system) { at = i; break; }
   let end = messages.length;
   for (let i = at + 1; i < messages.length; i++) if (messages[i]!.role === "user" && !messages[i]!.system) { end = i; break; }
-  // The pages the reply shows stay (the board the voice draws on is one): only its words give way to the captions.
+  // The pages the reply shows stay (a page following the voice is one): only its words give way to the captions.
   const embeds: string[] = [];
   for (let i = at + 1; i < end; i++) {
     const m = messages[i]!;

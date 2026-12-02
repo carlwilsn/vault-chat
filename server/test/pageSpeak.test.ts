@@ -11,7 +11,7 @@ describe("page speech", () => {
 
 import { toSpeech } from "../speakable";
 describe("a page's data in a spoken reply", () => {
-  it("a JSON block says nothing; code goes on the board and says nothing either", () => {
+  it("a JSON block says nothing; code says nothing either", () => {
     expect(toSpeech('First the update.\n\n```stage\n{"items": {"a": {"html": "$m_t$"}}}\n```\n\nThat is momentum.')).toBe("First the update. That is momentum.");
     expect(toSpeech("Here:\n\n```python\nx = 1\n```\n\nDone.")).toBe("Here: Done.");
   });

@@ -90,21 +90,21 @@ test("the chat follower: his new line, the reply as it streams (deltas), its end
   f.update({ messages: [u("1", "old"), a("2", "old answer")], live: "", running: false });
   assert.deepEqual(plain(ev), [{ type: "reply", text: "old answer", delta: "old answer", initial: true, ended: true }], "only the last reply, as over");
   ev.length = 0;
-  f.update({ messages: [u("1", "old"), a("2", "old answer"), u("3", "teach me Adam")], live: "", running: true });
-  f.update({ messages: [u("1", "old"), a("2", "old answer"), u("3", "teach me Adam")], live: "Adam keeps", running: true });
-  f.update({ messages: [u("1", "old"), a("2", "old answer"), u("3", "teach me Adam")], live: "Adam keeps a running average.", running: true });
+  f.update({ messages: [u("1", "old"), a("2", "old answer"), u("3", "explain Adam")], live: "", running: true });
+  f.update({ messages: [u("1", "old"), a("2", "old answer"), u("3", "explain Adam")], live: "Adam keeps", running: true });
+  f.update({ messages: [u("1", "old"), a("2", "old answer"), u("3", "explain Adam")], live: "Adam keeps a running average.", running: true });
   // The streamed message becomes a message; a tool ran; more text streams.
-  f.update({ messages: [u("1", "old"), a("2", "old answer"), u("3", "teach me Adam"), a("4", "Adam keeps a running average.")], live: "Then AdamW.", running: true });
-  f.update({ messages: [u("1", "old"), a("2", "old answer"), u("3", "teach me Adam"), a("4", "Adam keeps a running average."), a("5", "Then AdamW.")], live: "", running: false });
+  f.update({ messages: [u("1", "old"), a("2", "old answer"), u("3", "explain Adam"), a("4", "Adam keeps a running average.")], live: "Then AdamW.", running: true });
+  f.update({ messages: [u("1", "old"), a("2", "old answer"), u("3", "explain Adam"), a("4", "Adam keeps a running average."), a("5", "Then AdamW.")], live: "", running: false });
   assert.deepEqual(ev, [
-    { type: "user", id: "3", text: "teach me Adam" },
+    { type: "user", id: "3", text: "explain Adam" },
     { type: "reply", text: "Adam keeps", delta: "Adam keeps" },
     { type: "reply", text: "Adam keeps a running average.", delta: " a running average." },
     { type: "reply", text: "Adam keeps a running average.\n\nThen AdamW.", delta: "\n\nThen AdamW." },
     { type: "done", text: "Adam keeps a running average.\n\nThen AdamW." },
   ]);
   const mid: PageChatEvent[] = [];
-  chatFollower((e) => mid.push(e)).update({ messages: [u("3", "teach me Adam")], live: "Adam keeps", running: true });
+  chatFollower((e) => mid.push(e)).update({ messages: [u("3", "explain Adam")], live: "Adam keeps", running: true });
   assert.deepEqual(mid, [{ type: "reply", text: "Adam keeps", delta: "Adam keeps", initial: true }]);
   assert.equal(replyOf({ messages: [u("1", "q")], live: "", running: true }), "");
 });
@@ -118,7 +118,7 @@ test("vc.speak.follow: the reply is said sentence by sentence as it streams; a b
   const sub = sent.find((m) => m.op === "chat-sub");
   const chat = (event: any) => host({ id: sub.id, ev: "chat", event });
   chat({ type: "reply", text: "Old reply.", delta: "Old reply.", initial: true });
-  chat({ type: "user", id: "u1", text: "teach me" });
+  chat({ type: "user", id: "u1", text: "explain Adam" });
   let text = "";
   const more = async (d: string) => { text += d; chat({ type: "reply", text, delta: d }); await tick(); };
   await more("```stage\n{\"a\":1}\n```\nAdam");
@@ -156,12 +156,12 @@ test("the chat follower: his line sent while a reply streams waits in the queue;
   const f = chatFollower((e) => ev.push(e));
   const u = (id: string, content: string) => ({ id, role: "user", content });
   const a = (id: string, content: string) => ({ id, role: "assistant", content });
-  f.update({ messages: [u("1", "teach me")], live: "Adam keeps", running: true });
+  f.update({ messages: [u("1", "explain Adam")], live: "Adam keeps", running: true });
   // He sends: shown at once (his outgoing line), then held in the queue (not in the messages) while the old reply streams.
-  f.update({ messages: [u("1", "teach me"), u("c2", "wait, why?")], live: "Adam keeps a", running: true });
-  f.update({ messages: [u("1", "teach me")], live: "Adam keeps a running average", running: true });
+  f.update({ messages: [u("1", "explain Adam"), u("c2", "wait, why?")], live: "Adam keeps a", running: true });
+  f.update({ messages: [u("1", "explain Adam")], live: "Adam keeps a running average", running: true });
   // The old turn is cut; his line is delivered and answered.
-  f.update({ messages: [u("1", "teach me"), a("2", "Adam keeps a running average"), u("c2", "wait, why?")], live: "Because", running: true });
+  f.update({ messages: [u("1", "explain Adam"), a("2", "Adam keeps a running average"), u("c2", "wait, why?")], live: "Because", running: true });
   assert.deepEqual(plain(ev), [
     { type: "reply", text: "Adam keeps", delta: "Adam keeps", initial: true },
     { type: "user", id: "c2", text: "wait, why?" },
@@ -174,7 +174,7 @@ test("the chat follower: his line queued as the old turn ends is answered by the
   const f = chatFollower((e) => ev.push(e));
   const u = (id: string, content: string) => ({ id, role: "user", content });
   const a = (id: string, content: string) => ({ id, role: "assistant", content });
-  const said = [u("1", "teach me"), a("2", "Adam keeps a running average.")];
+  const said = [u("1", "explain Adam"), a("2", "Adam keeps a running average.")];
   f.update({ messages: said, live: "", running: true });
   f.update({ messages: [...said, u("c2", "wait, why?")], live: "", running: true });
   // Queued (not in the messages) while the old turn ends; the new turn streams its answer.
@@ -197,7 +197,7 @@ test("vc.speak.follow on a voice call: the call is the voice; each JSON block is
   const sub = sent.find((m) => m.op === "chat-sub");
   const chat = (event: any) => host({ id: sub.id, ev: "chat", event });
   chat({ type: "call", on: true });
-  chat({ type: "user", id: "u1", text: "teach me" });
+  chat({ type: "user", id: "u1", text: "explain Adam" });
   const t = 'First.\n```stage\n{"a":1}\n```\nSecond.\n```stage\n{"b":2}\n```\nThird.';
   chat({ type: "reply", text: t, delta: t });
   chat({ type: "done", text: t });
@@ -208,39 +208,6 @@ test("vc.speak.follow on a voice call: the call is the voice; each JSON block is
   assert.deepEqual(got, ['{"a":1}']);
   chat({ type: "cue", k: 1 });
   assert.deepEqual(got, ['{"a":1}', '{"b":2}']);
-});
-
-test("a board shown mid-reply on a call (at the voice's first block) draws what the voice reached, and says nothing", async () => {
-  // The follower: the call, the reply so far, then the cue it is at.
-  const ev: PageChatEvent[] = [];
-  const u = (id: string, content: string) => ({ id, role: "user", content });
-  chatFollower((e) => ev.push(e)).update({ messages: [u("1", "teach me")], live: 'First.\n```stage\n{"a":1}\n```\nSecond.', running: true, call: true, cue: { k: 0, at: 5 } });
-  assert.deepEqual(ev.map((e) => e.type), ["call", "reply", "cue"]);
-  // The turn is over but the call's voice still says the reply (it plays on long after the text is written): the same.
-  const late: PageChatEvent[] = [];
-  chatFollower((e) => late.push(e)).update({ messages: [u("1", "teach me"), { id: "2", role: "assistant", content: 'First.\n```stage\n{"a":1}\n```\n' }], live: "", running: false, call: true, saying: true, cue: { k: 0, at: 5 } });
-  assert.deepEqual(plain(late).map((e: any) => [e.type, e.ended ?? false]), [["call", false], ["reply", false], ["cue", false]]);
-  // The voice done with it: the reply is over, no cue replayed.
-  const quiet: PageChatEvent[] = [];
-  chatFollower((e) => quiet.push(e)).update({ messages: [u("1", "teach me")], live: "First.", running: false, call: true, cue: { k: 0, at: 5 } });
-  assert.deepEqual(plain(quiet).map((e: any) => [e.type, e.ended ?? false]), [["call", false], ["reply", true]]);
-  // The page: the reply from its start, the reached block drawn, nothing said.
-  const asked: string[] = [];
-  const { vc, sent, host } = pageWith((p, i) => { const b = JSON.parse(i.body); if (!b.warm) asked.push(b.text); return { audio: "AAAA" }; });
-  const got: string[] = [];
-  vc.speak.follow({ onBlock: (b: any) => got.push(b.body) });
-  await tick();
-  const sub = sent.find((m) => m.op === "chat-sub");
-  const chat = (event: any) => host({ id: sub.id, ev: "chat", event });
-  const t = 'First.\n```stage\n{"a":1}\n```\nSecond.\n```stage\n{"b":2}\n```\n';
-  chat({ type: "call", on: true });
-  chat({ type: "reply", text: t, delta: t, initial: true });
-  chat({ type: "cue", k: 0 });
-  assert.deepEqual(got, ['{"a":1}']);
-  chat({ type: "cue", k: 1 });
-  assert.deepEqual(got, ['{"a":1}', '{"b":2}']);
-  await tick(700);
-  assert.deepEqual(asked, []);
 });
 
 test("the chat follower reads what the agent said beside its tool calls, even folded under Thought", () => {
@@ -261,10 +228,10 @@ test("vc.speak.follow: a page the running reply just put in the chat says that r
   const sub = sent.find((m) => m.op === "chat-sub");
   const chat = (event: any) => host({ id: sub.id, ev: "chat", event });
   // What the host marks `mine`: the reply so far shows this page (src/liveBridge.ts chat-sub).
-  chat({ type: "reply", text: "![](.vault-chat/local/pages/lesson.html)\nAdam and AdamW", delta: "", initial: true, mine: true });
+  chat({ type: "reply", text: "![](.vault-chat/local/pages/adam.html)\nAdam and AdamW", delta: "", initial: true, mine: true });
   await tick();
-  chat({ type: "reply", text: "![](.vault-chat/local/pages/lesson.html)\nAdam and AdamW differ in one line.", delta: " differ in one line." });
-  chat({ type: "done", text: "![](.vault-chat/local/pages/lesson.html)\nAdam and AdamW differ in one line." });
+  chat({ type: "reply", text: "![](.vault-chat/local/pages/adam.html)\nAdam and AdamW differ in one line.", delta: " differ in one line." });
+  chat({ type: "done", text: "![](.vault-chat/local/pages/adam.html)\nAdam and AdamW differ in one line." });
   await tick();
   assert.deepEqual(asked, ["Adam and", " AdamW differ in one line."]);
 });

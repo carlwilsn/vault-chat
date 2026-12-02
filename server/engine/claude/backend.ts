@@ -933,7 +933,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     };
   }
 
-  /** Start (or resume) the thread's session now, before its next turn asks (a call or a board opened on its chat):
+  /** Start (or resume) the thread's session now, before its next turn asks (a call or a page following its chat):
    *  that turn then pays no process start, spare claim or resume. */
   async warm(threadId: string): Promise<void> {
     await this.open(threadId);

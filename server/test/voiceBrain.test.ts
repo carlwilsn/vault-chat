@@ -456,7 +456,7 @@ describe("voice with one brain", () => {
     eng.emit({ type: "message_end", message: { role: "assistant" } });
     eng.emit({ type: "vc_turn_end", status: "completed" });
     eng.emit({ type: "vc_turn_start", kind: "wake", origin: null });
-    eng.emit(delta("The board checkpoint is saved. "));
+    eng.emit(delta("The checkpoint is saved. "));
     eng.emit({ type: "vc_turn_end", status: "completed" });
     let got = "";
     for (let i = 0; i < 8 && !got.includes("checkpoint"); i++) got += new TextDecoder().decode((await reader.read()).value);
@@ -877,30 +877,27 @@ it("a voice line's own turn never sends the speak channel an interrupt (it cance
   expect(brainEvents().filter((e) => e.ev === "turn.cut" && e.call === c.id)).toEqual([]);
 });
 
-describe("the board, in step with the voice", () => {
-  const boardVault = mkdtempSync(join(tmpdir(), "vc-brain-board-"));
-  async function boardCall(device = "laptop"): Promise<{ id: string; token: string; shown: string[] }> {
+describe("a page's blocks, in step with the voice", () => {
+  const cueVault = mkdtempSync(join(tmpdir(), "vc-brain-cue-"));
+  async function cueCall(device = "laptop"): Promise<{ id: string; token: string }> {
     const { startCall } = await import("../voiceBrain");
-    const shown: string[] = [];
     eng.notes.length = 0;
     eng.saids.length = 0;
-    const r = await startCall({ vault: boardVault, engine: async () => eng, elKey: () => "k", voiceId: () => "v", botUrl: "", selfUrl: "", logDir, showBoard: (p) => shown.push(p) }, { convId: "conv-board1", device });
-    return { id: String(r.body.callId), token: String(r.body.token), shown };
+    const r = await startCall({ vault: cueVault, engine: async () => eng, elKey: () => "k", voiceId: () => "v", botUrl: "", selfUrl: "", logDir }, { convId: "conv-cue1", device });
+    return { id: String(r.body.callId), token: String(r.body.token) };
   }
   const post = (c: { id: string; token: string }, what: string, body: unknown) =>
     fetch(`${base}/api/v1/brain/call/${c.id}/${what}`, { method: "POST", headers: { authorization: `Bearer ${c.token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
-  /** The blocks the board was told to put on (voiceCue k), in order. */
+  /** The blocks a page following the chat was told to draw (voiceCue k), in order. */
   const cued = () => eng.notes.filter((n) => n.voiceCue).map((n) => n.voiceCue.k);
 
-  it("a block in the reply becomes a cue in the speech; the board puts it on when the pipeline reaches it; a cut drops the rest, keeps only what he heard, and his next line hears where", async () => {
-    const c = await boardCall();
-    expect(eng.talker.rules).toContain("```board");
-    expect(eng.talker.rules).toContain(".vault-chat/local/pages/lesson.html");
-    const p = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: "explain adam on the board" }] }) });
+  it("a block in the reply becomes a cue in the speech; the conversation says when the voice reaches it; a cut drops the rest, keeps only what he heard, and his next line hears where", async () => {
+    const c = await cueCall();
+    const p = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: "explain adam" }] }) });
     await until(() => eng.messages.length);
     eng.emit({ type: "message_start", message: { role: "assistant" } });
-    eng.emit(delta("```math #m\nm_t\n```\nAdam keeps a running average. "));
-    eng.emit(delta("```board\nmark #m circle\n```\nAnd one of its square, which is the part that scales each step."));
+    eng.emit(delta("```math\nm_t\n```\nAdam keeps a running average.\n"));
+    eng.emit(delta("```math\nv_t\n```\nAnd one of its square, which is the part that scales each step."));
     eng.emit({ type: "message_end", message: { role: "assistant" } });
     eng.emit({ type: "vc_turn_end", status: "completed" });
     const said = (await sse(await p)).filter((l) => l !== "[DONE]").map((l) => JSON.parse(l).choices[0].delta.content ?? "").join("");
@@ -908,14 +905,13 @@ describe("the board, in step with the voice", () => {
     expect(said).toMatch(/^\s*⟦c1⟧ Adam keeps a running average\. ⟦c2⟧ And one of its square/);
     expect(said).not.toContain("m_t");
     expect(cued()).toEqual([]);
-    // The voice reached the first block: the board puts it on now, and comes up on his laptop.
+    // The voice reached the first block: the conversation says so (a page following it draws it now).
     expect((await post(c, "cue", { cue: 1, at: Date.now() / 1000 })).status).toBe(200);
     expect(cued()).toEqual([0]);
-    expect(c.shown).toEqual([".vault-chat/local/pages/lesson.html"]);
     // The chat's captions follow the words the voice has played.
     expect((await post(c, "cue", { said: 4 })).status).toBe(200);
     expect(eng.saids).toEqual([{ add: "Adam keeps a running" }]);
-    // He cut in after six words: the second block is never put on, a late cue for it is refused, the record is what he heard.
+    // He cut in after six words: the second block is never cued, a late cue for it is refused, the record is what he heard.
     expect((await post(c, "cut", {})).status).toBe(404);
     expect((await post(c, "cue", { cut: { words: 6, pending: 1 } })).status).toBe(200);
     expect((await post(c, "cue", { cue: 2 })).status).toBe(409);
@@ -925,32 +921,16 @@ describe("the board, in step with the voice", () => {
     const q = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: "wait, why squared?" }] }) });
     await until(() => eng.messages.length === 2);
     expect(eng.messages[1].context).toContain('He heard up to: "…Adam keeps a running average. And"');
-    expect(eng.messages[1].context).toContain("1 board block(s) after that point were not drawn");
+    expect(eng.messages[1].context).toContain("1 block(s) after that point were not shown");
     eng.emit({ type: "vc_turn_end", status: "completed" });
     await q;
   });
 
-  it("blocks of a reply that ended before the voice reached them were never drawn: his next line hears it", async () => {
-    const c = await boardCall();
-    const p = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: "sketch y equals x squared" }] }) });
-    await until(() => eng.messages.length);
-    eng.emit(delta("```svg\n<svg></svg>\n```\nHere is the parabola, opening upward from the origin."));
-    eng.emit({ type: "message_end", message: { role: "assistant" } });
-    eng.emit({ type: "vc_turn_end", status: "completed" });
-    await p;
-    // He went on before the voice reached the block: it is never drawn.
-    const q = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: "and its tangent at one" }] }) });
-    await until(() => eng.messages.length === 2);
-    expect(eng.messages[1].context).toContain("1 board block(s) you wrote were never drawn");
-    eng.emit({ type: "vc_turn_end", status: "completed" });
-    await q;
-  });
-
-  it("his device's local barge-in holds the board: cues wait, and are put on if the voice comes back", async () => {
-    const c = await boardCall();
+  it("his device's local barge-in holds the cues: they wait, and go on if the voice comes back", async () => {
+    const c = await cueCall();
     const p = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: "sketch x squared" }] }) });
     await until(() => eng.messages.length);
-    eng.emit(delta("```board\nclear\n```\nHere is the parabola.\n```svg\n<svg></svg>\n```\nIt opens upward, with its lowest point at the origin, and grows faster and faster."));
+    eng.emit(delta("```text\ny = x^2\n```\nHere is the parabola.\n```svg\n<svg></svg>\n```\nIt opens upward, with its lowest point at the origin, and grows faster and faster."));
     eng.emit({ type: "message_end", message: { role: "assistant" } });
     eng.emit({ type: "vc_turn_end", status: "completed" });
     await p;
@@ -959,10 +939,10 @@ describe("the board, in step with the voice", () => {
     expect((await fetch(`${base}/api/v1/brain/call/${c.id}/duck`, { method: "POST", headers: { "x-device": "1" }, body: JSON.stringify({ on: true }) })).status).toBe(200);
     expect((await post(c, "cue", { cue: 2 })).status).toBe(202);
     expect(cued()).toEqual([0]);
-    // A "yeah": the device gives the sound back, and the board catches up.
+    // A "yeah": the device gives the sound back, and the held cue goes on.
     expect(await (await fetch(`${base}/api/v1/brain/call/${c.id}/duck`, { method: "POST", headers: { "x-device": "1" }, body: JSON.stringify({ on: false, resumed: true }) })).json()).toMatchObject({ held: 1 });
     expect(cued()).toEqual([0, 1]);
-    // A real barge-in: the device gives the sound back because the reply stopped; what waited is never drawn.
+    // A real barge-in: the device gives the sound back because the reply stopped; what waited is never cued.
     eng.emit(delta("x"));
     await fetch(`${base}/api/v1/brain/call/${c.id}/duck`, { method: "POST", headers: { "x-device": "1" }, body: JSON.stringify({ on: true }) });
     expect((await post(c, "cue", { cue: 3 })).status).toBe(409);

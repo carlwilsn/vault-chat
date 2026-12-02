@@ -1,6 +1,5 @@
-// The chat shows a block of the reply read aloud no earlier than the board draws it (src/voiceGate.ts,
-// vc.speak.follow's chat-drawn). Seen 2026-12-01 in tutor-chat-v2.mp4: the chat showed the lesson's math before the
-// voice reached it.
+// The chat shows a block of the reply read aloud no earlier than the page following it draws it (src/voiceGate.ts,
+// vc.speak.follow's chat-drawn): the chat used to show a reply's math before the voice reached it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
@@ -16,7 +15,7 @@ test("the chat hides a reply's blocks the page has not drawn, across its message
   const msgs = [
     { role: "user", content: "old" },
     { role: "assistant", content: "Old.\n```math\na\n```" },
-    { role: "user", content: "teach me" },
+    { role: "user", content: "explain Adam" },
     { role: "assistant", content: "One.\n```math\nb\n```" },
     { role: "assistant", content: "Two.\n```math\nc\n```" },
   ];
@@ -66,7 +65,7 @@ test("vc.speak.follow tells the chat how many of the reply's blocks it has drawn
   const sub = sent.find((m) => m.op === "chat-sub");
   const chat = (event: any) => host({ id: sub.id, ev: "chat", event });
   const drawn = () => sent.filter((m) => m.op === "chat-drawn").map((m) => m.n);
-  chat({ type: "user", id: "u1", text: "teach me" });
+  chat({ type: "user", id: "u1", text: "explain Adam" });
   const text = "First sentence here.\n```math\na\n```\nSecond sentence here.\n```math\nb\n```\nThird.";
   chat({ type: "reply", text, delta: text });
   chat({ type: "done", text });

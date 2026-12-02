@@ -130,17 +130,3 @@ test("frame height: 16:10 default capped at 85% of the window; a full-height pag
   assert.equal(f({ ...base, report: { h: 50, fill: true, hint: { aspect: 2 } } }), 512);
   assert.equal(f({ width: 1600, vh: 700, hint: { aspect: 1 } }), 595, "an aspect is capped at 85% of the window");
 });
-
-test("a board the running reply puts in the chat opens big only when the viewer has room", async () => {
-  const { boardGoesBig: big, isBoardPage } = await import("../../src/inlineHtml.ts");
-  assert.equal(isBoardPage("<script>vc.speak.follow({onBlock})</script>"), true);
-  assert.equal(isBoardPage("<script>vc.state.set('a',1)</script>"), false);
-  const empty = { board: true, replyRunning: true, chatFullscreen: false, popoutOpen: false, tiles: [] as { content: unknown }[], fileOpen: false };
-  assert.equal(big(empty), true, "empty viewer: big");
-  assert.equal(big({ ...empty, fileOpen: true, tiles: [{ content: { type: "file" } }] }), false, "his file fills the viewer: stays inline");
-  assert.equal(big({ ...empty, fileOpen: true, tiles: [{ content: { type: "file" } }, { content: null }] }), true, "a free tile: big there");
-  assert.equal(big({ ...empty, tiles: [{ content: { type: "chat" } }] }), false, "a chat tile fills the viewer: stays inline");
-  assert.equal(big({ ...empty, chatFullscreen: true }), false, "fullscreen chat: no viewer");
-  assert.equal(big({ ...empty, replyRunning: false }), false, "an old chat opened again: stays inline");
-  assert.equal(big({ ...empty, board: false }), false, "not a board: stays inline");
-});

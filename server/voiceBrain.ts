@@ -30,8 +30,7 @@ import { appendFileSync, closeSync, mkdirSync, openSync, readSync, statSync } fr
 import { join, resolve } from "node:path";
 import { voiceProvider } from "./voiceProvider";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { PAGE_MARK, Speakable, boardSource, isBoardPiece, isCuePiece, speechPieces, toSpeech } from "./speakable";
-import { BOARD_RULES, LESSON_PAGE } from "./lessonPage";
+import { Speakable, isCuePiece, toSpeech } from "./speakable";
 import { isCommentary } from "../src/convlog/commentary";
 import { speechReady } from "./speakMath";
 import { type TalkerKeys, type TalkerLine, alreadySaidNote, pointsAtScreen, talkerOpener, warmTalker } from "./talker";
@@ -43,7 +42,7 @@ export type BrainEngine = {
   tap(convId: string, fn: (ev: any) => void): () => void;
   isRunning(convId: string): boolean;
   interrupt(convId: string, byUser: boolean): Promise<boolean>;
-  /** A page reads this chat aloud now (vc.speak.follow): on a call, that page is the board. */
+  /** A page reads this chat aloud now (vc.speak.follow). */
   spokenNow?(convId: string): boolean;
   /** A page reads this chat aloud for `ms` more (0: no longer): its turns answer without thinking first. */
   setSpoken?(convId: string, ms: number): void;
@@ -85,8 +84,6 @@ export type BrainDeps = {
   pipelineReady?: () => Promise<boolean>;
   /** The talker's keys (the key store, by name); absent or empty: no talker, the agent speaks first. */
   talkerKeys?: () => TalkerKeys;
-  /** Put the board page in front of him on the laptop (Show), the first time a call draws on it. */
-  showBoard?: (path: string) => void;
   pipelineState?: () => { wanted: boolean; running: boolean; settingUp: boolean; error: string | null; failure?: unknown };
 };
 
@@ -132,9 +129,8 @@ export function voiceCallRules(device: Device): string {
   const where = device === "phone" ? "his phone" : "his laptop";
   // One reply, written as always (markdown); the voice reads it aloud as written (server/speakable.ts), and the chat
   // shows only what was said. A light nudge on length, the one rule a live call needs (slow work goes to the Agent
-  // tool, so the voice never goes quiet), and the board.
-  return `[A voice call is live on ${where}: your replies are read aloud as written, and the chat shows only what has been said. Keep them short: two or three spoken sentences answer what he asked (offer more, don't give it); when he is thinking aloud rather than asking, a line at most. A lookup in his notes is one Lookup {query} call (it finds and reads together); independent calls go at once, not one after another. Anything that takes more than a few seconds goes to the Agent tool in background mode (it notifies you when it completes or fails), and so does a long change to a file (rebuilding a PDF, a sheet, many edits): say in a line that you've sent it and carry on; when it reports back, tell him the result. A quick write you make yourself (one file, a short script you then run) is fine: your own shell steps stop after 20 s, so run anything longer in the background. Say something was done only when it was.
-${BOARD_RULES} It opens on his screen by itself. When he cuts you off, you are told what he heard: what you had not said yet was not said or drawn, so treat it as never said.]`;
+  // tool, so the voice never goes quiet), and what a cut-off means.
+  return `[A voice call is live on ${where}: your replies are read aloud as written, and the chat shows only what has been said. Keep them short: two or three spoken sentences answer what he asked (offer more, don't give it); when he is thinking aloud rather than asking, a line at most. A lookup in his notes is one Lookup {query} call (it finds and reads together); independent calls go at once, not one after another. Anything that takes more than a few seconds goes to the Agent tool in background mode (it notifies you when it completes or fails), and so does a long change to a file (rebuilding a PDF, a sheet, many edits): say in a line that you've sent it and carry on; when it reports back, tell him the result. A quick write you make yourself (one file, a short script you then run) is fine: your own shell steps stop after 20 s, so run anything longer in the background. Say something was done only when it was. When he cuts you off, you are told what he heard: what you had not said yet was not said, so treat it as never said.]`;
 }
 
 // ---------------------------------------------------------------- calls
@@ -211,9 +207,10 @@ type Call = {
   /** The assistant message streaming now: its sentences, said at its end unless it calls a tool (then it was
    *  progress commentary, never said). */
   msg?: Msg | null;
-  /** Board blocks waiting for the voice to reach them: cue id → the block and the utterance it belongs to. The pipeline
-   *  posts the cue when the first word after it starts playing (voice-pipeline/bot.py CueTrack); a barge-in drops them. */
-  cues: Map<number, { src: string; utt: number; at: number; page?: number }>;
+  /** A page's blocks waiting for the voice to reach them: cue id → the block's place in the reply and its utterance. The
+   *  pipeline posts the cue when the first word after it starts playing (voice-pipeline/bot.py CueTrack); a barge-in
+   *  drops them. */
+  cues: Map<number, { utt: number; at: number; page: number }>;
   /** Captions: the words of `spoken` where the reply now playing starts, how many the voice has played (the pipeline's
    *  count since the last cut), how many of them the chat has, and whether the reply is all written. */
   replyFrom: number;
@@ -224,18 +221,14 @@ type Call = {
   /** A page's blocks (a fenced JSON block, vc.speak.follow) in the reply now playing, in order: the k-th is drawn
    *  when the voice reaches it (the conversation's voiceCue). */
   pageBlocks: number;
-  /** The board was put in front of him in this call. */
-  boardShown: boolean;
   /** What was spoken of the reply now playing (the pipeline's cut report says how many of its words he heard). */
   spoken: string;
   /** He cut the voice off: what he heard of that reply, for his next line's context. */
   cutNote: string | null;
-  /** His device silenced the voice because he started talking over it (its local barge-in): the board holds still too
-   *  (cues reached meanwhile wait in `heldCues`) until the device gives the sound back or the box takes the interruption. */
+  /** His device silenced the voice because he started talking over it (its local barge-in): a page's blocks hold still
+   *  too (cues reached meanwhile wait in `heldCues`) until the device gives the sound back or the box takes the interruption. */
   ducked: number | null;
   heldCues: { n: number; at: number | null }[];
-  /** Board blocks dropped undrawn since his last line. */
-  undrawn: number;
   /** The talker's opener of the reply now starting: where its words begin in `spoken` (the reply's captions start there
    *  once his line's turn starts; until then they wait, so the opener lands after his line in the chat). */
   openerFrom: number | null;
@@ -356,12 +349,10 @@ export async function startCall(d: BrainDeps, b: { convId?: unknown; device?: un
     cues: new Map(),
     cueSeq: 0,
     pageBlocks: 0,
-    boardShown: false,
     spoken: "",
     cutNote: null,
     ducked: null,
     heldCues: [],
-    undrawn: 0,
     replyFrom: 0,
     played: 0,
     captioned: 0,
@@ -475,9 +466,6 @@ function revokeSpeech(c: Call): void {
   c.utt++;
   c.speak.flush();
   c.msg = null;
-  // Board blocks of a reply that is over before the voice reached them were never drawn (a reply he talked over, the
-  // answer to half a line he then went on from): his next line says what the board really shows.
-  c.undrawn += drawCues(c);
   c.cues.clear();
   if (c.held) clearTimeout(c.held.timer);
   c.held = null;
@@ -485,9 +473,6 @@ function revokeSpeech(c: Call): void {
   c.channelSaid = false;
   for (const ch of c.channels) ch.write(`data: ${JSON.stringify({ interrupt: true, utt: c.utt })}\n\n`);
 }
-
-/** The board or page blocks waiting for the voice (not its captions). */
-const drawCues = (c: Call): number => c.cues.size;
 
 function onPi(d: BrainDeps, c: Call, ev: any): void {
   if (ev?.type === "vc_delivered" && c.steer?.clientId === ev.clientId) c.steer = null;
@@ -521,8 +506,6 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
   }
   if (ev?.type === "vc_turn_start") {
     revokeSpeech(c);
-    // A new reply: the last one's cue is not this one's (a board that comes up now starts from this reply's blocks).
-    if (c.pageBlocks) c.engine.voiceNote?.(c.convId, { voiceCue: null });
     c.pageBlocks = 0;
     // A new reply: its captions start where the voice's words are now (or where the talker's opener of it began).
     c.replyFrom = c.captioned = c.openerFrom ?? spokenWords(c.spoken).length;
@@ -555,7 +538,7 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
     const pieces = c.speak.push(String(ev.assistantMessageEvent.delta ?? ""));
     if (!m.commentary && c.armed) {
       m.pieces.push(...pieces);
-      // Said as it streams once it is clearly the reply: a second sentence, or a board block (progress commentary
+      // Said as it streams once it is clearly the reply: a second sentence, or a fenced block (progress commentary
       // before a tool call is one line: it still waits for the message's end, and is dropped if a tool call follows).
       // Until then the first sentence waits (~0.2 s of the model's writing); the voice used to wait for the whole message.
       if (!m.live && isReply(m.pieces)) m.live = true;
@@ -582,8 +565,8 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
       const content = ev.message.content;
       const text = Array.isArray(content) ? content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n") : content;
       // Once it streamed live, the rest of it; otherwise the final text is the answer (it supersedes the deltas), said
-      // in one piece as before — split only where a board block falls.
-      say(c, m.live || typeof text !== "string" ? [...m.pieces, ...rest] : /```board/i.test(text) ? speechPieces(text) : [toSpeech(text)]);
+      // in one piece as before.
+      say(c, m.live || typeof text !== "string" ? [...m.pieces, ...rest] : [toSpeech(text)]);
     }
   } else if (ev?.type === "tool_execution_start") {
     // Whether the reply said anything before reaching for a tool (nothing is said for it; the waiting line covers the wait):
@@ -622,17 +605,17 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
 }
 
 /** A message streaming is clearly the reply (said as it streams from then on), not progress commentary before a tool
- *  call ("I need to check the file first. Then I'll summarize it."): a board block, or more than a line or two of
+ *  call ("I need to check the file first. Then I'll summarize it."): a fenced block, or more than a line or two of
  *  speech. Shorter, it waits for the message's end (~0.1-0.3 s of the model's writing at the speeds measured). */
 export const LIVE_CHARS = 60;
 export const isReply = (pieces: string[]): boolean =>
   pieces.some(isCuePiece) || pieces.reduce((n, p) => n + (isCuePiece(p) ? 0 : p.length), 0) >= LIVE_CHARS;
 
-/** A board block's place in the speech, as the pipeline finds it (voice-pipeline/bot.py CueTrack strips it). */
+/** A page block's place in the speech, as the pipeline finds it (voice-pipeline/bot.py CueTrack strips it). */
 export const cueMark = (id: number): string => `\u27E6c${id}\u27E7`;
 
-/** Sentences to the voice: the open response if there is one, else the speak channel. A board block becomes a cue
- *  mark in its place: drawn when the pipeline says the voice reached it (POST …/cue). */
+/** Sentences to the voice: the open response if there is one, else the speak channel. A fenced block becomes a cue
+ *  mark in its place: a page following the chat draws it when the pipeline says the voice reached it (POST …/cue). */
 function say(c: Call, list: string[]): void {
   for (const piece of list) {
     let p = piece;
@@ -640,8 +623,8 @@ function say(c: Call, list: string[]): void {
     if (isCuePiece(p)) {
       if (!c.armed) continue;
       const id = ++c.cueSeq;
-      // The k-th block of the reply: the board (the page following this chat) puts it on when the voice gets here.
-      c.cues.set(id, { src: isBoardPiece(p) ? boardSource(p) : p.slice(PAGE_MARK.length), utt: c.utt, at: Date.now(), page: c.pageBlocks++ });
+      // The k-th block of the reply: a page following this chat draws it when the voice gets here.
+      c.cues.set(id, { utt: c.utt, at: Date.now(), page: c.pageBlocks++ });
       p = cueMark(id);
     }
     // The answer to the words he went on from: shown in the chat, never said (his newest words get the answer).
@@ -889,10 +872,7 @@ async function completions(d: BrainDeps, req: IncomingMessage, res: ServerRespon
   if (c.cutNote) {
     notes.push(c.cutNote);
     c.cutNote = null;
-  } else if (c.undrawn > 0) {
-    notes.push(`[${c.undrawn} board block(s) you wrote were never drawn (that reply was cut short or superseded before the voice reached them).]`);
   }
-  c.undrawn = 0;
   if (STOP_RE.test(text) && c.engine.stopWork) {
     // What he just asked for: work started since his previous line (never older work he didn't mention).
     const stopped: string[] = [];
@@ -962,12 +942,12 @@ function speakChannel(d: BrainDeps, req: IncomingMessage, res: ServerResponse, i
 export const spokenWords = (t: string): string[] => t.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
 
 /**
- * POST /api/v1/brain/call/<id>/cue: the pipeline's word on the board. {cue}: the voice reached that board block (the
- * first word after it started playing): it is drawn now. {cut: {words}}: the voice was interrupted after `words`
+ * POST /api/v1/brain/call/<id>/cue: the pipeline's word on where the voice is. {cue}: the voice reached that page block
+ * (the first word after it started playing): a page following the chat draws it now. {said}: words played (captions). {cut: {words}}: the voice was interrupted after `words`
  * words since its last interruption: blocks it had not reached are dropped, strokes on the page finish, and his next
  * line carries what he heard.
  */
-function boardCue(d: Pick<BrainDeps, "logDir" | "showBoard">, c: Call, b: any): { status: number; body: Record<string, unknown> } {
+function voiceCue(d: Pick<BrainDeps, "logDir">, c: Call, b: any): { status: number; body: Record<string, unknown> } {
   c.lastActive = Date.now();
   if (b?.cut && typeof b.cut === "object") {
     if (c.openerFrom !== null) c.replyFrom = c.openerFrom;
@@ -975,10 +955,10 @@ function boardCue(d: Pick<BrainDeps, "logDir" | "showBoard">, c: Call, b: any): 
     c.seam = null;
     const words = spokenWords(c.spoken);
     const heard = typeof b.cut.words === "number" && b.cut.words >= 0 ? Math.min(b.cut.words, words.length) : words.length;
-    const pending = drawCues(c);
+    const pending = c.cues.size;
     const cut = heard < words.length || pending > 0;
     if (cut) {
-      c.cutNote = `[He cut in while you were talking. He heard up to: "${heard ? "…" + words.slice(Math.max(0, heard - 16), heard).join(" ") : ""}"${heard < words.length ? `; the ${words.length - heard} words after that were not said` : ""}${pending ? `, and ${pending} board block(s) after that point were not drawn` : ""}.]`;
+      c.cutNote = `[He cut in while you were talking. He heard up to: "${heard ? "…" + words.slice(Math.max(0, heard - 16), heard).join(" ") : ""}"${heard < words.length ? `; the ${words.length - heard} words after that were not said` : ""}${pending ? `, and ${pending} block(s) after that point were not shown` : ""}.]`;
     }
     // What he heard is the reply's record, in the chat and in the agent's context (engine said()).
     if (cut || c.engine.isRunning(c.convId)) c.engine.said?.(c.convId, { end: "cut", text: words.slice(Math.min(c.replyFrom, heard), heard).join(" ") });
@@ -987,8 +967,7 @@ function boardCue(d: Pick<BrainDeps, "logDir" | "showBoard">, c: Call, b: any): 
     c.ducked = null;
     c.spoken = "";
     c.replyFrom = c.played = c.captioned = 0;
-    if (c.cutNote) c.undrawn = 0;
-    log(d, { ev: "board.cut", call: c.id, heard, of: words.length, pending, at: b.cut.at ?? null });
+    log(d, { ev: "voice.cut", call: c.id, heard, of: words.length, pending, at: b.cut.at ?? null });
     return { status: 200, body: { ok: true } };
   }
   if (typeof b?.said === "number" && b.cue === undefined) {
@@ -1013,27 +992,19 @@ function boardCue(d: Pick<BrainDeps, "logDir" | "showBoard">, c: Call, b: any): 
   if (cue && cue.utt === c.utt && c.ducked !== null && Date.now() - c.ducked < DUCK_HOLD_MS) {
     // He is talking over it on his device (silent there): drawn only if the voice comes back.
     c.heldCues.push({ n, at: typeof b?.at === "number" ? b.at : null });
-    log(d, { ev: "board.held", call: c.id, cue: n });
+    log(d, { ev: "cue.held", call: c.id, cue: n });
     return { status: 202, body: { held: true } };
   }
   if (!cue || cue.utt !== c.utt) {
-    log(d, { ev: "board.stale", call: c.id, cue: n });
-    return { status: 409, body: { error: "that board block is not current" } };
+    log(d, { ev: "cue.stale", call: c.id, cue: n });
+    return { status: 409, body: { error: "that block is not current" } };
   }
   c.cues.delete(n);
-  if (cue.page !== undefined) {
-    // A block of the reply: the voice reached it. The conversation says so; the board (the page following the chat)
-    // puts its k-th block of this reply on now. The first time in a call, the board comes up on his laptop.
-    c.engine.voiceNote?.(c.convId, { voiceCue: { k: cue.page, at: Date.now() } });
-    if (!c.boardShown && c.device === "laptop") {
-      c.boardShown = true;
-      (c.deps.showBoard ?? d.showBoard)?.(LESSON_PAGE);
-    }
-    log(d, { ev: "page.cue", call: c.id, cue: n, k: cue.page, waitedMs: Date.now() - cue.at, played: b?.at ?? null });
-    return { status: 200, body: { ok: true } };
-  }
-  log(d, { ev: "board.stale", call: c.id, cue: n, why: "not a block" });
-  return { status: 409, body: { error: "that cue is not a board block" } };
+  // A block of the reply: the voice reached it. The conversation says so; a page following the chat draws its k-th
+  // block of this reply now.
+  c.engine.voiceNote?.(c.convId, { voiceCue: { k: cue.page, at: Date.now() } });
+  log(d, { ev: "page.cue", call: c.id, cue: n, k: cue.page, waitedMs: Date.now() - cue.at, played: b?.at ?? null });
+  return { status: 200, body: { ok: true } };
 }
 
 /** The chat's captions of the reply playing: the words the voice has played that it does not have yet; once the reply is
@@ -1052,7 +1023,7 @@ function captions(c: Call): void {
   }
 }
 
-/** A device's local barge-in holds the board at most this long (it gives the sound back within 2 s: DUCK_MAX_MS). */
+/** A device's local barge-in holds a page's blocks at most this long (it gives the sound back within 2 s: DUCK_MAX_MS). */
 export const DUCK_HOLD_MS = 3_000;
 /** The sound came back because the reply went quiet: the box's cut, if there is one, arrives well within this. */
 export const DUCK_GRACE_MS = 1_200;
@@ -1060,12 +1031,12 @@ export const DUCK_GRACE_MS = 1_200;
 /** POST /api/v1/brain/call/<id>/duck {on, resumed}: his device silenced the voice (he talks over it) or gave it back.
  *  On: the strokes on the page finish now and cues wait; off and resumed (a "yeah", the voice goes on): the held cues
  *  are drawn; off because the reply went quiet: drawn after a grace, unless the box's cut drops them first. */
-function boardDuck(d: Pick<BrainDeps, "logDir" | "showBoard">, c: Call, on: boolean, resumed: boolean, o: { playoutMs?: number; confirm?: string } = {}): { status: number; body: Record<string, unknown> } {
+function voiceDuck(d: Pick<BrainDeps, "logDir">, c: Call, on: boolean, resumed: boolean, o: { playoutMs?: number; confirm?: string } = {}): { status: number; body: Record<string, unknown> } {
   c.lastActive = Date.now();
   if (o.confirm) {
     // A click or a key on his device while the voice is ducked: a real interruption, no words needed.
     for (const ch of c.channels) ch.write(`data: ${JSON.stringify({ hold: "confirm", by: o.confirm })}\n\n`);
-    log(d, { ev: "board.duck", call: c.id, confirm: o.confirm });
+    log(d, { ev: "voice.duck", call: c.id, confirm: o.confirm });
     return { status: 200, body: { ok: true } };
   }
   if (on) {
@@ -1074,26 +1045,26 @@ function boardDuck(d: Pick<BrainDeps, "logDir" | "showBoard">, c: Call, on: bool
     // while its word gate decides: his words cut it, a "mm-hmm" or a cough lets it go on from where it held.
     const playoutMs = typeof o.playoutMs === "number" && Number.isFinite(o.playoutMs) ? Math.round(o.playoutMs) : undefined;
     for (const ch of c.channels) ch.write(`data: ${JSON.stringify({ hold: true, ...(playoutMs !== undefined ? { playoutMs } : {}) })}\n\n`);
-    log(d, { ev: "board.duck", call: c.id, on: true, playoutMs: playoutMs ?? null });
+    log(d, { ev: "voice.duck", call: c.id, on: true, playoutMs: playoutMs ?? null });
     return { status: 200, body: { ok: true } };
   }
-  // The voice goes on (a "yeah"): the board goes on now, with what waited. The device gave the sound back because the
+  // The voice goes on (a "yeah"): the page's blocks go on now, with what waited. The device gave the sound back because the
   // reply went quiet: that is the box taking the interruption (its cut comes within moments and drops what waited) or
-  // only a pause between sentences while he still talks; either way the board keeps holding for DUCK_GRACE_MS, then
+  // only a pause between sentences while he still talks; either way the blocks keep holding for DUCK_GRACE_MS, then
   // goes on if no cut came (the simulated call: a cue drawn 70 ms after such an un-duck, 0.2 s before the cut).
   const held = c.heldCues.length;
   const release = () => {
     const h = c.heldCues;
     c.ducked = null;
     c.heldCues = [];
-    for (const x of h) if (c.cues.has(x.n)) boardCue(d, c, { cue: x.n, at: x.at });
+    for (const x of h) if (c.cues.has(x.n)) voiceCue(d, c, { cue: x.n, at: x.at });
   };
   if (resumed) release();
   else {
     const at = (c.ducked = Date.now());
     setTimeout(() => { if (c.ducked === at) release(); }, DUCK_GRACE_MS).unref?.();
   }
-  log(d, { ev: "board.duck", call: c.id, on: false, resumed, held });
+  log(d, { ev: "voice.duck", call: c.id, on: false, resumed, held });
   return { status: 200, body: { ok: true, held } };
 }
 
@@ -1178,7 +1149,7 @@ export const SPOKEN_MS = 150_000;
 
 /** The ElevenLabs model a page's speech uses: the call's (flash: ~0.2 s to audio). */
 export const SPEAK_MODEL = "eleven_flash_v2_5";
-/** A teacher's pace, the call's too (voice-pipeline/bot.py SPEECH_SPEED): at its own speed it ran 187-201 words a minute. */
+/** A slower pace, the call's too (voice-pipeline/bot.py SPEECH_SPEED): at its own speed it ran 187-201 words a minute. */
 export const SPEECH_SPEED = 0.88;
 
 /** Text said in Carl's voice for a page (vc.speak, src/liveBridge.ts): the ElevenLabs voice he picked when that voice is
@@ -1260,7 +1231,7 @@ export async function brainRoute(
     if (!loopback) return json(res, 403, { error: "loopback only" }), true;
     const c = callOf(req, decodeURIComponent(cue[1]!));
     if (!c) return json(res, 401, { error: "unknown call" }), true;
-    const r = boardCue(d, c, await readJson());
+    const r = voiceCue(d, c, await readJson());
     json(res, r.status, r.body);
     return true;
   }
@@ -1270,7 +1241,7 @@ export async function brainRoute(
     const c = calls.get(decodeURIComponent(duck[1]!));
     if (!c) return json(res, 404, { error: "no such call" }), true;
     const b = await readJson();
-    const r = boardDuck(d, c, b?.on === true, b?.resumed === true, { playoutMs: Number(b?.playoutMs), confirm: typeof b?.confirm === "string" ? b.confirm.slice(0, 20) : undefined });
+    const r = voiceDuck(d, c, b?.on === true, b?.resumed === true, { playoutMs: Number(b?.playoutMs), confirm: typeof b?.confirm === "string" ? b.confirm.slice(0, 20) : undefined });
     json(res, r.status, r.body);
     return true;
   }
@@ -1309,7 +1280,7 @@ export async function brainRoute(
     if (!/^[A-Za-z0-9_-]{1,80}$/.test(convId)) return json(res, 400, { error: "convId required" }), true;
     const e = await d.engine();
     e.setSpoken?.(convId, b?.on === false ? 0 : SPOKEN_MS);
-    // A board opened on this chat: its session comes up now (warm start), not on the first thing he asks there.
+    // A page that reads this chat aloud opened: its session comes up now (warm start), not on the first thing he asks there.
     if (b?.on !== false) void e.prepare?.(convId);
     log(d, { ev: "spoken", convId, on: b?.on !== false });
     json(res, 200, { ok: true, convId, on: b?.on !== false, ms: b?.on === false ? 0 : SPOKEN_MS });

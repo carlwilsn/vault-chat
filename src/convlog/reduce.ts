@@ -294,7 +294,7 @@ function onEntry(d: Draft, r: Extract<LogRecord, { type: "entry" }>): void {
     }
     if (data.kind === "said") {
       // A reply a voice said (a call's, or a page reading the chat aloud): what the chat keeps of it is what was said —
-      // its captions, never its raw blocks (they went to the board) and, when he cut it off, nothing he did not hear.
+      // its captions, never its raw blocks and, when he cut it off, nothing he did not hear.
       saidReply(d, typeof data.after === "string" ? data.after : null, String(data.text ?? ""), data.cut === true, r.at);
       return;
     }
@@ -310,7 +310,7 @@ function onEntry(d: Draft, r: Extract<LogRecord, { type: "entry" }>): void {
 }
 
 /** A reply's lines that only show a page or a picture (`![...](...)`): they stay when the reply becomes its captions
- *  (the page is the board the voice draws on). */
+ *  (a page following the voice is one). */
 export function embedLines(text: string): string[] {
   return String(text ?? "").split("\n").filter((l) => /^\s*!\[[^\]\n]*\]\([^)\n]+\)\s*$/.test(l)).map((l) => l.trim());
 }
