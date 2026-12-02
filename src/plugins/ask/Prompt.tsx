@@ -7,7 +7,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createPortal } from "react-dom";
-import { StreamingMarkdown } from "../../Markdown";
+import { Markdown, StreamingMarkdown } from "../../Markdown";
 import { Check, X, Loader2, CornerDownLeft, MessageSquare, StickyNote, Camera } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "../../store";
@@ -29,6 +29,13 @@ const MIN_VERTICAL_SPACE = 160;
 
 /** What the proposal puts in (a range of the file is already fixed when the box resolved it; code fences only wrap an unresolved one). */
 const proposalText = (p: EditProposal): string => (p.from === undefined ? stripCodeFence(p.newText) : p.newText);
+/** The card shows what the proposal adds as it will look: a markdown file's text rendered, code highlighted in a fence. */
+const isMarkdownLang = (lang?: string): boolean => !lang || /^(md|markdown|mdx)$/i.test(lang);
+const renderedProposal = (text: string, lang?: string): string => {
+  if (isMarkdownLang(lang)) return text;
+  const fence = "`".repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map((m) => m.length + 1)));
+  return `${fence}${lang ?? ""}\n${text}\n${fence}`;
+};
 
 export type AskPromptProps = {
   request: InlineEditRequest;
@@ -979,11 +986,14 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
                   <div className="border-b border-border/60 px-2 py-0.5 text-[10.5px] text-muted-foreground">
                     {proposal.kind === "insert" ? "Proposed insert" : proposal.kind === "delete" ? "Proposed delete" : "Proposed edit"}{proposal.note ? ` · ${proposal.note}` : ""} · Enter accepts, Esc rejects
                   </div>
-                  {(proposal.removed ?? (proposal.from === undefined ? request.selection : "")) && (
-                    <pre data-testid="proposed-removed" className="m-0 max-h-[160px] overflow-auto whitespace-pre-wrap bg-destructive/10 px-2 py-1 text-[12px] text-foreground/70 line-through">{proposal.removed ?? request.selection}</pre>
-                  )}
-                  {proposal.newText !== "" && (
-                    <pre data-testid="proposed-added" className="m-0 max-h-[240px] overflow-auto whitespace-pre-wrap bg-primary/10 px-2 py-1 text-[12px] text-foreground">{proposalText(proposal)}</pre>
+                  {proposal.newText === "" ? (
+                    (proposal.removed ?? request.selection) && (
+                      <pre data-testid="proposed-removed" className="m-0 max-h-[160px] overflow-auto whitespace-pre-wrap bg-destructive/10 px-2 py-1 text-[12px] text-foreground/70 line-through">{proposal.removed ?? request.selection}</pre>
+                    )
+                  ) : (
+                    <div data-testid="proposed-added" className="max-h-[240px] overflow-auto px-2 py-1">
+                      <Markdown source={renderedProposal(proposalText(proposal), request.language)} profile={isMarkdownLang(request.language) ? "note" : "chat"} />
+                    </div>
                   )}
                 </div>
               )}
