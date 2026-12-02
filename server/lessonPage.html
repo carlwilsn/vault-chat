@@ -209,6 +209,9 @@ apply();
 var owner=null,boards={},got=false,wantChat=null;
 function emptyScene(){return {items:[],cam:{x:-PAD,y:-72,z:1},next:1};}
 function toChat(id){if(!got){wantChat=id;return;}if(!id||id===owner)return;
+  // What this page drew from the reply before it learned whose it is (the chat's id arrives after its first blocks on a
+  // new chat's call) is that chat's board, not an earlier one: kept, not parked (the board went blank mid-lesson).
+  if(!owner&&n>0){owner=id;vc.state.set("chat",id).catch(function(){});return;}
   if(owner||scene.items.length){boards[owner||"earlier"]=JSON.parse(JSON.stringify(scene));}
   var keys=Object.keys(boards);if(keys.length>30)delete boards[keys[0]];
   var next=boards[id]||emptyScene();delete boards[id];owner=id;
