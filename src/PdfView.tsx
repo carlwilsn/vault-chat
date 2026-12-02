@@ -761,6 +761,9 @@ export function PdfView({
       const image = imageOfRect(rect);
       // Need either text or an image to be useful.
       if (!captured && !image) return;
+      // What he marked is where he points: the shared context (app/context selection) and the agent's "you" layer
+      // ("current selection") have it, so "what's this?" on a call answers about it (the live-agency bench, V5).
+      if (captured && captured.trim()) useStore.getState().setEditorSelection({ path: useStore.getState().currentFile || path, text: captured, lineStart: 0, lineEnd: 0 });
 
       setMarqueeOn(false);
       // Drag direction — popover opens on the side the mouse ended.
