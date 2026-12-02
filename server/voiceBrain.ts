@@ -595,7 +595,7 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
 /** A message streaming is clearly the reply (said as it streams from then on), not progress commentary before a tool
  *  call ("I need to check the file first. Then I'll summarize it."): a board block, or more than a line or two of
  *  speech. Shorter, it waits for the message's end (~0.1-0.3 s of the model's writing at the speeds measured). */
-export const LIVE_CHARS = 140;
+export const LIVE_CHARS = 60;
 export const isReply = (pieces: string[]): boolean =>
   pieces.some(isCuePiece) || pieces.reduce((n, p) => n + (isCuePiece(p) ? 0 : p.length), 0) >= LIVE_CHARS;
 

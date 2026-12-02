@@ -12,7 +12,7 @@
 //   queue      push with priority:"later" — its own next turn;
 //   take back  cancelAsyncMessage(uuid) — withdrawn if not delivered yet;
 //   stop       interrupt() — returns in ~5 ms, and the session still takes input.
-import { BUILTIN_TOOL_NAMES, query, type ModelInfo, type Options, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { BUILTIN_TOOL_NAMES, prewarm, query, type ModelInfo, type SpareProcess, type Options, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
 import type { Effort } from "../backend";
 
@@ -109,7 +109,75 @@ export class ClaudeSession {
   private ending = false;
   private pump: Promise<void> | null = null;
 
-  constructor(private readonly o: SessionOptions) {}
+  constructor(private o: SessionOptions) {}
+
+  /** A parked Claude Code process (prewarm), started before the session it will serve is known. */
+  private spare: SpareProcess | null = null;
+
+  /** The options every session of the box shares (what a spare is started with: its folder, model and prompt come with
+   *  the claim). */
+  private shared(): Options {
+    return {
+      pathToClaudeCodeExecutable: this.o.cli,
+      includePartialMessages: true,
+      permissionMode: "bypassPermissions",
+      allowDangerouslySkipPermissions: true,
+      env: this.o.env,
+      ...(this.o.allowedTools ? { allowedTools: this.o.allowedTools } : {}),
+      disallowedTools: [...(this.o.disallowedTools ?? CLAUDE_BUILTINS_OFF)],
+      settingSources: this.o.settingSources ?? [],
+      settings: JSON.stringify({ autoMemoryEnabled: false }),
+      ...(this.o.onCompacted || this.o.onPrompt || this.o.onToolUse || this.o.onWrote ? { hooks: this.hooks() } : {}),
+    };
+  }
+
+  /**
+   * Start the CLI now, parked, for a session not known yet (a new chat's first turn then pays no process start, tool
+   * load or MCP handshake: claim()). The hooks are this object's, so they serve whichever session claims it.
+   */
+  async prewarm(): Promise<void> {
+    this.spare = await prewarm({ options: { ...this.shared(), cwd: this.o.cwd, systemPrompt: { type: "preset", preset: "claude_code" } }, initializeTimeoutMs: 60_000 });
+  }
+
+  /**
+   * Bind the parked process to this session (`o`: the thread's own options) and begin reading. False: it could not be
+   * claimed (start the session with start() instead; nothing was sent). Its MCP servers are set before any message.
+   */
+  async claim(o: SessionOptions): Promise<boolean> {
+    const spare = this.spare;
+    if (!spare || this.q) return false;
+    this.o = o;
+    this.spare = null;
+    let q: Query;
+    try {
+      q = spare.claim({
+        prompt: this.input(),
+        options: { cwd: o.cwd, model: o.model, permissionMode: "bypassPermissions", ...(o.instructions ? { appendSystemPrompt: o.instructions } : {}), ...(o.effort ? { settings: { effortLevel: o.effort } } : {}) },
+      });
+    } catch (e) {
+      this.o.log?.(`spare claim refused at once: ${(e as Error).message}`);
+      return false;
+    }
+    const ok = await Promise.race([
+      spare.claimed.then(() => true, (e: Error) => /^option_not_applied/.test(String(e?.message ?? "")) || (this.o.log?.(`spare claim refused: ${e?.message}`), false)),
+      new Promise<boolean>((r) => setTimeout(() => r(false), 8_000)),
+    ]);
+    if (!ok) {
+      void spare.close?.();
+      return false;
+    }
+    this.q = q;
+    this.pump = this.read(q);
+    if (o.mcpServers) await this.setMcpServers(o.mcpServers as Record<string, unknown>);
+    return true;
+  }
+
+  /** Let a parked process go (it was never claimed). */
+  dropSpare(): void {
+    const s = this.spare;
+    this.spare = null;
+    void s?.close?.();
+  }
 
   /** Start the CLI and begin reading its messages. Resolves once it is reading (not when the turn ends). */
   start(): void {
@@ -153,7 +221,7 @@ export class ClaudeSession {
             async (input) => {
               // A session starts for several reasons; only a summary loses context.
               if ((input as { source?: string }).source !== "compact") return {};
-              const additionalContext = (await this.o.onCompacted!().catch(() => "")) || "";
+              const additionalContext = (await (this.o.onCompacted?.() ?? Promise.resolve("")).catch(() => "")) || "";
               return additionalContext ? { hookSpecificOutput: { hookEventName: "SessionStart" as const, additionalContext } } : {};
             },
           ],
@@ -167,7 +235,7 @@ export class ClaudeSession {
         {
           hooks: [
             async () => {
-              const additionalContext = (await this.o.onPrompt!().catch(() => "")) || "";
+              const additionalContext = (await (this.o.onPrompt?.() ?? Promise.resolve("")).catch(() => "")) || "";
               return additionalContext ? { hookSpecificOutput: { hookEventName: "UserPromptSubmit" as const, additionalContext } } : {};
             },
           ],
@@ -185,7 +253,7 @@ export class ClaudeSession {
               const { tool_name: tool, tool_input: args, agent_id: agentId } = input as { tool_name?: string; tool_input?: Record<string, unknown>; agent_id?: string };
               let why: string | null | { input: Record<string, unknown> };
               try {
-                why = await this.o.onToolUse!(String(tool ?? ""), args ?? {}, { ...(agentId ? { agentId } : {}) });
+                why = this.o.onToolUse ? await this.o.onToolUse(String(tool ?? ""), args ?? {}, { ...(agentId ? { agentId } : {}) }) : null;
               } catch (e) {
                 why = `vault-chat could not check that call: ${(e as Error).message}`;
               }
@@ -204,7 +272,7 @@ export class ClaudeSession {
           matcher: "Bash|Write|Edit|MultiEdit|NotebookEdit",
           hooks: [
             async () => {
-              await this.o.onWrote!().catch(() => undefined);
+              await this.o.onWrote?.().catch(() => undefined);
               return {};
             },
           ],

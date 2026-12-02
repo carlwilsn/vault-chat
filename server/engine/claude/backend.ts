@@ -332,6 +332,8 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     this.reaper.unref?.();
     this.log(`Claude Code ${this.version} at ${this.o.install.cli} (${this.o.install.source})`);
     this.emit("up");
+    // A new chat in the vault's own folder starts on a parked process (the commonest first turn).
+    if (this.o.vault) setTimeout(() => void this.warmSpare(this.o.vault), 3_000).unref?.();
   }
 
   async ready(_ms?: number): Promise<boolean> {
@@ -487,6 +489,8 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
   }
 
   stop(): void {
+    this.spare?.session.dropSpare();
+    this.spare = null;
     if (this.reaper) clearInterval(this.reaper);
     this.reaper = null;
     for (const id of [...this.live.keys()]) this.closeLive(id);
@@ -976,7 +980,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     // Rewritten at each session start, so a near-cap reminder and the import are current.
     const memory = writeClaudeMd(this.o.paths.configDir, this.o.vault);
     const translator = new ClaudeTranslator();
-    const session = new ClaudeSession({
+    const so: ConstructorParameters<typeof ClaudeSession>[0] = {
       // The same outer sandbox pi runs in, with Claude Code's own config dir
       // carved back out: the state dir is read-only in there, and the CLI has to
       // be able to write its own config and (phase 6) keep its sign-in.
@@ -1054,10 +1058,22 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         if (this.live.get(threadId)?.session === session) this.onClosed(threadId, error);
       },
       log: (s) => this.log(s),
-    });
+    };
+    // A new chat takes the parked process (warmSpare): no process start, tool load or MCP handshake before its first
+    // word. Anything else (a resumed session, no spare for its folder, a refused claim) starts as before.
+    let session: ClaudeSession | null = null;
+    const spare = !t.sessionId ? await this.takeSpare(t.cwd) : null;
+    if (spare) {
+      const t0 = Date.now();
+      if (await spare.claim(so)) session = spare;
+      this.log(`spare ${session ? "claimed" : "refused"} for ${threadId} in ${Date.now() - t0} ms`);
+    }
+    if (!session) session = new ClaudeSession(so);
     const live: Live = { id: threadId, session, translator, turnId: null, lastUsed: Date.now(), pending: new Map(), revoke: tools?.revoke ?? null, refreshTools: tools?.refresh ?? null, memory };
     this.live.set(threadId, live);
-    session.start();
+    if (session !== spare) session.start();
+    // The next new chat in this folder gets a spare too.
+    void this.warmSpare(t.cwd);
     // What the runtime calls its models, asked once per box: the picker shows
     // those names, so vault-chat never keeps a version number of its own.
     // Asked again on a new session once the answer is over an hour old, so a
@@ -1068,6 +1084,54 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       void this.learnModels(session);
     }
     return live;
+  }
+
+  /** A parked Claude Code process for the next new chat in a folder (one at a time; ClaudeSession.prewarm). */
+  private spare: { cwd: string; session: ClaudeSession; ready: Promise<boolean> } | null = null;
+
+  /** Park a process for the next new chat in `cwd` (the vault's own folder at start; each chat's after it opens). */
+  warmSpare(cwd: string): Promise<boolean> {
+    if (this.spare?.cwd === cwd) return this.spare.ready;
+    if (process.env.VC_CLAUDE_SPARE === "off" || this.cannotRun()) return Promise.resolve(false);
+    this.spare?.session.dropSpare();
+    const own = this.ownFileTools();
+    const extra = Object.keys(this.o.mcpServers?.("") ?? {});
+    const session = new ClaudeSession({
+      cli: sandboxedCli({ install: this.o.install, dir: this.o.paths.binDir, name: "claude-spare", sandbox: this.o.sandbox?.() ?? null, writable: [this.o.paths.configDir, cwd] }),
+      cwd,
+      model: "haiku",
+      configDir: this.o.paths.configDir,
+      settingSources: ["user"],
+      env: this.o.env(),
+      allowedTools: [...(this.o.mcp ? [MCP_SERVER, ...extra].map((n) => `mcp__${n}`) : []), ...OWN_TOOLS.filter((n) => own || !OWN_FILE_TOOLS.includes(n))],
+      disallowedTools: CLAUDE_BUILTINS_OFF.filter((n) => !OWN_TOOLS.includes(n) || (!own && OWN_FILE_TOOLS.includes(n))),
+      // Placeholders: the claim puts the thread's own in (the hooks call whichever are there then).
+      ...(own ? { onToolUse: async () => null } : {}),
+      onPrompt: async () => "",
+      onCompacted: async () => "",
+      onWrote: async () => {},
+      onMessage: () => {},
+      onClosed: () => {},
+      log: (s) => this.log(s),
+    });
+    const ready = session.prewarm().then(
+      () => true,
+      (e) => {
+        this.log(`no spare for ${cwd}: ${(e as Error).message}`);
+        if (this.spare?.session === session) this.spare = null;
+        return false;
+      },
+    );
+    this.spare = { cwd, session, ready };
+    return ready;
+  }
+
+  /** The parked process for `cwd`, once it is up (null: none). */
+  private async takeSpare(cwd: string): Promise<ClaudeSession | null> {
+    const s = this.spare;
+    if (!s || s.cwd !== cwd) return null;
+    this.spare = null;
+    return (await s.ready) ? s.session : null;
   }
 
   /**

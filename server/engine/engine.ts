@@ -452,6 +452,9 @@ const TITLE_INSTRUCTIONS =
   "like a heading: no quotes, no trailing punctuation, no \"Title:\". Not a question, and not a copy of the first message.";
 
 /** In front of each line of his in a chat a page reads aloud (vc.speak.follow). */
+/** A new chat this soon after a chat was read aloud is read aloud too (spokenNow). */
+export const SPOKEN_SESSION_MS = 30 * 60_000;
+
 /** A voice that said nothing for this long has ended (its page went away). */
 export const SAYING_IDLE_MS = 90_000;
 
@@ -2018,14 +2021,23 @@ export class Engine {
   }
 
   setSpoken(convId: string, ms: number): void {
-    if (ms > 0) this.spoken.set(convId, Date.now() + Math.min(ms, 10 * 60_000));
-    else this.spoken.delete(convId);
+    if (ms > 0) {
+      this.spoken.set(convId, Date.now() + Math.min(ms, 10 * 60_000));
+      this.spokenAt = Date.now();
+    } else this.spoken.delete(convId);
   }
   spokenNow(convId: string): boolean {
     const until = this.spoken.get(convId);
     if (until && until < Date.now()) this.spoken.delete(convId);
-    return !!until && until >= Date.now();
+    if (!!until && until >= Date.now()) return true;
+    // A new chat while he is in a spoken session (a page read a chat aloud in this vault a moment ago, or a call is
+    // live): its first reply is read aloud too, so it answers as one does (its first words at once). Without this a
+    // new chat's lesson thought for 10 s before its first word (test box, 2026-12-01: Opus, words at 14.7 s).
+    const fresh = !(this.picture(convId)?.items ?? []).some((it) => it.kind === "assistant");
+    return fresh && (Date.now() - this.spokenAt < SPOKEN_SESSION_MS || this.talkers.size > 0);
   }
+  /** When a page last read a chat of this vault aloud. */
+  private spokenAt = 0;
 
   /** pi's events of `convId`'s turns as they happen, plus {type: "vc_turn_end"} at each turn's end. Returns the unsubscribe. */
   tap(convId: string, fn: (ev: any) => void): () => void {
