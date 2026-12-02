@@ -22,6 +22,8 @@ export type ChatSnapshot = {
   call?: boolean;
   /** The call's voice reached the k-th page block of the reply now playing. */
   cue?: { k: number; at: number };
+  /** A voice is still saying the reply (its captions run): on a call it plays on well after the turn has ended. */
+  saying?: boolean;
 };
 
 export type PageChatEvent =
@@ -84,7 +86,11 @@ export function chatFollower(emit: (e: PageChatEvent) => void): { update(s: Chat
         running = s.running;
         text = replyOf(s);
         // The reply so far (initial), or the last one, ended (a page drawn again just after its turn ended goes on with it).
-        if (text) emit({ type: "reply", text, delta: text, initial: true, ...(running ? {} : { ended: true }) });
+        // On a call the reply is still playing while the voice says it, though its turn may be over.
+        const playing = running || (call && !!s.saying);
+        if (text) emit({ type: "reply", text, delta: text, initial: true, ...(playing ? {} : { ended: true }) });
+        // A board that comes up mid-reply on a call (shown at the voice's first block): the blocks the voice has reached.
+        if (text && playing && call && s.cue) emit({ type: "cue", k: s.cue.k });
         return;
       }
       for (const [i, m] of users.entries()) {

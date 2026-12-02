@@ -210,6 +210,39 @@ test("vc.speak.follow on a voice call: the call is the voice; each JSON block is
   assert.deepEqual(got, ['{"a":1}', '{"b":2}']);
 });
 
+test("a board shown mid-reply on a call (at the voice's first block) draws what the voice reached, and says nothing", async () => {
+  // The follower: the call, the reply so far, then the cue it is at.
+  const ev: PageChatEvent[] = [];
+  const u = (id: string, content: string) => ({ id, role: "user", content });
+  chatFollower((e) => ev.push(e)).update({ messages: [u("1", "teach me")], live: 'First.\n```stage\n{"a":1}\n```\nSecond.', running: true, call: true, cue: { k: 0, at: 5 } });
+  assert.deepEqual(ev.map((e) => e.type), ["call", "reply", "cue"]);
+  // The turn is over but the call's voice still says the reply (it plays on long after the text is written): the same.
+  const late: PageChatEvent[] = [];
+  chatFollower((e) => late.push(e)).update({ messages: [u("1", "teach me"), { id: "2", role: "assistant", content: 'First.\n```stage\n{"a":1}\n```\n' }], live: "", running: false, call: true, saying: true, cue: { k: 0, at: 5 } });
+  assert.deepEqual(plain(late).map((e: any) => [e.type, e.ended ?? false]), [["call", false], ["reply", false], ["cue", false]]);
+  // The voice done with it: the reply is over, no cue replayed.
+  const quiet: PageChatEvent[] = [];
+  chatFollower((e) => quiet.push(e)).update({ messages: [u("1", "teach me")], live: "First.", running: false, call: true, cue: { k: 0, at: 5 } });
+  assert.deepEqual(plain(quiet).map((e: any) => [e.type, e.ended ?? false]), [["call", false], ["reply", true]]);
+  // The page: the reply from its start, the reached block drawn, nothing said.
+  const asked: string[] = [];
+  const { vc, sent, host } = pageWith((p, i) => { const b = JSON.parse(i.body); if (!b.warm) asked.push(b.text); return { audio: "AAAA" }; });
+  const got: string[] = [];
+  vc.speak.follow({ onBlock: (b: any) => got.push(b.body) });
+  await tick();
+  const sub = sent.find((m) => m.op === "chat-sub");
+  const chat = (event: any) => host({ id: sub.id, ev: "chat", event });
+  const t = 'First.\n```stage\n{"a":1}\n```\nSecond.\n```stage\n{"b":2}\n```\n';
+  chat({ type: "call", on: true });
+  chat({ type: "reply", text: t, delta: t, initial: true });
+  chat({ type: "cue", k: 0 });
+  assert.deepEqual(got, ['{"a":1}']);
+  chat({ type: "cue", k: 1 });
+  assert.deepEqual(got, ['{"a":1}', '{"b":2}']);
+  await tick(700);
+  assert.deepEqual(asked, []);
+});
+
 test("the chat follower reads what the agent said beside its tool calls, even folded under Thought", () => {
   const ev: PageChatEvent[] = [];
   const f = chatFollower((e) => ev.push(e));

@@ -480,7 +480,8 @@ vc.speak.follow=function(h){
     if(e.type==="reply"){
       // The same page shown again (its frame was drawn anew, as when the reply's turn ends): on from where it was.
       if(e.initial&&typeof e.resumeAt==="number"){buf=e.text;pos=Math.max(0,Math.min(e.resumeAt,buf.length));if(pos>0)first=false;nblock=fences(buf.slice(0,pos));drawn(nblock);pump(!!e.ended);return;}
-      if(e.initial&&(e.ended||h.fromStart!==true&&!e.mine)){buf=e.text;pos=e.text.length;return;}
+      // On a call the page never speaks: a board shown mid-reply takes the reply from its start and draws what the voice reached.
+      if(e.initial&&(e.ended||h.fromStart!==true&&!e.mine&&!callOn)){buf=e.text;pos=e.text.length;return;}
       if(!gated)drawn(nblock);
       if(e.reset||e.text.indexOf(buf)!==0){buf=e.text;pos=Math.min(pos,buf.length);}else buf=e.text;
       pump(false);return;

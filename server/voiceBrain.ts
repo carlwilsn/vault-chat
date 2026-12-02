@@ -502,6 +502,8 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
   }
   if (ev?.type === "vc_turn_start") {
     revokeSpeech(c);
+    // A new reply: the last one's cue is not this one's (a board that comes up now starts from this reply's blocks).
+    if (c.pageBlocks) c.engine.voiceNote?.(c.convId, { voiceCue: null });
     c.pageBlocks = 0;
     // A new reply: its captions start where the voice's words are now.
     c.replyFrom = c.captioned = spokenWords(c.spoken).length;
