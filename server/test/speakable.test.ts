@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { BOARD_MARK, CODE_LINE, PAGE_MARK, Speakable, TABLE_LINE, boardSource, isBoardPiece, isCuePiece, speechPieces, toSpeech } from "../speakable";
+import { BOARD_MARK, PAGE_MARK, Speakable, TABLE_LINE, boardSource, isBoardPiece, isCuePiece, speechPieces, toSpeech } from "../speakable";
 import { speechReady } from "../speakMath";
 
 const REAL: string[] = JSON.parse(readFileSync(join(__dirname, "voiceReplies.json"), "utf8"));
@@ -44,9 +44,9 @@ describe("markdown → speech (one rule, deterministic)", () => {
     expect(s).toMatch(/less than or equal to/);
   });
 
-  it("code blocks and tables are one plain line each; the prose around them is read", () => {
-    expect(toSpeech(CODE_REPLY)).toBe(`Here's the fix: There's a python code block in the chat. Run it again and it should pass.`);
-    expect(toSpeech("```\nx\n```")).toBe(CODE_LINE);
+  it("a code block goes on the board and is never said; a table is one plain line; the prose around them is read", () => {
+    expect(toSpeech(CODE_REPLY)).toBe(`Here's the fix: Run it again and it should pass.`);
+    expect(toSpeech("```\nx\n```")).toBe("");
     expect(toSpeech(TABLE_REPLY)).toBe(`Compare them: ${TABLE_LINE} A wins.`);
   });
 
@@ -97,7 +97,7 @@ describe("streaming says exactly the whole rendering", () => {
     expect(s.push(" here. ")).toHaveLength(1);
     const c = new Speakable();
     expect(c.push("```\nprint('a. b')\n")).toEqual([]);
-    expect(c.push("```\n")).toEqual([PAGE_MARK + "print('a. b')", CODE_LINE]);
+    expect(c.push("```\n")).toEqual([PAGE_MARK + "print('a. b')"]);
   });
 });
 
@@ -113,7 +113,7 @@ describe("board blocks: drawn, never said", () => {
     const want = ["[eq #m m_t = \\beta_1 m_{t-1}]", "Adam keeps a running average of the gradient.", "Then one of its square.", "[eq #v v_t = g_t^2]", "The second, v, averages squares."];
     expect(shown(speechPieces(lecture))).toEqual(want);
     expect(toSpeech(lecture)).toBe("Adam keeps a running average of the gradient. Then one of its square. The second, v, averages squares.");
-    expect(toSpeech(lecture)).not.toContain(CODE_LINE.slice(0, 10));
+    expect(toSpeech(lecture)).not.toContain("code block");
     for (const size of [1, 3, 7, 40]) {
       const s = new Speakable();
       const out: string[] = [];
@@ -124,10 +124,10 @@ describe("board blocks: drawn, never said", () => {
     }
   });
 
-  it("an empty block says and draws nothing; other fences are still a code block", () => {
+  it("an empty block says and draws nothing; any other block is a cue for the board, never said", () => {
     expect(speechPieces("```board\n```\nHi.")).toEqual(["Hi."]);
-    // Any other block is a cue for a page (drawn when the voice reaches it), and code is still said to be there.
-    expect(speechPieces("```python\nx=1\n```")).toEqual([PAGE_MARK + "x=1", "There's a python code block in the chat."]);
+    // Any other block is a cue for the board (put on it when the voice reaches it), never said.
+    expect(speechPieces("```python\nx=1\n```")).toEqual([PAGE_MARK + "x=1"]);
     expect(BOARD_MARK.startsWith("\u0000")).toBe(true); // no text a model writes starts so
   });
 });

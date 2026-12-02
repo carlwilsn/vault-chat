@@ -1,73 +1,11 @@
-// The lesson page keeps what is being said on screen (server/lessonPage.html fit()), and the chat shows a block of the
-// reply read aloud no earlier than the page draws it (src/voiceGate.ts, vc.speak.follow's chat-drawn).
-// Seen 2026-12-01 in tutor-chat-v2.mp4: the page's blocks scrolled out of view (and moved the chat), and the chat
-// showed the lesson's math before the voice reached it.
+// The chat shows a block of the reply read aloud no earlier than the board draws it (src/voiceGate.ts,
+// vc.speak.follow's chat-drawn). Seen 2026-12-01 in tutor-chat-v2.mp4: the chat showed the lesson's math before the
+// voice reached it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { readFileSync } from "node:fs";
 import { liveScript } from "../../src/liveBridge.ts";
 import { drawnOf, dropDrawnSoon, gateFences, gateReply, setDrawn } from "../../src/voiceGate.ts";
-
-const LESSON = readFileSync(new URL("../../server/lessonPage.html", import.meta.url), "utf8");
-
-/** The lesson page's script on a fake frame: each block's natural size from `size(html)`, zoom scales it. */
-function lessonPage(frameH: number, size: (html: string) => { w: number; h: number }) {
-  const script = [...LESSON.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!).find((s) => s.includes("vc.speak.follow"))!;
-  const W = 900;
-  const el = (id = "") => {
-    const e: any = {
-      id, className: "", innerHTML: "", textContent: "", style: { display: "", zoom: "" }, children: [] as any[],
-      classList: { add() {} },
-      appendChild(c: any) { e.children.push(c); return c; },
-      get clientWidth() { return W; },
-      get scrollWidth() { return Math.max(W, size(e.innerHTML || e.textContent).w); },
-      getBoundingClientRect() {
-        if (e.id === "h") return { height: 30 };
-        if (e.style.display === "none") return { height: 0 };
-        const z = e.style.zoom === "" ? 1 : Number(e.style.zoom);
-        return { height: size(e.innerHTML || e.textContent).h * z };
-      },
-    };
-    return e;
-  };
-  const h = el("h"), b = el("b");
-  b.children.push(h);
-  let follow: any = null;
-  const state: Record<string, unknown> = {};
-  const win: any = {
-    innerHeight: frameH,
-    document: { getElementById: (id: string) => (id === "b" ? b : id === "h" ? h : null), createElement: () => el() },
-    getComputedStyle: () => ({ paddingTop: "16px", paddingBottom: "16px" }),
-    requestAnimationFrame: (f: () => void) => (f(), 1), cancelAnimationFrame() {}, setTimeout: () => 1, addEventListener() {},
-    katex: { renderToString: (t: string) => `<k>${t}</k>` },
-    vc: { speak: { follow: (o: any) => (follow = o) }, state: { set: (k: string, v: unknown) => (state[k] = v) } },
-  };
-  win.window = win;
-  vm.runInNewContext(script, win);
-  const items = () => b.children.filter((c: any) => c.id !== "h");
-  return { draw: (lang: string, body: string) => follow.onBlock({ lang, body }), user: (text: string) => follow.onUser({ text }), items, state, avail: frameH - 30 - 32 };
-}
-
-test("the lesson page never scrolls: it keeps the newest blocks that fit, hides older ones, and scales one too big", () => {
-  assert.ok(!/scrollIntoView|scrollTo\(|scrollBy\(/.test(LESSON), "no scrolling (it moved the chat the frame is in)");
-  assert.match(LESSON, /html,body\{[^}]*overflow:hidden/);
-  const page = lessonPage(400, (html) => ({ w: html.includes("wide") ? 1800 : 600, h: html.includes("tall") ? 900 : 100 }));
-  for (let i = 0; i < 3; i++) page.draw("math", `x_${i}`);
-  const shown = () => page.items().filter((e: any) => e.style.display !== "none");
-  assert.equal(shown().length, 3, "three fit in 338 px");
-  page.draw("math", "x_3");
-  assert.equal(shown().length, 3, "the fourth pushes the first out");
-  assert.equal(page.items()[0].style.display, "none");
-  assert.equal(shown().at(-1), page.items().at(-1), "the newest is always shown");
-  page.user("wait, why the square root?");
-  page.draw("math", "\\text{tall}");
-  assert.deepEqual(shown(), [page.items().at(-1)], "a block taller than the frame: alone");
-  assert.ok(page.items().at(-1).getBoundingClientRect().height <= page.avail + 0.5, "scaled to fit the frame");
-  page.draw("math", "\\text{wide}");
-  assert.equal(Number(page.items().at(-1).style.zoom), 0.5, "a block wider than the frame is scaled to its width");
-  assert.equal(page.state.shown, shown().length);
-});
 
 test("the chat hides a reply's blocks the page has not drawn, across its messages and the live text", () => {
   const t = "Adam.\n```math\nm_t\n```\nThen v.\n~~~math\nv_t\n~~~\nEnd.";

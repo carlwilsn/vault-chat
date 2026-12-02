@@ -11,9 +11,8 @@
 //   [text](url)          the text; a bare URL: "a link to <host>"
 //   ![alt](src)          "an image: <alt>" (no alt: nothing)
 //   math                 in words (server/speakMath.ts: Speech Rule Engine, ClearSpeak)
-//   ``` code ```         "There's a code block in the chat." ("a python code block" when it is labelled)
-//   ``` {json} ```       nothing said: data for a page (a JSON object or array, whatever its label): PAGE_MARK + the
-//                        block in its place, so a call can say when its voice reaches it (vc.speak.follow draws it then)
+//   ``` any block ```    nothing said: it goes on the board (PAGE_MARK + the block in its place, so a call can say
+//                        when its voice reaches it; vc.speak.follow draws it then)
 //   ```board ```         nothing said: a piece of its own (BOARD_MARK + the block), in its place among the
 //                        sentences, which the voice draws on the board as the sentence after it starts (server/board.ts)
 //   | table |            "There's a table in the chat."
@@ -24,7 +23,7 @@
 // streaming is exactly toSpeech(whole reply), in order (tested).
 import { speakMath } from "./speakMath";
 
-export const CODE_LINE = "There's a code block in the chat.";
+
 /** A board block among the spoken pieces: this mark, then the block's lines (never said; server/voiceBrain.ts draws it). */
 export const BOARD_MARK = "\u0000board\u0000";
 export const isBoardPiece = (p: string): boolean => p.startsWith(BOARD_MARK);
@@ -77,7 +76,6 @@ function line(l: string): string {
 const fold = (t: string): string => t.replace(/\s+/g, " ").replace(/\s+([.,!?;:])/g, "$1").trim();
 const isTableLine = (l: string): boolean => /^\s*\|/.test(l);
 const fenceOf = (l: string): RegExpExecArray | null => /^\s{0,3}(`{3,}|~{3,})\s*([\w+#.-]*)/.exec(l);
-const codeLine = (lang: string): string => (lang ? `There's a ${lang} code block in the chat.` : CODE_LINE);
 
 /** A board block written into a line ("… gradient. ```board" / "``` The first …") gets lines of its own: the model
  *  does that in a spoken reply, and a fence is only a fence at a line's start. */
@@ -118,11 +116,9 @@ function blocks(lines: string[], final: boolean): { out: string[]; rest: number 
       // Data for a page (a JSON block a page draws from, src/pageChat.ts) says nothing: "a code block" would be noise.
       // Any other block is something a page may draw (vc.speak.follow): a cue in its place, so a call says when its
       // voice reaches it; code is still said to be there ("There's a python code block in the chat"), data is not.
+      // Every block goes on the board (server/lessonPage.html) as the voice reaches it: nothing about it is said.
       if (f[2]?.toLowerCase() === "board") out.push(BOARD_MARK + body);
-      else {
-        out.push(PAGE_MARK + body);
-        if (!/^\s*[[{]/.test(body)) out.push(codeLine(f[2] ?? ""));
-      }
+      else out.push(PAGE_MARK + body);
       i = j + 1;
       continue;
     }

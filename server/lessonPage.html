@@ -1,76 +1,213 @@
-<!doctype html><html><head><meta charset="utf-8"><meta name="vc-lesson" content="__LESSON_VERSION__"><title>Lesson</title>
-<!-- The lesson page (server/lessonPage.ts keeps it in every vault): it reads the chat's reply aloud as it streams
-     (vc.speak.follow) and draws each fenced block when the voice reaches it: ```math (LaTeX, a line each), ```svg,
-     ```text (words, $math$ inline), any other language as code. So a lesson needs no page written first.
-     It never scrolls: what is being said is always on screen. Older blocks give way to new ones (hidden, back when the
-     frame grows), a block wider or taller than the frame is scaled down to fit (fit()). -->
+<!doctype html><html><head><meta charset="utf-8"><meta name="vc-lesson" content="__LESSON_VERSION__"><title>Board</title>
+<meta name="vc-frame" content="aspect=16/10">
+<!-- The board (server/lessonPage.ts keeps it in every vault): a canvas Carl and the agent share. It follows the chat it
+     is shown with (vc.speak.follow): each fenced block of a reply is put on the board the moment the voice reaches it,
+     written on as it is said (text and math at speaking pace, code line by line, drawings stroke by stroke); a
+     ```board block moves the camera or marks, moves and erases what is there. Carl writes, draws and erases on it too.
+     Everything on it is the page's state `scene` {items, cam, next}: the agent reads it (PluginRead), changes it
+     (PluginAct setState, or its replies) and watches it; `sel` is what Carl pointed at. Nothing loads from outside. -->
 <style>/*__KATEX_CSS__*/
-html,body{margin:0;height:100%;background:#000;color:#e8e8e8;overflow:hidden}
-body{font:20px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-#b{box-sizing:border-box;max-width:980px;height:100%;margin:0 auto;padding:16px 40px;overflow:hidden}
-#h{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#777;padding-bottom:10px;border-bottom:1px solid #2a2a2a}
-.it{padding:16px 0;border-bottom:1px solid #2a2a2a;opacity:0;transition:opacity .15s}
-.it.on{opacity:1}
-.math .katex-display{margin:.2em 0}.math .katex{font-size:1.25em}
-.text{white-space:pre-wrap}
-pre{margin:0;font:15px/1.55 ui-monospace,"Cascadia Code",Consolas,monospace;white-space:pre-wrap;color:#d4d4d4}
+html,body{margin:0;height:100%;background:#000;color:#ededed;overflow:hidden;touch-action:none}
+body{font:22px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-user-select:none;user-select:none}
+#vp{position:absolute;inset:0;overflow:hidden;cursor:grab}
+#vp.t-pen,#vp.t-text{cursor:crosshair}#vp.t-erase{cursor:cell}#vp.drag{cursor:grabbing}
+#w{position:absolute;left:0;top:0;transform-origin:0 0}
+.it{position:absolute;white-space:nowrap}
+.it.sel{outline:1px solid #8a8a8a;outline-offset:8px}
+.text{white-space:pre-wrap;width:max-content;max-width:880px}
+.math .katex-display{margin:0}.math .katex{font-size:1.3em}
+.code pre{margin:0;font:17px/1.55 ui-monospace,"Cascadia Code",Consolas,monospace;color:#d4d4d4;white-space:pre}
+.code .ln{display:block;min-height:1.55em}
 .k{color:#569cd6}.c{color:#6a9955}.s{color:#ce9178}.n{color:#b5cea8}.f{color:#dcdcaa}.t{color:#4ec9b0}
-.svg svg{display:block;max-width:100%;height:auto;margin:0 auto;color:#e8e8e8}
-.q{color:#777;font-size:14px;padding:14px 0 0}
-</style></head><body><div id="b"><div id="h">Lesson</div></div>
+.svg svg{display:block;color:#ededed;overflow:visible}
+.u{visibility:hidden}.u.on{visibility:visible}
+svg.layer{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none}
+#bar{position:absolute;left:12px;bottom:12px;display:flex;gap:2px;border:1px solid #333;background:#000}
+#bar button{font:13px system-ui,sans-serif;color:#bbb;background:none;border:0;padding:6px 10px;cursor:pointer}
+#bar button.on{color:#000;background:#ededed}
+#ed{position:absolute;min-width:40px;outline:1px dashed #777;color:#ededed;white-space:pre-wrap;font:22px/1.45 system-ui,sans-serif;-webkit-user-select:text;user-select:text}
+</style></head><body>
+<div id="vp"><div id="w"><svg class="layer" id="under"></svg><div id="items"></div><svg class="layer" id="ink"></svg><svg class="layer" id="marks"></svg></div></div>
+<div id="bar"><button data-t="move" class="on" title="Move, select, pan">Move</button><button data-t="pen" title="Draw">Pen</button><button data-t="text" title="Write">Text</button><button data-t="erase" title="Erase">Erase</button><button data-a="out" title="Zoom out (-)">&minus;</button><button data-a="in" title="Zoom in (+)">+</button><button data-a="fit" title="See everything (0)">Fit</button></div>
 <script>/*__KATEX_JS__*/</script>
 <script>
 (function(){
-var b=document.getElementById("b"),n=0;
+var NS="http://www.w3.org/2000/svg",vp=document.getElementById("vp"),W=document.getElementById("w"),IT=document.getElementById("items"),
+  INK=document.getElementById("ink"),MK=document.getElementById("marks"),UND=document.getElementById("under");
+var PAD=96,scene={items:[],cam:{x:-96,y:-72,z:1},next:1},els={},cam=scene.cam,camAnim=null,tool="move",anims=[],COLW=960,GAP=36;
+var COL={red:"#ff5c5c",blue:"#6aa8ff",green:"#5fd38d",yellow:"#ffd24d",orange:"#ff9d4d",gray:"#8a8a8a",white:"#ededed"};
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];});}
-function tex(t,display){try{return katex.renderToString(t,{displayMode:display,throwOnError:false});}catch(e){return esc(t);}}
-function inline(s){return String(s).split(/(\$\$[^$]+\$\$|\$[^$\n]+\$)/).map(function(p,i){return i%2?tex(p.replace(/^\$+|\$+$/g,""),/^\$\$/.test(p)):esc(p);}).join("");}
+function tex(t,d){try{return katex.renderToString(t,{displayMode:d,throwOnError:false});}catch(e){return esc(t);}}
 var KW=/^(?:def|class|return|if|elif|else|for|while|in|not|and|or|is|import|from|as|with|try|except|finally|raise|lambda|yield|pass|break|continue|None|True|False|function|const|let|var|new|this|of|async|await|export|fn|pub|struct|impl|use|mut|match|int|float|double|void|bool|auto|null|true|false|self)$/;
-function code(src){
-  var out="",re=/(#[^\n]*|\/\/[^\n]*|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`[^`]*`|\b\d+(?:\.\d+)?(?:e-?\d+)?\b|[A-Za-z_]\w*)/g,last=0,m;
-  while((m=re.exec(src))){
-    out+=esc(src.slice(last,m.index));var w=m[0],c="";
-    if(/^(#|\/\/)/.test(w))c="c";else if(/^["'`]/.test(w))c="s";else if(/^\d/.test(w))c="n";
-    else if(KW.test(w))c="k";else if(src[re.lastIndex]==="(")c="f";else if(/^[A-Z]/.test(w))c="t";
-    out+=c?'<span class="'+c+'">'+esc(w)+"</span>":esc(w);last=re.lastIndex;
-  }
-  return "<pre>"+out+esc(src.slice(last))+"</pre>";
-}
-// What fits, newest first: each block scaled to the frame's width, the newest also to its height; the older ones that
-// no longer fit are hidden. No scrolling (a scroll here moved the chat the frame is in as well).
-function fit(){
-  var its=[].slice.call(b.children).filter(function(e){return e.id!=="h";});if(!its.length)return;
-  var hb=document.getElementById("h").getBoundingClientRect().height,cs=getComputedStyle(b);
-  var avail=window.innerHeight-hb-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom),used=0,i;
-  for(i=its.length-1;i>=0;i--){
-    var d=its[i];d.style.display="";d.style.zoom="";
-    var w=d.clientWidth,sw=d.scrollWidth,z=w>0&&sw>w+1?w/sw:1;if(z<1)d.style.zoom=z;
-    var hh=d.getBoundingClientRect().height;
-    if(i===its.length-1&&hh>avail&&avail>0){z=z*avail/hh;d.style.zoom=z;hh=d.getBoundingClientRect().height;}
-    if(i<its.length-1&&used+hh>avail)break;
-    used+=hh;
-  }
-  for(;i>=0;i--)its[i].style.display="none";
-  vc.state.set("shown",its.filter(function(e){return e.style.display!=="none";}).length);
-}
-var fitT=0;function fitSoon(){cancelAnimationFrame(fitT);fitT=requestAnimationFrame(fit);}
-addEventListener("resize",fitSoon);
-if(document.fonts&&document.fonts.ready)document.fonts.ready.then(fitSoon);
-function add(cls,html){
-  var d=document.createElement("div");d.className="it "+cls;d.innerHTML=html;b.appendChild(d);
-  fit();setTimeout(fitSoon,250);
-  requestAnimationFrame(function(){d.classList.add("on");});
-  return d;
-}
-function draw(blk){
-  var lang=(blk.lang||"").toLowerCase(),body=blk.body||"";
-  if(/^(math|tex|latex|katex)$/.test(lang))add("math",body.split(/\n+/).filter(function(l){return l.trim();}).map(function(l){return tex(l.replace(/^\$+|\$+$/g,""),true);}).join(""));
-  else if(lang==="svg"||/^\s*<svg[\s>]/i.test(body))add("svg",/^\s*<svg[\s>]/i.test(body)?body:"");
-  else if(/^(text|md|markdown|note|words)$/.test(lang))add("text",inline(body));
-  else add("code",code(body));
-  n++;vc.state.set("drawn",n);
-}
-vc.speak.follow({onBlock:draw,onUser:function(e){var q=document.createElement("div");q.className="q";q.textContent=e.text;b.appendChild(q);fit();}});
+function hl(src){var out="",re=/(#[^\n]*|\/\/[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`[^`\n]*`|\b\d+(?:\.\d+)?(?:e-?\d+)?\b|[A-Za-z_]\w*)/g,last=0,m;
+  while((m=re.exec(src))){out+=esc(src.slice(last,m.index));var w=m[0],c="";if(/^(#|\/\/)/.test(w))c="c";else if(/^["'`]/.test(w))c="s";else if(/^\d/.test(w))c="n";else if(KW.test(w))c="k";else if(src[re.lastIndex]==="(")c="f";else if(/^[A-Z]/.test(w))c="t";
+    out+=c?'<span class="'+c+'">'+esc(w)+"</span>":esc(w);last=re.lastIndex;}return out+esc(src.slice(last));}
+// ---- camera: screen = (world - cam) * z
+function apply(){W.style.transform="scale("+cam.z+") translate("+(-cam.x)+"px,"+(-cam.y)+"px)";}
+function ease(t){return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;}
+function camTo(t,ms){if(camAnim)cancelAnimationFrame(camAnim.raf);var a={x:cam.x,y:cam.y,z:cam.z},t0=performance.now();ms=ms==null?650:ms;
+  if(!ms){cam.x=t.x;cam.y=t.y;cam.z=t.z;apply();save();return;}
+  camAnim={raf:0};(function step(now){var k=Math.min(1,(now-t0)/ms),e=ease(k);
+    // Zoom moves in log space, so a step back and a zoom in feel the same speed.
+    cam.z=Math.exp(Math.log(a.z)+(Math.log(t.z)-Math.log(a.z))*e);cam.x=a.x+(t.x-a.x)*e;cam.y=a.y+(t.y-a.y)*e;apply();
+    if(k<1)camAnim.raf=requestAnimationFrame(step);else{camAnim=null;save();}})(t0);}
+function view(){return{w:vp.clientWidth||innerWidth,h:vp.clientHeight||innerHeight};}
+function fitBox(b,maxZ){var v=view(),m=PAD,z=Math.min((v.w-2*m)/Math.max(1,b.w),(v.h-2*m)/Math.max(1,b.h),maxZ||1.25);z=Math.max(.08,z);
+  return{x:b.x-(v.w/z-b.w)/2,y:b.y-(v.h/z-b.h)/2,z:z};}
+function boxOf(it){return{x:it.x,y:it.y,w:it.w||10,h:it.h||10};}
+function union(list){var b=null;list.forEach(function(it){if(it.k==="mark"||it.k==="arrow")return;var o=boxOf(it);if(!b)b={x:o.x,y:o.y,x2:o.x+o.w,y2:o.y+o.h};else{b.x=Math.min(b.x,o.x);b.y=Math.min(b.y,o.y);b.x2=Math.max(b.x2,o.x+o.w);b.y2=Math.max(b.y2,o.y+o.h);}});
+  return b?{x:b.x,y:b.y,w:b.x2-b.x,h:b.y2-b.y}:null;}
+function fitAll(ms){var b=union(scene.items);if(b)camTo(fitBox(b,1),ms);}
+// What is new comes into view (the camera moves, never jumps); the zoom holds unless it does not fit.
+function follow(it){var v=view(),b=boxOf(it),m=PAD,z=cam.z;if(b.w*z>v.w-2*m||b.h*z>v.h-2*m)return camTo(fitBox(b,cam.z));
+  var x=cam.x,y=cam.y;if(b.x<x+m/z)x=b.x-m/z;if(b.x+b.w>x+(v.w-m)/z)x=b.x+b.w-(v.w-m)/z;if(b.y<y+m/z)y=b.y-m/z;if(b.y+b.h>y+(v.h-m)/z)y=b.y+b.h-(v.h-m)/z;
+  if(Math.abs(x-cam.x)>1||Math.abs(y-cam.y)>1)camTo({x:x,y:y,z:z});}
+// ---- the scene
+var saveT=0;function save(){clearTimeout(saveT);saveT=setTimeout(function(){mine=JSON.stringify(scene);vc.state.set("scene",scene).catch(function(){});},120);}
+var mine="";
+function byId(id){for(var i=0;i<scene.items.length;i++)if(scene.items[i].id===id)return scene.items[i];return null;}
+function anchor(t){return t?byId(String(t).replace(/^#/,"")):null;}
+// Where a new item goes: as asked (right of / below / at), else under the last thing written, in columns.
+function place(it,o){var a=o&&o.ref?anchor(o.ref):null;
+  if(o&&o.at){it.x=o.at[0];it.y=o.at[1];return;}
+  if(a&&o.rel==="right"){it.x=a.x+(a.w||0)+64;it.y=a.y;return;}
+  if(a&&o.rel==="below"){it.x=a.x;it.y=a.y+(a.h||0)+GAP;return;}
+  if(a&&o.rel==="above"){it.x=a.x;it.y=a.y-(it.h||60)-GAP;return;}
+  if(a&&o.rel==="left"){it.x=a.x-(it.w||300)-64;it.y=a.y;return;}
+  var last=null;for(var i=scene.items.length-1;i>=0;i--){var s=scene.items[i];if(s!==it&&s.k!=="mark"&&s.k!=="arrow"&&s.k!=="ink"){last=s;break;}}
+  if(!last){it.x=0;it.y=0;return;}
+  it.x=last.x;it.y=last.y+(last.h||0)+GAP;
+  // A column is about a screen tall: the next one starts to its right.
+  var top=Infinity,right=-Infinity;scene.items.forEach(function(s){if(s.k==="mark"||s.k==="arrow"||s.k==="ink"||s===it)return;if(Math.abs(s.x-last.x)<4){top=Math.min(top,s.y);}right=Math.max(right,s.x+(s.w||0));});
+  if(it.y-top>900){it.x=right+120;it.y=top===Infinity?0:top;}}
+function el(tag,a,p){var e=document.createElementNS(NS,tag);for(var k in a)e.setAttribute(k,a[k]);(p||MK).appendChild(e);return e;}
+// Units: what is written one after another (a character, a piece of math, a line of code), hidden until written.
+function units(it){var h="";
+  if(it.k==="text")String(it.src).split(/(\$\$[^$]+\$\$|\$[^$\n]+\$)/).forEach(function(p,i){if(!p)return;if(i%2){h+='<span class="u" data-w="'+Math.max(2,Math.round(p.length/3))+'">'+tex(p.replace(/^\$+|\$+$/g,""),/^\$\$/.test(p))+"</span>";}
+    else h+=p.split("").map(function(c){return'<span class="u">'+esc(c)+"</span>";}).join("");});
+  else if(it.k==="code")h="<pre>"+String(it.src).replace(/\n+$/,"").split("\n").map(function(l){return'<span class="ln u" data-w="'+Math.max(1,l.length)+'">'+(hl(l)||" ")+"</span>";}).join("")+"</pre>";
+  else if(it.k==="math")h=String(it.src).split(/\n+/).filter(function(l){return l.trim();}).map(function(l){return'<div class="u" data-w="'+l.length+'">'+tex(l.replace(/^\$+|\$+$/g,""),true)+"</div>";}).join("");
+  else if(it.k==="svg")h=/^\s*<svg[\s>]/i.test(it.src)?it.src:"";
+  return h;}
+function render(it,anim){var e=els[it.id];if(e&&e.parentNode)e.parentNode.removeChild(e);
+  if(it.k==="ink"){e=el("polyline",{points:it.pts.map(function(p){return p[0]+","+p[1];}).join(" "),fill:"none",stroke:COL[it.color]||"#ededed","stroke-width":it.wd||3,"stroke-linecap":"round","stroke-linejoin":"round"},INK);e.dataset.id=it.id;els[it.id]=e;return;}
+  if(it.k==="mark"||it.k==="arrow"){drawMark(it,anim);return;}
+  e=document.createElement("div");e.className="it "+it.k;e.dataset.id=it.id;e.innerHTML=units(it);if(it.color&&COL[it.color])e.style.color=COL[it.color];
+  IT.appendChild(e);els[it.id]=e;
+  if(it.x==null)place(it,it._o);e.style.left=it.x+"px";e.style.top=it.y+"px";
+  it.w=e.offsetWidth;it.h=e.offsetHeight;
+  if(it.k==="svg")return strokes(e,anim);
+  var us=[].slice.call(e.querySelectorAll(".u"));if(!anim){us.forEach(function(u){u.classList.add("on");});return;}
+  write(us,it.k);}
+// Writing: text and math at speaking pace (~45 characters a second), code at least 0.4 s a line.
+function write(us,k){var i=0,t0=performance.now(),at=0,due=[];us.forEach(function(u){var w=+(u.dataset.w||1);due.push(at);at+=k==="code"?Math.max(400,w*22):w*1000/45;});
+  var a={done:false,finish:function(){us.forEach(function(u){u.classList.add("on");});a.done=true;},fast:1};anims.push(a);
+  (function step(now){if(a.done)return;var el=(now-t0)*a.fast;while(i<us.length&&due[i]<=el){us[i].classList.add("on");if(k!=="text"&&us[i].animate)us[i].animate([{clipPath:"inset(0 100% 0 0)"},{clipPath:"inset(0 0 0 0)"}],{duration:k==="code"?Math.max(300,+(us[i].dataset.w||1)*20)/a.fast:Math.max(250,+(us[i].dataset.w||1)*1000/45)/a.fast,easing:"linear"});i++;}
+    if(i<us.length)requestAnimationFrame(step);else a.done=true;})(t0);}
+// A drawing draws: each stroke in turn, then its fills and words.
+function strokes(e,anim){var s=e.querySelector("svg");if(!s)return;var shapes=[].slice.call(s.querySelectorAll("path,line,polyline,polygon,circle,ellipse,rect")),other=[].slice.call(s.querySelectorAll("text,foreignObject,image"));
+  if(!anim)return;var t=0;shapes.forEach(function(p){var L=0;try{L=p.getTotalLength();}catch(x){}if(!L)return;var d=Math.max(250,Math.min(1200,L*1.6));
+    p.animate([{strokeDasharray:L,strokeDashoffset:L,fillOpacity:0},{strokeDasharray:L,strokeDashoffset:0,fillOpacity:0}],{duration:d,delay:t,fill:"backwards"});
+    p.animate([{fillOpacity:0},{fillOpacity:1}],{duration:250,delay:t+d,fill:"backwards"});t+=d*.8;});
+  other.forEach(function(o,i){o.animate([{opacity:0},{opacity:1}],{duration:300,delay:t+i*120,fill:"backwards"});});
+  anims.push({done:false,finish:function(){s.getAnimations?s.getAnimations({subtree:true}).forEach(function(x){try{x.finish();}catch(y){}}):0;},fast:1});}
+function drawMark(it,anim){var e=els[it.id];if(e&&e.parentNode)e.parentNode.removeChild(e);var c=COL[it.color]||(it.style==="highlight"?"#ffd24d":"#ff5c5c");
+  var a=anchor(it.target),b=anchor(it.to);if(!a)return;var g=el("g",{},it.style==="highlight"?UND:MK);g.dataset.id=it.id;els[it.id]=g;var p,x=a.x,y=a.y,w=a.w||10,h=a.h||10,pad=14;
+  if(it.k==="arrow"&&b){var x1=x+w/2,y1=y+h/2,x2=b.x+(b.w||0)/2,y2=b.y+(b.h||0)/2,dx=x2-x1,dy=y2-y1,L=Math.hypot(dx,dy)||1;
+    var sx=x1+dx/L*Math.min(w/2+10,L/3),sy=y1+dy/L*Math.min(h/2+10,L/3),ex=x2-dx/L*Math.min((b.w||0)/2+12,L/3),ey=y2-dy/L*Math.min((b.h||0)/2+12,L/3),th=Math.atan2(ey-sy,ex-sx),k=16;
+    p=el("path",{d:"M"+sx+" "+sy+" L"+ex+" "+ey+" M"+(ex-k*Math.cos(th-.45))+" "+(ey-k*Math.sin(th-.45))+" L"+ex+" "+ey+" L"+(ex-k*Math.cos(th+.45))+" "+(ey-k*Math.sin(th+.45)),fill:"none",stroke:c,"stroke-width":3,"stroke-linecap":"round","stroke-linejoin":"round"},g);}
+  else if(it.style==="box")p=el("rect",{x:x-pad,y:y-pad,width:w+2*pad,height:h+2*pad,rx:6,fill:"none",stroke:c,"stroke-width":3},g);
+  else if(it.style==="underline")p=el("path",{d:"M"+x+" "+(y+h+8)+" L"+(x+w)+" "+(y+h+8),fill:"none",stroke:c,"stroke-width":3,"stroke-linecap":"round"},g);
+  else if(it.style==="highlight"){p=el("rect",{x:x-6,y:y-4,width:w+12,height:h+8,rx:4,fill:c,opacity:.28},g);if(anim)p.animate([{clipPath:"inset(0 100% 0 0)"},{clipPath:"inset(0 0 0 0)"}],{duration:450});return;}
+  else p=el("ellipse",{cx:x+w/2,cy:y+h/2,rx:w/2+pad*1.6,ry:h/2+pad*1.6,fill:"none",stroke:c,"stroke-width":3},g);
+  if(anim){var L=p.getTotalLength?p.getTotalLength():600;p.animate([{strokeDasharray:L,strokeDashoffset:L},{strokeDasharray:L,strokeDashoffset:0}],{duration:Math.max(350,Math.min(900,L*.9)),easing:"ease-out"});}}
+function finishAll(){anims.forEach(function(a){if(!a.done)a.finish();});anims=[];}
+function speedUp(){anims.forEach(function(a){a.fast=4;});}
+function erase(id){var it=byId(id);if(!it)return;scene.items=scene.items.filter(function(s){return s!==it&&!((s.k==="mark"||s.k==="arrow")&&(s.target===id||s.to===id));});
+  [id].concat(Object.keys(els).filter(function(k){return !byId(k);})).forEach(function(k){var e=els[k];if(!e)return;delete els[k];
+    var an=e.animate?e.animate([{opacity:1},{opacity:0}],{duration:350,fill:"forwards"}):null;setTimeout(function(){if(e.parentNode)e.parentNode.removeChild(e);},360);});save();}
+function add(it,anim){if(!it.id)it.id="b"+(scene.next++);var old=byId(it.id);
+  if(old){it.x=old.x;it.y=old.y;scene.items[scene.items.indexOf(old)]=it;}else scene.items.push(it);
+  render(it,anim);delete it._o;if(it.k!=="mark"&&it.k!=="arrow"&&it.k!=="ink"&&anim)follow(it);save();return it;}
+// ---- what a reply says to do: a fenced block's info (```python #adam right of #upd) and ```board commands
+function opts(words){var o={},m;var s=words.join(" ");if((m=/#([\w-]+)/.exec(s.replace(/(right of|left of|below|above|under|next to)\s+#[\w-]+/g,""))))o.id=m[1];
+  if((m=/(right of|next to|left of|below|under|above)\s+#([\w-]+)/.exec(s))){o.rel={"right of":"right","next to":"right","left of":"left",below:"below",under:"below",above:"above"}[m[1]];o.ref=m[2];}
+  if((m=/\bat\s+(-?\d+)\s+(-?\d+)/.exec(s)))o.at=[+m[1],+m[2]];if((m=/\b(red|blue|green|yellow|orange|gray|white)\b/.exec(s)))o.color=m[1];return o;}
+function item(k,src,o){var it={k:k,src:src,by:"agent"};if(o.id)it.id=o.id;if(o.color)it.color=o.color;it._o=o;if(o.at){it.x=o.at[0];it.y=o.at[1];}return it;}
+function block(b){var lang=(b.lang||"").toLowerCase(),words=String(b.info||"").split(/\s+/).slice(1),o=opts(words),body=b.body||"";
+  speedUp();
+  if(lang==="board")return body.split("\n").forEach(function(l){cmd(l.trim());});
+  if(/^(math|tex|latex|katex)$/.test(lang))add(item("math",body,o),true);
+  else if(lang==="svg"||/^\s*<svg[\s>]/i.test(body))add(item("svg",body,o),true);
+  else if(/^(text|md|markdown|note|words)$/.test(lang))add(item("text",body,o),true);
+  else{var it=item("code",body,o);it.lang=lang;add(it,true);}
+  n++;vc.state.set("drawn",n).catch(function(){});}
+function cmd(l){if(!l)return;var w=l.split(/\s+/),v=w[0].toLowerCase(),rest=l.slice(w[0].length).trim(),o=opts(w.slice(1)),a=o.id&&byId(o.id);
+  if(v==="eq"||v==="math"||v==="text"||v==="write"){var src=rest.replace(/#[\w-]+\s*/,"").replace(/\b(right of|next to|left of|below|under|above)\s+#[\w-]+\s*/,"");add(item(v==="text"||v==="write"?"text":"math",src.trim(),o),true);return;}
+  if(v==="view"||v==="zoom"||v==="look"||v==="focus"||v==="step"){
+    if(/\b(all|back|out|overview|everything)\b/.test(rest)&&!(v==="zoom"&&/\bout\b/.test(rest)&&!/all/.test(rest))){fitAll();return;}
+    if(a){camTo(fitBox(boxOf(a),2.2));return;}
+    var v2=view(),cx=cam.x+v2.w/2/cam.z,cy=cam.y+v2.h/2/cam.z,z=/\bout\b/.test(rest)?cam.z/1.6:cam.z*1.6;camTo({x:cx-v2.w/2/z,y:cy-v2.h/2/z,z:z});return;}
+  if(v==="pan"){var d=200/cam.z,dx=/left/.test(rest)?-d:/right/.test(rest)?d:0,dy=/up/.test(rest)?-d:/down/.test(rest)?d:0;camTo({x:cam.x+dx,y:cam.y+dy,z:cam.z});return;}
+  if(v==="mark"||v==="circle"||v==="box"||v==="underline"||v==="highlight"){if(!a)return;var st=v==="mark"?(/\b(box|underline|highlight|circle)\b/.exec(rest)||[0,"circle"])[1]:v;
+    add({k:"mark",target:a.id,style:st,color:o.color,by:"agent"},true);return;}
+  if(v==="arrow"){var ids=(rest.match(/#[\w-]+/g)||[]).map(function(x){return x.slice(1);});if(ids.length<2||!byId(ids[0])||!byId(ids[1]))return;add({k:"arrow",target:ids[0],to:ids[1],color:o.color,by:"agent"},true);return;}
+  if(v==="erase"||v==="remove"||v==="delete"){(rest.match(/#[\w-]+/g)||[]).forEach(function(x){erase(x.slice(1));});return;}
+  if(v==="move"&&a){var p={};place(p,o);var e=els[a.id];a.x=p.x;a.y=p.y;if(e){e.animate([{left:e.style.left,top:e.style.top},{left:a.x+"px",top:a.y+"px"}],{duration:500,easing:"ease-in-out"});e.style.left=a.x+"px";e.style.top=a.y+"px";}
+    scene.items.forEach(function(s){if((s.k==="mark"||s.k==="arrow")&&(s.target===a.id||s.to===a.id))drawMark(s,false);});follow(a);save();return;}
+  if(v==="edit"&&a){a.src=rest.replace(/#[\w-]+\s*/,"").trim();render(a,true);save();return;}
+  if(v==="clear"){scene.items.map(function(s){return s.id;}).forEach(erase);scene.items=[];setTimeout(function(){camTo({x:-PAD,y:-72,z:1});},380);return;}}
+// ---- Carl's hands: move/select/pan, pen, text, eraser; wheel zooms, a drag on nothing pans
+function setTool(t){tool=t;vp.className=t==="move"?"":"t-"+t;[].forEach.call(document.querySelectorAll("#bar [data-t]"),function(b){b.classList.toggle("on",b.dataset.t===t);});vc.state.set("tool",t).catch(function(){});}
+// Zoom about the middle of the view (buttons, keys), as an animated move.
+function zoomBy(k){var v=view(),cx=cam.x+v.w/2/cam.z,cy=cam.y+v.h/2/cam.z,z=Math.max(.08,Math.min(6,cam.z*k));camTo({x:cx-v.w/2/z,y:cy-v.h/2/z,z:z},300);}
+function panBy(dx,dy){camTo({x:cam.x+dx/cam.z,y:cam.y+dy/cam.z,z:cam.z},250);}
+document.getElementById("bar").addEventListener("click",function(e){var b=e.target.closest("button");if(!b)return;if(b.dataset.t)setTool(b.dataset.t);if(b.dataset.a==="fit")fitAll();if(b.dataset.a==="out")zoomBy(1/1.4);if(b.dataset.a==="in")zoomBy(1.4);});
+addEventListener("keydown",function(e){if(e.target&&e.target.id==="ed")return;var k=e.key,d=160;
+  if(k==="-"||k==="_")zoomBy(1/1.4);else if(k==="+"||k==="=")zoomBy(1.4);else if(k==="0")fitAll();
+  else if(k==="ArrowLeft")panBy(-d,0);else if(k==="ArrowRight")panBy(d,0);else if(k==="ArrowUp")panBy(0,-d);else if(k==="ArrowDown")panBy(0,d);else return;e.preventDefault();});
+function world(e){var r=vp.getBoundingClientRect();return[cam.x+(e.clientX-r.left)/cam.z,cam.y+(e.clientY-r.top)/cam.z];}
+function hit(e){var t=document.elementFromPoint(e.clientX,e.clientY),n=t&&t.closest&&t.closest("[data-id]");if(n&&n.dataset.id)return n.dataset.id;
+  var p=world(e),best=null;scene.items.forEach(function(s){if(s.k!=="ink")return;for(var i=0;i<s.pts.length;i++)if(Math.hypot(s.pts[i][0]-p[0],s.pts[i][1]-p[1])<10/cam.z){best=s.id;return;}});return best;}
+var drag=null;
+vp.addEventListener("pointerdown",function(e){if(e.target.closest("#bar")||e.target.id==="ed")return;var open=document.getElementById("ed");if(open)commit(open);
+  if(tool==="text"){e.preventDefault();openEditor(world(e));return;}
+  vp.setPointerCapture(e.pointerId);var p=world(e);finishAll();
+  if(tool==="pen"){drag={pen:{k:"ink",pts:[[Math.round(p[0]),Math.round(p[1])]],by:"carl",wd:3}};drag.pen.id="c"+(scene.next++);scene.items.push(drag.pen);render(drag.pen);return;}
+  if(tool==="erase"){drag={erase:true};var h=hit(e);if(h)erase(h);return;}
+  if(tool==="text"){openEditor(p);return;}
+  var id=hit(e);select(id);drag={pan:true,sx:e.clientX,sy:e.clientY,cx:cam.x,cy:cam.y};vp.classList.add("drag");});
+vp.addEventListener("pointermove",function(e){if(!drag)return;
+  if(drag.pen){var p=world(e),l=drag.pen.pts[drag.pen.pts.length-1];if(Math.hypot(p[0]-l[0],p[1]-l[1])>=2/cam.z){drag.pen.pts.push([Math.round(p[0]),Math.round(p[1])]);render(drag.pen);}return;}
+  if(drag.erase){var h=hit(e);if(h)erase(h);return;}
+  if(drag.pan){cam.x=drag.cx-(e.clientX-drag.sx)/cam.z;cam.y=drag.cy-(e.clientY-drag.sy)/cam.z;apply();}});
+vp.addEventListener("pointerup",function(){if(drag&&drag.pen){var xs=drag.pen.pts.map(function(q){return q[0];}),ys=drag.pen.pts.map(function(q){return q[1];});
+  drag.pen.x=Math.min.apply(null,xs);drag.pen.y=Math.min.apply(null,ys);drag.pen.w=Math.max.apply(null,xs)-drag.pen.x;drag.pen.h=Math.max.apply(null,ys)-drag.pen.y;save();}
+  if(drag&&drag.pan)save();drag=null;vp.classList.remove("drag");});
+// A wheel or two fingers pan; a pinch (or Ctrl + wheel) zooms about the pointer.
+vp.addEventListener("wheel",function(e){e.preventDefault();if(camAnim){cancelAnimationFrame(camAnim.raf);camAnim=null;}
+  if(!e.ctrlKey&&!e.metaKey){cam.x+=e.deltaX/cam.z;cam.y+=e.deltaY/cam.z;apply();save();return;}
+  var p=world(e),z=Math.max(.08,Math.min(6,cam.z*Math.exp(-e.deltaY*.01)));
+  var r=vp.getBoundingClientRect();cam.x=p[0]-(e.clientX-r.left)/z;cam.y=p[1]-(e.clientY-r.top)/z;cam.z=z;apply();save();},{passive:false});
+function select(id){var old=scene.sel;scene.sel=id||null;if(old&&els[old]&&els[old].classList)els[old].classList.remove("sel");if(id&&els[id]&&els[id].classList)els[id].classList.add("sel");
+  var it=id&&byId(id);vc.state.set("sel",it?{id:it.id,k:it.k,src:it.src||null,by:it.by}:null).catch(function(){});save();}
+// His words where he clicked (Enter or a click elsewhere puts them on; Escape drops them; $math$ is typeset).
+function openEditor(p){var ed=document.createElement("div");ed.id="ed";ed.contentEditable="true";ed.style.transform="scale("+cam.z+")";ed.style.transformOrigin="0 0";
+  ed.style.left=((p[0]-cam.x)*cam.z)+"px";ed.style.top=((p[1]-cam.y)*cam.z)+"px";ed.dataset.wx=p[0];ed.dataset.wy=p[1];document.body.appendChild(ed);ed.focus();setTimeout(function(){ed.focus();},0);
+  ed.addEventListener("keydown",function(k){k.stopPropagation();if(k.key==="Escape"){ed.remove();}else if(k.key==="Enter"&&!k.shiftKey){k.preventDefault();commit(ed);}});}
+function commit(ed){if(!ed.isConnected)return;var t=ed.innerText.replace(/\s+$/,"");ed.remove();if(!t.trim())return;var it={k:"text",src:t,by:"carl",x:+ed.dataset.wx,y:+ed.dataset.wy,id:"c"+(scene.next++)};scene.items.push(it);render(it,false);save();}
+// ---- state: what the box keeps is the board; a change from outside (the agent's PluginAct, another frame) is drawn
+var n=0;
+function load(s,anim){if(!s||!Array.isArray(s.items))return;var want={};s.items.forEach(function(i){want[i.id]=1;});
+  scene.items.slice().forEach(function(it){if(!want[it.id])erase(it.id);});
+  s.items.forEach(function(i){var have=byId(i.id);if(have&&JSON.stringify(have)===JSON.stringify(i))return;if(have)scene.items[scene.items.indexOf(have)]=i;else scene.items.push(i);render(i,anim&&i.k!=="ink");});
+  scene.next=Math.max(scene.next,s.next||1);if(s.cam&&!anim){cam.x=s.cam.x;cam.y=s.cam.y;cam.z=s.cam.z||1;scene.cam=cam;apply();}}
+apply();
+vc.state.get().then(function(st){if(st&&st.scene){load(st.scene,false);mine=JSON.stringify(scene);}if(st&&typeof st.drawn==="number")n=0;}).catch(function(){});
+if(vc.state.subscribe)vc.state.subscribe(function(st){var s=st&&st.scene;if(!s||JSON.stringify(s)===mine)return;load(s,true);mine=JSON.stringify(scene);});
+addEventListener("resize",apply);
+window.__board={scene:scene,cmd:cmd,block:block,camTo:camTo,fitAll:fitAll};
+vc.speak.follow({onBlock:block,onUser:function(){finishAll();}});
 })();
 </script>
 </body></html>
