@@ -12,7 +12,7 @@ import KATEX from "vc:katex-inline";
 
 export const LESSON_PAGE = ".vault-chat/local/pages/lesson.html";
 /** Bumped when the page changes: an older copy in a vault is replaced. */
-export const LESSON_VERSION = "6";
+export const LESSON_VERSION = "10";
 
 export function lessonHtml(): string {
   return LESSON_HTML.replace("/*__KATEX_CSS__*/", () => KATEX.css).replace("/*__KATEX_JS__*/", () => KATEX.js).replace("__LESSON_VERSION__", LESSON_VERSION);

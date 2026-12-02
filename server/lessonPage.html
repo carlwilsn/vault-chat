@@ -143,7 +143,7 @@ function block(b){var lang=(b.lang||"").toLowerCase(),words=String(b.info||"").s
   else if(lang==="svg"||/^\s*<svg[\s>]/i.test(body))add(item("svg",body,o),true);
   else if(/^(text|md|markdown|note|words)$/.test(lang))add(item("text",body,o),true);
   else{var it=item("code",body,o);it.lang=lang;add(it,true);}
-  n++;vc.state.set("drawn",n).catch(function(){});}
+  n++;if(!got&&scene.items.length)carry.push(scene.items[scene.items.length-1]);vc.state.set("drawn",n).catch(function(){});}
 function cmd(l){if(!l)return;var w=l.split(/\s+/),v=w[0].toLowerCase(),rest=l.slice(w[0].length).trim(),o=opts(w.slice(1)),a=o.id&&byId(o.id);
   if(v==="eq"||v==="math"||v==="text"||v==="write"){var src=rest.replace(/#[\w-]+\s*/,"").replace(/\b(right of|next to|left of|below|under|above)\s+#[\w-]+\s*/,"");add(item(v==="text"||v==="write"?"text":"math",src.trim(),o),true);return;}
   if(v==="view"||v==="zoom"||v==="look"||v==="focus"||v==="step"){
@@ -208,19 +208,23 @@ apply();
 // One board per chat: the chat it follows now owns `scene`; switching parks it in `boards` and brings that chat's back.
 var owner=null,boards={},got=false,wantChat=null;
 function emptyScene(){return {items:[],cam:{x:-PAD,y:-72,z:1},next:1};}
-function toChat(id){if(!got){wantChat=id;return;}if(!id||id===owner)return;
-  // What this page drew from the reply before it learned whose it is (the chat's id arrives after its first blocks on a
-  // new chat's call) is that chat's board, not an earlier one: kept, not parked (the board went blank mid-lesson).
-  if(!owner&&n>0){owner=id;vc.state.set("chat",id).catch(function(){});return;}
-  if(owner||scene.items.length){boards[owner||"earlier"]=JSON.parse(JSON.stringify(scene));}
+// What a reply drew before the board knew its stored state and its chat (a new chat's call: its first blocks come
+// first) is that chat's, whatever the board showed before: it was parked with the previous chat, or erased by the stored
+// scene loading over it, and the lesson's board went blank (bench V1). It is put back on the chat's own board.
+var carry=[];
+function reCarry(){var c=carry;carry=[];c.forEach(function(it){if(scene.items.indexOf(it)>=0)return;it.id="b"+(scene.next++);scene.items.push(it);render(it,false);});if(c.length)save();}
+function toChat(id){if(!got){wantChat=id;return;}if(!id||id===owner)return reCarry();
+  if(!owner){owner=id;vc.state.set("chat",id).catch(function(){});return reCarry();}
+  var parked=JSON.parse(JSON.stringify(scene));parked.items=scene.items.filter(function(it){return carry.indexOf(it)<0;}).map(function(it){return JSON.parse(JSON.stringify(it));});
+  if(parked.items.length)boards[owner]=parked;
   var keys=Object.keys(boards);if(keys.length>30)delete boards[keys[0]];
   var next=boards[id]||emptyScene();delete boards[id];owner=id;
-  load(next,false);scene.cam=cam;mine=JSON.stringify(scene);
+  load(next,false);scene.cam=cam;reCarry();mine=JSON.stringify(scene);
   vc.state.set("boards",boards).catch(function(){});vc.state.set("chat",id).catch(function(){});vc.state.set("scene",scene).catch(function(){});}
 vc.chat.subscribe(function(e){if(e&&e.type==="chat")toChat(e.id);});
 vc.state.get().then(function(st){if(st&&st.scene){load(st.scene,false);mine=JSON.stringify(scene);}if(st&&typeof st.drawn==="number")n=0;
   if(st&&st.boards&&typeof st.boards==="object")boards=st.boards;if(st&&typeof st.chat==="string")owner=st.chat;
-  got=true;if(wantChat)toChat(wantChat);}).catch(function(){got=true;if(wantChat)toChat(wantChat);});
+  got=true;if(wantChat)toChat(wantChat);else reCarry();}).catch(function(){got=true;if(wantChat)toChat(wantChat);else reCarry();});
 if(vc.state.subscribe)vc.state.subscribe(function(st){var s=st&&st.scene;if(!s||JSON.stringify(s)===mine)return;load(s,true);mine=JSON.stringify(scene);});
 addEventListener("resize",apply);
 window.__board={scene:scene,cmd:cmd,block:block,camTo:camTo,fitAll:fitAll};
