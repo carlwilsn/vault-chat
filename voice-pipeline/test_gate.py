@@ -276,6 +276,16 @@ def test_over_the_reply_one_stray_word_is_listening_a_question_or_two_words_take
     assert listener_sound("", True) is None
 
 
+def test_a_pause_after_every_two_sentences_and_it_is_never_a_word():
+    t = CueTrack()
+    assert t.paced("One sentence with a few more words in it to count.") == "One sentence with a few more words in it to count."
+    out = t.paced(" Two sentences here, and this one is long enough too.")
+    assert out.endswith('<break time="1.1s" /> ')
+    assert t.paced("Three.") == "Three."
+    assert spoken_words(out)[-1] == "too."
+    assert t.paced("Short. Short.") == "Short. Short."
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in sorted(globals().items()):

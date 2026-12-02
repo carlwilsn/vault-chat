@@ -1090,6 +1090,8 @@ export const SPOKEN_MS = 150_000;
 
 /** The ElevenLabs model a page's speech uses: the call's (flash: ~0.2 s to audio). */
 export const SPEAK_MODEL = "eleven_flash_v2_5";
+/** A teacher's pace, the call's too (voice-pipeline/bot.py SPEECH_SPEED): at its own speed it ran 187-201 words a minute. */
+export const SPEECH_SPEED = 0.88;
 
 /** Text said in Carl's voice for a page (vc.speak, src/liveBridge.ts): the ElevenLabs voice he picked when that voice is
  *  on, else the box's local voice. { audio (base64), mime, words (each word's start, ms; ElevenLabs only), ms }. */
@@ -1106,7 +1108,7 @@ export async function speakText(d: Pick<BrainDeps, "elKey" | "voiceId" | "eleven
         method: "POST",
         headers: { "xi-api-key": key, "content-type": "application/json" },
         // What was said just before (the reply's previous piece): the voice carries on in the same breath.
-        body: JSON.stringify({ text, model_id: SPEAK_MODEL, ...(prev ? { previous_text: prev } : {}) }),
+        body: JSON.stringify({ text, model_id: SPEAK_MODEL, voice_settings: { speed: SPEECH_SPEED }, ...(prev ? { previous_text: prev } : {}) }),
         signal: AbortSignal.timeout(20_000),
       });
       const chunks: Buffer[] = [];

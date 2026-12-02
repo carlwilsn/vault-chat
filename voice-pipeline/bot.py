@@ -148,7 +148,9 @@ def make_tts(call: dict):
         return ElevenLabsTTSService(
             api_key=call["elKey"],
             voice_id=call.get("voiceId") or "nPczCjzI2devNBz1zQrb",
-            settings=ElevenLabsTTSService.Settings(model="eleven_flash_v2_5"),
+            # A teacher's pace: at its own speed the voice ran 187-201 words a minute (the live-agency bench, 2026-12-01);
+            # Carl's bench asks 140-170.
+            settings=ElevenLabsTTSService.Settings(model="eleven_flash_v2_5", speed=SPEECH_SPEED),
             # The brain already sends whole speakable pieces (server/speakable.ts): synthesise each as it comes, no
             # second round of sentence buffering here (it held a first clause until the sentence ended).
             text_aggregation_mode=TextAggregationMode.TOKEN if BRAIN == "pi" else TextAggregationMode.SENTENCE,
@@ -556,8 +558,19 @@ CUE_MARK = re.compile("\u27E6c(\\d+)\u27E7")
 
 
 def spoken_words(text: str) -> list[str]:
-    """Words as the box counts them (server/voiceBrain.ts spokenWords): what has a letter or a digit."""
-    return [w for w in text.split() if any(ch.isalnum() for ch in w)]
+    """Words as the box counts them (server/voiceBrain.ts spokenWords): what has a letter or a digit (a pause tag the
+    voice is given is not one)."""
+    return [w for w in BREAK_TAG.sub(" ", text).split() if any(ch.isalnum() for ch in w) and not (w.startswith("<") or "=" in w or w.endswith("/>"))]
+
+
+# The voice's speed (ElevenLabs 0.7-1.2), and a pause after every PAUSE_EVERY sentences: a gap he can come in at
+# (the bench: one answer talked 70 s without one; Carl asks a chance at least every two sentences or 15 s).
+SPEECH_SPEED = 0.88
+PAUSE_EVERY = 2
+# ... and at least this many words since the last one (two short sentences are one breath).
+PAUSE_WORDS = 20
+PAUSE_TAG = '<break time="1.1s" />'
+BREAK_TAG = re.compile(r"<break\b[^>]*/?>")
 
 
 class CueTrack:
@@ -572,8 +585,23 @@ class CueTrack:
         self.words_in = 0
         self.words_out = 0
         self.pending: list[tuple[int, int]] = []  # (words before it, cue id)
+        self.sentences = 0  # since the last pause (paced)
+        self.words_since = 0
         self.pre = _CuePre(self)
         self.post = _CuePost(self)
+
+    def paced(self, text: str) -> str:
+        """The text with a pause after every PAUSE_EVERY sentences (counted across the pieces of the reply)."""
+        ends = len(re.findall(r"[.!?](?:[\"')\]]*)(?=\s|$)", text))
+        self.words_since += len(spoken_words(text))
+        if not ends:
+            return text
+        self.sentences += ends
+        if self.sentences >= PAUSE_EVERY and self.words_since >= PAUSE_WORDS:
+            self.sentences = 0
+            self.words_since = 0
+            return text.rstrip() + " " + PAUSE_TAG + " "
+        return text
 
     def strip(self, text: str) -> str:
         """The text the TTS gets; its cues are noted at their word positions."""
@@ -629,8 +657,12 @@ class _CuePre(FrameProcessor):
         if isinstance(frame, InterruptionFrame):
             self.track.pending = []
             self.track.words_in = 0
+            self.track.sentences = 0
+            self.track.words_since = 0
         elif direction == FrameDirection.DOWNSTREAM and isinstance(frame, (LLMTextFrame, TTSSpeakFrame)):
             text = self.track.strip(frame.text or "")
+            if text.strip():
+                text = self.track.paced(text)
             if text != frame.text:
                 if not text.strip():
                     return  # only a cue: nothing to say

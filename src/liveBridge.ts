@@ -373,6 +373,7 @@ function b64buf(b){var bin=atob(b),u=new Uint8Array(bin.length);for(var i=0;i<bi
 function sdone(it,v){if(it.over)return;it.over=1;it.res(v);}
 function spump(){
   if(scur||!sq.length)return;var it=scur=sq.shift(),g=sgen;
+  if(it.pause){setTimeout(function(){if(scur===it)scur=null;sdone(it,{});if(g===sgen)spump();},it.pause);return;}
   it.audio.then(function(j){
     if(g!==sgen||scur!==it)return;var buf=b64buf(j.audio);
     call({op:"audio-play",buf:buf,mime:j.mime||"audio/mpeg",text:it.text.slice(0,500),span:it.span},[buf],function(m){
@@ -381,7 +382,7 @@ function spump(){
     });
   },function(e){if(scur===it)scur=null;it.over=1;it.rej(e);spump();});
 }
-function sstop(){sgen++;var all=sq.splice(0);for(var i=0;i<all.length;i++)sdone(all[i],{stopped:true});var c=scur;if(c){scur=null;sdone(c,{stopped:true});post({op:"audio-stop"});}}
+function sstop(){sgen++;var all=sq.splice(0);for(var i=0;i<all.length;i++)sdone(all[i],{stopped:true});var c=scur;if(c){scur=null;sdone(c,{stopped:true});if(!c.pause)post({op:"audio-stop"});}}
 vc.speak=function(text,o){
   var it={text:String(text==null?"":text),span:o&&o.span},p=new Promise(function(r,j){it.res=r;it.rej=j;});
   p.started=new Promise(function(r){it.on=r;});p.catch(function(){});
@@ -390,6 +391,8 @@ vc.speak=function(text,o){
   sq.push(it);spump();return p;
 };
 vc.speak.stop=function(){sstop();return Promise.resolve();};
+// vc.speak.pause(ms): a silence in the queue (a gap he can come in at), after what is queued before it.
+vc.speak.pause=function(ms){var it={pause:Math.max(0,Math.min(5000,+ms||0)),text:""},p=new Promise(function(r){it.res=r;});it.rej=function(){};sq.push(it);spump();return p;};
 vc.speak.busy=function(){return !!scur||sq.length>0;};
 vc.speak.warm=function(){return ready.then(function(){return jfetch("/api/v1/brain/speak",{method:"POST",headers:JSONH,body:'{"warm":true}'});}).catch(function(){});};
 // vc.speak.follow({onBlock, onSay, onUser, onDone}): read this chat's replies aloud as they stream, the call's way: the
@@ -399,7 +402,7 @@ vc.speak.warm=function(){return ready.then(function(){return jfetch("/api/v1/bra
 // voice and drops the blocks not reached (onUser(e)). The chat shows a block of the reply it reads no earlier than this
 // (op chat-drawn: the blocks drawn so far; null when the voice was stopped: src/voiceGate.ts). Returns {stop(), off()}.
 vc.speak.follow=function(h){
-  h=h||{};var buf="",pos=0,first=true,blocks=[],last=null,idleT=null,gen=0,prev="",FIRST_WORDS=h.firstWords||2,callOn=false,nblock=0,gated=false;
+  h=h||{};var buf="",pos=0,first=true,blocks=[],last=null,idleT=null,gen=0,prev="",FIRST_WORDS=h.firstWords||2,callOn=false,nblock=0,gated=false,sentences=0,sinceWords=0;
   var F=/^ {0,3}(\x60{3,}|~{3,})([^\n]*)\n/;
   function fire(list,g){for(var i=0;i<list.length;i++){if(g!==gen)return;try{h.onBlock&&h.onBlock(list[i]);}catch(e){}drawn(list[i].k+1);}}
   function drawn(n){gated=n!==null;post({op:"chat-drawn",n:n});}
@@ -412,6 +415,8 @@ vc.speak.follow=function(h){
     t=t.replace(/^[ \t]*!\[[^\]\n]*\]\([^)\n]*\)[ \t]*$/gm,"");if(!t.trim())return false;
     if(callOn){try{h.onSay&&h.onSay(t);}catch(e){}return true;}
     var bl=blocks.splice(0),g=gen,p=vc.speak(t,{md:true,prev:prev,span:[from,to]});last=p;prev=t;
+    // A gap he can come in at after every two sentences (never a lecture without one).
+    sentences+=(t.match(/[.!?](?=["')\]]*(?:\s|$))/g)||[]).length;sinceWords+=t.split(/\s+/).filter(Boolean).length;if(sentences>=2&&sinceWords>=20){sentences=0;sinceWords=0;vc.speak.pause(1100);}
     try{h.onSay&&h.onSay(t);}catch(e){}
     // Its caption: the chat shows what is said as its sound starts, never before (and keeps only what was heard).
     p.started.then(function(st){fire(bl,g);if(g!==gen)return;var said=String(st&&st.said||"").trim();if(!said)return;
@@ -464,7 +469,7 @@ vc.speak.follow=function(h){
   var heard=[],cur=null,saying=false;
   function heardText(){var out=heard.slice();if(cur&&out.length){var w=cur.text.split(/\s+/),k=Math.min(w.length,Math.floor(w.length*(Date.now()-cur.at)/Math.max(1,cur.ms)));out[out.length-1]=w.slice(0,k).join(" ");}return out.join(" ").replace(/\s+/g," ").trim();}
   function ended(how){if(!saying)return;saying=false;post({op:"chat-said",end:how,text:how==="cut"?heardText():undefined});heard=[];cur=null;}
-  function reset(){if(saying&&(vc.speak.busy()||blocks.length))ended("cut");else ended("done");gen++;clearTimeout(idleT);blocks=[];buf="";pos=0;first=true;prev="";nblock=0;vc.speak.stop();if(gated)drawn(0);}
+  function reset(){if(saying&&(vc.speak.busy()||blocks.length))ended("cut");else ended("done");gen++;clearTimeout(idleT);blocks=[];buf="";pos=0;first=true;prev="";nblock=0;sentences=0;sinceWords=0;vc.speak.stop();if(gated)drawn(0);}
   // The box answers a chat read aloud without thinking first (the first word sooner); renewed while this runs.
   var spokenOn=true;ready.then(function(){if(spokenOn)post({op:"chat-spoken"});});
   var spokenT=setInterval(function(){if(spokenOn)post({op:"chat-spoken"});},60000);
