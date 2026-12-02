@@ -18,7 +18,7 @@ import { PluginOff } from "./PluginOff";
 import { usePluginDesired } from "./pluginSupervisorApp";
 import { isNewestEmbed, newestEmbed, registerEmbed, subscribeEmbeds } from "./inlineEmbeds";
 import { changedRev, useChangedFiles } from "./liveReload";
-import { appPageTheme, PAGE_FRAME_ATTR } from "./pageTheme";
+import { appPageTheme, PAGE_FRAME_ATTR, PAGE_FRAME_ALLOW } from "./pageTheme";
 import { isTheme } from "./firstTheme";
 import { embedRelativeImages, joinPagePath, relativeAssetRefs, planPageAssets, pageMediaRequest, assetMime, PAGE_MEDIA_MSG, frameHeight, inlineHtmlCollapses, inlineHtmlDocument, inlineHtmlReport, parseFrameHint, parseFrameHintFromHtml, HTML_MAX_H, HTML_MIN_FRAME_H, type FrameHint, type FrameReport } from "./inlineHtml";
 
@@ -92,7 +92,8 @@ function Frame({ doc, title, live, conv, hint, fallback, big, drag }: { doc: str
       srcDoc={doc}
       title={title}
       sandbox="allow-scripts"
-      allow="autoplay"
+      allow={PAGE_FRAME_ALLOW}
+      allowFullScreen
       referrerPolicy="no-referrer"
       data-el="chat-html"
       {...{ [PAGE_FRAME_ATTR]: "" }}

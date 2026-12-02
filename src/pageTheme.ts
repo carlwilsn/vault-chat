@@ -10,6 +10,9 @@ export const PAGE_THEME_MSG = "__vc_theme";
 export const PAGE_THEME_HELLO = "__vc_theme_hello";
 /** A frame that takes part: the host posts theme updates to every `iframe[data-vc-page]`. */
 export const PAGE_FRAME_ATTR = "data-vc-page";
+/** What every page frame may use beyond its sandbox: sound/video that starts on its own (vc.speak, autoplay media)
+ *  and fullscreen (a <video>'s own fullscreen button, element.requestFullscreen()). The sandbox stays "allow-scripts". */
+export const PAGE_FRAME_ALLOW = "autoplay; fullscreen";
 
 export type PageMode = "light" | "dark";
 export type PageTheme = { mode: PageMode; vars: Record<string, string> };

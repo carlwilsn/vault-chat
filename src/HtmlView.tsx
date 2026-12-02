@@ -12,7 +12,7 @@ import { PluginOff } from "./PluginOff";
 import { usePluginDesired } from "./pluginSupervisorApp";
 import { reportScroll, scrollHtmlWith } from "./scrollTarget";
 import { decodeTarget } from "./viewTarget";
-import { appPageTheme, pageThemeHead, PAGE_FRAME_ATTR } from "./pageTheme";
+import { appPageTheme, pageThemeHead, PAGE_FRAME_ATTR, PAGE_FRAME_ALLOW } from "./pageTheme";
 import { useAppMode } from "./useAppMode";
 import { isBoxPath } from "./boxFiles";
 import { boxLinkFor, fetchBoxFile } from "./boxChat";
@@ -669,7 +669,8 @@ export function HtmlView({ content, path }: { content: string; path?: string | n
           data-look-frame
           {...(live && path ? { "data-vc-live": vaultRelative(path, vaultRoot) } : {})}
           sandbox="allow-scripts"
-          allow="autoplay"
+          allow={PAGE_FRAME_ALLOW}
+          allowFullScreen
           srcDoc={srcDoc}
           {...{ [PAGE_FRAME_ATTR]: "" }}
           // The page follows the app's theme (src/pageTheme.ts): --vc-* variables, its own color-scheme, and a
