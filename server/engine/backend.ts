@@ -281,6 +281,8 @@ export type EngineBackend = {
   followUp(threadId: string, o: { texts: string[]; context?: string; request?: UserRequest; completion?: NativeCompletion; images?: string[] }): Promise<void>;
   /** Take back everything queued and not yet delivered, so the engine can re-send or drop it. */
   clearQueue(threadId: string): Promise<{ steering: string[]; followUp: string[] }>;
+  /** Start the thread's session now, ahead of its next turn (optional: a runtime without it starts on the turn). */
+  warm?(threadId: string): Promise<void>;
   /** Stop the running turn (it ends "interrupted"). */
   interrupt(threadId: string, turnId: string): Promise<void>;
 

@@ -161,14 +161,14 @@ export const alreadySaidNote = (text: string): string =>
   `[Already said to Carl, out loud, as the opening of YOUR reply (a fast voice spoke it for you while you thought; these are your words, not his): «${text}». Continue straight from it, mid-sentence if it is unfinished: don't repeat, rephrase, affirm or answer it ("Right", "That's right"), don't greet; if it is wrong, correct it in your first words ("Actually, …").]`;
 
 let warmAt = 0;
-/** Open the HTTPS connection to the talker's API now (a call or a board opened), so its first opener skips the
- *  handshake. At most every 20 s; a cheap model listing, never a generation. */
+/** Open the HTTPS connections to both talker APIs now (a call or a board opened), so the first opener skips the
+ *  handshakes. At most every 20 s; a cheap model lookup, never a generation. */
 export async function warmTalker(keys: TalkerKeys): Promise<void> {
   if (Date.now() - warmAt < 20_000) return;
   warmAt = Date.now();
-  try {
-    if (keys.google) await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}`, { headers: { "x-goog-api-key": keys.google }, signal: AbortSignal.timeout(4_000) }).then((r) => r.arrayBuffer());
-  } catch {
-    /* warming is best effort */
-  }
+  const get = (url: string, headers: Record<string, string>) => fetch(url, { headers, signal: AbortSignal.timeout(4_000) }).then((r) => r.arrayBuffer()).catch(() => undefined);
+  await Promise.all([
+    keys.google ? get(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}`, { "x-goog-api-key": keys.google }) : undefined,
+    keys.openai ? get(`https://api.openai.com/v1/models/${OPENAI_MODEL}`, { Authorization: `Bearer ${keys.openai}` }) : undefined,
+  ]);
 }

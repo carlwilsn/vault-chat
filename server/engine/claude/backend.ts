@@ -933,7 +933,13 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     };
   }
 
-  /** Sessions being opened now: a second open of the same thread waits for the first (heardOnly starts one early). */
+  /** Start (or resume) the thread's session now, before its next turn asks (a call or a board opened on its chat):
+   *  that turn then pays no process start, spare claim or resume. */
+  async warm(threadId: string): Promise<void> {
+    await this.open(threadId);
+  }
+
+  /** Sessions being opened now: a second open of the same thread waits for the first (warm starts one early). */
   private opening = new Map<string, Promise<Live | null>>();
 
   /** The thread's live session, started (or resumed) if it is not up. */

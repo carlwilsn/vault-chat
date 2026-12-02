@@ -2634,7 +2634,51 @@ export class Engine {
     return { model: this.d.model(), ...(effort ? { effort } : {}) };
   }
 
+  /**
+   * Warm start: this chat's Claude Code session is started now, before the turn that needs it (a call or a board opened on
+   * it; on a call, his first line while the talker speaks), so a new chat answers as fast as one mid-conversation: no
+   * spare claim, process start or resume on its first turn. `first`: his first line of a chat not made yet (the chat is
+   * made with it, as his message would make it). Never runs a turn.
+   */
+  async prepare(convId: string, first?: string): Promise<void> {
+    try {
+      let conv: EngineConv | null = await readConv(this.d.vault, convId);
+      if (!conv && first) conv = await this.target(convId, undefined, { source: "voice" } as Partial<EngineConv>, first);
+      if (!conv || !this.d.backend.warm) return;
+      const had = !!conv.threadId;
+      const t0 = Date.now();
+      const { threadId, fresh } = await this.ensureThread(conv);
+      if (fresh || !had) this.prepared.add(threadId);
+      await this.d.backend.warm(threadId);
+      this.log(`warm ${convId}: session up in ${Date.now() - t0} ms`);
+    } catch (e) {
+      this.log(`warm ${convId}: ${(e as Error).message}`);
+    }
+  }
+  /** Threads made by prepare() whose first turn has not run: that turn still counts them as fresh. */
+  private prepared = new Set<string>();
+  /** One ensureThread per chat at a time (prepare() and his turn may race): the second sees the first's thread. */
+  private threadLock = new Map<string, Promise<unknown>>();
+
   private async ensureThread(conv: EngineConv, current: string | null = null): Promise<{ threadId: string; fresh: boolean }> {
+    const prev = this.threadLock.get(conv.id);
+    if (prev) {
+      await prev.catch(() => undefined);
+      const again = await readConv(this.d.vault, conv.id);
+      if (again?.threadId && !conv.threadId) Object.assign(conv, { threadId: again.threadId, threadPath: again.threadPath });
+    }
+    const p = this.ensureThreadNow(conv, current);
+    this.threadLock.set(conv.id, p);
+    try {
+      const r = await p;
+      if (!r.fresh && this.prepared.delete(r.threadId)) return { ...r, fresh: true };
+      return r;
+    } finally {
+      if (this.threadLock.get(conv.id) === p) this.threadLock.delete(conv.id);
+    }
+  }
+
+  private async ensureThreadNow(conv: EngineConv, current: string | null = null): Promise<{ threadId: string; fresh: boolean }> {
     const chosen = this.chatModel(conv);
     const effort = chosen.effort;
     // A live call's turns run on the talker: the thread is opened on it, not switched to the chat's model and back

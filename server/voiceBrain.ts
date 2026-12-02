@@ -34,7 +34,7 @@ import { PAGE_MARK, Speakable, boardSource, isBoardPiece, isCuePiece, speechPiec
 import { BOARD_RULES, LESSON_PAGE } from "./lessonPage";
 import { isCommentary } from "../src/convlog/commentary";
 import { speechReady } from "./speakMath";
-import { type TalkerKeys, type TalkerLine, alreadySaidNote, talkerOpener } from "./talker";
+import { type TalkerKeys, type TalkerLine, alreadySaidNote, talkerOpener, warmTalker } from "./talker";
 
 export type BrainEngine = {
   message(b: { convId?: string | null; text?: string; context?: string; source?: string; via?: string; client?: string; clientMsgId?: string; continues?: boolean; unqueue?: string }): Promise<Record<string, unknown> | null>;
@@ -57,6 +57,8 @@ export type BrainEngine = {
   /** What a voice on the conversation waits on (the waiting line's inputs). */
   /** The conversation's last lines (his and the replies said), for the talker's opener (server/talker.ts). */
   recent?(convId: string, n: number): TalkerLine[];
+  /** Warm start: the chat's Claude Code session up now, ahead of its turn (`first`: his first line of a chat not made yet). */
+  prepare?(convId: string, first?: string): Promise<void>;
 };
 
 export type BrainDeps = {
@@ -374,6 +376,10 @@ export async function startCall(d: BrainDeps, b: { convId?: unknown; device?: un
   reapLater(d);
   callByConv.set(callOwner(d.vault, convId), call.id);
   log(d, { ev: "call.start", call: call.id, convId, device, model: call.model });
+  // Warm start: the chat's session and the talker's connection come up now, not on his first line.
+  void engine.prepare?.(convId);
+  const keys = d.talkerKeys?.();
+  if (keys) void warmTalker(keys);
   return { status: 200, body: { ok: true, callId: call.id, model: call.model, token: token.toString("base64url") } };
 }
 
@@ -908,6 +914,8 @@ async function completions(d: BrainDeps, req: IncomingMessage, res: ServerRespon
     const ac = new AbortController();
     res.once("close", () => ac.abort());
     const preMs = Date.now() - t0;
+    // (Not warmed here: the session's start-up work blocked the loop the talker's stream is read on, and the opener came
+    // 0.5-0.9 s later on a new chat. The call's start warms an existing chat; a new one claims its parked process.)
     const r = await talkerOpener({ line: said, recent: c.engine.recent?.(c.convId, 6) ?? [], keys, signal: ac.signal });
     log(d, { ev: "talker", call: c.id, req: s.id, provider: r.provider, preMs, firstMs: r.firstMs, ms: r.ms, text: r.text, ...(r.error ? { error: r.error } : {}) });
     if (calls.get(c.id) !== c || c.sink !== s || s.done) return;
@@ -1300,6 +1308,8 @@ export async function brainRoute(
     if (!/^[A-Za-z0-9_-]{1,80}$/.test(convId)) return json(res, 400, { error: "convId required" }), true;
     const e = await d.engine();
     e.setSpoken?.(convId, b?.on === false ? 0 : SPOKEN_MS);
+    // A board opened on this chat: its session comes up now (warm start), not on the first thing he asks there.
+    if (b?.on !== false) void e.prepare?.(convId);
     log(d, { ev: "spoken", convId, on: b?.on !== false });
     json(res, 200, { ok: true, convId, on: b?.on !== false, ms: b?.on === false ? 0 : SPOKEN_MS });
     return true;
