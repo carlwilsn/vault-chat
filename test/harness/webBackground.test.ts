@@ -56,19 +56,27 @@ tauri.setHandler("path_exists", ({ path }) => fs.existsSync(path));
 tauri.setHandler("conversations_write_all", () => null);
 tauri.setHandler("web_profile_vault", () => null);
 
-// The shell's views: which exist, and what each page's media does (play / pause scripts change it).
-const views = new Map<string, { url: string; visible: boolean; playing: boolean; media: number; title: string }>();
-tauri.setHandler("web_embed_open", ({ id, url, visible }) => {
+// The shell's views: which exist, and what each page's media does (play / pause scripts change it). As in Chromium, a
+// view never shown loads no media: its element says it plays (not paused) but its time stays at 0 and nothing is heard.
+type View = { url: string; visible: boolean; x: number; shown: boolean; playing: boolean; muted: boolean; t: number; lastT: number | null; media: number; title: string };
+const views = new Map<string, View>();
+tauri.setHandler("web_embed_open", ({ id, url, visible, x }) => {
   const v = views.get(id);
-  if (v) v.visible = visible; // made already: moved and shown (web_embed.rs open_embed)
-  else views.set(id, { url, visible, playing: false, media: 1, title: "Lofi beats - YouTube" });
+  if (v) Object.assign(v, { visible, x, shown: v.shown || visible }); // made already: moved and shown (web_embed.rs open_embed)
+  else views.set(id, { url, visible, x, shown: visible, playing: false, muted: false, t: 0, lastT: null, media: 1, title: "Lofi beats - YouTube" });
   return null;
 });
-tauri.setHandler("web_embed_place", ({ id, visible }) => {
+tauri.setHandler("web_embed_place", ({ id, visible, x }) => {
   const v = views.get(id);
-  if (v) v.visible = visible;
+  if (v) Object.assign(v, { visible, ...(visible ? { x } : {}), shown: v.shown || visible });
   return null;
 });
+function mediaOf(v: View) {
+  if (v.playing && v.shown) v.t += 0.5;
+  const moved = v.lastT === null ? null : v.t > v.lastT;
+  v.lastT = v.t;
+  return { paused: !v.playing, ended: false, muted: v.muted, volume: 1, t: v.t, ready: v.shown ? 4 : 0, error: 0, moved };
+}
 tauri.setHandler("web_embed_close", ({ id }) => {
   if (id) views.delete(id);
   else views.clear();
@@ -85,8 +93,8 @@ tauri.setHandler("web_embed_eval", ({ id, js }) => {
   if (!v) throw "no such inline page";
   if (js.includes('did:"play"')) v.playing = true;
   else if (js.includes('did:"pause"')) v.playing = false;
-  else if (!js.includes("__vcBgBlocked")) return "null"; // the pane's own scripts (its read, its input recorder)
-  return JSON.stringify(JSON.stringify(js.includes('did:"') ? { did: "x" } : { url: v.url, title: v.title, media: v.media, playing: v.media ? v.playing : null, blocked: null }));
+  else if (!js.includes("__vcBgLast")) return js.includes("__vcBgBlocked") ? JSON.stringify(JSON.stringify({ did: "x" })) : "null"; // the pane's own scripts (its read, its input recorder)
+  return JSON.stringify(JSON.stringify({ url: v.url, title: v.title, media: v.media, state: v.media ? mediaOf(v) : null, blocked: null }));
 });
 
 (lw as any).Element.prototype.getBoundingClientRect = () => ({ left: 100, top: 100, right: 900, bottom: 700, width: 800, height: 600, x: 100, y: 100 });
@@ -146,7 +154,7 @@ test("send, play / pause, show, close: one live view, never reloaded, read back 
 
   const sent = await act({ do: "send" });
   assert.equal(sent.ok, true, sent.text);
-  assert.match(sent.text, /sent to the background: "Lofi beats - YouTube" .*playing \(id /);
+  assert.match(sent.text, /sent to the background: "Lofi beats - YouTube" .*playing \(heard\) \(id /);
   assert.ok(views.has(id), "the view was not closed");
   assert.equal(views.get(id)!.visible, false, "it is hidden");
   await waitFor("the tile closed", () => embedIds().length === 0 && S().currentFile === null);
@@ -157,10 +165,10 @@ test("send, play / pause, show, close: one live view, never reloaded, read back 
 
   const paused = await act({ do: "pause" });
   assert.equal(paused.ok, true, paused.text);
-  assert.match(paused.text, /: paused \(id /);
+  assert.match(paused.text, /: NOT playing: paused \(id /);
   assert.equal(views.get(id)!.playing, false);
   const played = await act({ do: "play", id });
-  assert.match(played.text, /: playing \(id /);
+  assert.match(played.text, /: playing \(heard\) \(id /);
 
   const shown = await act({ do: "show" });
   assert.equal(shown.ok, true, shown.text);
@@ -180,14 +188,24 @@ test("send, play / pause, show, close: one live view, never reloaded, read back 
   assert.match(none.text, /no page is in the background/);
 });
 
-test("open: a url straight into a hidden view, and its media started", async () => {
+test("open: a url straight into a view shown off the window, its media started, hidden once heard", async () => {
   const r = await act({ do: "open", url: PAGE });
   assert.equal(r.ok, true, r.text);
   const [p] = S().webBackground;
   assert.ok(p);
-  assert.equal(views.get(p.id)!.visible, false, "made hidden");
+  const v = views.get(p.id)!;
+  assert.equal(v.shown, true, "shown once: a view never shown loads no media");
+  assert.ok(v.x >= 10_000, `placed off the window (x ${v.x})`);
+  assert.ok(v.t > 0, "its time moved");
+  assert.match(r.text, /in the background: .*playing \(heard\)/);
+  await waitFor("hidden once heard", () => v.visible === false);
   assert.equal(embedIds().length, 0, "no tile");
-  assert.match(r.text, /in the background: .*playing/);
+  // Muted in the page: the element plays, nothing is heard, and the state says so.
+  v.muted = true;
+  await waitFor("read as muted", () => S().webBackground[0]?.playing === false);
+  assert.match(S().webBackground[0]!.blocked!, /muted/);
+  v.muted = false;
+  await act({ do: "close" });
   // A box address never opens there.
   const bad = await act({ do: "open", url: "http://100.64.0.1:8848/" });
   assert.equal(bad.ok, false);
@@ -211,9 +229,33 @@ test("the pure parts: which page an action means, and a read", () => {
   assert.deepEqual(bg.pickPages([a, b], undefined, true), [a, b]);
   assert.deepEqual(bg.pickPages([a], undefined, false), [a]);
   assert.match(String(bg.pickPages([a], "z", false)), /no page "z"/);
-  const read = bg.pageAfterRead(a, { url: PAGE, title: " Song ", playing: false, blocked: "NotAllowedError" });
+  const read = bg.pageAfterRead(a, { url: PAGE, title: " Song ", state: { paused: true, ended: false, muted: false, volume: 1, t: 0, ready: 4, error: 0, moved: null }, blocked: "NotAllowedError" });
   assert.equal(read.title, "Song");
   assert.equal(read.playing, false);
   assert.match(read.blocked!, /without a click/);
   assert.equal(bg.pageAfterRead(a, { error: "x" }), a);
+  // A read that has no media state (an old script's answer) is no proof of playing.
+  assert.equal(bg.pageAfterRead(a, { url: PAGE, playing: true }).playing, null);
+});
+
+test("heard: playing only when not paused, ended, muted, at volume 0 or failed, and its time moves", () => {
+  const on = { paused: false, ended: false, muted: false, volume: 0.9, t: 12, ready: 4, error: 0, moved: true };
+  assert.deepEqual(bg.heard(on), { playing: true });
+  assert.deepEqual(bg.heard(null), { playing: null });
+  // Never shown (Carl's laptop, 2026-12-02): the player says Pause at 0:00, its element is not paused, nothing loads.
+  const never = { ...on, t: 0, ready: 0, moved: false };
+  assert.equal(bg.heard(never).playing, false);
+  assert.match(bg.heard(never).why!, /not started/);
+  assert.equal(bg.heard({ ...never, moved: null }).playing, false, "a first read at 0:00 with no data is not playing");
+  // A page with nothing to play ("not available on this device", "Video unavailable"): never playing.
+  assert.equal(bg.heard({ ...never, paused: true }).playing, false);
+  assert.equal(bg.heard({ ...on, muted: true }).playing, false);
+  assert.match(bg.heard({ ...on, muted: true }).why!, /muted/);
+  assert.match(bg.heard({ ...on, volume: 0 }).why!, /volume/);
+  assert.match(bg.heard({ ...on, error: 4 }).why!, /media error 4/);
+  assert.match(bg.heard({ ...on, ended: true }).why!, /ended/);
+  assert.match(bg.heard({ ...on, t: 83, moved: false }).why!, /stuck at 1:23/);
+  assert.match(bg.heard({ ...on, paused: true }, "NotAllowedError").why!, /without a click/);
+  assert.deepEqual(bg.heard({ ...on, moved: null }), { playing: true }, "a first read, with data and off 0");
+  assert.equal(bg.heard({ ...on, moved: null, ready: 2 }).playing, false);
 });

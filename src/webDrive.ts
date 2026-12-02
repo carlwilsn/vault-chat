@@ -98,7 +98,7 @@ function read() {
   var text = d.body ? String(d.body.innerText || "").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim() : "";
   return { url: location.href, title: d.title, text: text.slice(0, TEXT_MAX), textLength: text.length,
     elements: els.slice(0, ELEMENTS_MAX).map(line), elementCount: els.length,
-    scroll: { y: Math.round(scrollY), max: Math.max(0, Math.round(d.documentElement.scrollHeight - innerHeight)) } };
+    scroll: { y: Math.round(scrollY), max: Math.max(0, Math.round(((d.scrollingElement || d.documentElement || {}).scrollHeight || 0) - innerHeight)) } };
 }
 function find(o) {
   if (o.ref) { var el = st.byRef.get(String(o.ref)); if (el && el.isConnected) return el; throw new Error("no element " + o.ref + " on the page now (read it again)"); }

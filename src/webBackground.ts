@@ -7,6 +7,13 @@
 // webBackground, so the layout carries it (layout.background) and the noun's watch hears a change (a track ending,
 // the next title).
 //
+// "Playing" means heard: the element is not paused or ended, not muted, its volume above 0, no media error, and its
+// time moves between two reads. A paused flag alone lies: a page whose view has never been shown loads no media
+// (Chromium defers a hidden frame's media load until it is first shown), so YouTube's player says "Pause" at 0:00 for
+// ever and nothing is heard (2026-12-02, Carl's laptop). So a page opened straight into the background starts in a view
+// that is shown but placed off the window (nothing of it on screen), and is hidden only once its media is heard moving;
+// from then on it plays hidden, as a page sent from a pane does.
+//
 // Across a core swap the views live on: the list is kept in the window's sessionStorage and the new bundle's first
 // view spares them (src/InlineWebPage.tsx ready), then picks them up again (restoreBackground, src/main.tsx).
 import { invoke } from "@tauri-apps/api/core";
@@ -24,25 +31,48 @@ type Done = { ok: boolean; note?: string; error?: string };
 
 /** How often a page in the background is read (its media, address and title). */
 export const POLL_MS = 2_000;
-/** A view opened straight into the background has this size (hidden; a player picks its quality from it). */
+/** A view opened straight into the background has this size (a player picks its quality from it), at this place: off
+ *  the window's right and bottom edges, so it counts as shown (its media loads) with nothing of it on screen. */
 const OPEN_SIZE = { width: 1280, height: 720 };
+const OFF_WINDOW = { x: 20_000, y: 20_000 };
 
 /** The page's media, read in the page: the element playing, else the first with a source. */
 const PICK = `const m=[...document.querySelectorAll("video,audio")];const a=m.find(x=>!x.paused&&!x.ended)||m.find(x=>x.currentSrc)||m[0];`;
-export const STATE_SCRIPT = `(()=>{try{${PICK}return JSON.stringify({url:location.href,title:document.title,media:m.length,playing:a?!a.paused&&!a.ended:null,blocked:window.__vcBgBlocked||null})}catch(e){return JSON.stringify({error:String(e)})}})()`;
+/** The page's state: its address, title and the media's own state, with whether its time moved since the last read
+ *  (kept in the page: a read is one script, it cannot wait). */
+export const STATE_SCRIPT = `(()=>{try{${PICK}let s=null;if(a){const t=a.currentTime,now=Date.now(),src=a.currentSrc||"",l=window.__vcBgLast;window.__vcBgLast={t,now,src};s={paused:a.paused,ended:a.ended,muted:a.muted,volume:a.volume,t,ready:a.readyState,error:a.error?a.error.code:0,moved:l&&l.src===src&&now-l.now>=300?t>l.t:null}}return JSON.stringify({url:location.href,title:document.title,media:m.length,state:s,blocked:window.__vcBgBlocked||null})}catch(e){return JSON.stringify({error:String(e)})}})()`;
 export const PLAY_SCRIPT = `(()=>{try{${PICK}if(!a)return JSON.stringify({error:"no audio or video on the page"});window.__vcBgBlocked=null;const p=a.play();if(p&&p.catch)p.catch(e=>{window.__vcBgBlocked=String(e&&e.name||e)});return JSON.stringify({did:"play"})}catch(e){return JSON.stringify({error:String(e)})}})()`;
 export const PAUSE_SCRIPT = `(()=>{try{const m=[...document.querySelectorAll("video,audio")];let n=0;for(const x of m)if(!x.paused){x.pause();n++}return JSON.stringify({did:"pause",n})}catch(e){return JSON.stringify({error:String(e)})}})()`;
 
-/** A page's state after its read (unchanged when the read failed). */
+/** The media's state as STATE_SCRIPT reads it. */
+export type MediaState = { paused: boolean; ended: boolean; muted: boolean; volume: number; t: number; ready: number; error: number; moved: boolean | null };
+
+const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+
+/** Whether the media is heard, and why not: playing true only when nothing keeps it silent and its time moves (on a
+ *  first read, with nothing to compare, when it has data and has moved off 0). null: no audio or video on the page. */
+export function heard(s: MediaState | null, refused?: string | null): { playing: boolean | null; why?: string } {
+  if (!s) return { playing: null };
+  if (s.error) return { playing: false, why: `the page's media failed to play (media error ${s.error})` };
+  if (s.ended) return { playing: false, why: "it ended" };
+  if (s.paused) return refused ? { playing: false, why: blockedWhy(refused) } : { playing: false };
+  if (s.muted) return { playing: false, why: "muted in the page: nothing is heard" };
+  if (!(s.volume > 0)) return { playing: false, why: "its volume in the page is 0: nothing is heard" };
+  if (s.moved === true) return { playing: true };
+  if (s.moved === null && s.ready >= 3 && s.t > 0) return { playing: true };
+  if (s.ready === 0 && s.t === 0) return { playing: false, why: "not started: its media has not loaded (nothing is heard)" };
+  return { playing: false, why: `stuck at ${clock(s.t)} (loading or buffering: nothing is heard)` };
+}
+
+/** A page's state after its read (unchanged when the read failed). blocked: why it is not heard. */
 export function pageAfterRead(p: BackgroundPage, a: Record<string, unknown> | null): BackgroundPage {
   if (!a || a.error) return p;
   const url = typeof a.url === "string" && isWebAddress(a.url) ? a.url : p.url;
   const title = typeof a.title === "string" && a.title.trim() ? a.title.trim().slice(0, 200) : p.title;
-  const playing = typeof a.playing === "boolean" ? a.playing : null;
-  // A refusal to play matters only while it is not playing.
-  const blocked = !playing && typeof a.blocked === "string" && a.blocked ? blockedWhy(a.blocked) : undefined;
+  const s = a.state && typeof a.state === "object" ? (a.state as MediaState) : null;
+  const { playing, why } = heard(s, typeof a.blocked === "string" ? a.blocked : null);
   const { blocked: _b, title: _t, ...rest } = p;
-  return { ...rest, url, ...(title ? { title } : {}), playing, ...(blocked ? { blocked } : {}) };
+  return { ...rest, url, ...(title ? { title } : {}), playing, ...(why ? { blocked: why } : {}) };
 }
 const blockedWhy = (name: string) =>
   name === "NotAllowedError" ? "the browser would not start it without a click on the page (show it in a pane, press play, then send it back)" : `the page would not play it (${name.slice(0, 120)})`;
@@ -80,10 +110,18 @@ const drop = (id: string) => {
 
 const evalIn = async (id: string, js: string) => answerOf(await inOrder(id, () => invoke<string>("web_embed_eval", { id, js })));
 
+/** Views shown off the window until their media is heard (then hidden: from then on they play hidden). */
+const offWindow = new Set<string>();
+const place = (id: string, visible: boolean) => inOrder(id, () => invoke("web_embed_place", { id, ...OFF_WINDOW, ...OPEN_SIZE, visible }));
+
 /** Read one page again (its media, address, title) into the list. */
 async function readPage(id: string): Promise<void> {
   const a = await evalIn(id, STATE_SCRIPT).catch(() => null);
   update(id, (p) => pageAfterRead(p, a));
+  if (offWindow.has(id) && list().find((p) => p.id === id)?.playing) {
+    offWindow.delete(id);
+    await place(id, false).catch(() => undefined);
+  }
 }
 
 let polling: ReturnType<typeof setInterval> | null = null;
@@ -108,6 +146,7 @@ function start(): void {
     if (!ev || !list().some((p) => p.id === ev.id)) return;
     if (ev.kind === "gone") {
       trackView(ev.id, false);
+      offWindow.delete(ev.id);
       return drop(ev.id);
     }
     if (ev.kind === "title" && ev.title?.trim()) update(ev.id, (p) => ({ ...p, title: ev.title!.trim().slice(0, 200) }));
@@ -127,7 +166,7 @@ async function startPlaying(id: string, tries = 8): Promise<void> {
   if (!wantPlay.delete(id)) return;
   for (let i = 0; i < tries; i++) {
     const a = await evalIn(id, STATE_SCRIPT).catch(() => null);
-    if (a?.playing === true) break;
+    if (pageAfterRead({ id, url: "", playing: null, since: "" }, a).playing) break;
     if (typeof a?.media === "number" && a.media > 0) {
       await evalIn(id, PLAY_SCRIPT).catch(() => null);
       await wait(800);
@@ -138,19 +177,19 @@ async function startPlaying(id: string, tries = 8): Promise<void> {
   await readPage(id);
 }
 
-/** Wait (at most `ms`) until the page plays, or says why it won't. */
+/** Wait (at most `ms`) until the page is heard, or refuses for a reason waiting does not change. */
 async function settle(id: string, ms: number): Promise<BackgroundPage | undefined> {
   const end = Date.now() + ms;
   for (;;) {
     await readPage(id);
     const p = list().find((x) => x.id === id);
-    if (!p || p.playing || p.blocked || Date.now() >= end) return p;
+    if (!p || p.playing || (p.blocked && !/^(not started|stuck at)/.test(p.blocked)) || Date.now() >= end) return p;
     await wait(500);
   }
 }
 
 const say = (p: BackgroundPage | undefined) =>
-  !p ? "it is gone" : `${p.title ? `"${p.title}" ` : ""}${p.url}: ${p.playing ? "playing" : p.playing === false ? (p.blocked ? `paused (${p.blocked})` : "paused") : "no audio or video found on it yet"} (id ${p.id})`;
+  !p ? "it is gone" : `${p.title ? `"${p.title}" ` : ""}${p.url}: ${p.playing ? "playing (heard)" : p.playing === false ? `NOT playing: ${p.blocked ?? "paused"}` : "no audio or video found on it yet"} (id ${p.id})`;
 
 /** Views a pane is about to take back (show): by address, the view's id. The pane (src/plugins/viewer/WebPane.tsx)
  *  takes it instead of making a new view. */
@@ -170,7 +209,9 @@ async function openUrl(url: string | undefined): Promise<Done> {
   const id = newId();
   await ready();
   try {
-    await inOrder(id, () => invoke("web_embed_open", { id, url: url.trim(), x: 0, y: 0, ...OPEN_SIZE, visible: false }));
+    // Shown (off the window), not hidden: a view never shown loads no media at all.
+    await inOrder(id, () => invoke("web_embed_open", { id, url: url.trim(), ...OFF_WINDOW, ...OPEN_SIZE, visible: true }));
+    offWindow.add(id);
   } catch (e) {
     return { ok: false, error: `the page could not be opened: ${e instanceof Error ? e.message : String(e)}` };
   }
@@ -207,6 +248,7 @@ async function show(p: BackgroundPage, side: PaneSide | undefined): Promise<Done
   const s = useStore.getState();
   if ([s.currentFile, ...s.panes.map((x) => x.file)].includes(cur.url)) return { ok: false, error: `${cur.url} is open in a pane already: close that pane first` };
   adoptions.set(cur.url, cur.id);
+  offWindow.delete(cur.id);
   drop(cur.id);
   const landed = openWebInPane(cur.url, side).landed;
   if (cur.title) useStore.getState().setWebTitle(cur.url, cur.title);
@@ -231,6 +273,7 @@ export async function backgroundAct(what: BackgroundDo, a: { url?: string; pane?
   if (what === "close") {
     for (const p of pages) {
       wantPlay.delete(p.id);
+      offWindow.delete(p.id);
       trackView(p.id, false);
       await inOrder(p.id, () => invoke("web_embed_close", { id: p.id })).catch(() => undefined);
       drop(p.id);
@@ -239,6 +282,11 @@ export async function backgroundAct(what: BackgroundDo, a: { url?: string; pane?
   }
   const notes: string[] = [];
   for (const p of pages) {
+    // A page not heard yet may never have been shown (no media loaded): shown off the window until it is heard.
+    if (what === "play" && !p.playing) {
+      offWindow.add(p.id);
+      await place(p.id, true).catch(() => undefined);
+    }
     const r = await evalIn(p.id, what === "play" ? PLAY_SCRIPT : PAUSE_SCRIPT).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }));
     if (r?.error) {
       notes.push(`${p.title ?? p.url}: ${String(r.error)}`);
@@ -268,5 +316,7 @@ export async function restoreBackground(): Promise<void> {
     else trackView(p.id, false);
   }
   save(alive);
+  // One the earlier run still showed off the window is hidden (one not heard yet is shown again by play).
+  for (const p of alive) void place(p.id, false).catch(() => undefined);
   for (const p of alive) void readPage(p.id);
 }
