@@ -772,6 +772,24 @@ def _words(text: str) -> list[str]:
 
 # Sounds a listener makes while the other one talks: never a reason to stop the reply.
 BACKCHANNEL = {"mm", "hmm", "mhm", "mmhmm", "uh", "huh", "um", "ah", "oh", "yeah", "yep", "yes", "ok", "okay", "right", "sure", "cool", "got", "it", "i", "see"}
+# One word that takes the turn even alone while the reply plays: he wants it to stop or he is asking.
+TAKES_TURN = {"stop", "wait", "no", "nope", "hold", "hang", "pause", "sorry", "what", "why", "how", "where", "which", "who", "when", "excuse"}
+
+
+def listener_sound(text: str, final: bool) -> str | None:
+    """While the reply plays: "listening" for his backchannel ("mm-hmm", "yeah", "okay") and for one stray word that is
+    neither a question nor one of TAKES_TURN (a "mm-hmm" the STT heard as "Adam." stopped the lesson and restarted it:
+    the live-agency bench, 2026-12-01); "wait" for a single word still being heard (the next word decides); None: his
+    turn. A question ("What?", "Why?") or two words of anything else take the turn."""
+    w = _words(text)
+    if not w:
+        return None
+    if set(w) <= BACKCHANNEL:
+        return "listening"
+    if len(w) == 1 and "?" not in text and w[0] not in TAKES_TURN:
+        return "listening" if final else "wait"
+    return None
+
 
 
 class FreshWordsStartStrategy(MinWordsUserTurnStartStrategy):
@@ -812,8 +830,11 @@ class FreshWordsStartStrategy(MinWordsUserTurnStartStrategy):
             self._last_at = time.monotonic()
         if isinstance(frame, (TranscriptionFrame, InterimTranscriptionFrame)):
             w = _words(frame.text)
-            if self.listening() and w and set(w) <= BACKCHANNEL:
+            heard = listener_sound(frame.text, isinstance(frame, TranscriptionFrame)) if self.listening() else None
+            if heard == "listening":
                 await self.trigger_reset_aggregation()
+                return ProcessFrameResult.CONTINUE
+            if heard == "wait":
                 return ProcessFrameResult.CONTINUE
             if isinstance(frame, InterimTranscriptionFrame) and self._last and time.monotonic() - self._last_at < self.ECHO_SECS:
                 if w and set(w) <= self._last:

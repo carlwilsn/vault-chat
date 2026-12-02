@@ -20,7 +20,7 @@ from pipecat.frames.frames import (  # noqa: E402
     VADUserStoppedSpeakingFrame,
 )
 
-from bot import CallStats, CueTrack, FreshWordsStartStrategy, Gate, ResultFlow, SttWatch, clean_noise, spoken_words, turn_settled  # noqa: E402
+from bot import CallStats, CueTrack, FreshWordsStartStrategy, Gate, ResultFlow, SttWatch, clean_noise, listener_sound, spoken_words, turn_settled  # noqa: E402
 
 Q = Gate.QUIET_SECS
 
@@ -263,6 +263,17 @@ def test_a_backchannel_in_a_pause_inside_the_reply_is_still_listening():
     assert s.listening()
     s._bot_quiet_at = _t.monotonic() - FreshWordsStartStrategy.REPLY_GAP_SECS - 0.1
     assert not s.listening()
+
+
+def test_over_the_reply_one_stray_word_is_listening_a_question_or_two_words_take_the_turn():
+    assert listener_sound("Mm-hmm.", True) == "listening"
+    assert listener_sound("Adam.", True) == "listening"  # a "mm-hmm" the STT heard as a word
+    assert listener_sound("Adam", False) == "wait"
+    assert listener_sound("Why?", True) is None
+    assert listener_sound("Stop.", True) is None
+    assert listener_sound("What's this?", True) is None
+    assert listener_sound("why line seven", False) is None
+    assert listener_sound("", True) is None
 
 
 if __name__ == "__main__":
