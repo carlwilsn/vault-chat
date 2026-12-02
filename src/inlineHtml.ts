@@ -219,3 +219,17 @@ export function inlineHtmlCollapses(l: { chatFullscreen: boolean; rightCollapsed
   const viewerShown = !chatOnly;
   return openInViewer && chatShown && viewerShown;
 }
+
+/** A board: a page that reads the chat aloud and draws as it talks (vc.speak.follow; the lesson page is one). */
+export const isBoardPage = (html: string | null | undefined): boolean => !!html && /\bvc\.speak\.follow\s*\(/.test(html);
+
+/** The layout rule for a board the running reply just put in the chat: it opens big in the viewer (box:workspace
+ *  openInPane, where new things go) when the screen has room there, and the chat keeps only the captions (the inline
+ *  copy folds to its "Open in viewer" row). Room: the viewer shows nothing, or it has an empty spot; never over what
+ *  Carl has open, and never while the chat fills the window (no viewer on screen). */
+export function boardGoesBig(a: { board: boolean; replyRunning: boolean; chatFullscreen: boolean; popoutOpen: boolean; tiles: { content: unknown }[]; fileOpen: boolean }): boolean {
+  if (!a.board || !a.replyRunning) return false;
+  if (a.chatFullscreen && !a.popoutOpen) return false;
+  const shows = a.fileOpen || a.tiles.some((t) => !!t.content);
+  return !shows || a.tiles.some((t) => !t.content);
+}
