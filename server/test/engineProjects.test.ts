@@ -2,7 +2,7 @@
 // On a fake pi, through the real engine and the box's voice routes:
 //   - no agent tool makes a project on its own or moves a chat (pi or voice; voice's Ask
 //     carries only Carl's request; his explicit ask is OpenProject, openProject.test.ts);
-//     Carl's own choice in the app applies directly;
+//     Carl's own choice in the app applies directly (box:chats move is his ask, chatMove.test.ts);
 //   - a project is context, not a boundary: a chat in project X edits a file
 //     of project Y like any vault file;
 //   - every thread is told the size rule, do-it-now and read-back;
@@ -54,11 +54,12 @@ describe("projects: only Carl decides what is a project", () => {
     expect(existsSync(join(rig.vault, "agent-projects"))).toBe(false);
   });
 
-  it("Carl's own choice (the chip, the phone's sheet) makes the project and moves the chat, directly", async () => {
+  it("Carl's own choice (+ New project, then the list's Move to project…) makes the project and moves the chat, directly", async () => {
     const s = await rig.start("A chat with no project.");
     await settle(s);
-    const { setProject } = await import("../projectRoutes");
-    expect(await setProject(rig.vault, { convId: s.convId, project: "Coconut" })).toEqual({ ok: true, project: "coconut" });
+    const { createProjectWithThread } = await import("../projectRoutes");
+    expect(await createProjectWithThread(rig.vault, { name: "Coconut" })).toMatchObject({ ok: true, slug: "coconut" });
+    expect(await rig.engine.intent({ type: "moveConversation", convId: s.convId, project: "Coconut" })).toEqual({ ok: true, convId: s.convId, project: "coconut" });
     expect((await rig.readConv(s.convId)).project).toBe("coconut");
     // A project is a folder with its own conversation: a new folder of that name, its memory file, nothing else.
     expect(existsSync(join(rig.vault, "Coconut", ".vault-chat", "project-memory.md"))).toBe(true);
@@ -67,7 +68,7 @@ describe("projects: only Carl decides what is a project", () => {
     // box:chats (pi) now shows it with this chat.
     const t = await rig.start("Which projects do I have?");
     const r = await rig.backend.call(t.tid, "PluginRead", { plugin: "box:chats", state: "projects" });
-    expect(out(r).replace(/\\"/g, '"')).toMatch(/- Coconut \(coconut\), the folder \S.*Coconut: 1 chat\(s\): "A chat with no project."/);
+    expect(out(r).replace(/\\"/g, '"')).toMatch(/- Coconut \(coconut\), the folder \S.*Coconut: 2 chat\(s\): "Coconut", "A chat with no project."/);
     await settle(t);
   });
 

@@ -250,6 +250,9 @@ export type EngineBackend = {
   startThread(o: { cwd: string; model: string; effort?: Effort; instructions: string; tools: ToolSpec[]; subagents: boolean; conv?: string }): Promise<{ threadId: string; ref?: string }>;
   /** Take a known thread back in hand. Throws ThreadUnknownError when it is gone or belongs elsewhere. */
   resumeThread(threadId: string, o: { model: string; effort?: Effort; subagents: boolean; cwd?: string }): Promise<void>;
+  /** The thread's own instructions changed (its chat moved to another place): kept for its next session start. A
+   *  session that is idle with no workers restarts now; one mid-turn or with workers is never cut for it. */
+  retell?(threadId: string, instructions: string): void;
   /** The models it offers a chat, by their real names (the composer's picker). */
   models?(): ModelChoice[];
   /** This runtime holds that thread right now (it can be noted into, forgotten, interrupted). */

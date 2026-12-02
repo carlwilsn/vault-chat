@@ -1,6 +1,6 @@
 // The chat list (Stage 2, Track 1: the second part of the app to become a plugin; src/plugins/chats/index.tsx mounts
 // it): "New chat" on top, the chats without a project under it, then the projects as places that open into their
-// chats, "Show more", spinners and the unseen dot, the right-click menus (rename, delete) and "New project" (Carl's
+// chats, "Show more", spinners and the unseen dot, the right-click menus (rename, move, delete) and "New project" (Carl's
 // design E2, 2026-11-24: no "Chats" header, no Main row). Two surfaces show the same list: the overlay from the
 // chat pane's chats button (ChatsOverlay) and fullscreen chat's left sidebar (ChatsSidebarView).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -9,7 +9,7 @@ import { useStore } from "../../store";
 import { useProjects } from "../../ProjectChip";
 import { newChatIn } from "../../chat-controller";
 import { openChatDock } from "../../chatDock";
-import { createProjectThread, deleteProject, openThread, projectName, renameProject } from "../../projects";
+import { createProjectThread, deleteProject, openThread, projectName, renameProject, setConversationProject, type ProjectInfo } from "../../projects";
 import { panelModel, visibleChats, nextChatLevel, type PanelChat, type PanelEntry } from "../../threads";
 import { canDeleteChat, deleteChats, renameChat } from "../../chatDelete";
 import { cn } from "../../lib/utils";
@@ -132,6 +132,14 @@ export function ThreadsList({
   const [naming, setNaming] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const deleteOne = (id: string) => deleteChats([id]);
+  // "Move to project…" (box:chats move): into one of the projects, or out (null).
+  const mover: Mover = {
+    projects,
+    move: async (id, slug) => {
+      const r = await setConversationProject(id, slug, projects);
+      return r.ok ? null : r.error;
+    },
+  };
   const focusChat = () => {
     onPicked?.();
     // The new chat is the docked panel's (src/chatDock.ts): it opens.
@@ -176,7 +184,7 @@ export function ThreadsList({
 
       <div className="flex-1 overflow-auto" data-el="threads">
         {/* The chats without a project: listed flush, always shown. */}
-        <LooseChats entry={main} deleteOne={deleteOne} onOpenChat={(id, title) => open(id, title)} />
+        <LooseChats entry={main} deleteOne={deleteOne} mover={mover} onOpenChat={(id, title) => open(id, title)} />
         <div className="mt-2 border-t border-border/60" />
         <div className={label} data-el="projects-label">
           Projects
@@ -203,6 +211,7 @@ export function ThreadsList({
               entry={e}
               name={projectName(e.slug, projects) || e.title}
               deleteOne={deleteOne}
+              mover={mover}
               onOpenChat={(id, title) => open(id, title)}
               onNewChat={() => {
                 newChatIn(e.slug);
@@ -233,10 +242,12 @@ function LooseChats({
   entry,
   onOpenChat,
   deleteOne,
+  mover,
 }: {
   entry: Extract<PanelEntry, { type: "main" }>;
   onOpenChat: (id: string, title: string) => void;
   deleteOne?: (id: string) => Promise<string | null>;
+  mover?: Mover;
 }) {
   const level = useChatLevel(entry.id);
   // Its Show more is forgotten when the list goes away (panel closed).
@@ -245,7 +256,7 @@ function LooseChats({
   return (
     <div data-el="place-chat-list" data-place={entry.id}>
       {vis.shown.map((c) => (
-        <ChatItem key={c.id} chat={c} loose onOpen={() => onOpenChat(c.id, c.title)} deleteOne={deleteOne} />
+        <ChatItem key={c.id} chat={c} loose place={null} mover={mover} onOpen={() => onOpenChat(c.id, c.title)} deleteOne={deleteOne} />
       ))}
       {vis.next && (
         <button data-offer="app/chats.showMore"
@@ -279,6 +290,7 @@ export function ThreadRow({
   onRename,
   onDelete,
   deleteOne,
+  mover,
 }: {
   entry: Extract<PanelEntry, { type: "project" }>;
   name: string;
@@ -291,6 +303,8 @@ export function ThreadRow({
   onDelete?: (folder: boolean) => Promise<void>;
   /** Delete one chat (after its confirm) (src/chatDelete.ts). Null when done, else why not; none: no Delete. */
   deleteOne?: (id: string) => Promise<string | null>;
+  /** "Move to project…" on its chats. */
+  mover?: Mover;
 }) {
   const { active, running, unread } = entry;
   const chats = entry.chats;
@@ -456,7 +470,7 @@ export function ThreadRow({
     {shown && (
       <div data-el="place-chat-list" data-place={entry.id}>
         {vis.shown.map((c) => (
-          <ChatItem key={c.id} chat={c} onOpen={() => onOpenChat?.(c.id, c.title)} deleteOne={deleteOne} />
+          <ChatItem key={c.id} chat={c} place={entry.slug} mover={mover} onOpen={() => onOpenChat?.(c.id, c.title)} deleteOne={deleteOne} />
         ))}
         {vis.next && (
           <button data-offer="app/chats.showMore"
@@ -561,9 +575,15 @@ function MenuItem({ el, danger, onClick, children }: { el: string; danger?: bool
  * One chat under its place. Nothing on hover (Carl's option B): a spinner at the right end while it works, the
  * dot when it finished unseen. Right-click: Rename (the row becomes its name) and Delete chat (asked once).
  */
-/** `loose`: a chat without a project, flush left under "New chat" (a project's chats are indented under its bar). */
-function ChatItem({ chat: c, loose, onOpen, deleteOne }: { chat: PanelChat; loose?: boolean; onOpen: () => void; deleteOne?: (id: string) => Promise<string | null> }) {
+/** "Move to project…": the projects a chat can go to, and the move itself (null when done, else why not). */
+type Mover = { projects: ProjectInfo[]; move: (id: string, slug: string | null) => Promise<string | null> };
+
+/** `loose`: a chat without a project, flush left under "New chat" (a project's chats are indented under its bar).
+ *  `place`: the project it is in (null: none), which its Move to project… leaves out. */
+function ChatItem({ chat: c, loose, place, mover, onOpen, deleteOne }: { chat: PanelChat; loose?: boolean; place?: string | null; mover?: Mover; onOpen: () => void; deleteOne?: (id: string) => Promise<string | null> }) {
   const [confirm, setConfirm] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const targets = mover ? mover.projects.filter((p) => p.slug !== place) : [];
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(c.title);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -575,7 +595,7 @@ function ChatItem({ chat: c, loose, onOpen, deleteOne }: { chat: PanelChat; loos
   const hasMenu = canDeleteChat(c.id);
   const press = useLongPress((at) => setMenu(at), hasMenu);
   useEffect(() => {
-    if (!menu) return;
+    if (!menu) return setMoving(false);
     const away = (ev: MouseEvent) => !menuRef.current?.contains(ev.target as Node) && setMenu(null);
     const esc = (ev: KeyboardEvent) => ev.key === "Escape" && setMenu(null);
     document.addEventListener("mousedown", away);
@@ -597,14 +617,22 @@ function ChatItem({ chat: c, loose, onOpen, deleteOne }: { chat: PanelChat; loos
     const right = Math.min(r.right, window.innerWidth) - 4;
     el.style.left = `${Math.max(4, Math.min(menu.x, right - r.left - w))}px`;
     el.style.top = r.top + menu.y + 4 + h > window.innerHeight - 4 ? `${menu.y - h - 4}px` : `${menu.y + 4}px`;
-  }, [menu]);
+  }, [menu, moving]);
+  const move = async (slug: string | null) => {
+    if (!mover) return;
+    setMenu(null);
+    setBusy(true);
+    const why = await mover.move(c.id, slug);
+    setBusy(false);
+    setErr(why ? `Not moved: ${why}` : null);
+  };
   const rename = async () => {
     const to = draft.trim();
     if (!to || to === c.title) return setRenaming(false);
     setBusy(true);
     const why = await renameChat(c.id, to);
     setBusy(false);
-    setErr(why);
+    setErr(why ? `Not renamed: ${why}` : null);
     setRenaming(false);
   };
   const yes = async () => {
@@ -691,6 +719,25 @@ function ChatItem({ chat: c, loose, onOpen, deleteOne }: { chat: PanelChat; loos
             >
               Rename
             </MenuItem>
+            {mover && (place || targets.length > 0) && (
+              <MenuItem data-offer="box:chats.move" el="chat-menu-move" onClick={() => setMoving((m) => !m)}>
+                Move to project…
+              </MenuItem>
+            )}
+            {moving && (
+              <div data-el="chat-move-list" className="ml-2 border-l border-border pl-1">
+                {targets.map((p) => (
+                  <MenuItem data-offer="box:chats.move" key={p.slug} el="chat-move-to" onClick={() => void move(p.slug)}>
+                    <span data-project={p.slug}>{p.name}</span>
+                  </MenuItem>
+                ))}
+                {place && (
+                  <MenuItem data-offer="box:chats.move" el="chat-move-out" onClick={() => void move(null)}>
+                    No project
+                  </MenuItem>
+                )}
+              </div>
+            )}
             {deletable && (
               <>
                 <div className="my-1 mx-0.5 h-px bg-border" />
@@ -708,7 +755,7 @@ function ChatItem({ chat: c, loose, onOpen, deleteOne }: { chat: PanelChat; loos
             )}
           </div>
         )}
-        {err && !confirm && <div className={cn(loose ? "pl-4" : "pl-11", "pr-3 pb-1 text-[11px] text-destructive")}>Not renamed: {err}</div>}
+        {err && !confirm && <div className={cn(loose ? "pl-4" : "pl-11", "pr-3 pb-1 text-[11px] text-destructive")}>{err}</div>}
       </div>
       {confirm && (
         <div data-el="chat-delete-confirm" data-chat={c.id} className={cn(loose ? "ml-2" : "ml-9", "mr-3 my-1 px-3 py-2 rounded-md border border-border bg-muted/40 text-[12px]")}>

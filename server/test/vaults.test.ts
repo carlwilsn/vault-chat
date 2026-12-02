@@ -299,15 +299,17 @@ describe("vault-scoped routes (the real server)", () => {
 
   it("projects and /poll are the box's (one feed, one sequence); notifications are per vault", async () => {
     const latest = (await (await fetch(srv.base + "/poll?after=latest")).json()).next;
-    // Tagging a physics-owned conversation does not give its file workspace project ownership.
-    // The box has one canonical registry; a new name uses that stable home, never the viewer.
-    const r = await (await post("/conversation/project", { convId: "cphys", project: "Optics" })).json();
-    expect(r).toEqual({ ok: true, project: "optics" });
+    // Moving a physics-owned conversation into a project does not give its file workspace project ownership.
+    // The box has one canonical registry; a new project (+ New project) uses that stable home, never the viewer.
+    expect(await (await post("/projects", { name: "Optics" })).json()).toMatchObject({ ok: true, slug: "optics" });
+    // The move reaches the engine of the vault that holds the chat (cphys is an imported older chat: read-only, it
+    // does not move; chatMove.test.ts moves chats Carl started).
+    expect(await (await post("/api/v2/intent", { type: "moveConversation", convId: "cphys", project: "optics" })).json()).toMatchObject({ error: expect.stringMatching(/older chat/) });
     expect(existsSync(join(main, "Optics", ".vault-chat", "project-memory.md"))).toBe(true);
     expect(existsSync(join(home, "physics", "Optics"))).toBe(false);
     expect(existsSync(join(main, ".vault-chat/local/project-folders.json"))).toBe(true);
     expect(existsSync(join(home, "physics", ".vault-chat/local/project-folders.json"))).toBe(false);
-    // Conversation provenance remains physics-owned; tagging does not copy/move its history.
+    // Conversation provenance remains physics-owned; moving it to a project does not copy/move its history.
     const original = await (await fetch(srv.base + "/conversation?id=cphys&full=1")).json();
     expect(original.messages).toEqual(expect.arrayContaining([expect.objectContaining({ role: "user", content: "Physics chat" })]));
     // Every vault lists every project.
@@ -315,20 +317,19 @@ describe("vault-scoped routes (the real server)", () => {
       expect((await (await fetch(srv.base + q)).json()).projects.map((p: any) => [p.slug, p.folder])).toEqual([["optics", join(main, "Optics").replace(/\\/g, "/")]]);
     }
 
-    // One feed whatever vault: the tag is a record of cphys, the project a signal, on both vaults' /poll.
+    // One feed whatever vault: the new project is a signal on both vaults' /poll.
     for (const q of [`/poll?after=${latest}&vault=physics`, `/poll?after=${latest}`]) {
       const p = await (await fetch(srv.base + q)).json();
-      expect(p.events.filter((e: any) => e.type === "meta" && "project" in e.patch)).toEqual([expect.objectContaining({ conv: "cphys", patch: { project: "optics" } })]);
-      expect(p.events.filter((e: any) => e.type === "signal")).toEqual([expect.objectContaining({ conv: null, signal: { type: "project", convId: "cphys", project: "optics" } })]);
+      expect(p.events.filter((e: any) => e.type === "signal")).toEqual([expect.objectContaining({ conv: null, signal: expect.objectContaining({ type: "project", project: "optics", created: true }) })]);
     }
     // A long poll on the main vault wakes for a record of the other vault's conversation.
     const now = (await (await fetch(srv.base + "/poll?after=latest")).json()).next;
     const t0 = Date.now();
     const mainPoll = fetch(`${srv.base}/poll?after=${now}`).then((x) => x.json());
-    await post("/conversation/project?vault=physics", { convId: "cmain", project: "Notes" });
+    await post("/api/v2/intent?vault=physics", { type: "renameConversation", convId: "cphys", title: "Physics, renamed" });
     const m = await mainPoll;
     expect(Date.now() - t0).toBeLessThan(20_000);
-    expect(m.events.some((e: any) => e.conv === "cmain")).toBe(true);
+    expect(m.events.some((e: any) => e.conv === "cphys")).toBe(true);
 
     mkdirSync(join(home, "physics", ".vault-chat"), { recursive: true });
     appendFileSync(join(home, "physics", ".vault-chat", "notifications.jsonl"), JSON.stringify({ id: "n-phys", ts: Date.now(), kind: "info", title: "t", body: "q", convId: "cphys" }) + "\n");

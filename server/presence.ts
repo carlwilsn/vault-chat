@@ -33,6 +33,6 @@ export function inputSurface(method: string, path: string, client?: string | nul
   if (path === "/api/v2/intent" || path === "/message" || path === "/answer" || path === "/kill" || path === "/api/v1/side" || /^\/api\/v1\/conversations\/[^/]+\/subagents\//.test(path)) {
     return client && /^[a-z-]{1,20}$/.test(client) ? client : "typed";
   }
-  if (path === "/notes" || path.startsWith("/notes/") || path.startsWith("/api/v1/inbox/") || path === "/projects" || path === "/conversation/project") return client && /^[a-z-]{1,20}$/.test(client) ? client : "app";
+  if (path === "/notes" || path.startsWith("/notes/") || path.startsWith("/api/v1/inbox/") || path === "/projects") return client && /^[a-z-]{1,20}$/.test(client) ? client : "app";
   return null;
 }

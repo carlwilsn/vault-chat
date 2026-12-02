@@ -151,8 +151,9 @@ export function routeProjectChangesTo(fn: (convId: string, nameOrSlug: string | 
 }
 
 /**
- * Tag a conversation with a project (create-or-attach by name or slug), or
- * clear it with null. Returns the slug set, or an error message.
+ * Move a conversation into a project (by name or slug), or out of one with null: on the box, the moveConversation
+ * intent (box:chats move); a chat the box has not heard of yet takes it with its first message (`/message
+ * {project}`, which may still make a new project of that name). Returns the slug set, or an error message.
  */
 export async function setConversationProject(
   convId: string,
@@ -179,10 +180,10 @@ export async function setConversationProject(
   }
 
   if (link && onBox) {
-    // The box authors the conversation: it tags it (and creates the project).
-    const r = await boxPost(link, "/conversation/project", { convId, project: want });
+    // The box authors the conversation: it moves it, the same action as box:chats move (into a project it has).
+    const r = await (await import("./boxChat")).boxMove(convId, slug);
     if (!r.ok) return { ok: false, error: r.error ?? "the box refused" };
-    slug = typeof r.data?.project === "string" ? r.data.project : null;
+    if (!r.local) slug = r.project;
   } else if (want && !known.some((p) => p.slug === slug)) {
     // A new project. On the box it is created with the first message
     // (`/message {project}`); here the files are written now.

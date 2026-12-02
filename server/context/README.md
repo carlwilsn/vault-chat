@@ -23,8 +23,8 @@ agent-projects/<slug>/rules.md            optional project rules
 **Projects are plain groupings** (Carl, 2026-10-18), like Claude.ai / ChatGPT Projects: a folder of chats (a
 conversation's `project` meta field holds the slug) plus one optional shared file, project.md, which every chat
 in the project gets in its instructions. Only Carl decides what is a project: he makes one and moves chats in or
-out in the app (the chip, the chats list, the phone's sheet: `POST /conversation/project`, `/message {project}`).
-No agent tool, on any surface, creates a project or changes a chat's project. A project is context, not a
+out in the app (the chats list's Move to project…: the `moveConversation` intent; `/message {project}` for a new
+chat). The agent moves a chat only when Carl asks (box:chats move, the same engine path); it never creates a project. A project is context, not a
 boundary: the agent reads and writes anywhere in the vault, other projects' files and project.md included. Older
 projects may still hold memory.md, plan.md and progress.md: they stay on disk, untouched, and are not loaded.
 
@@ -70,7 +70,7 @@ type ToolContext = { conv: ContextConv; convs?: ContextConv[] };   // convs: eve
 | `buildDeveloperInstructions(conv, {rolePrompt?}): string` | `developerInstructions` for a new thread (an older conversation that rolled over gets its recap in them). |
 | `rulesPrefixForTurn(conv?): string` | Put in front of a turn's input text when the rules changed. `""` when there are no rules files. Read fresh each call. |
 | `projectCost(nameOrSlug, convs?): ProjectCost \| null` | `Cost{project}`: `{slug, name, totalUsd, missingCalls, parts[{id,title,costUsd,missingCalls}]}` over conversations whose meta `project` is the slug. `convs` defaults to every conversation on disk. |
-| `listProjects()`, `readProject(slug)` (`{slug, name, dir, notes, rules}`), `findProject(nameOrSlug)`, `ensureProject(name, desc?)`, `createProject(name, desc?)`, `readGlobalRules()` | Plain readers, and the writers for Carl's own actions (`/message {project}`, `POST /conversation/project`): a new project is its folder and a project.md that names it. |
+| `listProjects()`, `readProject(slug)` (`{slug, name, dir, notes, rules}`), `findProject(nameOrSlug)`, `ensureProject(name, desc?)`, `createProject(name, desc?)`, `readGlobalRules()` | Plain readers, and the writers for Carl's own actions (`/message {project}`, `POST /projects`): a new project is its folder and a project.md that names it. |
 | `latestRollover(conv)`, `WORK_RULES`, `PROJECTS_RULE` | Constants and helpers. `WORK_RULES` (every thread): size the work to the ask (small vault asks in place, in the real file; git is the undo; vault-chat code always through its gate), read back before claiming (and re-check stale notes), and what a note is. |
 
 ### Tools (what the agent sees)

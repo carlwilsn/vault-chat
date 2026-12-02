@@ -1579,6 +1579,15 @@ export async function boxRename(convId: string, title: string): Promise<{ ok: bo
   return r.ok ? { ok: true } : { ok: false, error: r.error };
 }
 
+/** Carl's "Move to project…" on a chat: into a project (its slug), or out of one (null). The box moves it (the same
+ *  as box:chats move: same id and transcript, nothing running is cut); every surface's list follows the row. */
+export async function boxMove(convId: string, project: string | null): Promise<{ ok: true; project: string | null; local?: boolean } | { ok: false; error?: string }> {
+  if (!boxChatOn() || !session) return { ok: false, error: "the box isn't connected" };
+  if (!session.isKnown(convId)) return { ok: true, project, local: true };
+  const r = await intent(session, { type: "moveConversation", convId, project: project ?? "main" });
+  return r.ok ? { ok: true, project: typeof r.data?.project === "string" ? r.data.project : null } : { ok: false, error: r.error };
+}
+
 /** Steer or stop one running subagent of a box conversation. Returns an error
  *  line, or null on success (also null when this isn't box mode: nothing to do). */
 export async function boxSubagent(convId: string, sid: string, op: "steer" | "stop", text?: string): Promise<string | null> {

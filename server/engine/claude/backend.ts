@@ -534,6 +534,18 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     await this.open(threadId);
   }
 
+  retell(threadId: string, instructions: string): void {
+    const t = this.threads[threadId];
+    if (!t || t.instructions === instructions) return;
+    t.instructions = instructions;
+    this.save();
+    // As an effort change: the system prompt is a start option, so the session ends and the next turn resumes the
+    // same Claude Code session under the new one. A turn in flight or a running worker is never cut for it: the
+    // instructions are kept, and the next start (the idle sweep's, a restart's) has them.
+    const l = this.live.get(threadId);
+    if (l && !l.turnId && !l.translator.workers()) this.closeLive(threadId);
+  }
+
   holds(threadId: string): boolean {
     return this.live.has(threadId);
   }

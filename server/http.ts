@@ -43,7 +43,7 @@ import { isLfsPath, handleLfs } from "./lfs";
 import { validVaultName, syncNow } from "./sync";
 import { syncReadBarrier } from "./syncReadBarrier";
 import { validKeyName } from "./keys";
-import { createProjectWithThread, folderRoute, projectsList, setProject } from "./projectRoutes";
+import { createProjectWithThread, folderRoute, projectsList } from "./projectRoutes";
 import { vaultPath } from "./vaultPath";
 import { activityImageRoute, activityPost } from "./activity";
 import PHONE_PAGE_INLINE from "../src-tauri/assets/phone.html";
@@ -255,7 +255,6 @@ const CONVERSATION_ROUTES = new Set([
   "/session",
   "/tool",
   "/voice-transcript",
-  "/conversation/project",
   "/api/v2/intent",
   "/api/v1/side",
   "/api/v1/brain/call",
@@ -894,12 +893,6 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
       const out = await folderRoute(await jsonBody(req), hooks.vaultList?.() ?? [scope]);
       if (out.ok) tagged({ type: "folders" });
       return json(res, out.ok ? 200 : 400, out);
-    }
-    case "POST /conversation/project": {
-      const b = await jsonBody(req);
-      const out = await setProject(vault, b);
-      if ("ok" in out) tagged({ type: "project", convId: b.convId, project: out.project });
-      return json(res, "ok" in out ? 200 : 400, out);
     }
     default:
       return json(res, 404, { error: "not found" });

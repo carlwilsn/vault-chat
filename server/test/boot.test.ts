@@ -279,16 +279,23 @@ describe("boot + phone routes", () => {
     expect(conv.messages.some((m: any) => String(m.content).includes("MISSION BRIEF"))).toBe(true);
   });
 
-  it("projects: list, tag a conversation (creating the project), clear it", async () => {
+  it("projects: list, make one, move a chat into it and back out (the moveConversation intent)", async () => {
     expect((await (await get("/projects")).json()).projects).toEqual([]);
-    const r = await (await post("/conversation/project", { convId: missionId, project: "BitNet 160M" })).json();
-    expect(r).toEqual({ ok: true, project: "bitnet-160m" });
+    expect(await (await post("/projects", { name: "BitNet 160M" })).json()).toMatchObject({ ok: true, slug: "bitnet-160m" });
     expect((await (await get("/projects")).json()).projects).toEqual([expect.objectContaining({ slug: "bitnet-160m", name: "BitNet 160M" })]);
-    const row = (await (await get("/conversations")).json()).conversations.find((c: any) => c.id === missionId);
+    expect((await post("/conversation/project", { convId: missionId, project: "x" })).status).toBe(404);
+    const chat = (await (await post("/message", { convId: "sep-boot-move", text: "A chat to move." })).json()).convId;
+    expect(chat).toBe("sep-boot-move");
+    const move = (convId: string, project: string) => post("/api/v2/intent", { type: "moveConversation", convId, project }).then((x) => x.json());
+    expect(await move(chat, "BitNet 160M")).toEqual({ ok: true, convId: chat, project: "bitnet-160m" });
+    const row = (await (await get("/conversations")).json()).conversations.find((c: any) => c.id === chat);
     expect(row.project).toBe("bitnet-160m");
-    expect((await (await get(`/conversation?id=${missionId}`)).json()).project).toBe("bitnet-160m");
-    expect(await (await post("/conversation/project", { convId: missionId, project: null })).json()).toEqual({ ok: true, project: null });
-    expect((await (await post("/conversation/project", { convId: "nope", project: "x" })).json()).error).toMatch(/not found/);
+    expect((await (await get(`/conversation?id=${chat}`)).json()).project).toBe("bitnet-160m");
+    expect(await move(chat, "main")).toEqual({ ok: true, convId: chat, project: null });
+    // Main is a place itself, and only Carl makes projects: both refused, nothing made.
+    expect((await move(missionId, "BitNet 160M")).error).toMatch(/places themselves/);
+    expect((await move(chat, "Nope")).error).toMatch(/no project "Nope"/);
+    expect((await move("nope", "BitNet 160M")).error).toMatch(/no chat nope/);
   });
 
   it("the Claude/feedback screen's routes are gone", async () => {

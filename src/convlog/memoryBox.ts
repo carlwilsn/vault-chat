@@ -494,6 +494,15 @@ export class MemoryBox {
         this.emit(null, { type: "signal", signal: { type: "project", slug: b.slug, restored: true, convId: id } });
         return { ok: true, slug: b.slug, convId: id, name: this.picture(id)!.meta.title };
       }
+      case "moveConversation": {
+        // Engine.moveConversation (box:chats move): a chat into a project or out ("main"); Main and a project's thread refused.
+        if (!p || p.meta.deleted || conv === "main" || conv.startsWith("project-")) return { ok: false, error: `not moved: ${conv}` };
+        const want = String(b.project ?? "").trim();
+        const slug = !want || want === "main" ? null : want;
+        if (slug && !this.picture(`project-${slug}`)) return { ok: false, error: `no project "${want}"` };
+        this.meta(conv, { project: slug });
+        return { ok: true, convId: conv, project: slug };
+      }
       case "renameProject": {
         const id = `project-${String(b.slug ?? "")}`;
         const name = String(b.name ?? "").trim();

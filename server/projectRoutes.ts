@@ -4,8 +4,6 @@
 //   POST /projects {folder}                → {ok, slug, name, convId}: "Make this a project" (a folder on the box)
 //   POST /projects {name}                  → the same for a new folder of that name in the open vault ("+ New project");
 //                                            {name, newFolder: true}: a new repo of its own in <vault-chat folder>/projects/
-//   POST /conversation/project {convId, project: name|slug|null}
-//                                          → {ok, project: slug|null}
 //   POST /api/v1/folders {op: rename|delete, path, name?}
 //                                          → Carl's ⋯ on a folder that is not a project (server/folderOps.ts)
 // and box:chats openProject (openProject below): Carl asked, in so many words, to start a project or to work on
@@ -15,7 +13,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { configureContext, ctxConfig, withVault, conversationRoot } from "./context/config";
 import { allProjects, ensureProject, folderName, makeProject } from "./context/projects";
 import { slugify } from "./context/files";
-import { ensureProjectThread, patchMeta } from "./engine/convs";
+import { ensureProjectThread } from "./engine/convs";
 import { MAIN_ID, MAIN_TITLE, projectThreadId } from "../src/threads";
 import { followCall } from "./voiceBrain";
 import { masterDir, newMasterProject } from "./master";
@@ -88,27 +86,6 @@ export function projectsList(vaults: VaultRef[]): { projects: ProjectRow[] } {
       out.push({ slug: e.slug, name: folderName(e.path), folder: fwd(e.path), rel: relOf(e.path) });
     }
   return { projects: out.sort((a, b) => a.name.localeCompare(b.name)) };
-}
-
-export async function setProject(
-  vault: string,
-  body: { convId?: unknown; project?: unknown },
-): Promise<{ ok: true; project: string | null } | { error: string }> {
-  ready(vault);
-  const convId = typeof body.convId === "string" ? body.convId : "";
-  if (!convId) return { error: "convId required" };
-  const want = typeof body.project === "string" && body.project.trim() ? body.project.trim() : null;
-  let slug: string | null = null;
-  if (want) {
-    try {
-      slug = withVault(vault, () => ensureProject(want).project.slug);
-    } catch (e) {
-      return { error: String((e as Error)?.message ?? e) };
-    }
-  }
-  const done = !!(await patchMeta(vault, convId, { project: slug ?? undefined }));
-  if (!done) return { error: "conversation not found" };
-  return { ok: true, project: slug };
 }
 
 /**

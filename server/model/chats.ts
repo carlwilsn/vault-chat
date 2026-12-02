@@ -1,7 +1,7 @@
 // The chats noun (report 24 §4, noun 7, the last): Carl's chats and projects in every vault. Read: the chats newest
 // first, one chat's recent messages, the projects (or one project's notes and chats), what is deleted. Act: what the
 // chat list's own controls change (app/chats, src/plugins/chats: newChat = start, rename, renameProject, delete,
-// restore), each through the same box path the app's intent takes, plus what only the agent does on Carl's ask:
+// restore, move), each through the same box path the app's intent takes, plus what only the agent does on Carl's ask:
 // restoreProject, openProject (his screens and a live call follow to the thread) and post (hand work to the chat that
 // owns it). Where the list is on screen (open, expand, Show more, the panel) stays app/chats: that is the laptop's view.
 // Watched on the records of every chat vault's log (a chat changes through its vault's own log): no re-reading on a timer.
@@ -21,6 +21,7 @@ export type ChatsCtl = {
   renameProject: (place: string, name: string) => Promise<ActResult>;
   delete: (ids: string[]) => Promise<ActResult>;
   restore: (id: string) => Promise<ActResult>;
+  move: (id: string, place: string) => Promise<ActResult>;
   restoreProject: (project: string) => Promise<ActResult>;
   deleteProject: (project: string, folder: boolean) => Promise<ActResult>;
   openProject: (args: Record<string, unknown>) => Promise<ActResult>;
@@ -99,6 +100,11 @@ export function chatsNoun(ctl: ChatsCtl): Noun {
         description: "delete chats by id, only when Carl asks; recoverable with restore. Main, a project's thread and this chat are never deleted",
         args: obj({ ids: { type: "array", items: { type: "string" }, description: "the chats' ids" } }, ["ids"]),
         run: (a) => ctl.delete(Array.isArray(a.ids) ? a.ids.map(String) : typeof a.ids === "string" ? [a.ids] : []),
+      },
+      move: {
+        description: "move a chat into a project, or out of one (project \"main\": a loose chat beside Main), only when Carl asks (the list's Move to project…); id left out: this chat. Same id and transcript; a turn or workers running in it go on. Main and a project's own thread don't move; only Carl makes projects",
+        args: obj({ id: str("the chat's id (default: this chat)"), project: str('a project\'s name or slug, or "main" (no project)') }, ["project"]),
+        run: async (a) => (s(a.project) ? ctl.move(s(a.id) || ctl.self, s(a.project)) : { ok: false, text: 'move needs project: a project\'s name or slug, or "main". Nothing was moved.' }),
       },
       restore: {
         description: "bring back a deleted chat by its id (from deleted), only when Carl asks",

@@ -999,6 +999,11 @@ export class Engine {
         const r = this.renameConversation(String(b.convId ?? ""), String(b.title ?? ""));
         return r.ok ? { ok: true, convId: b.convId } : { ok: false, error: r.error };
       }
+      case "moveConversation": {
+        // The chat list's "Move to project…" (src/boxChat.ts boxMove), the same as box:chats move.
+        const r = await this.moveAcrossVaults(String(b.convId ?? ""), b.project === null ? null : String(b.project ?? ""));
+        return r.ok ? { ok: true, convId: b.convId, project: r.project } : { ok: false, error: r.error };
+      }
       case "restoreConversation": {
         const r = this.restoreConversation(String(b.convId ?? ""));
         return r.ok ? { ok: true, convId: r.id } : { ok: false, error: r.error };
@@ -1462,6 +1467,15 @@ export class Engine {
         const r = await this.deleteAcrossVaults(ids, self);
         const lines = [r.deleted.length ? `Deleted ${r.deleted.length} (recoverable with restore): ${r.deleted.join(", ")}` : "Nothing deleted.", ...r.refused.map((x) => `- ${x.id}: not deleted (${x.why})`)];
         return { ok: r.deleted.length > 0, text: lines.join("\n") };
+      },
+      move: async (id, place) => {
+        if (!id) return { ok: false, text: "move needs id (from list). Nothing was moved." };
+        const r = await this.moveAcrossVaults(id, place);
+        if (!r.ok) return { ok: false, text: `Not moved: ${r.error}.` };
+        const which = id === self ? "This chat" : `Chat ${id}`;
+        const where = r.project ? `in project ${r.project}` : "a loose chat (no project)";
+        if (!r.moved) return { ok: true, text: `${which} is already ${where}. Nothing changed.` };
+        return { ok: true, text: `${which} is now ${where} on every surface: same id and transcript; its next turn has ${r.project ? "the project's memory and rules" : "no project's memory"}.${id === self ? " Running work goes on." : ""}` };
       },
       restore: async (id) => {
         const r = await this.restoreAcrossVaults(id);
@@ -2161,6 +2175,55 @@ export class Engine {
     if (threadKindOf({ id }) === "main" || threadKindOf({ id }) === "project") return { ok: false, error: "Main and a project's thread are named by their place" };
     this.emit(id, { type: "meta", patch: { title: name, titleBy: "carl" } });
     return { ok: true };
+  }
+
+  /**
+   * Move a chat into a project (`slug`), or out of one (null: a loose chat beside Main): box:chats move and the chat
+   * list's "Move to project…" both come here. Its id, log and Claude Code session stay; only its place changes, so it
+   * is then a chat in that project like one started there: the list shows it under the project at once, and its next
+   * turn carries the project's memory and rules (the turn sections). Nothing running is cut: a chat's working folder
+   * is the vault's either way (only a project's own thread runs in the project's folder), its turn and workers go on,
+   * and the thread's own instructions ("This thread: project …") take hold at its next session start (at once when it
+   * is idle with no workers; else after the turn and its workers are done: backend.retell).
+   */
+  async moveConversation(id: string, slug: string | null): Promise<{ ok: true; project: string | null; moved: boolean } | { ok: false; error: string }> {
+    const p = id ? this.picture(id) : null;
+    if (!p || p.meta.deleted) return { ok: false, error: `no chat ${id}` };
+    const kind = threadKindOf({ id, kind: p.meta.kind });
+    if (kind === "main" || kind === "project") return { ok: false, error: "Main and a project's thread are places themselves: only a chat moves" };
+    if (kind !== "separate" || LEGACY_SOURCES.has(String(p.meta.source ?? ""))) return { ok: false, error: "an older chat is read-only: it does not move" };
+    if (slug && !readProject(slug)) return { ok: false, error: `no project "${slug}" (only Carl makes projects)` };
+    const from = typeof p.meta.project === "string" && p.meta.project ? p.meta.project : null;
+    if (from === slug) return { ok: true, project: slug, moved: false };
+    const name = (s: string | null) => (s ? (readProject(s)?.name ?? s) : null);
+    const tell = [
+      // Only the last move is news (in and out again before a turn says nothing stale).
+      ...((p.meta.tellAgent as string[] | undefined) ?? []).filter((t) => !t.startsWith("Carl moved this chat")),
+      slug
+        ? `Carl moved this chat into the project "${name(slug)}": from now on it is a chat in that project (its memory and rules come with your turns).`
+        : `Carl moved this chat out of the project "${name(from)}": it is a loose chat beside Main now (no project's memory or rules any more).`,
+    ];
+    this.emit(id, { type: "meta", patch: { project: slug, tellAgent: tell } });
+    const conv = await readConv(this.d.vault, id);
+    if (conv?.threadId) {
+      const note = capabilityNote(this.chatModel(conv).model);
+      this.d.backend.retell?.(conv.threadId, buildDeveloperInstructions(conv as any, { rolePrompt: ENGINE_ROLE_PROMPT + (note ? `\n\n${note}` : "") }));
+    }
+    this.log(`chat ${id} moved ${from ?? "(loose)"} → ${slug ?? "(loose)"}`);
+    return { ok: true, project: slug, moved: true };
+  }
+
+  /** box:chats move and the app's intent: the place a word names ("main" / "" / "none": out of any project; else a
+   *  project's name or slug), then the engine of the vault that holds the chat moves it. */
+  async moveAcrossVaults(id: string, place: string | null | undefined): Promise<{ ok: true; project: string | null; moved: boolean } | { ok: false; error: string }> {
+    const w = String(place ?? "").trim();
+    let slug: string | null = null;
+    if (w && !/^(main|none|loose|no project)$/i.test(w)) {
+      const pr = findProject(w);
+      if (!pr) return { ok: false, error: `no project "${w}" (only Carl makes projects)` };
+      slug = pr.slug;
+    }
+    return (await this.ownerOf(id)).moveConversation(id, slug);
   }
 
   /** A one-shot on the box itself (a note's title): pi, no session, no tools; the final text. */

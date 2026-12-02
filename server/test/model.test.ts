@@ -370,6 +370,7 @@ describe("the model's chats noun", () => {
     renameProject: "a project's Rename (src/projects.ts renameProject posts the same renameProject intent)",
     delete: "a chat's Delete (src/chatDelete.ts deleteChats, the same box path)",
     restore: "a deleted chat's Restore (src/chatDelete.ts restoreChat, the same box path)",
+    move: "a chat's Move to project… (src/projects.ts setConversationProject → boxMove: the moveConversation intent, the same engine path; checked below)",
     openProject: "Carl's spoken / typed ask to move his screens and call to a project",
     post: "handing work to the chat that owns it",
     compact: "the chat's own Compact (its header menu, the compact intent), not the chat list's",
@@ -387,6 +388,7 @@ describe("the model's chats noun", () => {
     renameProject: ok("renameProject"),
     delete: async (ids: string[]) => (calls.push(`delete:${ids.join(",")}`), { ok: true, text: "deleted" }),
     restore: ok("restore"),
+    move: async (id: string, place: string) => (calls.push(`move:${id}:${place}`), { ok: true, text: "moved" }),
     restoreProject: ok("restoreProject"),
     deleteProject: async (p: string, folder: boolean) => (calls.push(`deleteProject:${p}:${folder}`), { ok: true, text: "deleted" }),
     watch: () => () => {},
@@ -419,7 +421,8 @@ describe("the model's chats noun", () => {
     await actBoxOffer(d, "box:chats", "rename", { title: "Bench" });
     await actBoxOffer(d, "box:chats", "start", { text: "do X", place: "Physics" });
     await actBoxOffer(d, "box:chats", "delete", { ids: ["c-1"] });
-    expect(calls).toEqual(["rename:c-self:Bench", "start:do X:Physics", "delete:c-1"]);
+    await actBoxOffer(d, "box:chats", "move", { project: "Physics" });
+    expect(calls).toEqual(["rename:c-self:Bench", "start:do X:Physics", "delete:c-1", "move:c-self:Physics"]);
     expect((await actBoxOffer(d, "box:chats", "post", { id: "c-1" })).text).toMatch(/needs text\. Nothing was run/);
   });
 });
@@ -468,6 +471,14 @@ describe("every box offer's watch is a real event (report 28)", () => {
     const s = source.find(([f]) => f === "projects.ts")![1];
     expect(s).toMatch(/type: "deleteProject"/);
     expect(readFileSync(join(__dirname, "..", "engine", "engine.ts"), "utf8")).toMatch(/intent\(\{ type: "deleteProject"/);
+  });
+  it("moving a chat is the list's own intent, and box:chats move runs the same engine path", () => {
+    expect(source.find(([f]) => f === "boxChat.ts")![1]).toMatch(/type: "moveConversation"/);
+    expect(source.find(([f]) => f === "projects.ts")![1]).toMatch(/boxMove\(/);
+    expect(source.find(([f]) => f === "plugins/chats/ChatsList.tsx")![1]).toMatch(/data-offer="box:chats\.move"/);
+    const engine = readFileSync(join(__dirname, "..", "engine", "engine.ts"), "utf8");
+    expect(engine).toMatch(/case "moveConversation": \{\s*\/\/[^\n]*\n\s*const r = await this\.moveAcrossVaults\(/);
+    expect(engine).toMatch(/move: async \(id, place\) => \{[\s\S]{0,200}this\.moveAcrossVaults\(id, place\)/);
   });
 });
 
