@@ -52,6 +52,19 @@ describe("box sync loop", () => {
     expect(sync.status.steps.commit?.detail).toMatch(/committed 1 file/);
   });
 
+  it("a pre-push hook git-lfs planted in the working copy never blocks the push to the bare repo", async () => {
+    // A system/global `git lfs install` once ran git-lfs as the filter, which writes .git/hooks/pre-push; to a local
+    // bare path it fails ("batch request: missing protocol") on every push that carries a pointer.
+    const hook = join(box, ".git", "hooks", "pre-push");
+    mkdirSync(join(box, ".git", "hooks"), { recursive: true });
+    writeFileSync(hook, "#!/bin/sh\necho 'batch request: missing protocol' >&2\nexit 1\n");
+    sh(box, "chmod", ["+x", hook]);
+    writeFileSync(join(box, "notes", "after-hook.md"), "still syncs\n");
+    await sync.runOnce();
+    expect(sync.status.ok, String(sync.status.lastError)).toBe(true);
+    expect(bareRef("refs/heads/box")).toBe(head(box));
+  });
+
   it("never commits the conversation log, nor an older conversation file (kept, never deleted)", async () => {
     // An older conversation file already in git, then changed; the log written beside it.
     mkdirSync(join(box, ".vault-chat", "conversations"), { recursive: true });

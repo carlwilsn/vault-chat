@@ -92,6 +92,47 @@ describe("the box's staging: a big file becomes a pointer, its bytes stay", () =
   });
 });
 
+describe("an outside git-lfs never stands in for the box's filter", () => {
+  it("a global filter.lfs.process (git lfs install) loses to the box's own: pointer in, bytes out, no hooks", async () => {
+    const home = tmp("vclfsproc-");
+    const repo = join(home, "v");
+    sh(home, "git", ["init", "-q", "-b", "box", repo]);
+    // What `git lfs install` writes, with a process that fails: were it used, every add and checkout would.
+    const global = join(home, "gitconfig");
+    writeFileSync(global, '[filter "lfs"]\n\tprocess = false\n\trequired = true\n\tclean = false\n\tsmudge = false\n');
+    const was = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = global;
+    try {
+      // Bigger than one pkt-line (65516 bytes) many times over, not a multiple of it.
+      const body = bigBody(11);
+      mkdirSync(join(repo, "Rec"));
+      writeFileSync(join(repo, "Rec", "a.bin"), body);
+      const r = await stageForCommit(repo);
+      expect(r.lfs).toEqual(["Rec/a.bin"]);
+      git(repo, "commit", "-q", "-m", "big");
+      expect(git(repo, "show", "HEAD:Rec/a.bin")).toBe(pointerOf(body));
+      expect(readFileSync(lfsObjectPath(repo, sha(body))).equals(body)).toBe(true);
+      sh(home, "node", ["-e", `require("fs").rmSync(${JSON.stringify(join(repo, "Rec", "a.bin"))})`]);
+      git(repo, "checkout", "--", "Rec/a.bin");
+      expect(readFileSync(join(repo, "Rec", "a.bin")).equals(body)).toBe(true);
+      // A pointer whose bytes are missing checks out as the pointer (never a failed checkout).
+      const ghost = `version https://git-lfs.github.com/spec/v1\noid sha256:${"0".repeat(64)}\nsize 9\n`;
+      writeFileSync(join(repo, "Rec", "ghost.bin"), ghost);
+      writeFileSync(join(repo, ".gitattributes"), readFileSync(join(repo, ".gitattributes"), "utf8") + "/Rec/ghost.bin filter=lfs diff=lfs merge=lfs -text\n");
+      git(repo, "add", "-A");
+      git(repo, "commit", "-q", "-m", "ghost");
+      sh(home, "node", ["-e", `require("fs").rmSync(${JSON.stringify(join(repo, "Rec", "ghost.bin"))})`]);
+      git(repo, "checkout", "--", "Rec/ghost.bin");
+      expect(readFileSync(join(repo, "Rec", "ghost.bin"), "utf8")).toBe(ghost);
+      expect(existsSync(join(repo, ".git", "hooks", "pre-push"))).toBe(false);
+    } finally {
+      if (was === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = was;
+      cleanup(home);
+    }
+  });
+});
+
 describe("the LFS API", () => {
   let home: string;
   let repo: string;
