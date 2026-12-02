@@ -59,7 +59,7 @@ export type SessionOptions = {
    * Measured against the CLI before it was relied on: the hook sees the resolved
    * input and a refusal really does stop the call.
    */
-  onToolUse?: (tool: string, input: Record<string, unknown>) => Promise<string | null>;
+  onToolUse?: (tool: string, input: Record<string, unknown>, from: { agentId?: string }) => Promise<string | null | { input: Record<string, unknown> }>;
   /**
    * One of the runtime's own tools that can write (Bash, Write, Edit) has run:
    * awaited before the session goes on, so the host can bring what it may have
@@ -182,14 +182,16 @@ export class ClaudeSession {
         {
           hooks: [
             async (input) => {
-              const { tool_name: tool, tool_input: args } = input as { tool_name?: string; tool_input?: Record<string, unknown> };
-              let why: string | null;
+              const { tool_name: tool, tool_input: args, agent_id: agentId } = input as { tool_name?: string; tool_input?: Record<string, unknown>; agent_id?: string };
+              let why: string | null | { input: Record<string, unknown> };
               try {
-                why = await this.o.onToolUse!(String(tool ?? ""), args ?? {});
+                why = await this.o.onToolUse!(String(tool ?? ""), args ?? {}, { ...(agentId ? { agentId } : {}) });
               } catch (e) {
                 why = `vault-chat could not check that call: ${(e as Error).message}`;
               }
               if (!why) return {};
+              // Allowed, with the input the host gives it (a live call's step cap).
+              if (typeof why === "object") return { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "allow" as const, updatedInput: why.input } };
               return { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: why } };
             },
           ],

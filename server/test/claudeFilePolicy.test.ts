@@ -6,7 +6,7 @@
 import { describe, it, expect, afterAll } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { heldOnCall, readOnlyShell, ruleOnToolUse, touchesOf, wallsOf, WRITING_TOOLS } from "../engine/claude/filePolicy";
+import { CALL_STEP_MS, onCallStep, readOnlyShell, ruleOnToolUse, touchesOf, wallsOf } from "../engine/claude/filePolicy";
 import { tmp, cleanup } from "./helpers";
 
 const root = tmp("filepolicy");
@@ -78,19 +78,6 @@ describe("the deny lists both engines read", () => {
   });
 });
 
-describe("the voice gate's reach", () => {
-  it("covers a shell line as well as a write, because that is the way around it", () => {
-    // Not a path rule — a rule about what the agent does at all while Carl is on
-    // a call. Bash is in the list for the same reason vault-chat's own tools put
-    // it there: without it, `bash -c 'echo … > file'` writes around the write gate.
-    expect(WRITING_TOOLS).toContain("Bash");
-    expect(WRITING_TOOLS).toEqual(expect.arrayContaining(["Write", "Edit", "NotebookEdit"]));
-    // Reading is not gated: the agent may still look things up mid-call.
-    expect(WRITING_TOOLS).not.toContain("Read");
-    expect(WRITING_TOOLS).not.toContain("Grep");
-  });
-});
-
 // 2026-11-20: on a live voice call every Bash line was refused, so the agent could not even read a log to answer Carl.
 // A line that only reads runs; anything that could write, run another program or leave the box is still held.
 describe("the shell on a live call: reading runs, writing is held", () => {
@@ -145,11 +132,14 @@ describe("the shell on a live call: reading runs, writing is held", () => {
   it("lines that write, run another program or leave the box are held", () => {
     for (const c of writesOrRuns) expect([c, readOnlyShell(c)]).toEqual([c, false]);
   });
-  it("the call gate: file writers always held; Bash held unless it only reads; readers never", () => {
-    expect(heldOnCall("Bash", { command: "tail -50 logs/app.jsonl" })).toBe(false);
-    expect(heldOnCall("Bash", { command: "echo x > logs/app.jsonl" })).toBe(true);
-    expect(heldOnCall("Write", { file_path: "a.md", content: "" })).toBe(true);
-    expect(heldOnCall("Edit", { file_path: "a.md" })).toBe(true);
-    expect(heldOnCall("Read", { file_path: "a.md" })).toBe(false);
+  it("a live call holds only the talker's own long foreground shell step; writing and workers run as always", () => {
+    expect(onCallStep("Bash", { command: "tail -50 logs/app.jsonl" })).toBe(null);
+    expect(onCallStep("Bash", { command: "python adam.py" })).toEqual({ command: "python adam.py", timeout: CALL_STEP_MS });
+    expect(onCallStep("Bash", { command: "python adam.py", timeout: 5000 })).toBe(null);
+    expect(onCallStep("Bash", { command: "npm test", run_in_background: true })).toBe(null);
+    expect(onCallStep("Bash", { command: "python adam.py" }, "agent-1")).toBe(null);
+    expect(onCallStep("Write", { file_path: "a.md", content: "" })).toBe(null);
+    expect(onCallStep("Edit", { file_path: "a.md" })).toBe(null);
   });
+
 });

@@ -50,7 +50,7 @@ import { appendEntries, newSessionFile } from "../../convlog/piSession";
 import { McpRuntime, type ProcessServices } from "../../mcp/runtime";
 import { CLAUDE_BUILTINS_OFF, ClaudeSession, type SessionSend } from "./session";
 import { authRefused, SIGN_IN_AGAIN } from "./auth";
-import { ruleOnToolUse, heldOnCall, CALL_WRITE_REASON, externalPath as rulePath } from "./filePolicy";
+import { ruleOnToolUse, onCallStep, externalPath as rulePath } from "./filePolicy";
 import { ClaudeSideRuns } from "./side";
 import { rewriteHeard } from "./heard";
 import { memoryUpdate, writeClaudeMd, type MemoryMark } from "./memory";
@@ -1018,15 +1018,15 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         ? {
             // Claude Code's own file tools, under vault-chat's policy: the hook
             // rules on every call before it runs (session.ts onToolUse).
-            onToolUse: async (tool: string, input: Record<string, unknown>) => {
-              // The voice gate first, and it covers Bash too: on a live call the
-              // agent delegates a change instead of making it, so a shell line
-              // must not be the way around that. A line that only reads (cat,
-              // grep, git log: filePolicy.ts readOnlyShell) still runs, so the
-              // agent can look at logs and files mid-call.
-              if (heldOnCall(tool, input) && !(await this.h?.fileWrite?.(threadId))) return CALL_WRITE_REASON;
+            onToolUse: async (tool: string, input: Record<string, unknown>, from: { agentId?: string }) => {
               const w = this.o.walls?.() ?? { denyRead: [], denyWrite: [] };
-              return ruleOnToolUse(tool, input, { cwd: t.cwd, home: process.env.HOME ?? "/", ...w });
+              const why = ruleOnToolUse(tool, input, { cwd: t.cwd, home: process.env.HOME ?? "/", ...w });
+              if (why) return why;
+              // A live call: the talker's own foreground shell step is held to a few seconds (the voice never goes
+              // quiet behind it); writing and background work run as always (filePolicy.ts onCallStep).
+              const capped = onCallStep(tool, input, from.agentId);
+              if (capped && !(await this.h?.fileWrite?.(threadId))) return { input: capped };
+              return null;
             },
           }
         : {}),

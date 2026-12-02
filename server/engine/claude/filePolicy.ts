@@ -16,9 +16,14 @@ import { join } from "node:path";
 // @ts-ignore a plain .mjs — vault-chat's own policy, kept when pi went
 import { guardToolCall, isUnder, realish, resolveList } from "../policy.mjs";
 
-/** Why a write is refused while a voice call is live: the talker hands it to a background agent. */
-export const CALL_WRITE_REASON =
-  "Not on a live call: you don't edit files yourself while a voice call is live (a shell line that only reads, such as cat, grep, ls, git log, still runs). Use the Agent tool in background mode now with this change — it makes it and checks it, and notifies you when done or failed.";
+/**
+ * A live voice call protects one thing: the voice never goes quiet behind a long step the talker runs itself (Carl
+ * hears silence while it waits). Writing is not that: a Write or Edit is one quick step, and work in a background Agent
+ * is not the talker's at all. So on a call the agent and its workers write as always (a file, a page, the board); only
+ * the talker's own foreground shell line is held to CALL_STEP_MS (Claude Code stops it there; anything longer runs in
+ * the background, run_in_background: true, and wakes the turn when it ends).
+ */
+export const CALL_STEP_MS = 20_000;
 
 /**
  * The deny lists, from the sandbox alone. Both engines read them from here so
@@ -40,14 +45,6 @@ export function wallsOf(sandbox: {
     denyWrite: [...sandbox.denyWrite, ...projectPrivate],
   };
 }
-
-/**
- * The calls the voice gate covers. On a live call the agent does not change
- * files itself — it hands them off — and that includes a shell line, which could
- * write around the rule. Claude Code's own tools are gated by the same rule as
- * vault-chat's own file tools did, in the same words.
- */
-export const WRITING_TOOLS: readonly string[] = ["Write", "Edit", "NotebookEdit", "Bash"];
 
 /**
  * Programs a shell line may run on a live call: they only read (files, the box's state, git history). Anything else —
@@ -166,10 +163,17 @@ export function readOnlyShell(command: string): boolean {
   return true;
 }
 
-/** Whether a tool call is held on a live voice call: the file writers always; a shell line unless it only reads. */
-export function heldOnCall(tool: string, input: Record<string, unknown>): boolean {
-  if (!WRITING_TOOLS.includes(tool)) return false;
-  return tool !== "Bash" || !readOnlyShell(String(input?.command ?? ""));
+/**
+ * The input a tool call runs with on a live call (null: as it is). `agentId`: the call comes from a background worker
+ * (Claude Code's hook says so): never held. The talker's own foreground shell line that may write or run a program gets
+ * a timeout of at most CALL_STEP_MS; a line that only reads, or one in the background, is left as it is.
+ */
+export function onCallStep(tool: string, input: Record<string, unknown>, agentId?: string): Record<string, unknown> | null {
+  if (agentId || tool !== "Bash" || input?.run_in_background === true) return null;
+  if (readOnlyShell(String(input?.command ?? ""))) return null;
+  const t = Number(input?.timeout);
+  if (Number.isFinite(t) && t > 0 && t <= CALL_STEP_MS) return null;
+  return { ...input, timeout: CALL_STEP_MS };
 }
 
 /** What a tool call wants to do to a path. */
