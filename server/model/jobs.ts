@@ -15,6 +15,8 @@ export type JobsCtl = {
   status: (id: string, tail?: number) => string;
   control: (id: string, op: "stop" | "steer", text?: string) => Promise<{ ok: boolean; text: string }>;
   turn: boolean;
+  /** Start one Claude Code run as a job (jobs.ts claudeRunCommand): prompt file, model, fast mode. */
+  claude?: (a: { prompt: string; model: string; fast?: boolean; effort?: string; parallel?: number; name?: string; timeout?: string }) => { ok: boolean; text: string };
   /** Call `fn` when the work may have changed: the conversation's records (a worker's row), its workers' transcripts
    *  and the StartJob registry and logs being written. Returns the undo. */
   watch: (fn: () => void) => () => void;
@@ -57,6 +59,29 @@ export function jobsNoun(ctl: JobsCtl): Noun {
         args: obj({ id: str("its id, from the list"), message: str("the change, in Carl's words") }, ["id", "message"]),
         run: (a) => owned("steer") ?? ctl.control(String(a.id ?? "").trim(), "steer", String(a.message ?? "").trim()),
       },
+      ...(ctl.claude
+        ? {
+            claude: {
+              description:
+                "start Claude Code runs (`claude -p`) as one job, to compare models, prompts or fast mode: the prompt from a file (or every *.txt in a folder), no tools (it answers in text), no MCP, a clean config (no memory or settings of Carl's). Each run's stream-json goes to <prompt>.jsonl beside its prompt, each line prefixed with the ms it arrived (first line: start); the job's log has one line per finished run. It ends like a StartJob job (a wake turn with its exit). Fast mode bills usage credits",
+              args: obj(
+                {
+                  prompt: str("absolute path of a prompt file, or of a folder: every *.txt in it is a run"),
+                  parallel: { type: "number", description: "runs at once for a folder (1-8, default 1)" },
+                  model: str("opus, sonnet, haiku or a full model id"),
+                  fast: { type: "boolean", description: "fast mode (--settings {fastMode: true})" },
+                  effort: str("low | medium | high | xhigh | max (default: the CLI's)"),
+                  name: str("the job's name"),
+                  timeout: str("e.g. 30m (default 24h)"),
+                },
+                ["prompt", "model"],
+              ),
+              run: (a: Record<string, unknown>) =>
+                owned("claude") ??
+                ctl.claude!({ prompt: String(a.prompt ?? ""), model: String(a.model ?? ""), fast: a.fast === true, ...(a.parallel ? { parallel: Number(a.parallel) } : {}), ...(a.effort ? { effort: String(a.effort) } : {}), ...(a.name ? { name: String(a.name) } : {}), ...(a.timeout ? { timeout: String(a.timeout) } : {}) }),
+            },
+          }
+        : {}),
     },
     watch: (fn) => ctl.watch(fn),
   };

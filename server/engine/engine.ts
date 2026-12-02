@@ -57,7 +57,7 @@ import { SERVER_REV as BOX_SERVER_REV } from "../config";
 import { surfaceOff } from "../surfaces";
 import { openProject } from "../projectRoutes";
 import type { ChatsCtl } from "../model/chats";
-import { startJobWith, jobStatus, jobList, jobStop, reapJobs, readJobs, type JobEnv } from "./jobs";
+import { startJobWith, claudeRunCommand, jobStatus, jobList, jobStop, reapJobs, readJobs, type JobEnv } from "./jobs";
 import { formatWorker, formatWorkers } from "./claude/workers";
 import { devProxies, exposedNote, jobPorts } from "../devProxy";
 import { recordUITool, RECORD_DESCRIPTION, RECORD_SCHEMA } from "../recordUI";
@@ -1377,6 +1377,18 @@ export class Engine {
     return { ok: true, text: out };
   }
 
+  /** box:jobs claude: one Claude Code run the box builds (jobs.ts claudeRunCommand), started and woken like StartJob's. */
+  private claudeJob(convId: string, a: { prompt: string; model: string; fast?: boolean; effort?: string; parallel?: number; name?: string; timeout?: string }): { ok: boolean; text: string } {
+    const c = this.d.jobEnv.claude;
+    if (!c) return { ok: false, text: "This box has no Claude Code CLI for jobs. Nothing was started." };
+    const cmd = claudeRunCommand(c, a);
+    if (typeof cmd !== "string") return { ok: false, text: `Not started: ${cmd.error}` };
+    // It runs in a fresh temp dir of its own; the vault is only where the unit starts.
+    const r = startJobWith(this.d.jobEnv, this.d.vault, { command: cmd, name: a.name || "claude-run", timeout: a.timeout }, convId, false, c.env());
+    if (r.job) this.updateSubagent(convId, r.job.id, { kind: "job", title: r.job.name, task: `claude -p --model ${a.model}${a.fast ? " (fast)" : ""}`, status: "running", state: "running", startedAt: r.job.startedAt, background: true, activity: "starting" });
+    return { ok: !!r.job, text: r.text };
+  }
+
   /** box:jobs for one conversation (server/model/jobs.ts): what it lists and how it stops and steers. `turn`: the
    *  asker owns a turn; a side thread only reads. */
   private jobsCtl(threadId: string | undefined, convId: string, turn: boolean): JobsCtl | undefined {
@@ -1391,6 +1403,7 @@ export class Engine {
       },
       status: (id, tail) => this.agentWorker(threadId, id) ?? this.workerStatus(convId, id) ?? this.withExposed(id, jobStatus(this.d.jobEnv, { id, tail })),
       control: (id, op, text) => this.jobControl(convId, id, op, text),
+      claude: (a) => this.claudeJob(convId, a),
       watch: (fn) => {
         const f = folded(fn);
         const offs = [f.stop, watchDir(this.d.jobEnv.logDir, f.call), ...(threadId ? (this.d.backend.workerDirs?.(threadId) ?? []).map((d) => watchDir(d, f.call)) : [])];

@@ -146,3 +146,41 @@ describe("job environment file", () => {
     }
   });
 });
+
+describe("box:jobs claude (claudeRunCommand)", () => {
+  it("runs each prompt as a no-tools claude -p in a clean config, writes stamped stream-json beside it, refuses bad args", async () => {
+    const { claudeRunCommand } = await import("../engine/jobs");
+    const { spawnSync } = await import("node:child_process");
+    expect(claudeRunCommand({ cli: "/c", node: "/n" }, { prompt: "rel.txt", model: "opus" })).toHaveProperty("error");
+    expect(claudeRunCommand({ cli: "/c", node: "/n" }, { prompt: "/p", model: "opus; rm -rf /" })).toHaveProperty("error");
+    expect(claudeRunCommand({ cli: "/c", node: "/n" }, { prompt: "/p", model: "opus", effort: "huge" })).toHaveProperty("error");
+    if (process.platform === "win32") return;
+    // A fake CLI: prints its argv (one per line), its config dir and whether an API key reached it, then the prompt.
+    const dir = mkdtempSync(join(root, "cc-"));
+    const cli = join(dir, "claude");
+    writeFileSync(cli, `#!/bin/sh\nfor a in "$@"; do printf 'arg[%s]\\n' "$a"; done\nprintf 'cfg[%s]\\n' "$CLAUDE_CONFIG_DIR"\nprintf 'key[%s]\\n' "$ANTHROPIC_API_KEY"\ncat\n`, { mode: 0o755 });
+    const prompts = join(dir, "prompts");
+    mkdirSync(prompts);
+    writeFileSync(join(prompts, "it's a.txt"), "make page a\n");
+    writeFileSync(join(prompts, "b.txt"), "make page b\n");
+    writeFileSync(join(prompts, "notes.md"), "not a prompt\n");
+    const cmd = claudeRunCommand({ cli, node: process.execPath }, { prompt: prompts, model: "claude-opus-5-5", fast: true, effort: "high", parallel: 2 });
+    expect(typeof cmd).toBe("string");
+    const r = spawnSync("/bin/sh", ["-c", cmd as string], { encoding: "utf8", env: { PATH: process.env.PATH, CLAUDE_CODE_OAUTH_TOKEN: "t", ANTHROPIC_API_KEY: "k" } });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("[done] 2 runs, 0 failed");
+    expect(existsSync(join(prompts, "notes.jsonl"))).toBe(false);
+    for (const [name, text] of [["it's a", "make page a"], ["b", "make page b"]]) {
+      const lines = readFileSync(join(prompts, `${name}.jsonl`), "utf8").trim().split("\n");
+      expect(lines.every((l) => /^\d{13} /.test(l))).toBe(true);
+      const body = lines.map((l) => l.slice(14));
+      expect(body[0]).toBe('{"type":"vc_start"}');
+      for (const a of ["-p", "claude-opus-5-5", "stream-json", "--include-partial-messages", "--strict-mcp-config", "--no-session-persistence", '{"fastMode":true}', "high"]) expect(body).toContain(`arg[${a}]`);
+      // No tools: --tools with an empty value; a clean config dir; the API key kept out beside the sign-in.
+      expect(body[body.indexOf("arg[--tools]") + 1]).toBe("arg[]");
+      expect(body.find((l) => l.startsWith("cfg["))).toMatch(/vc-cc-.*config/);
+      expect(body).toContain("key[]");
+      expect(body).toContain(text);
+    }
+  });
+});

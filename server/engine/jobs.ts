@@ -44,6 +44,9 @@ export type JobEnv = {
   /** How jobs start: systemd (Linux), portable (a detached process group: macOS, other Unix), or
    *  none (Windows). Default: VC_JOB_RUNNER, else by platform; an injected `exec` means systemd. */
   runner?: JobRunner;
+  /** box:jobs claude: the box's own Claude Code CLI and Carl's sign-in for it (read at each start). Only a run the box
+   *  builds itself gets the sign-in (claudeRunCommand: no tools, so nothing in the run can read it), never a StartJob shell. */
+  claude?: { cli: string; node: string; env: () => Record<string, string> };
 };
 
 export type JobRunner = "systemd" | "portable" | "none";
@@ -259,7 +262,7 @@ export function startJob(env: JobEnv, cwd: string, a: { command?: string; name?:
 }
 
 /** StartJob, with the record of the job it started (none when it did not start). */
-export function startJobWith(env: JobEnv, cwd: string, a: { command?: string; name?: string; timeout?: unknown }, conv?: string, byCarl = false): { text: string; job?: JobRec } {
+export function startJobWith(env: JobEnv, cwd: string, a: { command?: string; name?: string; timeout?: unknown }, conv?: string, byCarl = false, extraEnv: Record<string, string> = {}): { text: string; job?: JobRec } {
   const no = (text: string) => ({ text });
   const cmd = String(a?.command ?? "").trim();
   if (!cmd) return no("StartJob needs a command.");
@@ -278,7 +281,7 @@ export function startJobWith(env: JobEnv, cwd: string, a: { command?: string; na
   const shell = `(${cmd}) > ${JSON.stringify(log)} 2>&1; echo "[exit $?]" >> ${JSON.stringify(log)}`;
   let pid: number | undefined;
   if (runner === "portable") {
-    const started = startPortable(env, cwd, shell);
+    const started = startPortable({ ...env, env: { ...env.env, ...extraEnv } }, cwd, shell);
     if (typeof started === "string") return no(`StartJob failed: ${started}`);
     pid = started;
   } else {
@@ -287,7 +290,7 @@ export function startJobWith(env: JobEnv, cwd: string, a: { command?: string; na
     let envFile: string;
     try {
       // A dev server that reads HOST binds to loopback (the box serves it to Carl behind his login: server/devProxy.ts).
-      envFile = writeJobEnvFile(dir, id, { ...DEV_HOST_ENV, ...env.env });
+      envFile = writeJobEnvFile(dir, id, { ...DEV_HOST_ENV, ...env.env, ...extraEnv });
     } catch (e) {
       return no(`StartJob failed: could not write its environment file (${(e as Error).message.slice(0, 200)}).`);
     }
@@ -477,4 +480,57 @@ function killGroup(pid: number, sig: NodeJS.Signals): void {
   } catch {
     /* gone already */
   }
+}
+
+const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+// The driver a box:jobs claude job runs (node -e): each prompt file → one `claude -p` in a fresh temp dir (its own
+// config: no memory, settings or skills of Carl's), `parallel` at a time; its stream-json goes to <prompt>.jsonl beside
+// the prompt, each line prefixed with the ms its chunk arrived (first line: `<ms> {"type":"vc_start"}`). A saved API key
+// stays out when the sign-in is there (it would bill the key instead of the subscription).
+const CLAUDE_RUN_DRIVER = `const {spawn}=require('child_process'),fs=require('fs'),os=require('os'),path=require('path');
+const s=JSON.parse(process.argv[1]);let files;
+try{files=fs.statSync(s.prompt).isDirectory()?fs.readdirSync(s.prompt).filter(f=>f.endsWith('.txt')).sort().map(f=>path.join(s.prompt,f)):[s.prompt];}catch(e){console.log('no prompt: '+e.message);process.exit(2);}
+const env={...process.env,CLAUDE_CODE_DISABLE_AUTO_MEMORY:'1'};if(env.CLAUDE_CODE_OAUTH_TOKEN)delete env.ANTHROPIC_API_KEY;
+let next=0,failed=0;
+const one=()=>{if(next>=files.length)return Promise.resolve();const f=files[next++];return new Promise(res=>{
+const d=fs.mkdtempSync(path.join(os.tmpdir(),'vc-cc-'));fs.mkdirSync(path.join(d,'config'));
+const out=fs.openSync(f.replace(/\\.txt$/,'')+'.jsonl','w');const t0=Date.now();fs.writeSync(out,t0+' {"type":"vc_start"}\\n');
+const c=spawn(s.cli,s.args,{cwd:d,env:{...env,CLAUDE_CONFIG_DIR:path.join(d,'config'),HOME:path.join(d,'config')},stdio:['pipe','pipe','pipe']});
+c.stdin.end(fs.readFileSync(f));let buf='',err='';
+c.stdout.on('data',b=>{const now=Date.now();buf+=b;let i;while((i=buf.indexOf('\\n'))>=0){fs.writeSync(out,now+' '+buf.slice(0,i)+'\\n');buf=buf.slice(i+1);}});
+c.stderr.on('data',b=>{err=(err+b).slice(-2000);});
+c.on('error',e=>{err=String(e.message);});
+c.on('close',code=>{if(buf)fs.writeSync(out,Date.now()+' '+buf+'\\n');fs.closeSync(out);fs.rmSync(d,{recursive:true,force:true});if(code)failed++;
+console.log('[run '+code+'] '+f+' '+((Date.now()-t0)/1000).toFixed(1)+'s'+(code&&err?' '+err.trim().slice(-300):''));res();});
+}).then(one);};
+Promise.all(Array.from({length:Math.max(1,Math.min(Number(s.parallel)||1,8))},one)).then(()=>{console.log('[done] '+files.length+' runs, '+failed+' failed');process.exit(failed?1:0);});`;
+
+/**
+ * box:jobs claude: Claude Code runs (`claude -p`) built by the box (pure; tests read it). The prompt comes from a file
+ * (or every *.txt in a folder, `parallel` at a time), the model, effort and fast mode are chosen, and nothing else: no
+ * tools (`--tools ""`, so nothing in the run can read the sign-in it gets), no MCP, no session kept, a clean config.
+ * Output per prompt: <prompt>.jsonl, Claude Code's stream-json with arrival times (CLAUDE_RUN_DRIVER), so first-token
+ * and total times can be read. Made 2026-12-02 for the HTML-page benchmark (model / prompt / fast mode); general for
+ * any such comparison.
+ */
+export function claudeRunCommand(c: { cli: string; node: string }, a: { prompt: string; model: string; fast?: boolean; effort?: string; parallel?: number }): string | { error: string } {
+  const prompt = String(a.prompt ?? "");
+  if (!prompt.startsWith("/")) return { error: "prompt must be an absolute path to a prompt file (or a folder of *.txt prompts)." };
+  const model = String(a.model ?? "");
+  if (!/^[A-Za-z0-9.\-\[\]_]{1,60}$/.test(model)) return { error: "model must be a model name or alias (opus, sonnet, claude-opus-5-5, ...)." };
+  const effort = a.effort == null || a.effort === "" ? "" : String(a.effort);
+  if (effort && !/^(low|medium|high|xhigh|max)$/.test(effort)) return { error: "effort must be low, medium, high, xhigh or max." };
+  const args = [
+    "-p",
+    "--model", model,
+    "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+    "--tools", "",
+    "--strict-mcp-config",
+    "--no-session-persistence",
+    ...(a.fast ? ["--settings", JSON.stringify({ fastMode: true })] : []),
+    ...(effort ? ["--effort", effort] : []),
+  ];
+  const spec = { cli: c.cli, args, prompt, parallel: Math.max(1, Math.min(Number(a.parallel) || 1, 8)) };
+  return `${shq(c.node)} -e ${shq(CLAUDE_RUN_DRIVER)} ${shq(JSON.stringify(spec))}`;
 }

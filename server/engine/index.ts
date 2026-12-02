@@ -374,6 +374,15 @@ export async function startEngine(b: EngineBoot): Promise<EngineHandle> {
       get env() {
         return { PATH: process.env.PATH ?? "/run/current-system/sw/bin", HOME: home, ...agentKeyEnv() };
       },
+      // box:jobs claude: the box's CLI, and the sign-in for that run alone (never a StartJob shell's env).
+      claude: {
+        cli: claudeInstall.cli,
+        node: process.execPath,
+        env: (): Record<string, string> => {
+          const token = claudeCodeToken();
+          return token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {};
+        },
+      },
     };
     // Claude Code's own sessions for this vault: its transcripts go into the
     // feed's own sessions folder, so the clients read them unchanged.
