@@ -24,7 +24,7 @@ export type LayoutOp =
   /** The web page in a pane (left out: the active one): Back, Forward, Reload, Open in browser (url: another address);
    *  read it again, click / type into / scroll to an element (ref from its read, or text), select one (Select: with ref
    *  it goes to the composer as a chip; without, Carl picks it on the page). */
-  | { op: "webPage"; do: "back" | "forward" | "reload" | "browser" | "read" | "click" | "type" | "scroll" | "select"; pane?: PaneSide; url?: string; ref?: string; text?: string; value?: string; enter?: boolean; by?: number | "top" | "bottom" }
+  | { op: "webPage"; do: "back" | "forward" | "reload" | "browser" | "read" | "click" | "type" | "scroll" | "select"; pane?: PaneSide; id?: string; url?: string; ref?: string; text?: string; value?: string; enter?: boolean; by?: number | "top" | "bottom" }
   | { op: "page"; page: "settings" | "notes"; open: boolean }
   | { op: "moveTile"; tile: string; spot: TileSpot }
   /** A tile's content zoomed (left out: the focused tile), as Ctrl+= / Ctrl+- / Ctrl+0: "in" / "out" one step, "reset", or a factor. */
@@ -42,7 +42,7 @@ export type LayoutOp =
   /** A web page kept playing with no tile (src/webBackground.ts): open a url there, send a pane's page there (its live
    *  view goes on, hidden), play / pause its audio or video, show it in a pane again, close it. id: which (left out:
    *  the one there; pause and close: all of them). */
-  | { op: "background"; do: "open" | "send" | "play" | "pause" | "show" | "close"; url?: string; pane?: PaneSide; id?: string }
+  | { op: "background"; do: "open" | "send" | "play" | "pause" | "show" | "close"; url?: string; play?: boolean; pane?: PaneSide; id?: string }
   /** The web pages' browser profile wiped (src/webProfile.ts): signed out of every site, cookies and storage gone. */
   | { op: "signOutOfSites" }
   /** A second app window on this vault (the title bar's New window, src/newWindow.ts): its own tiles, Files and Chats
@@ -81,7 +81,9 @@ export type WebDownload = { name: string; /** vault-relative */ path: string; /*
 /** A web page in the background (src/webBackground.ts): its native view is alive, hidden, with no tile. playing: its
  *  audio or video plays (null: none found on the page); blocked: why the page did not let it play (a browser asking for
  *  a click first). */
-export type BackgroundPage = { id: string; url: string; title?: string; playing: boolean | null; blocked?: string; since: string };
+/** A web page with no tile (src/webBackground.ts): playing (heard; null: no audio or video), blocked (why it is not
+ *  heard), page (what it shows, as a pane's page: the agent's webPage {id} read / click / type / scroll there). */
+export type BackgroundPage = { id: string; url: string; title?: string; playing: boolean | null; blocked?: string; page?: WebPageSeen; since: string };
 
 export type HostLayout = {
   /** Which window this is, when it is not the main one (2: a New window, src/newWindow.ts): each has its own tiles. */

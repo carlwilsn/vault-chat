@@ -93,10 +93,11 @@ function parseOps(a: Record<string, unknown>): Op[] | string {
       // A web page kept playing with no tile (src/webBackground.ts).
       if (!BACKGROUND_DO.includes(String(o.do))) return `background needs do: ${BACKGROUND_DO.join(", ")}.`;
       if (o.do === "open" && !httpUrl(o.url)) return "background open needs url: an http(s) address.";
+      if (o.play !== undefined && (o.do !== "open" || typeof o.play !== "boolean")) return "background's play (true / false) goes with do: open.";
       if (o.url !== undefined && o.do !== "open") return "background's url goes with do: open.";
       if (o.pane !== undefined && (o.do !== "send" && o.do !== "show" || (o.pane !== "left" && o.pane !== "right"))) return 'background\'s pane ("left" or "right") goes with do: send or show.';
       if (o.id !== undefined && (typeof o.id !== "string" || !o.id.trim())) return "background's id is one from layout.background.";
-      out.push({ op: action, do: o.do, ...(o.do === "open" ? { url: String(o.url).trim() } : {}), ...(o.pane !== undefined ? { pane: o.pane } : {}), ...(typeof o.id === "string" ? { id: o.id.trim() } : {}) });
+      out.push({ op: action, do: o.do, ...(o.do === "open" ? { url: String(o.url).trim(), ...(typeof o.play === "boolean" ? { play: o.play } : {}) } : {}), ...(o.pane !== undefined ? { pane: o.pane } : {}), ...(typeof o.id === "string" ? { id: o.id.trim() } : {}) });
       continue;
     }
     if (action === "page") {
@@ -129,6 +130,11 @@ function parseOps(a: Record<string, unknown>): Op[] | string {
     if (action === "webPage") {
       if (!PAGE_DO.includes(String(o.do))) return `webPage needs do: ${PAGE_DO.join(", ")}.`;
       op.do = o.do;
+      if (o.id !== undefined) {
+        if (typeof o.id !== "string" || !o.id.trim()) return "webPage's id is a background page's, from layout.background.";
+        if (o.pane !== undefined) return "webPage takes pane (a page on screen) or id (a page in the background), not both.";
+        op.id = o.id.trim();
+      }
       if (o.url !== undefined) {
         if (o.do !== "browser" || !httpUrl(o.url)) return "webPage's url (an http(s) address) goes with do: browser.";
         op.url = o.url.trim();

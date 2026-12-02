@@ -88,9 +88,21 @@ tauri.setHandler("web_embed_url", ({ id }) => {
   if (!v) throw "no such inline page";
   return v.url;
 });
+// A page's own script steps (src/webDrive.ts driveScript): the op it carries, answered as the page would.
+const driven: Record<string, unknown>[] = [];
+let likedText = "Liked videos\nSong A\nSong B";
+const likedPage = (url: string) => ({ url, title: "Liked videos - YouTube", text: likedText, textLength: likedText.length, elements: ['e1 link "Song A" -> /watch?v=a', 'e2 link "Song B" -> /watch?v=b'], scroll: { y: 0, max: 2400 } });
 tauri.setHandler("web_embed_eval", ({ id, js }) => {
   const v = views.get(id);
   if (!v) throw "no such inline page";
+  const opAt = js.indexOf('{"op":"');
+  if (opAt >= 0) {
+    const op = JSON.parse(js.slice(opAt, js.indexOf("}", opAt) + 1)) as Record<string, unknown>;
+    driven.push(op);
+    if (op.op === "click" && op.text === "Song A") likedText = "Song A - now on its page";
+    if (op.op === "describe") return JSON.stringify(JSON.stringify({ picked: { url: v.url, ref: op.ref, tag: "a", label: "Song B", text: "Song B", html: "<a>Song B</a>" } }));
+    return JSON.stringify(JSON.stringify(op.op === "read" ? likedPage(v.url) : { did: `${op.op} done` }));
+  }
   if (js.includes('did:"play"')) v.playing = true;
   else if (js.includes('did:"pause"')) v.playing = false;
   else if (!js.includes("__vcBgLast")) return js.includes("__vcBgBlocked") ? JSON.stringify(JSON.stringify({ did: "x" })) : "null"; // the pane's own scripts (its read, its input recorder)
@@ -226,6 +238,48 @@ test("open: a url straight into a view shown off the window, its media started, 
   assert.equal(bad.ok, false);
   const noUrl = await act({ do: "open" });
   assert.match(noUrl.text, /background open needs url/);
+});
+
+test("open to read (play: false) and webPage {id}: a page used out of sight, nothing on Carl's screen", async () => {
+  const LIKED = "https://www.youtube.com/playlist?list=LL";
+  const before = { file: S().currentFile, panes: S().panes.length, tiles: embedIds().length };
+  const evalsBefore = views.size;
+  const r = await act({ do: "open", url: LIKED, play: false });
+  assert.equal(r.ok, true, r.text);
+  assert.match(r.text, /to read \(nothing on screen\)/);
+  const p = S().webBackground.find((x) => x.url === LIKED)!;
+  assert.ok(p, "in the background");
+  const v = views.get(p.id)!;
+  assert.ok(v.x >= 10_000 && v.visible, "kept shown off the window: renders as on screen, seen nowhere");
+  assert.equal(v.playing, false, "nothing was played");
+  assert.deepEqual({ file: S().currentFile, panes: S().panes.length, tiles: embedIds().length }, before, "the screen is as it was");
+  assert.equal(views.size, evalsBefore + 1);
+  assert.match(readLayout().background!.find((x) => x.id === p.id)!.page!.text, /Song A/, "opened and read");
+
+  const page = (args: Record<string, unknown>) => actBoxOffer(deps, "box:workspace", "webPage", args);
+  const read = await page({ do: "read", id: p.id });
+  assert.equal(read.ok, true, read.text);
+  const state = JSON.stringify(await readBoxOffer({ vault } as any, "box:workspace", "background"));
+  assert.match(state, /Song B/, "the noun's background state carries the page");
+  const click = await page({ do: "click", id: p.id, text: "Song A" });
+  assert.equal(click.ok, true, click.text);
+  assert.ok(driven.some((o) => o.op === "click" && o.text === "Song A"));
+  assert.match(S().webBackground.find((x) => x.id === p.id)!.page!.text, /now on its page/, "read again after the step");
+  const scrolled = await page({ do: "scroll", id: p.id, by: "bottom" });
+  assert.equal(scrolled.ok, true, scrolled.text);
+  // Select waits for Carl's click: not on a page he cannot see. By ref it is a chip, as in a pane.
+  const sel = await page({ do: "select", id: p.id });
+  assert.equal(sel.ok, false);
+  assert.match(sel.text, /not on his screen/);
+  const both = await page({ do: "read", id: p.id, pane: "left" });
+  assert.equal(both.ok, false);
+  assert.match(both.text, /pane .* or id/);
+  const none = await page({ do: "read", id: "nope" });
+  assert.equal(none.ok, false);
+  assert.match(none.text, /no page "nope" in the background/);
+  assert.deepEqual({ file: S().currentFile, panes: S().panes.length, tiles: embedIds().length }, before, "still nothing on screen");
+  await act({ do: "close", id: p.id });
+  assert.ok(!views.has(p.id));
 });
 
 test("a core swap's new run closes the earlier views but the background's", () => {

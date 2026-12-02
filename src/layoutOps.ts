@@ -336,6 +336,7 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
     }
     case "webPage": {
       if (op.pane !== undefined && !sideOk(op.pane)) return no(`pane is "left" or "right", not "${String((op as { pane?: unknown }).pane)}"`);
+      if (op.pane !== undefined && op.id !== undefined) return no("webPage takes pane (a page on screen) or id (a page in the background), not both");
       return webPageAct(op.do, op.pane, op.url, op);
     }
     case "split": {
@@ -434,7 +435,7 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
     case "background": {
       // A page kept playing with no tile (src/webBackground.ts), loaded when used (it pulls in the native views).
       if (op.pane !== undefined && !sideOk(op.pane)) return no(`pane is "left" or "right", not "${String((op as { pane?: unknown }).pane)}"`);
-      return (await import("./webBackground")).backgroundAct(op.do, { url: op.url, pane: op.pane, id: op.id });
+      return (await import("./webBackground")).backgroundAct(op.do, { url: op.url, play: op.play, pane: op.pane, id: op.id });
     }
     case "signOutOfSites": {
       const r = await signOutOfSites();
@@ -482,6 +483,6 @@ export function layoutText(l: HostLayout): string {
   const where = l.split ? `split ${l.direction}: ${l.panes.map((p) => `${p.side}=${what(p)}${p.active ? " (active)" : ""}`).join(", ")}` : one ? ("url" in one ? `one web ${what(one)}` : `one file: ${one.file}`) : "nothing open in the viewer";
   const chat = l.chatPoppedOut ? "chat popped out" : `chat panel ${l.rightPanelOpen ? `open${l.chatPanel?.chat ? ` (chat ${l.chatPanel.chat}${l.chatPanel.list ? ", list shown" : ""})` : ""}` : "closed"}`;
   const size = l.viewport ? `; window ${l.viewport.width}x${l.viewport.height}${l.sizes ? ` (left panel ${l.sizes.leftPanel}px, viewer ${l.sizes.viewer}px, chat ${l.sizes.chat}px)` : ""}` : "";
-  const bg = l.background?.length ? `; in the background: ${l.background.map((b) => `${b.title ? `"${b.title}"` : b.url} ${b.playing ? "playing" : b.playing === false ? "paused" : "no media"} (id ${b.id})`).join(", ")}` : "";
+  const bg = l.background?.length ? `; in the background: ${l.background.map((b) => `${b.title ? `"${b.title}"` : b.url} ${b.playing ? "playing" : b.playing === false ? `not playing${b.blocked ? `: ${b.blocked}` : ""}` : "no media"} (id ${b.id})`).join(", ")}` : "";
   return `${l.window ? `window ${l.window}: ` : ""}${where}${bg}; left panel ${l.leftPanelOpen ? "open" : "closed"}; ${chat}${size}`;
 }

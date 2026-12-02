@@ -142,8 +142,23 @@ export function openWebInPane(url: string, pane?: PaneSide): { landed: string } 
 
 /** Back / Forward / Reload / Open in browser on the page in a pane (the title row's buttons, the layout op webPage).
  *  `url` with browser: another address (a link the page could not open here) instead of the page's own. */
-export async function webPageAct(what: WebPageDo | WebDriveDo, side?: PaneSide, url?: string, args: DriveArgs = {}): Promise<{ ok: boolean; note?: string; error?: string }> {
+export async function webPageAct(what: WebPageDo | WebDriveDo, side?: PaneSide, url?: string, args: DriveArgs & { id?: unknown } = {}): Promise<{ ok: boolean; note?: string; error?: string }> {
   if (!WEB_PAGE_DO.includes(what as WebPageDo) && !WEB_DRIVE_DO.includes(what as WebDriveDo)) return { ok: false, error: `webPage do is ${[...WEB_PAGE_DO, ...WEB_DRIVE_DO].join(", ")}, not "${String(what)}"` };
+  // A page in the background (src/webBackground.ts, loaded when used: it imports this file): the same steps, no tile.
+  if (args.id !== undefined) {
+    const bg = await import("./webBackground");
+    const h = bg.backgroundHandle(String(args.id));
+    if (typeof h === "string") return { ok: false, error: h };
+    if (what === "browser") {
+      if (url !== undefined && !isWebAddress(url)) return { ok: false, error: "url must be an http(s) address" };
+      await h.act("browser", url);
+      return { ok: true, note: `opened ${url ?? h.url} in the browser` };
+    }
+    if (WEB_DRIVE_DO.includes(what as WebDriveDo)) return drivePage(h, what as WebDriveDo, args, h.url);
+    await h.act(what as WebPageDo);
+    await h.read?.(true).catch(() => undefined);
+    return { ok: true };
+  }
   const at = paneAt(side);
   if ("error" in at) return { ok: false, error: at.error };
   if (!isWebAddress(at.file)) return { ok: false, error: `${side ? `the ${side} pane` : "the viewer"} shows ${at.file ? "a file" : "nothing"}, not a web page` };

@@ -6,6 +6,9 @@
 // show it in a pane again (the same view, adopted by the pane: nothing reloads), close it. The list is the store's
 // webBackground, so the layout carries it (layout.background) and the noun's watch hears a change (a track ending,
 // the next title).
+// A page can also be opened there only to be read and used (open with play: false; e.g. a list of Carl's liked videos):
+// the agent's webPage {id} reads, clicks, types and scrolls in it as in a pane's page (backgroundHandle), and nothing
+// of it is on Carl's screen. Browsing for him happens here, never in a tile he did not ask for.
 //
 // "Playing" means heard: the element is not paused or ended, not muted, its volume above 0, no media error, and its
 // time moves between two reads. A paused flag alone lies: a page whose view has never been shown loads no media
@@ -20,9 +23,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useStore } from "./store";
 import { inOrder, native, newId, ready } from "./InlineWebPage";
-import { answerOf } from "./webDrive";
+import { answerOf, driveScript, seenOf, type DriveOp } from "./webDrive";
 import { BACKGROUND_KEY, publicWebUrl, trackView, WEB_EMBED_EVENT, type WebEmbedEvent } from "./inlineWeb";
-import { isWebAddress, openWebInPane, paneAt, webPaneHandle } from "./webPane";
+import { isWebAddress, openWebInPane, paneAt, webPaneHandle, type WebPaneHandle } from "./webPane";
 import type { BackgroundPage, PaneSide } from "./layoutTypes";
 
 export const BACKGROUND_DO = ["open", "send", "play", "pause", "show", "close"] as const;
@@ -126,6 +129,8 @@ async function readPage(id: string): Promise<void> {
 
 let polling: ReturnType<typeof setInterval> | null = null;
 let listening = false;
+/** Pages whose load runs now (their view said so): a step's read waits for it to end. */
+const loadingNow = new Set<string>();
 /** Pages opened here that should start playing once loaded (open: the player may come a moment after the load). */
 const wantPlay = new Set<string>();
 function start(): void {
@@ -147,9 +152,14 @@ function start(): void {
     if (ev.kind === "gone") {
       trackView(ev.id, false);
       offWindow.delete(ev.id);
+      loadingNow.delete(ev.id);
       return drop(ev.id);
     }
     if (ev.kind === "title" && ev.title?.trim()) update(ev.id, (p) => ({ ...p, title: ev.title!.trim().slice(0, 200) }));
+    if (ev.kind === "load") {
+      if (ev.loading) loadingNow.add(ev.id);
+      else loadingNow.delete(ev.id);
+    }
     if (ev.kind === "load" && !ev.loading) {
       if (ev.url && isWebAddress(ev.url)) update(ev.id, (p) => ({ ...p, url: ev.url! }));
       if (wantPlay.has(ev.id)) void startPlaying(ev.id);
@@ -201,8 +211,9 @@ export function takeAdoption(url: string): string | null {
   return id;
 }
 
-/** Open a public page straight into the background and start what it plays. */
-async function openUrl(url: string | undefined): Promise<Done> {
+/** Open a public page straight into the background: to start what it plays, or (play: false) only to read it and act in
+ *  it (webPage {id}), with no tile and nothing on Carl's screen. */
+async function openUrl(url: string | undefined, play = true): Promise<Done> {
   if (!url || !isWebAddress(url)) return { ok: false, error: "open needs url: an http(s) address" };
   if (!publicWebUrl(url)) return { ok: false, error: "only public pages play in the background (not the box, the laptop or the local network)" };
   if (!native()) return { ok: false, error: "web pages live only in the Windows or macOS app" };
@@ -216,8 +227,17 @@ async function openUrl(url: string | undefined): Promise<Done> {
     return { ok: false, error: `the page could not be opened: ${e instanceof Error ? e.message : String(e)}` };
   }
   trackView(id, true);
-  wantPlay.add(id);
   save([...list(), { id, url: url.trim(), playing: null, since: new Date().toISOString() }]);
+  if (!play) {
+    // Kept shown off the window: a page to read renders as on screen (lazy lists, timers), and nothing plays from here.
+    offWindow.delete(id);
+    loadingNow.add(id);
+    const h = backgroundHandle(id);
+    if (typeof h !== "string") await h.read?.(true).catch(() => undefined);
+    const p = list().find((x) => x.id === id);
+    return { ok: true, note: `in the background, to read (nothing on screen): ${p?.title ? `"${p.title}" ` : ""}${p?.url ?? url} (id ${id}): its page is in background[].page; act in it with webPage {id}` };
+  }
+  wantPlay.add(id);
   // In case its load ended before the listener heard it.
   setTimeout(() => void startPlaying(id), 6_000);
   const p = await settle(id, 12_000);
@@ -263,9 +283,9 @@ async function show(p: BackgroundPage, side: PaneSide | undefined): Promise<Done
 }
 
 /** The workspace noun's background action (src/layoutOps.ts op background). */
-export async function backgroundAct(what: BackgroundDo, a: { url?: string; pane?: PaneSide; id?: string } = {}): Promise<Done> {
+export async function backgroundAct(what: BackgroundDo, a: { url?: string; play?: boolean; pane?: PaneSide; id?: string } = {}): Promise<Done> {
   if (!BACKGROUND_DO.includes(what)) return { ok: false, error: `background do is ${BACKGROUND_DO.join(", ")}, not "${String(what)}"` };
-  if (what === "open") return openUrl(a.url);
+  if (what === "open") return openUrl(a.url, a.play !== false);
   if (what === "send") return send(a.pane);
   const pages = pickPages(list(), a.id, what === "pause" || what === "close");
   if (typeof pages === "string") return { ok: false, error: pages };
@@ -274,6 +294,7 @@ export async function backgroundAct(what: BackgroundDo, a: { url?: string; pane?
     for (const p of pages) {
       wantPlay.delete(p.id);
       offWindow.delete(p.id);
+      loadingNow.delete(p.id);
       trackView(p.id, false);
       await inOrder(p.id, () => invoke("web_embed_close", { id: p.id })).catch(() => undefined);
       drop(p.id);
@@ -319,4 +340,41 @@ export async function restoreBackground(): Promise<void> {
   // One the earlier run still showed off the window is hidden (one not heard yet is shown again by play).
   for (const p of alive) void place(p.id, false).catch(() => undefined);
   for (const p of alive) void readPage(p.id);
+}
+
+/** A page in the background as a pane's page (src/webPane.ts webPageAct with id): read, click, type, scroll, select (by
+ *  ref: Select, where Carl clicks, needs the page on screen), back / forward / reload, browser. Its read lands in the
+ *  page's background[].page, as a pane's in panes[].page. A string: why there is none. */
+export function backgroundHandle(id: string): (WebPaneHandle & { url: string }) | string {
+  const p = list().find((x) => x.id === id);
+  if (!p) return `no page "${id}" in the background (${list().length ? list().map((x) => x.id).join(", ") : "none"})`;
+  const drive = async (op: DriveOp) => {
+    const a = await evalIn(id, driveScript(op));
+    if (!a) throw new Error("the page did not answer (it may be between pages: read it again)");
+    return a;
+  };
+  const read = async (settled?: boolean) => {
+    if (settled) {
+      await wait(350);
+      for (let i = 0; i < 40 && loadingNow.has(id); i++) await wait(200);
+    }
+    const a = await drive({ op: "read" });
+    if (a.error) throw new Error(String(a.error));
+    const at = typeof a.url === "string" && isWebAddress(a.url) ? a.url : undefined;
+    const title = typeof a.title === "string" && a.title.trim() ? a.title.trim().slice(0, 200) : undefined;
+    update(id, (x) => ({ ...x, ...(at ? { url: at } : {}), ...(title ? { title } : {}), page: seenOf(a) }));
+  };
+  return {
+    live: true,
+    url: p.url,
+    async act(what, other) {
+      if (what === "browser") return void (await (await import("./opener")).openUrl(other ?? list().find((x) => x.id === id)?.url ?? p.url));
+      await inOrder(id, () => invoke("web_embed_go", { id, action: what }));
+    },
+    drive,
+    read,
+    async pick(on: boolean) {
+      if (on) throw new Error("Select waits for Carl's click on the page, and this page is not on his screen: select by ref or text instead");
+    },
+  };
 }
