@@ -131,6 +131,10 @@ before(async () => {
   useStore.setState({ vaultPath: vault });
   await S().loadConversations();
   await waitFor("box chat online", () => S().boxChat?.on === true && S().boxChat?.reachable === true);
+  // The noun's actions need the laptop's control link up (its feed polled), not only the chat: under a loaded run the
+  // first action came before it and was refused "the laptop isn't online".
+  const { controlDown } = await import("../../server/deviceLink.ts");
+  await waitFor("the laptop's control link up", () => controlDown("laptop") === null, 20_000);
   tiles.startTiles();
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -149,10 +153,21 @@ after(async () => {
 test("send, play / pause, show, close: one live view, never reloaded, read back through the noun", async () => {
   S().setCurrentFile(PAGE, "");
   await waitFor("the page's view", () => embedIds().length === 1 && views.has(embedIds()[0]!));
+  // and the pane's handle (registered in an effect: under load a moment after its view).
+  const wp = await import("../../src/webPane.ts");
+  await waitFor("the pane's handle", () => !!wp.webPaneHandle("main")?.detach);
   const id = embedIds()[0]!;
   views.get(id)!.playing = true; // Carl pressed play in the tile
 
-  const sent = await act({ do: "send" });
+  // Under a loaded run the pane's view may still be settling (made again as it mounts): send once it can be handed over.
+  const press = () => void (views.get(embedIds()[0] ?? id) && (views.get(embedIds()[0] ?? id)!.playing = true));
+  press();
+  let sent = await act({ do: "send" });
+  for (let i = 0; i < 40 && !sent.ok && /live view/.test(sent.text); i++) {
+    await tick(200);
+    press();
+    sent = await act({ do: "send" });
+  }
   assert.equal(sent.ok, true, sent.text);
   assert.match(sent.text, /sent to the background: "Lofi beats - YouTube" .*playing \(heard\) \(id /);
   assert.ok(views.has(id), "the view was not closed");
