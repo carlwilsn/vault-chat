@@ -84,7 +84,7 @@ function el(tag,a,p){var e=document.createElementNS(NS,tag);for(var k in a)e.set
 // Units: what is written one after another (a character, a piece of math, a line of code), hidden until written.
 function units(it){var h="";
   if(it.k==="text")String(it.src).split(/(\$\$[^$]+\$\$|\$[^$\n]+\$)/).forEach(function(p,i){if(!p)return;if(i%2){h+='<span class="u" data-w="'+Math.max(2,Math.round(p.length/3))+'">'+tex(p.replace(/^\$+|\$+$/g,""),/^\$\$/.test(p))+"</span>";}
-    else h+=p.split("").map(function(c){return'<span class="u">'+esc(c)+"</span>";}).join("");});
+    else h+=p.split(/(\s+)/).map(function(w){return /^\s*$/.test(w)?esc(w):'<span class="u" data-w="'+w.length+'">'+esc(w)+"</span>";}).join("");});
   else if(it.k==="code")h="<pre>"+String(it.src).replace(/\n+$/,"").split("\n").map(function(l){return'<span class="ln u" data-w="'+Math.max(1,l.length)+'">'+(hl(l)||" ")+"</span>";}).join("")+"</pre>";
   else if(it.k==="math")h=String(it.src).split(/\n+/).filter(function(l){return l.trim();}).map(function(l){return'<div class="u" data-w="'+l.length+'">'+tex(l.replace(/^\$+|\$+$/g,""),true)+"</div>";}).join("");
   else if(it.k==="svg")h=/^\s*<svg[\s>]/i.test(it.src)?it.src:"";
@@ -102,7 +102,7 @@ function render(it,anim){var e=els[it.id];if(e&&e.parentNode)e.parentNode.remove
 // Writing: text and math at speaking pace (~45 characters a second), code at least 0.4 s a line.
 function write(us,k){var i=0,t0=performance.now(),at=0,due=[];us.forEach(function(u){var w=+(u.dataset.w||1);due.push(at);at+=k==="code"?Math.max(400,w*22):w*1000/45;});
   var a={done:false,finish:function(){us.forEach(function(u){u.classList.add("on");});a.done=true;},fast:1};anims.push(a);
-  (function step(now){if(a.done)return;var el=(now-t0)*a.fast;while(i<us.length&&due[i]<=el){us[i].classList.add("on");if(k!=="text"&&us[i].animate)us[i].animate([{clipPath:"inset(0 100% 0 0)"},{clipPath:"inset(0 0 0 0)"}],{duration:k==="code"?Math.max(300,+(us[i].dataset.w||1)*20)/a.fast:Math.max(250,+(us[i].dataset.w||1)*1000/45)/a.fast,easing:"linear"});i++;}
+  (function step(now){if(a.done)return;var el=(now-t0)*a.fast;while(i<us.length&&due[i]<=el){us[i].classList.add("on");if(us[i].animate)us[i].animate([{clipPath:"inset(0 100% 0 0)"},{clipPath:"inset(0 0 0 0)"}],{duration:k==="code"?Math.max(300,+(us[i].dataset.w||1)*20)/a.fast:Math.max(k==="text"?60:250,+(us[i].dataset.w||1)*1000/45)/a.fast,easing:"linear"});i++;}
     if(i<us.length)requestAnimationFrame(step);else a.done=true;})(t0);}
 // A drawing draws: each stroke in turn, then its fills and words.
 function strokes(e,anim){var s=e.querySelector("svg");if(!s)return;var shapes=[].slice.call(s.querySelectorAll("path,line,polyline,polygon,circle,ellipse,rect")),other=[].slice.call(s.querySelectorAll("text,foreignObject,image"));
