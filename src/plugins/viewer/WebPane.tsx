@@ -20,6 +20,7 @@ import { useStore } from "../../store";
 import { openUrl } from "../../opener";
 import { followPlaceholder, inOrder, measure, native, nativeView, newId, useZoom } from "../../InlineWebPage";
 import { downloadNote } from "../../webProfile";
+import { takeAdoption } from "../../webBackground";
 import { displayHost, WEB_EMBED_EVENT, type ViewPlacer, type WebEmbedEvent } from "../../inlineWeb";
 import type { WebPageSeen } from "../../layoutTypes";
 import { pageInputOf } from "../../pageInput";
@@ -266,11 +267,17 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
   // Why there is no live view: decided by the address up front, or the shell's refusal of this address.
   const [runErr, setRunErr] = useState<{ url: string; why: string } | null>(null);
   const failed = noViewWhy(url) ?? (runErr && runErr.url === url ? runErr.why : null);
-  const [loading, setLoading] = useState(true);
-  const [note, setNote] = useState<{ text: string; url?: string } | null>(null);
-
-  const idRef = useRef<string>(newId());
+  // A page shown again from the background (src/webBackground.ts): this pane takes its live view, loaded already.
+  const idRef = useRef<string | null>(null);
+  const adopted = useRef(false);
+  if (idRef.current === null) {
+    const took = noViewWhy(url) ? null : takeAdoption(url);
+    adopted.current = !!took;
+    idRef.current = took ?? newId();
+  }
   const id = idRef.current;
+  const [loading, setLoading] = useState(!adopted.current);
+  const [note, setNote] = useState<{ text: string; url?: string } | null>(null);
   const body = useRef<HTMLDivElement | null>(null);
   /** Where the view is (its own navigation, or the address it was told to load). */
   const viewUrl = useRef(url);
@@ -291,7 +298,7 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
     void inOrder(id, () => invoke<string>("web_embed_eval", { id, js })).catch(() => undefined);
   }, [tileZoom, loading, failed, id]);
 
-  const loadingRef = useRef(true);
+  const loadingRef = useRef(!adopted.current);
   // Where the page is now, from the view itself (WebView2's Source): a site that changes pages without loading one
   // (history.pushState: YouTube's next video, any single-page app) fires no load, so the view is asked on every title
   // change and once a second. The page gets no channel to the app for it.
@@ -352,6 +359,12 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
     if (at !== viewUrl.current) setAddress(at);
     useStore.getState().setWebPage(at, seenOf(a));
   }, [drive, setAddress]);
+  // A view taken back from the background had its load long ago: read what it shows once it is placed.
+  useEffect(() => {
+    if (!adopted.current) return;
+    const t = setTimeout(() => void read().catch(() => undefined), 600);
+    return () => clearTimeout(t);
+  }, [read]);
   // Select: the page's picker on; Carl's click lands as a chip in the composer, Esc (in the page or the app) stops it.
   const [picking, setPicking] = useState(false);
   const pick = useCallback(async (on: boolean) => {
@@ -425,10 +438,12 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
   // from before the split settled).
   const placeRef = useRef<() => void>(() => undefined);
   const zoom = useZoom(() => placeRef.current());
+  /** The view went to the background (detach): this pane no longer places or closes it. */
+  const detached = useRef(false);
   const place = useCallback(() => {
     const el = body.current;
     const v = view.current;
-    if (!el || !v || failed) return;
+    if (!el || !v || failed || detached.current) return;
     const wasOpen = v.open;
     const sent = v.to(measure(el, zoom()));
     if (!wasOpen && v.open) sent?.catch((e: unknown) => setRunErr({ url: viewUrl.current, why: String(e instanceof Error ? e.message : e) }));
@@ -456,7 +471,7 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
 
   // Leaving (the pane closed, another file in it, the viewer unmounted): the native view goes, after anything asked
   // of it before (a view still being made is closed once it exists).
-  useEffect(() => () => void view.current?.close(), [id]);
+  useEffect(() => () => void (detached.current ? undefined : view.current?.close()), [id]);
   useEffect(() => {
     if (failed) void view.current?.close();
   }, [failed]);
@@ -474,7 +489,18 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
     },
     [id],
   );
-  useEffect(() => registerWebPane(key, { live: !failed, ...(failed ? { why: failed } : {}), act, drive, read, pick }), [key, failed, act, drive, read, pick]);
+  // To the background (src/webBackground.ts): the view is hidden and handed over as it is, still playing; this pane
+  // forgets it (reset: no move, show or close is sent for it from here on).
+  const detach = useCallback(() => {
+    const v = view.current;
+    if (failed || !v?.open || detached.current) return null;
+    detached.current = true;
+    v.reset();
+    setPicking(false);
+    void inOrder(id, () => invoke("web_embed_place", { id, x: 0, y: 0, width: 1, height: 1, visible: false })).catch(() => undefined);
+    return { id, url: viewUrl.current };
+  }, [failed, id]);
+  useEffect(() => registerWebPane(key, { live: !failed, ...(failed ? { why: failed } : {}), act, drive, read, pick, detach }), [key, failed, act, drive, read, pick, detach]);
 
   return (
     <PaneShell paneId={paneId} url={url} failed={failed} loading={loading} note={note} act={act} picking={picking} embedId={failed ? undefined : id}>

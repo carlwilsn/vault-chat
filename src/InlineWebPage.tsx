@@ -12,16 +12,25 @@ import { ArrowLeft, ArrowRight, ExternalLink, Maximize2, Minimize2, RotateCw, X 
 import { openUrl } from "./opener";
 import { defaultFrameHeight, parseFrameHint, frameHeight, HTML_MAX_H, HTML_MIN_FRAME_H } from "./inlineHtml";
 import { downloadNote, startWebProfile } from "./webProfile";
-import { displayHost, inOrder, nativeBounds, pickToRest, probePoints, publicWebUrl, viewPlacer, visibleBox, WEB_EMBED_EVENT, type Bounds, type Box, type ViewPlacer, type WebEmbedEvent } from "./inlineWeb";
+import { displayHost, inOrder, nativeBounds, pickToRest, probePoints, publicWebUrl, trackView, viewPlacer, viewsToClose, visibleBox, WEB_EMBED_EVENT, type Bounds, type Box, type ViewPlacer, type WebEmbedEvent } from "./inlineWeb";
 
 export { inOrder, type Bounds };
 
-/** A reloaded chat never leaves an earlier run's native views on screen: they are all closed before the first opens. */
+/** A reloaded chat never leaves an earlier run's native views on screen: they are all closed before the first opens,
+ *  except the pages playing in the background (src/webBackground.ts), which live on across a core swap. */
 let startOver: Promise<unknown> | null = null;
 export const native = () => { try { return isTauri(); } catch { return false; } };
+async function closeEarlierViews(): Promise<void> {
+  const some = viewsToClose();
+  if (!some) return void (await invoke("web_embed_close", {}).catch(() => undefined));
+  for (const id of some) {
+    await invoke("web_embed_close", { id }).catch(() => undefined);
+    trackView(id, false);
+  }
+}
 export function ready(): Promise<unknown> {
   if (!startOver) {
-    startOver = native() ? invoke("web_embed_close", {}).catch(() => undefined) : Promise.resolve();
+    startOver = native() ? closeEarlierViews() : Promise.resolve();
     // The views' downloads go to the vault open (src/webProfile.ts).
     startWebProfile();
   }
@@ -38,9 +47,9 @@ export const newId = () => `w${Date.now().toString(36)}${(seq++).toString(36)}${
  *  dev variant) at the address `url()` holds when the call runs. `onMoving`: hidden for a drag / resize, and back. */
 export function nativeView(id: string, url: () => string, open = "web_embed_open", onMoving?: (moving: boolean) => void): ViewPlacer {
   return viewPlacer(id, {
-    open: (b) => invoke(open, { id, url: url(), ...b }),
+    open: (b) => invoke(open, { id, url: url(), ...b }).then((r) => (trackView(id, true), r)),
     place: (b) => invoke("web_embed_place", { id, ...b }),
-    close: () => invoke("web_embed_close", { id }),
+    close: () => (trackView(id, false), invoke("web_embed_close", { id })),
   }, ready, { onMoving });
 }
 

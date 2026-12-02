@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { PageInput, WebDownload, WebPageSeen } from "./layoutTypes";
+import type { BackgroundPage, PageInput, WebDownload, WebPageSeen } from "./layoutTypes";
 import { firstPaintTheme, keepTheme, type Theme } from "./firstTheme";
 import { isPopout, isSecondWindow } from "./windowKind";
 import { invoke } from "@tauri-apps/api/core";
@@ -377,6 +377,8 @@ type State = {
   webPages: Record<string, WebPageSeen>;
   /** The web pages' downloads this session, newest first (src/webProfile.ts). */
   webDownloads: WebDownload[];
+  /** Web pages kept playing with no tile (src/webBackground.ts): their native views live on, hidden. */
+  webBackground: BackgroundPage[];
   messages: ChatMessage[];
   /** Every key, by name (src/keychain.ts): one mechanism for all of them. */
   keys: Keys;
@@ -564,6 +566,7 @@ type State = {
   /** Carl's input in a web page on screen (src/pageInput.ts), kept beside what it shows: box:workspace state `input`. */
   setWebInput: (url: string, input: PageInput) => void;
   setWebDownloads: (list: WebDownload[]) => void;
+  setWebBackground: (list: BackgroundPage[]) => void;
   closePane: (paneId: string) => void;
   setActivePane: (paneId: string) => void;
   updatePaneContent: (paneId: string, content: string) => void;
@@ -700,6 +703,7 @@ export const useStore = create<State>((set) => ({
   webTitles: {},
   webPages: {},
   webDownloads: [],
+  webBackground: [],
   messages: [],
   keys: {}, // populated async via hydrateKeychain
   serviceKeys: {}, // populated async via hydrateKeychain
@@ -1036,6 +1040,7 @@ export const useStore = create<State>((set) => ({
       return { webPages: { ...s.webPages, [url]: { ...(was ?? { text: "", textLength: 0, at: input.at }), input } } };
     }),
   setWebDownloads: (list) => set({ webDownloads: list }),
+  setWebBackground: (list) => set({ webBackground: list }),
   closePane: (paneId) =>
     set((s) => {
       const remaining = s.panes.filter((p) => p.id !== paneId);

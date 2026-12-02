@@ -1,0 +1,219 @@
+// Web pages in the background (src/webBackground.ts): a page kept playing with no tile, its native view alive and
+// hidden. End to end on the app's side, through the workspace noun (box:workspace background, the real feed to the
+// laptop and its layout op):
+//  1. send: a YouTube page in a tile goes to the background: its view is hidden, never closed or made again, the
+//     tile closes, and layout.background / the noun's `background` state say what plays.
+//  2. play / pause run in the page; show puts it back in a pane as the same view (nothing reloads); close closes it.
+//  3. open: a url straight into the background (a hidden view) and its media started.
+//  4. a core swap's new run spares the background views when it closes the earlier run's (src/InlineWebPage.tsx ready).
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import React, { createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { parseHTML } from "linkedom";
+import { installFakeTauri, makeTempVault } from "./fakes.ts";
+import { FakeBox } from "./fakeBox.ts";
+
+const vault = makeTempVault("vc-webbackground-");
+const tauri = installFakeTauri(vault);
+const box = new FakeBox();
+box.showVault = vault;
+(globalThis as any).React = React;
+const G = globalThis as any;
+const { window: lw, document } = parseHTML("<!doctype html><html><head></head><body><div id=app></div></body></html>");
+G.window ??= G;
+G.window.addEventListener ??= () => {};
+G.window.removeEventListener ??= () => {};
+G.window.dispatchEvent ??= () => true;
+G.window.innerWidth ??= 1400;
+G.window.innerHeight ??= 900;
+G.CustomEvent ??= class extends Event { detail: unknown; constructor(t: string, o?: { detail?: unknown }) { super(t); this.detail = o?.detail; } };
+G.document = document;
+(document as any).defaultView ??= lw;
+G.getComputedStyle ??= () => ({ getPropertyValue: () => "" });
+(lw as any).getComputedStyle ??= G.getComputedStyle;
+G.MutationObserver ??= class { observe() {} disconnect() {} };
+G.ResizeObserver ??= class { observe() {} disconnect() {} };
+G.IntersectionObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+G.requestAnimationFrame ??= (f: () => void) => setTimeout(f, 0);
+G.cancelAnimationFrame ??= (t: any) => clearTimeout(t);
+const mem = new Map<string, string>();
+G.sessionStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, String(v)), removeItem: (k: string) => void mem.delete(k) };
+G.isTauri = true;
+G.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+(globalThis as any).__TAURI_INTERNALS__.metadata = { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } };
+
+// The feed to the box (as test/harness/webProfile.test.ts).
+async function fetchVia(url: string, init: RequestInit, timeoutMs: number) {
+  const r = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  return { status: r.status, body: await r.text() };
+}
+tauri.setHandler("vault_box_config", () => ({ box: box.url, vault: "v" }));
+tauri.setHandler("box_get_json", ({ url, timeoutMs }) => fetchVia(url, { method: "GET" }, timeoutMs ?? 20000));
+tauri.setHandler("box_post_json", ({ url, body }) => fetchVia(url, { method: "POST", body, headers: { "content-type": "application/json" } }, 20000));
+tauri.setHandler("path_exists", ({ path }) => fs.existsSync(path));
+tauri.setHandler("conversations_write_all", () => null);
+tauri.setHandler("web_profile_vault", () => null);
+
+// The shell's views: which exist, and what each page's media does (play / pause scripts change it).
+const views = new Map<string, { url: string; visible: boolean; playing: boolean; media: number; title: string }>();
+tauri.setHandler("web_embed_open", ({ id, url, visible }) => {
+  const v = views.get(id);
+  if (v) v.visible = visible; // made already: moved and shown (web_embed.rs open_embed)
+  else views.set(id, { url, visible, playing: false, media: 1, title: "Lofi beats - YouTube" });
+  return null;
+});
+tauri.setHandler("web_embed_place", ({ id, visible }) => {
+  const v = views.get(id);
+  if (v) v.visible = visible;
+  return null;
+});
+tauri.setHandler("web_embed_close", ({ id }) => {
+  if (id) views.delete(id);
+  else views.clear();
+  return null;
+});
+tauri.setHandler("web_embed_go", () => null);
+tauri.setHandler("web_embed_url", ({ id }) => {
+  const v = views.get(id);
+  if (!v) throw "no such inline page";
+  return v.url;
+});
+tauri.setHandler("web_embed_eval", ({ id, js }) => {
+  const v = views.get(id);
+  if (!v) throw "no such inline page";
+  if (js.includes('did:"play"')) v.playing = true;
+  else if (js.includes('did:"pause"')) v.playing = false;
+  else if (!js.includes("__vcBgBlocked")) return "null"; // the pane's own scripts (its read, its input recorder)
+  return JSON.stringify(JSON.stringify(js.includes('did:"') ? { did: "x" } : { url: v.url, title: v.title, media: v.media, playing: v.media ? v.playing : null, blocked: null }));
+});
+
+(lw as any).Element.prototype.getBoundingClientRect = () => ({ left: 100, top: 100, right: 900, bottom: 700, width: 800, height: 600, x: 100, y: 100 });
+(document as any).elementFromPoint = () => document.querySelector('[data-el="web-pane-body"]');
+
+const { useStore } = await import("../../src/store.ts");
+const tiles = await import("../../src/tiles.ts");
+const { TileArea } = await import("../../src/TileArea.tsx");
+const bc = await import("../../src/boxChat.ts");
+const { resetPresence } = await import("../../server/show.ts");
+const { actBoxOffer, readBoxOffer } = await import("../../server/boxOffers.ts");
+const { readLayout } = await import("../../src/layoutOps.ts");
+const bg = await import("../../src/webBackground.ts");
+const iw = await import("../../src/inlineWeb.ts");
+const S = () => useStore.getState();
+const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+async function waitFor(what: string, fn: () => boolean, ms = 8000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!fn()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for: ${what}`);
+    await tick();
+  }
+}
+const emit = (ev: Record<string, unknown>) => void box.emit(null, { type: "signal", signal: ev } as any);
+const deps = { vault, emit, ackMs: 20000 };
+const act = (args: Record<string, unknown>) => actBoxOffer(deps, "box:workspace", "background", args);
+const embedIds = () => [...document.querySelectorAll("[data-embed-id]")].map((e: any) => e.getAttribute("data-embed-id") as string);
+const PAGE = "https://www.youtube.com/watch?v=jfKfPfyJRdk";
+
+let root: ReturnType<typeof createRoot>;
+before(async () => {
+  resetPresence();
+  await box.start();
+  useStore.setState({ vaultPath: vault });
+  await S().loadConversations();
+  await waitFor("box chat online", () => S().boxChat?.on === true && S().boxChat?.reachable === true);
+  tiles.startTiles();
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container as unknown as HTMLElement);
+  root.render(createElement(TileArea));
+});
+after(async () => {
+  await act({ do: "close" }).catch(() => undefined);
+  await tick(2_100); // the read loop stops once nothing is left
+  root.unmount();
+  bc.stopBoxChat();
+  await box.close();
+  fs.rmSync(vault, { recursive: true, force: true });
+});
+
+test("send, play / pause, show, close: one live view, never reloaded, read back through the noun", async () => {
+  S().setCurrentFile(PAGE, "");
+  await waitFor("the page's view", () => embedIds().length === 1 && views.has(embedIds()[0]!));
+  const id = embedIds()[0]!;
+  views.get(id)!.playing = true; // Carl pressed play in the tile
+
+  const sent = await act({ do: "send" });
+  assert.equal(sent.ok, true, sent.text);
+  assert.match(sent.text, /sent to the background: "Lofi beats - YouTube" .*playing \(id /);
+  assert.ok(views.has(id), "the view was not closed");
+  assert.equal(views.get(id)!.visible, false, "it is hidden");
+  await waitFor("the tile closed", () => embedIds().length === 0 && S().currentFile === null);
+  assert.equal(views.get(id)!.visible, false, "nothing showed it again");
+  assert.deepEqual(readLayout().background?.map((p) => [p.id, p.url, p.playing]), [[id, PAGE, true]]);
+  const state = (await readBoxOffer({ vault } as any, "box:workspace", "background")) as any;
+  assert.equal(JSON.stringify(state).includes(id), true, JSON.stringify(state));
+
+  const paused = await act({ do: "pause" });
+  assert.equal(paused.ok, true, paused.text);
+  assert.match(paused.text, /: paused \(id /);
+  assert.equal(views.get(id)!.playing, false);
+  const played = await act({ do: "play", id });
+  assert.match(played.text, /: playing \(id /);
+
+  const shown = await act({ do: "show" });
+  assert.equal(shown.ok, true, shown.text);
+  await waitFor("back in a tile", () => embedIds().length === 1);
+  assert.equal(embedIds()[0], id, "the same view, adopted (not made again)");
+  await waitFor("shown", () => views.get(id)!.visible === true);
+  assert.equal(views.get(id)!.playing, true, "still playing");
+  assert.equal(readLayout().background, undefined);
+
+  await act({ do: "send" });
+  const closed = await act({ do: "close" });
+  assert.equal(closed.ok, true, closed.text);
+  assert.ok(!views.has(id), "closed");
+  assert.equal(readLayout().background, undefined);
+  const none = await act({ do: "play" });
+  assert.equal(none.ok, false);
+  assert.match(none.text, /no page is in the background/);
+});
+
+test("open: a url straight into a hidden view, and its media started", async () => {
+  const r = await act({ do: "open", url: PAGE });
+  assert.equal(r.ok, true, r.text);
+  const [p] = S().webBackground;
+  assert.ok(p);
+  assert.equal(views.get(p.id)!.visible, false, "made hidden");
+  assert.equal(embedIds().length, 0, "no tile");
+  assert.match(r.text, /in the background: .*playing/);
+  // A box address never opens there.
+  const bad = await act({ do: "open", url: "http://100.64.0.1:8848/" });
+  assert.equal(bad.ok, false);
+  const noUrl = await act({ do: "open" });
+  assert.match(noUrl.text, /background open needs url/);
+});
+
+test("a core swap's new run closes the earlier views but the background's", () => {
+  mem.clear();
+  iw.trackView("pane1", true);
+  iw.trackView("bg1", true);
+  assert.equal(iw.viewsToClose(), null, "nothing in the background: every view closes, as before");
+  mem.set(iw.BACKGROUND_KEY, JSON.stringify([{ id: "bg1", url: PAGE, playing: true, since: "" }]));
+  assert.deepEqual(iw.viewsToClose(), ["pane1"]);
+});
+
+test("the pure parts: which page an action means, and a read", () => {
+  const a = { id: "a", url: PAGE, playing: true, since: "" };
+  const b = { id: "b", url: "https://example.com/", playing: false, since: "" };
+  assert.match(String(bg.pickPages([a, b], undefined, false)), /2 pages are in the background/);
+  assert.deepEqual(bg.pickPages([a, b], undefined, true), [a, b]);
+  assert.deepEqual(bg.pickPages([a], undefined, false), [a]);
+  assert.match(String(bg.pickPages([a], "z", false)), /no page "z"/);
+  const read = bg.pageAfterRead(a, { url: PAGE, title: " Song ", playing: false, blocked: "NotAllowedError" });
+  assert.equal(read.title, "Song");
+  assert.equal(read.playing, false);
+  assert.match(read.blocked!, /without a click/);
+  assert.equal(bg.pageAfterRead(a, { error: "x" }), a);
+});

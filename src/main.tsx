@@ -104,6 +104,8 @@ if (isSecondWindow) {
   // show the screen (index.html kept it hidden). Nothing is loaded for it on an ordinary launch.
   try {
     if (sessionStorage.getItem("vc.coreSwap")) void import("./coreSwap").then((m) => m.restoreAfterSwap());
+    // Web pages playing in the background before the swap (src/webBackground.ts): their views lived on; this run takes them.
+    if (sessionStorage.getItem("vc.webBackground")) void import("./webBackground").then((m) => m.restoreBackground());
   } catch {
     /* no storage */
   }

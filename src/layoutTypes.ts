@@ -39,6 +39,10 @@ export type LayoutOp =
   | { op: "focus"; target: PaneSide | "chat" | string }
   | { op: "chatSidebar"; open: boolean }
   | { op: "resize"; leftPanel?: number; chat?: number; tiles?: { x?: number; xb?: number; left?: number; right?: number; t1?: number; t2?: number; c0?: number; c1?: number; c2?: number } }
+  /** A web page kept playing with no tile (src/webBackground.ts): open a url there, send a pane's page there (its live
+   *  view goes on, hidden), play / pause its audio or video, show it in a pane again, close it. id: which (left out:
+   *  the one there; pause and close: all of them). */
+  | { op: "background"; do: "open" | "send" | "play" | "pause" | "show" | "close"; url?: string; pane?: PaneSide; id?: string }
   /** The web pages' browser profile wiped (src/webProfile.ts): signed out of every site, cookies and storage gone. */
   | { op: "signOutOfSites" }
   /** A second app window on this vault (the title bar's New window, src/newWindow.ts): its own tiles, Files and Chats
@@ -73,6 +77,11 @@ export type PageInput = { fields: Record<string, unknown>; recent: Record<string
 
 /** A file a web page downloaded (src/webProfile.ts): saved under the vault's .vault-chat/downloads. */
 export type WebDownload = { name: string; /** vault-relative */ path: string; /** bytes; null when it failed */ size: number | null; at: string; ok: boolean; /** the source's host */ from?: string };
+
+/** A web page in the background (src/webBackground.ts): its native view is alive, hidden, with no tile. playing: its
+ *  audio or video plays (null: none found on the page); blocked: why the page did not let it play (a browser asking for
+ *  a click first). */
+export type BackgroundPage = { id: string; url: string; title?: string; playing: boolean | null; blocked?: string; since: string };
 
 export type HostLayout = {
   /** Which window this is, when it is not the main one (2: a New window, src/newWindow.ts): each has its own tiles. */
@@ -111,6 +120,8 @@ export type HostLayout = {
   sizes: { leftPanel: number; viewer: number; chat: number } | null;
   /** The web pages' downloads this session, newest first (at most 20): each saved to <vault>/.vault-chat/downloads. */
   downloads?: WebDownload[];
+  /** Web pages playing in the background: no tile, their views alive and hidden (src/webBackground.ts). */
+  background?: BackgroundPage[];
 };
 
 export type LayoutOpResult = { op: string; ok: boolean; note?: string; error?: string };

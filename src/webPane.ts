@@ -73,6 +73,9 @@ export type WebPaneHandle = {
   drive?: (op: DriveOp) => Promise<Record<string, unknown>>;
   read?: (settled?: boolean) => Promise<void>;
   pick?: (on: boolean) => Promise<void>;
+  /** A public page's live view leaves the pane, hidden and still running (src/webBackground.ts): its id and where it
+   *  is; the pane then closes without closing it. null: no live view to hand over. */
+  detach?: () => { id: string; url: string } | null;
 };
 
 /** Panes whose Select is on (waiting for Carl's click on the page), by pane key: the workspace noun reads it. */

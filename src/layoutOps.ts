@@ -20,7 +20,7 @@ import { closeWindow, openWindow } from "./newWindow";
 import { isSecondWindow, windowNo } from "./windowKind";
 export type { HostLayout, LayoutOp, LayoutOpResult, LayoutResult, WebPageSeen } from "./layoutTypes";
 
-export const LAYOUT_OPS = ["openLeftPanel", "closeLeftPanel", "openRightPanel", "closeRightPanel", "closePane", "openInPane", "webPage", "split", "focus", "chatSidebar", "resize", "signOutOfSites", "moveTile", "zoom", "page", "newChat", "autoHideTitleBar", "newWindow", "closeWindow"] as const;
+export const LAYOUT_OPS = ["openLeftPanel", "closeLeftPanel", "openRightPanel", "closeRightPanel", "closePane", "openInPane", "webPage", "split", "focus", "chatSidebar", "resize", "signOutOfSites", "moveTile", "zoom", "page", "newChat", "autoHideTitleBar", "newWindow", "closeWindow", "background"] as const;
 
 /** The outer split's own resize (Allotment's, registered by src/App.tsx): what dragging a sash does, in pixels per column. */
 let outerResize: ((sizes: number[]) => void) | null = null;
@@ -248,6 +248,7 @@ export function readLayout(measure: () => Pick<HostLayout, "viewport" | "sizes">
     tileSplit: { ...useTiles.getState().split },
     ...measure(),
     ...(s.webDownloads.length ? { downloads: s.webDownloads } : {}),
+    ...(s.webBackground.length ? { background: s.webBackground } : {}),
   };
 }
 
@@ -431,6 +432,11 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
       return openWindow();
     case "closeWindow":
       return closeWindow(op.window ?? (isSecondWindow ? windowNo : undefined));
+    case "background": {
+      // A page kept playing with no tile (src/webBackground.ts), loaded when used (it pulls in the native views).
+      if (op.pane !== undefined && !sideOk(op.pane)) return no(`pane is "left" or "right", not "${String((op as { pane?: unknown }).pane)}"`);
+      return (await import("./webBackground")).backgroundAct(op.do, { url: op.url, pane: op.pane, id: op.id });
+    }
     case "signOutOfSites": {
       const r = await signOutOfSites();
       return r.ok ? done(r.note) : no(r.error ?? "not signed out");
@@ -467,5 +473,6 @@ export function layoutText(l: HostLayout): string {
   const where = l.split ? `split ${l.direction}: ${l.panes.map((p) => `${p.side}=${what(p)}${p.active ? " (active)" : ""}`).join(", ")}` : one ? ("url" in one ? `one web ${what(one)}` : `one file: ${one.file}`) : "nothing open in the viewer";
   const chat = l.chatPoppedOut ? "chat popped out" : `chat panel ${l.rightPanelOpen ? `open${l.chatPanel?.chat ? ` (chat ${l.chatPanel.chat}${l.chatPanel.list ? ", list shown" : ""})` : ""}` : "closed"}`;
   const size = l.viewport ? `; window ${l.viewport.width}x${l.viewport.height}${l.sizes ? ` (left panel ${l.sizes.leftPanel}px, viewer ${l.sizes.viewer}px, chat ${l.sizes.chat}px)` : ""}` : "";
-  return `${l.window ? `window ${l.window}: ` : ""}${where}; left panel ${l.leftPanelOpen ? "open" : "closed"}; ${chat}${size}`;
+  const bg = l.background?.length ? `; in the background: ${l.background.map((b) => `${b.title ? `"${b.title}"` : b.url} ${b.playing ? "playing" : b.playing === false ? "paused" : "no media"} (id ${b.id})`).join(", ")}` : "";
+  return `${l.window ? `window ${l.window}: ` : ""}${where}${bg}; left panel ${l.leftPanelOpen ? "open" : "closed"}; ${chat}${size}`;
 }

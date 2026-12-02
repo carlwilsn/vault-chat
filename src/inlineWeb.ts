@@ -272,3 +272,49 @@ export function soloWebImages(node: HastLike | null | undefined): number[] {
   });
   return out;
 }
+
+/** This window's live native views, by id, kept in its sessionStorage (it survives a core swap's load, per window): a
+ *  new bundle closes the earlier run's views one by one, sparing the pages playing in the background
+ *  (src/webBackground.ts), whose views live on across the swap. */
+export const VIEWS_KEY = "vc.webViews";
+/** The pages in the background (src/webBackground.ts saves them; ready() spares their views). */
+export const BACKGROUND_KEY = "vc.webBackground";
+const session = (): Storage | null => {
+  try {
+    return globalThis.sessionStorage ?? null;
+  } catch {
+    return null;
+  }
+};
+const readIds = (key: string): string[] | null => {
+  try {
+    const raw = session()?.getItem(key);
+    if (!raw) return null;
+    const v = JSON.parse(raw) as unknown;
+    return Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : (x as { id?: unknown })?.id)).filter((x): x is string => typeof x === "string") : null;
+  } catch {
+    return null;
+  }
+};
+/** A view made (on) or closed (off) in this window. */
+export function trackView(id: string, on: boolean): void {
+  const s = session();
+  if (!s) return;
+  const ids = new Set(readIds(VIEWS_KEY) ?? []);
+  if (on === ids.has(id)) return;
+  if (on) ids.add(id);
+  else ids.delete(id);
+  try {
+    s.setItem(VIEWS_KEY, JSON.stringify([...ids]));
+  } catch {
+    /* full: the next start closes them all */
+  }
+}
+/** What a new run closes before its first view: null, every view in the window (nothing in the background, or a run
+ *  from before views were tracked); else the earlier run's views that are not in the background. */
+export function viewsToClose(): string[] | null {
+  const keep = readIds(BACKGROUND_KEY);
+  if (!keep?.length) return null;
+  const tracked = readIds(VIEWS_KEY) ?? [];
+  return tracked.filter((id) => !keep.includes(id));
+}

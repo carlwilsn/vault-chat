@@ -61,7 +61,7 @@ export function workspaceNoun(ctx: WorkspaceCtx): Noun {
     state: {
       layout: {
         description:
-          "Carl's laptop screen, read back from it: downloads (files the web pages saved this session, newest first: name, path under .vault-chat/downloads, size, at, ok); panes and their files or web pages (url and title; Carl's own navigation shows here; `page`: the visible text as Carl sees it, for a public page also its interactive elements with refs (one line each, like e12 button 'Sign in'; password fields only filled / empty) and scroll, for a dev server's page console errors and failed requests with status, as the page reported them; what Carl does in it: state input; picking: its Select is on) (split, side-by-side or stacked, the active pane), the left panel (file tree) open, the docked chat panel (chatPanel: open, list: the chat list's overlay shown, chat: the chat it shows; rightPanelOpen, chatSidebarOpen say the same) open / popped out, the open chat when known, window and column sizes; when the laptop is away, the last read-back and since when",
+          "Carl's laptop screen, read back from it: background (web pages playing with no tile: id, url, title, playing, blocked: why it would not play); downloads (files the web pages saved this session, newest first: name, path under .vault-chat/downloads, size, at, ok); panes and their files or web pages (url and title; Carl's own navigation shows here; `page`: the visible text as Carl sees it, for a public page also its interactive elements with refs (one line each, like e12 button 'Sign in'; password fields only filled / empty) and scroll, for a dev server's page console errors and failed requests with status, as the page reported them; what Carl does in it: state input; picking: its Select is on) (split, side-by-side or stacked, the active pane), the left panel (file tree) open, the docked chat panel (chatPanel: open, list: the chat list's overlay shown, chat: the chat it shows; rightPanelOpen, chatSidebarOpen say the same) open / popped out, the open chat when known, window and column sizes; when the laptop is away, the last read-back and since when",
         read: async () => {
           const k = keptLayout();
           const down = controlDown("laptop");
@@ -82,6 +82,15 @@ export function workspaceNoun(ctx: WorkspaceCtx): Noun {
           const ws = keptWindows();
           const pages = ws.flatMap((w) => pageInputs(w.layout).map((p) => ({ ...(w.window > 1 ? { window: w.window } : {}), ...p })));
           const down = controlDown("laptop");
+          return { ...(down ? { laptop: down } : {}), pages };
+        },
+      },
+      background: {
+        description:
+          "web pages kept playing on the laptop with no tile (music, a talk; the app's own browser, where Carl is signed in): per window, id, url, title, playing (true / false; null: no audio or video found), blocked (why it would not start), since. Changes when a track ends or the next one starts, and with your background actions",
+        read: async () => {
+          const down = controlDown("laptop");
+          const pages = keptWindows().flatMap((w) => ((w.layout as { background?: unknown[] } | null)?.background ?? []).map((p) => ({ ...(w.window > 1 ? { window: w.window } : {}), ...(p as object) })));
           return { ...(down ? { laptop: down } : {}), pages };
         },
       },
@@ -122,6 +131,11 @@ export function workspaceNoun(ctx: WorkspaceCtx): Noun {
       focus: action("focus a pane, a tile (its id) or the chat", "focus", obj({ target: { type: "string", description: '"left", "right", "chat" or a tile id' } }, ["target"])),
       chatSidebar: action("the chat list (the 272 px overlay at the right edge, over everything) open or closed, as Ctrl+Shift+C and the chat footer's Chats button; only the list: the docked chat panel stays as it is (a chat picked from it opens there)", "chatSidebar", obj({ open: { type: "boolean" } }, ["open"])),
       resize: action("set the columns' widths as dragging the sashes does: leftPanel (the file tree) and/or chat, in pixels; the viewer takes the rest (a chat leaving it under 100 px takes the whole width: the viewer collapses to 0, as dragging the chat's edge to the left). tiles: the lines between the viewer's spots as dragging their dividers does, fractions: x (the left side's share of the width; alone: in both rows), xb (the bottom row's own, when the rows' lines differ: four quarters, or a bottom row split under a top half), left / right (that side's top spot's share of its height; one line across when a spot spans both sides: left). Four quarters: rows' lines apart keep one line across, sides' lines apart keep one line down. Three columns: t1 / t2 the lines between them, c0 / c1 / c2 a split column's line between its halves (its top half's share of the height)", "resize", obj({ leftPanel: { type: "number", minimum: 0 }, chat: { type: "number", minimum: 0 }, tiles: obj({ x: { type: "number", minimum: 0, maximum: 1 }, xb: { type: "number", minimum: 0, maximum: 1 }, left: { type: "number", minimum: 0, maximum: 1 }, right: { type: "number", minimum: 0, maximum: 1 }, t1: { type: "number", minimum: 0, maximum: 1 }, t2: { type: "number", minimum: 0, maximum: 1 }, c0: { type: "number", minimum: 0, maximum: 1 }, c1: { type: "number", minimum: 0, maximum: 1 }, c2: { type: "number", minimum: 0, maximum: 1 } }) })),
+      background: action(
+        "a web page playing with no tile (YouTube, music, a talk), in the app's own browser where Carl is signed in, never his system browser: open (url: straight into the background, and its audio / video starts), send (the page in a pane goes there still playing; pane left out: the active one), play / pause, show (back in a pane, as it is: nothing reloads), close. id from state background (left out: the one there; pause and close: all). Answers with whether it plays",
+        "background",
+        obj({ do: { type: "string", enum: ["open", "send", "play", "pause", "show", "close"] }, url: { type: "string", description: "http(s), with open" }, pane: PANE, id: { type: "string" } }, ["do"]),
+      ),
       signOutOfSites: action(
         "sign out of every site in the laptop's web pages (viewer panes and chat pages share one browser profile, kept across restarts): wipes its cookies, storage and cache and reloads the pages open, as Settings' Sign out of all sites. Only when Carl asks",
         "signOutOfSites",
