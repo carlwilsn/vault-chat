@@ -647,9 +647,13 @@ class _CuePost(FrameProcessor):
         await super().process_frame(frame, direction)
         if direction == FrameDirection.DOWNSTREAM:
             if isinstance(frame, TTSTextFrame):
+                before = self.track.words_out
                 for c in self.track.played(frame.text or ""):
                     jlog(ev="cue", cue=c)
                     self.track._fire({"cue": c, "at": time.time()})
+                # The words played so far (since the last cut): the chat's captions follow the voice word by word.
+                if self.track.words_out > before:
+                    self.track._fire({"said": self.track.words_out, "at": time.time()})
             elif isinstance(frame, BotStoppedSpeakingFrame):
                 for c in self.track.finished():
                     jlog(ev="cue", cue=c, end=True)

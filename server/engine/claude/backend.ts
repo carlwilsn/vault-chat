@@ -26,7 +26,7 @@
 // handed in rather than copied.
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readWorkers, recentRows, sessionDirs, type WorkerRow } from "./workers";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -52,6 +52,7 @@ import { CLAUDE_BUILTINS_OFF, ClaudeSession, type SessionSend } from "./session"
 import { authRefused, SIGN_IN_AGAIN } from "./auth";
 import { ruleOnToolUse, heldOnCall, CALL_WRITE_REASON, externalPath as rulePath } from "./filePolicy";
 import { ClaudeSideRuns } from "./side";
+import { rewriteHeard } from "./heard";
 import { memoryUpdate, writeClaudeMd, type MemoryMark } from "./memory";
 import { ClaudeTranslator, type Emit } from "./translate";
 import { notePlanLimit, refreshPlanUsage } from "../../planUsage";
@@ -685,6 +686,36 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
   }
 
 
+  async heardOnly(threadId: string, heard: string): Promise<"rewritten" | "kept" | "none"> {
+    const t = this.threads[threadId];
+    if (!t?.sessionId) return "none";
+    const live = this.live.get(threadId);
+    // Background work runs in the session's own process: restarting it would end that work.
+    if (live && (live.turnId || live.translator.workers())) return "kept";
+    const root = join(this.o.paths.configDir, "projects");
+    let file = join(root, t.cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${t.sessionId}.jsonl`);
+    if (!existsSync(file)) {
+      const other = (existsSync(root) ? readdirSync(root) : []).map((d) => join(root, d, `${t.sessionId}.jsonl`)).find((f) => existsSync(f));
+      if (!other) return "none";
+      file = other;
+    }
+    if (live) {
+      this.closeLive(threadId);
+      // Its last lines are written as it exits.
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    let changed = false;
+    try {
+      changed = rewriteHeard(file, heard);
+    } catch (e) {
+      this.log(`heard-only ${threadId}: ${(e as Error).message}`);
+      return live ? "kept" : "none";
+    }
+    // Started again at once from what was said, so it is warm when his next line comes.
+    if (live) void this.open(threadId).catch(() => undefined);
+    return changed ? "rewritten" : "none";
+  }
+
   // ------------------------------------------------------------------ files: vault-chat's one policy
 
   externalPath(root: string, path: unknown, write = false): Promise<string | null> {
@@ -917,8 +948,21 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     };
   }
 
+  /** Sessions being opened now: a second open of the same thread waits for the first (heardOnly starts one early). */
+  private opening = new Map<string, Promise<Live | null>>();
+
   /** The thread's live session, started (or resumed) if it is not up. */
-  private async open(threadId: string): Promise<Live | null> {
+  private open(threadId: string): Promise<Live | null> {
+    const inflight = this.opening.get(threadId);
+    if (inflight) return inflight;
+    const p = this.openNow(threadId).finally(() => {
+      if (this.opening.get(threadId) === p) this.opening.delete(threadId);
+    });
+    this.opening.set(threadId, p);
+    return p;
+  }
+
+  private async openNow(threadId: string): Promise<Live | null> {
     const t = this.threads[threadId];
     if (!t) return null;
     const existing = this.live.get(threadId);
@@ -1001,8 +1045,14 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         live.memory = update.mark;
         return update.text;
       },
-      onMessage: (m) => this.onMessage(threadId, m),
-      onClosed: (error) => this.onClosed(threadId, error),
+      onMessage: (m) => {
+        if (this.live.get(threadId)?.session === session) this.onMessage(threadId, m);
+      },
+      // Only this session's own end: one closed and replaced (heardOnly starts the thread again at once) ends after
+      // its successor is up, and must not take the successor's turn with it.
+      onClosed: (error) => {
+        if (this.live.get(threadId)?.session === session) this.onClosed(threadId, error);
+      },
       log: (s) => this.log(s),
     });
     const live: Live = { id: threadId, session, translator, turnId: null, lastUsed: Date.now(), pending: new Map(), revoke: tools?.revoke ?? null, refreshTools: tools?.refresh ?? null, memory };

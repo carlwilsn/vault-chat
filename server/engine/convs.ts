@@ -166,7 +166,7 @@ export function imagesOf(m: { attachments?: { imageDataUrl?: string; capturedFil
 
 /** A vc-note: a line (Carl's or an agent's), a notice, a divider, a tool call voice made. `clientId`: the id a client shows it under.
  *  A line with `voice: true` (said on a voice call) is written as a vc-voice custom message instead: in pi's context. */
-export type NoteData = { kind: "line" | "notice" | "divider" | "tool"; clientId?: string; images?: ItemImage[]; [k: string]: unknown };
+export type NoteData = { kind: "line" | "notice" | "divider" | "tool" | "said"; clientId?: string; images?: ItemImage[]; [k: string]: unknown };
 
 /** The engine's writer: the notes through pi (true) while a pi process has the conversation's session open. */
 export type NoteWriter = (convId: string, notes: NoteData[]) => Promise<boolean>;

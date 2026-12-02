@@ -190,6 +190,9 @@ export type LiveHost = {
   chat?(conv: string | null, fn: (e: PageChatEvent) => void): () => void;
   /** A page reads that chat aloud (null: the active one): the box answers it without thinking first, for a while. */
   spoken?(conv: string | null): void;
+  /** A page reading that chat aloud says a piece now ({add, ms}) or the reply ended ({end, text}): the chat's captions
+   *  and the reply's heard-only record (server/engine said()). */
+  said?(conv: string | null, b: { add?: string; ms?: number; end?: "done" | "cut"; text?: string }): void;
 };
 
 /** The frame's attribute naming the chat it is shown in (an inline page); none: the active chat (the viewer). */
@@ -373,7 +376,7 @@ function spump(){
   it.audio.then(function(j){
     if(g!==sgen||scur!==it)return;var buf=b64buf(j.audio);
     call({op:"audio-play",buf:buf,mime:j.mime||"audio/mpeg",text:it.text.slice(0,500),span:it.span},[buf],function(m){
-      if(m.ev==="started"){it.on({at:m.at,words:j.words||[],ms:j.ms});}
+      if(m.ev==="started"){var st={at:m.at,words:j.words||[],ms:j.ms};if(j.said)st.said=j.said;it.on(st);}
       else{delete wait[m.id];if(scur===it){scur=null;}if(m.ev==="error")it.rej(new Error(m.error||"could not play"));else sdone(it,{stopped:!!m.stopped});if(m.stopped)sstop();else spump();}
     });
   },function(e){if(scur===it)scur=null;it.over=1;it.rej(e);spump();});
@@ -410,8 +413,11 @@ vc.speak.follow=function(h){
     if(callOn){try{h.onSay&&h.onSay(t);}catch(e){}return true;}
     var bl=blocks.splice(0),g=gen,p=vc.speak(t,{md:true,prev:prev,span:[from,to]});last=p;prev=t;
     try{h.onSay&&h.onSay(t);}catch(e){}
-    p.started.then(function(){fire(bl,g);});
-    p.then(function(r){if(r&&r.stopped){if(g===gen&&gated)drawn(null);return;}flushBlocksSoon();},function(){fire(bl,g);flushBlocksSoon();});
+    // Its caption: the chat shows what is said as its sound starts, never before (and keeps only what was heard).
+    p.started.then(function(st){fire(bl,g);if(g!==gen)return;var said=String(st&&st.said||"").trim();if(!said)return;
+      var ws=st.words||[],n=said.split(/\s+/).length,ms=ws.length?ws[ws.length-1]+350:n*400;
+      cur={text:said,at:Date.now(),ms:ms};heard.push(said);saying=true;post({op:"chat-said",add:said,ms:ms});});
+    p.then(function(r){if(r&&r.stopped){if(g===gen&&gated)drawn(null);return;}if(g===gen)cur=null;flushBlocksSoon();},function(){fire(bl,g);flushBlocksSoon();});
     return true;
   }
   function cutAt(t,firstPiece){
@@ -454,7 +460,11 @@ vc.speak.follow=function(h){
       if(piece.trim()&&say(piece,from,pos))first=false;
     }
   }
-  function reset(){gen++;clearTimeout(idleT);blocks=[];buf="";pos=0;first=true;prev="";nblock=0;vc.speak.stop();if(gated)drawn(0);}
+  // What was heard of the reply now said: its pieces that started, the one playing only as far as it got.
+  var heard=[],cur=null,saying=false;
+  function heardText(){var out=heard.slice();if(cur&&out.length){var w=cur.text.split(/\s+/),k=Math.min(w.length,Math.floor(w.length*(Date.now()-cur.at)/Math.max(1,cur.ms)));out[out.length-1]=w.slice(0,k).join(" ");}return out.join(" ").replace(/\s+/g," ").trim();}
+  function ended(how){if(!saying)return;saying=false;post({op:"chat-said",end:how,text:how==="cut"?heardText():undefined});heard=[];cur=null;}
+  function reset(){if(saying&&(vc.speak.busy()||blocks.length))ended("cut");else ended("done");gen++;clearTimeout(idleT);blocks=[];buf="";pos=0;first=true;prev="";nblock=0;vc.speak.stop();if(gated)drawn(0);}
   // The box answers a chat read aloud without thinking first (the first word sooner); renewed while this runs.
   var spokenOn=true;ready.then(function(){if(spokenOn)post({op:"chat-spoken"});});
   var spokenT=setInterval(function(){if(spokenOn)post({op:"chat-spoken"});},60000);
@@ -472,7 +482,7 @@ vc.speak.follow=function(h){
     }
     if(e.type==="done"){if(e.text&&e.text.indexOf(buf)===0)buf=e.text;pump(true);var g=gen;
       if(callOn){try{h.onDone&&h.onDone(e);}catch(x){}return;}
-      var end=function(){if(g!==gen)return;var b=blocks.splice(0);fire(b,g);try{h.onDone&&h.onDone(e);}catch(x){}};
+      var end=function(){if(g!==gen)return;var b=blocks.splice(0);fire(b,g);ended("done");try{h.onDone&&h.onDone(e);}catch(x){}};
       if(last&&!idle())last.then(end,end);else end();}
   });
   return {stop:function(){reset();},off:function(){spokenOn=false;clearInterval(spokenT);reset();off();}};
@@ -969,6 +979,16 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
       case "chat-drawn": {
         // vc.speak.follow: the blocks of the reply it reads that it has drawn (the chat shows no more: src/voiceGate.ts).
         setDrawn(f.getAttribute(LIVE_CONV_ATTR) || "active", typeof d.n === "number" && Number.isFinite(d.n) ? d.n : null);
+        return;
+      }
+      case "chat-said": {
+        // vc.speak.follow: a piece of the reply starts playing, or the reply ended (said whole, or cut).
+        const b: { add?: string; ms?: number; end?: "done" | "cut"; text?: string } = {};
+        if (typeof d.add === "string") b.add = d.add.slice(0, 4000);
+        if (typeof d.ms === "number" && Number.isFinite(d.ms)) b.ms = d.ms;
+        if (d.end === "done" || d.end === "cut") b.end = d.end;
+        if (typeof d.text === "string") b.text = d.text.slice(0, 20_000);
+        host.said?.(f.getAttribute(LIVE_CONV_ATTR) || null, b);
         return;
       }
       case "chat-spoken": {

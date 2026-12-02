@@ -117,6 +117,8 @@ export type Conversation = {
   /** A voice call speaks this chat, and where its voice is among a page's blocks of the reply (server/voiceBrain.ts). */
   voiceCall?: boolean;
   voiceCue?: { k: number; at: number };
+  /** A voice is saying the reply now: the captions of what it has said (server/engine said()); the chat shows only these. */
+  saying?: { text: string; at: number; ms: number; after: string | null };
   // Model calls whose response carried no cost, so a total already recorded is
   // never read as complete when it was not.
   costMissingCalls?: number;

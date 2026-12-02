@@ -49,6 +49,8 @@ export type BrainEngine = {
   /** A field of the conversation a voice keeps current (voiceCall: a call speaks this chat; voiceCue: its voice reached
    *  a page's block): what a page that follows the chat reads (src/pageChat.ts). */
   voiceNote?(convId: string, patch: Record<string, unknown>): void;
+  /** A voice is saying the reply: captions as it goes, its record when it ends (server/engine/engine.ts said). */
+  said?(convId: string, b: { add?: string; ms?: number; end?: "done" | "cut"; text?: string }): void;
   /** Stop the running turn and the work started since `since` (his previous line; server/engine stopWork). */
   stopWork?(convId: string, since?: number, stopped?: string[]): Promise<number>;
   /** What a voice on the conversation waits on (the waiting line's inputs). */
@@ -216,6 +218,12 @@ type Call = {
   /** Board blocks waiting for the voice to reach them: cue id → the block and the utterance it belongs to. The pipeline
    *  posts the cue when the first word after it starts playing (voice-pipeline/bot.py CueTrack); a barge-in drops them. */
   cues: Map<number, { src: string; utt: number; at: number; page?: number }>;
+  /** Captions: the words of `spoken` where the reply now playing starts, how many the voice has played (the pipeline's
+   *  count since the last cut), how many of them the chat has, and whether the reply is all written. */
+  replyFrom: number;
+  played: number;
+  captioned: number;
+  replyEnded: boolean;
   cueSeq: number;
   /** Board blocks of this call (the board is only touched once it has some). */
   boardCues: number;
@@ -348,6 +356,10 @@ export async function startCall(d: BrainDeps, b: { convId?: unknown; device?: un
     ducked: null,
     heldCues: [],
     undrawn: 0,
+    replyFrom: 0,
+    played: 0,
+    captioned: 0,
+    replyEnded: false,
   };
   engine.setTalker(convId, { model: call.model, rules: voiceCallRules(device, !!engine.spokenNow?.(convId)), thinking });
   call.untap = engine.tap(convId, (ev) => onPi(d, call, ev));
@@ -453,7 +465,7 @@ function revokeSpeech(c: Call): void {
   c.msg = null;
   // Board blocks of a reply that is over before the voice reached them were never drawn (a reply he talked over, the
   // answer to half a line he then went on from): his next line says what the board really shows.
-  c.undrawn += c.cues.size;
+  c.undrawn += drawCues(c);
   c.cues.clear();
   if (c.held) clearTimeout(c.held.timer);
   c.held = null;
@@ -461,6 +473,9 @@ function revokeSpeech(c: Call): void {
   c.channelSaid = false;
   for (const ch of c.channels) ch.write(`data: ${JSON.stringify({ interrupt: true, utt: c.utt })}\n\n`);
 }
+
+/** The board or page blocks waiting for the voice (not its captions). */
+const drawCues = (c: Call): number => c.cues.size;
 
 function onPi(d: BrainDeps, c: Call, ev: any): void {
   if (ev?.type === "vc_delivered" && c.steer?.clientId === ev.clientId) c.steer = null;
@@ -482,9 +497,22 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
     c.armed = true;
     return;
   }
+  if (ev?.type === "vc_hush") {
+    // He typed while it talks: the voice stops now (its cut report says what he heard). Nothing is said: nothing to stop.
+    if (!c.channelSaid && !(c.sink && !c.sink.done && c.sink.sent > 0)) return;
+    revokeSpeech(c);
+    for (const ch of c.channels) ch.write(`data: ${JSON.stringify({ interrupt: true, utt: c.utt })}\n\n`);
+    c.channelSaid = false;
+    if (c.sink) finishSink(c, c.sink);
+    log(d, { ev: "turn.hush", call: c.id });
+    return;
+  }
   if (ev?.type === "vc_turn_start") {
     revokeSpeech(c);
     c.pageBlocks = 0;
+    // A new reply: its captions start where the voice's words are now.
+    c.replyFrom = c.captioned = spokenWords(c.spoken).length;
+    c.replyEnded = false;
     if (c.sink) c.sink.utt = c.utt;
     c.steer = null;
     if (!c.armed) {
@@ -564,6 +592,11 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
     c.msg = null;
     const rest = c.speak.flush();
     if (!m?.commentary) say(c, [...(m?.pieces ?? []), ...rest]);
+    // The reply is all written: once the voice has said its last word, what it said is its record (engine said()).
+    if (c.armed) {
+      c.replyEnded = true;
+      captions(c);
+    }
     if (c.sink) {
       log(d, { ev: "turn.end", call: c.id, req: c.sink.id, firstMs: c.sink.tFirst != null ? c.sink.tFirst - c.sink.t0 : null, deltaMs: c.sink.tDelta != null ? c.sink.tDelta - c.sink.t0 : null, deltas: c.sink.deltas, ms: Date.now() - c.sink.t0, chars: c.sink.text.length });
       finishSink(c, c.sink);
@@ -891,7 +924,7 @@ function boardCue(d: Pick<BrainDeps, "logDir" | "showBoard">, c: Call, b: any): 
   if (b?.cut && typeof b.cut === "object") {
     const words = spokenWords(c.spoken);
     const heard = typeof b.cut.words === "number" && b.cut.words >= 0 ? Math.min(b.cut.words, words.length) : words.length;
-    const pending = c.cues.size;
+    const pending = drawCues(c);
     const cut = heard < words.length || pending > 0;
     if (cut && c.boardCues > 0) {
       haltBoard(c.vault);
@@ -900,12 +933,21 @@ function boardCue(d: Pick<BrainDeps, "logDir" | "showBoard">, c: Call, b: any): 
     } else if (cut) {
       c.cutNote = `[He cut in while you were talking. He heard up to: "${heard ? "…" + words.slice(Math.max(0, heard - 16), heard).join(" ") : ""}"; the ${words.length - heard} words after that were not said.]`;
     }
+    // What he heard is the reply's record, in the chat and in the agent's context (engine said()).
+    if (cut || c.engine.isRunning(c.convId)) c.engine.said?.(c.convId, { end: "cut", text: words.slice(Math.min(c.replyFrom, heard), heard).join(" ") });
     c.cues.clear();
     c.heldCues = [];
     c.ducked = null;
     c.spoken = "";
+    c.replyFrom = c.played = c.captioned = 0;
     if (c.cutNote) c.undrawn = 0;
     log(d, { ev: "board.cut", call: c.id, heard, of: words.length, pending, at: b.cut.at ?? null });
+    return { status: 200, body: { ok: true } };
+  }
+  if (typeof b?.said === "number" && b.cue === undefined) {
+    // The voice has played this many words since the last cut: the chat's captions follow it.
+    c.played = Math.max(c.played, Math.floor(b.said));
+    captions(c);
     return { status: 200, body: { ok: true } };
   }
   const n = Number(b?.cue);
@@ -936,6 +978,22 @@ function boardCue(d: Pick<BrainDeps, "logDir" | "showBoard">, c: Call, b: any): 
   }
   log(d, { ev: "board.cue", call: c.id, cue: n, cmds: cmds.length, bad: bad.length, waitedMs: Date.now() - cue.at, played: b?.at ?? null, ...(r.ok ? { seq: r.seq } : { error: r.error }) });
   return { status: r.ok ? 200 : 400, body: r.ok ? { ok: true, seq: r.seq } : { error: r.error } };
+}
+
+/** The chat's captions of the reply playing: the words the voice has played that it does not have yet; once the reply is
+ *  all written and all played, it was said whole (engine said()). */
+function captions(c: Call): void {
+  const words = spokenWords(c.spoken);
+  const upto = Math.min(c.played, words.length);
+  if (upto > c.captioned) {
+    const add = words.slice(Math.max(c.captioned, c.replyFrom), upto).join(" ");
+    c.captioned = upto;
+    if (add) c.engine.said?.(c.convId, { add });
+  }
+  if (c.replyEnded && upto >= words.length && words.length > c.replyFrom) {
+    c.replyEnded = false;
+    c.engine.said?.(c.convId, { end: "done" });
+  }
 }
 
 /** A device's local barge-in holds the board at most this long (it gives the sound back within 2 s: DUCK_MAX_MS). */
@@ -1188,6 +1246,23 @@ export async function brainRoute(
     json(res, 200, { ok: true, convId, on: b?.on !== false, ms: b?.on === false ? 0 : SPOKEN_MS });
     return true;
   }
+  // A page reading a chat aloud (vc.speak.follow): {add, ms} the piece whose sound starts now (its caption), {end:
+  // "done" | "cut", text?} the reply was said whole, or he cut it off (text: what he heard). server/engine said().
+  if (path === "/api/v1/brain/said" && method === "POST") {
+    const b = await readJson();
+    const convId = String(b?.convId ?? "");
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(convId)) return json(res, 400, { error: "convId required" }), true;
+    const e = await d.engine();
+    const end = b?.end === "cut" || b?.end === "done" ? (b.end as "cut" | "done") : undefined;
+    e.said?.(convId, {
+      ...(typeof b?.add === "string" ? { add: b.add.slice(0, 4000) } : {}),
+      ...(typeof b?.ms === "number" ? { ms: b.ms } : {}),
+      ...(end ? { end } : {}),
+      ...(typeof b?.text === "string" ? { text: b.text.slice(0, 20_000) } : {}),
+    });
+    json(res, 200, { ok: true });
+    return true;
+  }
   // A page's speech (vc.speak through the live gateway, server/liveProxy.ts speak): the audio for the app to play.
   if (path === "/api/v1/brain/speak" && method === "POST") {
     const b = await readJson();
@@ -1204,6 +1279,8 @@ export async function brainRoute(
     text = text.replace(/\s+/g, " ").trim();
     if (!text) return json(res, 400, { error: "text required" }), true;
     const r = await speakText(d, text, typeof b?.page === "string" ? b.page.slice(0, 300) : "", prev);
+    // What is said, as said: the chat's caption of it (vc.speak.follow).
+    if (r.status === 200) r.body.said = text;
     json(res, r.status, r.body);
     return true;
   }

@@ -48,7 +48,8 @@ export function replyOf(s: ChatSnapshot, since?: { id: string; text: string }): 
     while (i < s.messages.length && s.messages[i]!.role === "user") i++;
   }
   // What the agent said: its replies, and the text beside its tool calls even when the chat folds it under Thought.
-  const parts = s.messages.slice(i).filter((m) => m.role === "assistant" && !(m as { system?: boolean }).system).map((m) => (textOf(m.content) || ((m as { said?: boolean }).said ? String((m as { thinking?: unknown }).thinking ?? "") : "")).trim());
+  // A reply already said (its record is its captions: src/convlog/reduce.ts saidReply) is never read again.
+  const parts = s.messages.slice(i).filter((m) => m.role === "assistant" && !(m as { system?: boolean }).system && !(m as { caption?: unknown }).caption).map((m) => (textOf(m.content) || ((m as { said?: boolean }).said ? String((m as { thinking?: unknown }).thinking ?? "") : "")).trim());
   if (s.live.trim()) parts.push(s.live.trim());
   return parts.filter(Boolean).join("\n\n");
 }

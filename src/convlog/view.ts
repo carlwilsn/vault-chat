@@ -35,6 +35,8 @@ export type ViewMessage = {
   /** The items this message shows (in order). */
   items?: string[];
   voice?: boolean;
+  /** A reply a voice said: its text is what was said (its captions); "cut": he cut it off there. */
+  caption?: "done" | "cut";
   /** A background job that ended (StartJob's wake): one quiet row, its last output lines folded under it. */
   job?: JobEnd;
   /** A voice Ask (server/voice.ts, a background side request): one collapsed row. */
@@ -174,7 +176,7 @@ registerBuiltinTranslator("worker", ({ item: it, repeat }) => {
   const w = workerLine(it.text ?? "");
   return w ? [{ role: "user", system: true, content: w.content, mid: it.id, ...(w.failed ? { failed: true } : {}) }] : engineLine(it);
 });
-registerBuiltinTranslator("assistant", ({ item: it }) => [{ role: "assistant", content: it.text ?? "", mid: it.id, ...(it.via === "voice" ? { voice: true } : {}) }]);
+registerBuiltinTranslator("assistant", ({ item: it }) => [{ role: "assistant", content: it.text ?? "", mid: it.id, ...(it.via === "voice" ? { voice: true } : {}), ...(it.said ? { caption: it.said } : {}) }]);
 registerBuiltinTranslator("thinking", ({ item: it }) => ((it.text ?? "").trim() ? [{ role: "assistant", content: "", thinking: it.text, mid: it.id }] : []));
 registerBuiltinTranslator("commentary", ({ item: it }) => ((it.text ?? "").trim() ? [{ role: "assistant", content: it.text ?? "", mid: it.id }] : []), {
   description: "Text the agent writes beside a tool call, shown as what it said (as Claude Code shows it).",

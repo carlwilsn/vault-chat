@@ -39,6 +39,7 @@ import {
   ctxConfig,
   type EngineConv,
 } from "./context";
+import { heardSoFar, WORDS_PER_S, type Saying } from "./saying";
 import { patchMeta, readConv, allConvs, createConv, newMessageId, emitTo, pictureOf, logOf, writeNotes, appendNotes, setNoteWriter, ensureMain, ensureProjectThread, type NoteData } from "./convs";
 import { workerWorktree } from "../workerWorktree";
 import type { JobsCtl } from "../model/jobs";
@@ -451,6 +452,9 @@ const TITLE_INSTRUCTIONS =
   "like a heading: no quotes, no trailing punctuation, no \"Title:\". Not a question, and not a copy of the first message.";
 
 /** In front of each line of his in a chat a page reads aloud (vc.speak.follow). */
+/** A voice that said nothing for this long has ended (its page went away). */
+export const SAYING_IDLE_MS = 90_000;
+
 export const SPOKEN_NOTE = "[This chat is read aloud as you write: begin your reply with its first words at once, then think as you go.]";
 
 export class Engine {
@@ -896,11 +900,12 @@ export class Engine {
   async intent(b: Record<string, any>, viewerRoot = this.d.vault): Promise<Record<string, unknown>> {
     switch (b?.type) {
       case "send": {
+        const talking = typeof b.convId === "string" && (this.saying.has(b.convId) || this.talkers.has(b.convId));
         const out = (await this.message({ ...b, clientMsgId: b.clientId }, viewerRoot)) ?? { error: "legacy conversation" };
-        // A chat read aloud (vc.speak.follow): his new line while it talks is him cutting in, as on a call: the reply
-        // stops (Send now) and his line is answered at once, not after the rest of the old one.
+        // A chat read aloud (vc.speak.follow) or on a live call: his new line while it talks is him cutting in, as on a
+        // call: the reply stops (Send now) and his line is answered at once, not after the rest of the old one.
         const conv = String(out.convId ?? b.convId ?? "");
-        if ((out.steered || out.queued) && typeof b.clientId === "string" && conv && this.spokenNow(conv)) void this.sendNow(conv, b.clientId).catch(() => undefined);
+        if ((out.steered || out.queued) && typeof b.clientId === "string" && conv && (talking || this.spokenNow(conv) || this.talkers.has(conv))) void this.sendNow(conv, b.clientId).catch(() => undefined);
         return out;
       }
       case "steer":
@@ -1092,6 +1097,11 @@ export class Engine {
     appendActivity(this.d.vault, chatPointerEntry({ convId: id, title, user: shown, project: typeof proj === "string" ? proj : null, device }));
     for (const im of itemImages.filter((x) => x.path.startsWith(".vault-chat/captures/")))
       appendActivity(this.d.vault, { kind: "capture", modality: "chat", text: `pasted into "${title}"`, path: im.path, convId: id, ...(device ? { device } : {}) });
+    // A new line from him while a voice says the reply is him cutting in (typed or spoken): what he did not hear yet is
+    // never said (said(): the chat, the board's queue and the agent's context lose it).
+    if (this.saying.has(id) && !body.continues) this.said(id, { end: "cut" });
+    // Typed on a live call: the call's voice stops now (a spoken line has stopped it already).
+    if (body.source !== "voice" && this.talkers.has(id) && this.taps.has(id)) this.tapEmit(id, { type: "vc_hush" });
     // An open question: this message is the answer.
     if (this.live.get(id)?.ask || conv.pendingAsk) {
       await this.answer(id, shown, clientId);
@@ -1949,6 +1959,64 @@ export class Engine {
   voiceNote(convId: string, patch: Record<string, unknown>): void {
     if (this.picture(convId)) this.emit(convId, { type: "meta", patch });
   }
+  /**
+   * A voice is saying this chat's reply (a call's voice, or a page reading the chat aloud): `add` is the next piece as
+   * it starts playing (spoken form). The chat shows only these captions while it talks (meta `saying`), and keeps them
+   * as the reply's record when it ends (a "said" note: the reply's text is what was said). `end: "cut"`: he cut it off
+   * (`text`, when given, is exactly what he heard): the unsaid rest goes from the agent's own context too, before his
+   * next turn starts (run() waits for it).
+   */
+  said(convId: string, b: { add?: string; ms?: number; end?: "done" | "cut"; text?: string }): void {
+    let s = this.saying.get(convId);
+    if (b.add?.trim()) {
+      if (!s) {
+        const items = this.picture(convId)?.items ?? [];
+        const lastUser = [...items].reverse().find((it) => it.kind === "user");
+        s = { text: "", after: lastUser?.id ?? null, live: this.live.get(convId) ?? null, timer: null, last: null };
+        this.saying.set(convId, s);
+      }
+      s.text = s.text ? `${s.text} ${b.add.trim()}` : b.add.trim();
+      s.last = { piece: b.add.trim(), at: Date.now(), ms: Number(b.ms) > 0 ? Number(b.ms) : 0 };
+      if (s.timer) clearTimeout(s.timer);
+      // A voice that went away without saying it ended: what it said is the record.
+      s.timer = setTimeout(() => this.said(convId, { end: "done" }), SAYING_IDLE_MS);
+      s.timer.unref?.();
+      this.emit(convId, { type: "meta", patch: { saying: { text: s.text, at: Date.now(), ms: Math.max(0, Math.min(60_000, Number(b.ms) || 0)) || Math.round((b.add.trim().split(/\s+/).length / WORDS_PER_S) * 1000), after: s.after, last: b.add.trim() } } });
+    }
+    if (!b.end || !s) return;
+    if (s.timer) clearTimeout(s.timer);
+    this.saying.delete(convId);
+    const cut = b.end === "cut";
+    const text = cut && typeof b.text === "string" ? b.text.trim() : cut ? heardSoFar(s) : s.text;
+    const old = s;
+    const work = (async () => {
+      // The reply's turn ends first (its last words would land after the record).
+      const l = old.live;
+      for (let i = 0; l && !l.finished && i < 80; i++) await new Promise((r) => setTimeout(r, 100));
+      await this.note(convId, [{ kind: "said", text, after: old.after, ...(cut ? { cut: true } : {}) }]);
+      this.emit(convId, { type: "meta", patch: { saying: null } });
+      if (!cut) return;
+      const threadId = this.picture(convId)?.meta.threadId as string | undefined;
+      const r = threadId && this.d.backend.heardOnly ? await this.d.backend.heardOnly(threadId, text).catch(() => "kept" as const) : "kept";
+      this.log(`heard-only on ${convId}: ${r} (${text.length} chars heard)`);
+      // The session could not be started again (work runs in it): it is told, in front of his next turn.
+      if (r === "kept") this.handover.set(convId, [this.handover.get(convId), `[Carl cut your last reply off. He heard only: "${text.slice(-600)}". Nothing after that was said, shown or drawn: treat it as never said.]`].filter(Boolean).join("\n"));
+    })().catch((e) => this.log(`said on ${convId}: ${(e as Error).message}`));
+    this.cutting.set(convId, work);
+    void work.finally(() => {
+      if (this.cutting.get(convId) === work) this.cutting.delete(convId);
+    });
+  }
+
+  /** The reply a voice is saying now, per chat (said()). */
+  private saying = new Map<string, Saying<Live>>();
+  /** A cut reply's record being made: his next turn starts after it. */
+  private cutting = new Map<string, Promise<void>>();
+  /** A voice is saying this chat's reply now. */
+  sayingNow(convId: string): boolean {
+    return this.saying.has(convId);
+  }
+
   setSpoken(convId: string, ms: number): void {
     if (ms > 0) this.spoken.set(convId, Date.now() + Math.min(ms, 10 * 60_000));
     else this.spoken.delete(convId);
@@ -2268,6 +2336,9 @@ export class Engine {
       live.controller.signal.addEventListener("abort", () => void this.interrupt(convId, true));
       this.live.set(convId, live);
       registerRun(convId, live.controller);
+      // A reply he cut off is made heard-only first (its record, and the agent's context): this turn must not see the rest.
+      const cutting = this.cutting.get(convId);
+      if (cutting) await cutting;
       // History from before this thread (a legacy chat) goes with its first turn.
       let body = input;
       const context: string[] = [];

@@ -53,6 +53,8 @@ export type Item = {
   // compaction: the context's size before it and right after it (the runtime's figures, when it reported them)
   tokensBefore?: number;
   tokensAfter?: number;
+  /** assistant: a voice said this reply; its text is what was said ("cut": he cut it off there). */
+  said?: "done" | "cut";
 };
 
 export type Picture = {
@@ -290,6 +292,12 @@ function onEntry(d: Draft, r: Extract<LogRecord, { type: "entry" }>): void {
       if (user && d.meta.title === NEW_CHAT && text.trim()) d.meta = { ...d.meta, title: titleFrom(text) };
       return;
     }
+    if (data.kind === "said") {
+      // A reply a voice said (a call's, or a page reading the chat aloud): what the chat keeps of it is what was said —
+      // its captions, never its raw blocks (they went to the board) and, when he cut it off, nothing he did not hear.
+      saidReply(d, typeof data.after === "string" ? data.after : null, String(data.text ?? ""), data.cut === true, r.at);
+      return;
+    }
     if (data.kind === "tool") {
       // A tool call voice made (its result with it): a tool row, as the text agent's are.
       const result = String(data.result ?? "");
@@ -299,6 +307,27 @@ function onEntry(d: Draft, r: Extract<LogRecord, { type: "entry" }>): void {
     if (data.kind === "divider") place(d, [{ id: r.clientId ?? data.clientId ?? e.id, kind: "compaction", status: "done", text: String(data.text ?? ""), ...(data.rollover ? { rollover: true } : {}), at: r.at }]);
     else place(d, [{ id: r.clientId ?? data.clientId ?? e.id, kind: "notice", status: "done", text: String(data.text ?? ""), level: data.level === "error" ? "error" : data.level === "warn" ? "warn" : "info", ...changeOfNote(data.change), at: r.at }]);
   }
+}
+
+/** A reply's lines that only show a page or a picture (`![...](...)`): they stay when the reply becomes its captions
+ *  (the page is the board the voice draws on). */
+export function embedLines(text: string): string[] {
+  return String(text ?? "").split("\n").filter((l) => /^\s*!\[[^\]\n]*\]\([^)\n]+\)\s*$/.test(l)).map((l) => l.trim());
+}
+
+/** The reply after his line `after` (to his next line) becomes one caption item: the words said (its page embeds kept). */
+function saidReply(d: Draft, after: string | null, text: string, cut: boolean, at: number): void {
+  let from = after ? d.items.findIndex((x) => x.id === after) : -1;
+  if (from < 0) for (let i = d.items.length - 1; i >= 0; i--) if (d.items[i]!.kind === "user") { from = i; break; }
+  let to = d.items.length;
+  for (let i = from + 1; i < d.items.length; i++) if (d.items[i]!.kind === "user") { to = i; break; }
+  const reply = d.items.slice(from + 1, to).filter((x) => x.kind === "assistant");
+  if (!reply.length) return;
+  const keep = reply[0]!;
+  const drop = new Set(reply.slice(1).map((x) => x.id));
+  const embeds = [...new Set(reply.flatMap((x) => embedLines(x.text ?? "")))];
+  const shown = [...embeds, text].filter((x) => x.trim()).join("\n\n");
+  d.items = d.items.filter((x) => !drop.has(x.id)).map((x) => (x === keep ? { ...x, text: shown, said: cut ? "cut" : "done", at: x.at || at } : x));
 }
 
 /** A notice's change (src/changeFlow.ts), when it names one. */
