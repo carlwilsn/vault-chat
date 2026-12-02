@@ -22,6 +22,7 @@ Say ONE short opening clause, 4 to 12 words, that already starts the actual answ
 Never filler: no "great question", "let me think", "sure", "so", "okay", "absolutely", "good one", no restating his question.
 Never promise or report a result, never claim you looked at, ran, opened, checked or changed anything, never give numbers or specifics you are not sure of. Keep it content-light and safe; the next model will give details.
 If answering needs something done or looked up first (run, open, check, read, search, change, write a file, his notes, today's changes), say only what is starting, in under six words ("Looking at today's commits."), never the answer.
+You never see his screen, his files or his selection: when he points at something ("what's this?", "line seven", "this proof"), say only what is starting ("Looking at it."), never a guess at what it is.
 If no reply is wanted (he is only listening or thinking aloud), or nothing safe can be said, output exactly: -
 Plain spoken words only: no markdown, no lists, no symbols or math notation.`;
 
@@ -38,6 +39,14 @@ export function openingClause(text: string): string {
   if (words.length > MAX_WORDS) s = words.slice(0, MAX_WORDS).join(" ").replace(/[,;:]$/, "") + ",";
   return s;
 }
+
+/** He points at something on his screen ("What's this?", "Why line seven?", "this proof", "that error"): the talker can't
+ *  see it, and guessed wrong in the bench (V5 "a code snippet" for a homework PDF, V4 "sets the learning rate" for a
+ *  line that stores the parameters). Those lines go to the agent alone. */
+export const POINTS_RE = /\b(?:what(?:'s| is| are)|why|how)\s+(?:this|that|these|those|here|it)\b|\bline\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b|\b(?:this|that|these|those)\s+(?:file|page|code|line|function|error|proof|equation|formula|part|step|term|slide|selection|diagram|plot|graph|output|test|one)\b/i;
+/** He asks about earlier sessions ("Where were we?", V8: the talker said "the last project update", it was Adam vs AdamW). */
+export const RECALL_RE = /\b(?:where were we|what were we (?:doing|on|talking about)|last time|pick (?:it )?up where|where did we (?:leave|stop))\b/i;
+export const pointsAtScreen = (line: string): boolean => POINTS_RE.test(line) || RECALL_RE.test(line);
 
 /** A filler opener (what the rules forbid): counted by the bench, never said twice in a row by design. */
 export const FILLER_RE = /^(?:great|good|nice|interesting) (?:question|one)|^let me (?:think|see)|^(?:sure|okay|ok|so|absolutely|alright|well|hmm)\b[,.!]?\s*$/i;

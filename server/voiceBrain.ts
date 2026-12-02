@@ -34,7 +34,7 @@ import { PAGE_MARK, Speakable, boardSource, isBoardPiece, isCuePiece, speechPiec
 import { BOARD_RULES, LESSON_PAGE } from "./lessonPage";
 import { isCommentary } from "../src/convlog/commentary";
 import { speechReady } from "./speakMath";
-import { type TalkerKeys, type TalkerLine, alreadySaidNote, talkerOpener, warmTalker } from "./talker";
+import { type TalkerKeys, type TalkerLine, alreadySaidNote, pointsAtScreen, talkerOpener, warmTalker } from "./talker";
 
 export type BrainEngine = {
   message(b: { convId?: string | null; text?: string; context?: string; source?: string; via?: string; client?: string; clientMsgId?: string; continues?: boolean; unqueue?: string }): Promise<Record<string, unknown> | null>;
@@ -908,9 +908,10 @@ async function completions(d: BrainDeps, req: IncomingMessage, res: ServerRespon
   if (c.noSpoil) notes.push(NO_SPOIL_NOTE);
   if (isThinkingAloud(said)) notes.push(THINKING_ALOUD_NOTE);
   // The talker: its opening clause is said now, while the agent thinks; the agent is told it and continues from it.
-  // Only for a new line he asked (not a steer of a running turn, a stop, an opener, half a line, thinking aloud).
+  // Only for a new line he asked (not a steer of a running turn, a stop, an opener, half a line, thinking aloud, or a
+  // pointer at his screen it can't see).
   const keys = d.talkerKeys?.();
-  if (keys && (keys.google || keys.openai) && process.env.VC_TALKER !== "off" && !c.engine.isRunning(c.convId) && !wentOn && !c.noSpoil && !STOP_RE.test(text) && !isOpener(text) && !isUnfinished(text) && !isThinkingAloud(said)) {
+  if (keys && (keys.google || keys.openai) && process.env.VC_TALKER !== "off" && !c.engine.isRunning(c.convId) && !wentOn && !c.noSpoil && !STOP_RE.test(text) && !isOpener(text) && !isUnfinished(text) && !isThinkingAloud(said) && !pointsAtScreen(said)) {
     const ac = new AbortController();
     res.once("close", () => ac.abort());
     const preMs = Date.now() - t0;

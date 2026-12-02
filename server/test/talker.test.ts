@@ -1,6 +1,6 @@
 // The talker (server/talker.ts): the opening clause of a spoken reply, from a fast model, while the agent thinks.
 import { describe, expect, it } from "vitest";
-import { FILLER_RE, MAX_WORDS, alreadySaidNote, openingClause, talkerOpener } from "../talker";
+import { FILLER_RE, MAX_WORDS, alreadySaidNote, openingClause, pointsAtScreen, talkerOpener } from "../talker";
 
 const stream = (parts: string[]) => async ({ onText }: { onText: (t: string) => boolean }) => {
   for (const p of parts) if (onText(p)) return;
@@ -40,5 +40,10 @@ describe("talker", () => {
     expect(n).toMatch(/correct it/);
     expect(FILLER_RE.test("Great question.")).toBe(true);
     expect(FILLER_RE.test("Softmax turns scores into probabilities.")).toBe(false);
+  });
+
+  it("a line pointing at his screen goes to the agent alone (the talker can't see it)", () => {
+    for (const l of ["What's this?", "Why line seven?", "Is this proof right?", "what is that", "Explain this formula", "Wait, why that?", "Where were we?", "What were we doing last time?"]) expect(pointsAtScreen(l), l).toBe(true);
+    for (const l of ["What's a gradient?", "Explain how backpropagation works, in detail.", "Why does momentum help?", "What is big O notation?", "Wait, why is that?", "Hold on, what does that mean?"]) expect(pointsAtScreen(l), l).toBe(false);
   });
 });
