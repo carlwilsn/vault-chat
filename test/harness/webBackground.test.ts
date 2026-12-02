@@ -164,15 +164,17 @@ after(async () => {
 
 test("send, play / pause, show, close: one live view, never reloaded, read back through the noun", async () => {
   S().setCurrentFile(PAGE, "");
-  await waitFor("the page's view", () => embedIds().length === 1 && views.has(embedIds()[0]!));
-  // and the pane's handle (registered in an effect: under load a moment after its view).
+  // The pane's first view is closed and made again (a new id) 50-100 ms after it is made, in every run: wait until one
+  // view has held still, so "Carl pressed play" lands on the view that is sent, and take the id from what was sent.
   const wp = await import("../../src/webPane.ts");
-  await waitFor("the pane's handle", () => !!wp.webPaneHandle("main")?.detach);
-  const id = embedIds()[0]!;
-  views.get(id)!.playing = true; // Carl pressed play in the tile
-
-  // Under a loaded run the pane's view may still be settling (made again as it mounts): send once it can be handed over.
-  const press = () => void (views.get(embedIds()[0] ?? id) && (views.get(embedIds()[0] ?? id)!.playing = true));
+  let seen = "";
+  let since = Date.now();
+  await waitFor("one settled view and the pane's handle", () => {
+    const now = embedIds().length === 1 && views.has(embedIds()[0]!) ? embedIds()[0]! : "";
+    if (now !== seen) [seen, since] = [now, Date.now()];
+    return !!now && Date.now() - since >= 400 && !!wp.webPaneHandle("main")?.detach;
+  }, 20_000);
+  const press = () => void (views.get(embedIds()[0]!) && (views.get(embedIds()[0]!)!.playing = true)); // Carl pressed play in the tile
   press();
   let sent = await act({ do: "send" });
   for (let i = 0; i < 40 && !sent.ok && /live view/.test(sent.text); i++) {
@@ -181,6 +183,9 @@ test("send, play / pause, show, close: one live view, never reloaded, read back 
     sent = await act({ do: "send" });
   }
   assert.equal(sent.ok, true, sent.text);
+  // The view that went is the one in the background list (and in the answer).
+  const id = S().webBackground[0]!.id;
+  assert.ok(sent.text.includes(`(id ${id})`), sent.text);
   assert.match(sent.text, /sent to the background: "Lofi beats - YouTube" .*playing \(heard\) \(id /);
   assert.ok(views.has(id), "the view was not closed");
   assert.equal(views.get(id)!.visible, false, "it is hidden");
