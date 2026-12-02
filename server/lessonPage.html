@@ -5,7 +5,9 @@
      written on as it is said (text and math at speaking pace, code line by line, drawings stroke by stroke); a
      ```board block moves the camera or marks, moves and erases what is there. Carl writes, draws and erases on it too.
      Everything on it is the page's state `scene` {items, cam, next}: the agent reads it (PluginRead), changes it
-     (PluginAct setState, or its replies) and watches it; `sel` is what Carl pointed at. Nothing loads from outside. -->
+     (PluginAct setState, or its replies) and watches it; `sel` is what Carl pointed at. Nothing loads from outside.
+     One board per chat: `scene` is the board of the chat it follows now (`chat`, its id); the other chats' boards wait
+     in `boards` {chat id: scene} and come back when that chat is open again. A new chat starts on a clean board. -->
 <style>/*__KATEX_CSS__*/
 html,body{margin:0;height:100%;background:#000;color:#ededed;overflow:hidden;touch-action:none}
 body{font:22px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-user-select:none;user-select:none}
@@ -203,7 +205,19 @@ function load(s,anim){if(!s||!Array.isArray(s.items))return;var want={};s.items.
   s.items.forEach(function(i){var have=byId(i.id);if(have&&JSON.stringify(have)===JSON.stringify(i))return;if(have)scene.items[scene.items.indexOf(have)]=i;else scene.items.push(i);render(i,anim&&i.k!=="ink");});
   scene.next=Math.max(scene.next,s.next||1);if(s.cam&&!anim){cam.x=s.cam.x;cam.y=s.cam.y;cam.z=s.cam.z||1;scene.cam=cam;apply();}}
 apply();
-vc.state.get().then(function(st){if(st&&st.scene){load(st.scene,false);mine=JSON.stringify(scene);}if(st&&typeof st.drawn==="number")n=0;}).catch(function(){});
+// One board per chat: the chat it follows now owns `scene`; switching parks it in `boards` and brings that chat's back.
+var owner=null,boards={},got=false,wantChat=null;
+function emptyScene(){return {items:[],cam:{x:-PAD,y:-72,z:1},next:1};}
+function toChat(id){if(!got){wantChat=id;return;}if(!id||id===owner)return;
+  if(owner||scene.items.length){boards[owner||"earlier"]=JSON.parse(JSON.stringify(scene));}
+  var keys=Object.keys(boards);if(keys.length>30)delete boards[keys[0]];
+  var next=boards[id]||emptyScene();delete boards[id];owner=id;
+  load(next,false);scene.cam=cam;mine=JSON.stringify(scene);
+  vc.state.set("boards",boards).catch(function(){});vc.state.set("chat",id).catch(function(){});vc.state.set("scene",scene).catch(function(){});}
+vc.chat.subscribe(function(e){if(e&&e.type==="chat")toChat(e.id);});
+vc.state.get().then(function(st){if(st&&st.scene){load(st.scene,false);mine=JSON.stringify(scene);}if(st&&typeof st.drawn==="number")n=0;
+  if(st&&st.boards&&typeof st.boards==="object")boards=st.boards;if(st&&typeof st.chat==="string")owner=st.chat;
+  got=true;if(wantChat)toChat(wantChat);}).catch(function(){got=true;if(wantChat)toChat(wantChat);});
 if(vc.state.subscribe)vc.state.subscribe(function(st){var s=st&&st.scene;if(!s||JSON.stringify(s)===mine)return;load(s,true);mine=JSON.stringify(scene);});
 addEventListener("resize",apply);
 window.__board={scene:scene,cmd:cmd,block:block,camTo:camTo,fitAll:fitAll};

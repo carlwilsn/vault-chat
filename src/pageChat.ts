@@ -10,6 +10,7 @@
 //   {type: "done", text}                         the turn ended; `text` its whole reply
 //   {type: "call", on}                           a voice call speaks this chat (on), or no longer
 //   {type: "cue", k}                             the call's voice reached the k-th fenced data block of the reply
+//   {type: "chat", id}                           which chat it follows (first, and again when the open chat changes)
 // Shared by the app and its tests: no imports.
 
 export type ChatSnapshot = {
@@ -31,7 +32,8 @@ export type PageChatEvent =
   | { type: "reply"; text: string; delta: string; reset?: boolean; initial?: boolean; ended?: boolean }
   | { type: "done"; text: string }
   | { type: "call"; on: boolean }
-  | { type: "cue"; k: number };
+  | { type: "cue"; k: number }
+  | { type: "chat"; id: string };
 
 const textOf = (c: unknown): string =>
   typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => (p && typeof p === "object" && typeof (p as { text?: unknown }).text === "string" ? (p as { text: string }).text : "")).join("") : "";
