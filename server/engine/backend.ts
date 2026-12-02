@@ -280,12 +280,6 @@ export type EngineBackend = {
   clearQueue(threadId: string): Promise<{ steering: string[]; followUp: string[] }>;
   /** Stop the running turn (it ends "interrupted"). */
   interrupt(threadId: string, turnId: string): Promise<void>;
-  /**
-   * He cut a spoken reply off: the thread's last reply keeps only what was said (`heard`), in the record the model is
-   * given back. "rewritten": the session was started again from it; "kept": it could not be now (background work runs
-   * in it), so the caller tells the model instead; "none": nothing to change. Optional: a runtime without it is told.
-   */
-  heardOnly?(threadId: string, heard: string): Promise<"rewritten" | "kept" | "none">;
 
   // -- files: the runtime's own path policy (realpath, deny rules, the voice write gate)
   /** Why `path` is refused for a tool reaching outside a thread's folder, or null (allowed). */

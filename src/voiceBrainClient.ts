@@ -63,17 +63,23 @@ export const SPEAKING_HANG_MS = 400;
 export const TURN_END_MS = 350;
 /** "Thinking" never shows longer than this without audio (a turn that says nothing, a skipped turn). */
 export const THINKING_MAX_MS = 20_000;
-/** Barge-in, here on the device: Carl's voice above this (well above the echo the browser's canceller leaves) for
- *  BARGE_MS while the reply plays silences the reply at once — the box's own stop follows (VAD → cancel), but its
- *  audio already on the way would play for another ~0.4 s. If the box didn't take it as an interruption (a "yeah"),
- *  the reply comes back after RESUME_MS of his silence. */
+/** Barge-in in two stages. Here on the device: Carl's voice above this (well above the echo the browser's canceller
+ *  leaves) for BARGE_MS while the reply plays DUCKS it at once (to DUCK_GAIN, -20 dB) and tells the box, which holds
+ *  the reply's playhead (voice-pipeline/bot.py Hold) while its word gate decides: his words cut it (a real barge-in);
+ *  a "mm-hmm", a cough or a keyboard let it go on from where it held, nothing lost. A click or a key while it is
+ *  ducked is a real interruption at once. The sound comes back once he has been quiet UNDUCK_MS (the box resumes a
+ *  moment later), or when the reply stops. Muting it outright stopped it on 3 of 4 coughs and mm-hmms (the bench). */
 export const BARGE_RMS = 0.05;
 export const BARGE_MS = 75;
-export const RESUME_MS = 900;
-/** Silenced by a barge-in this long while the reply still plays: the box did not take it as an interruption (or what
- *  set it off was never him: the reply's own echo, a fan under AGC, which kept it silent to the end), so the sound comes
- *  back and stays for the rest of that reply. */
-export const DUCK_MAX_MS = 2_000;
+export const DUCK_GAIN = 0.1;
+export const UNDUCK_MS = 300;
+/** Ducked by a barge-in this long while the reply still plays: the box did not take it as an interruption (or what
+ *  set it off was never him: the reply's own echo, a fan under AGC), so the sound comes back and stays for the rest of
+ *  that reply. */
+export const DUCK_MAX_MS = 2_500;
+/** How often the device's playout delay (jitter buffer + output + half the round trip) is read while the reply plays:
+ *  the box counts a word heard only if it started playing HERE before the duck (heard-only record). */
+export const PLAYOUT_EVERY_MS = 2_000;
 /** The reply's audio arriving while its element is paused (a play() the WebView refused): asked again this often. */
 export const REPLAY_EVERY_MS = 1_000;
 /** How often the levels are read. */
@@ -149,6 +155,11 @@ export class BrainConversation {
   /** The stretch of reply now audible: when it started, how often and how long it was silenced, whether its element
    *  was paused under it. Said once when it ends ("voice brain playback"), so a call he heard nothing of says why. */
   private stretch: { at: number; ducks: number; duckedMs: number; capped: number; pausedTicks: number } | null = null;
+  /** The device's playout delay behind the box (ms), last read from the connection's stats, and when. */
+  private playoutMs: number | null = null;
+  private playoutAt = -Infinity;
+  /** While ducked: a click or a key here confirms the interruption (removes itself). */
+  private unConfirm: (() => void) | null = null;
   /** Offering the dropped connection again (reconnect), and when that last happened. */
   private reconnecting = false;
   private reconnectAt = -Infinity;
@@ -311,7 +322,44 @@ export class BrainConversation {
    *  on, its strokes finish and what the voice reaches meanwhile waits; off, the board goes on with the voice (at once
    *  when the reply is still playing; after a moment when it went quiet, unless the box cut it). */
   private duck(on: boolean, resumed = false): void {
-    void this.o.post(`/api/v1/brain/call/${encodeURIComponent(this.callId)}/duck`, { on, resumed }).catch(() => {});
+    void this.o.post(`/api/v1/brain/call/${encodeURIComponent(this.callId)}/duck`, { on, resumed, ...(on && this.playoutMs !== null ? { playoutMs: this.playoutMs } : {}) }).catch(() => {});
+    if (on) this.listenConfirm();
+    else this.unConfirm?.();
+  }
+
+  /** A click or a key while the voice is ducked: he means it, no words needed (the box cuts the held reply). */
+  private listenConfirm(): void {
+    if (this.unConfirm || this.ended || typeof document === "undefined") return;
+    const go = (by: string) => () => {
+      this.unConfirm?.();
+      if (!this.ended && this.ducked) void this.o.post(`/api/v1/brain/call/${encodeURIComponent(this.callId)}/duck`, { confirm: by }).catch(() => {});
+    };
+    const click = go("click");
+    const key = go("key");
+    document.addEventListener("pointerdown", click, true);
+    document.addEventListener("keydown", key, true);
+    this.unConfirm = () => {
+      document.removeEventListener("pointerdown", click, true);
+      document.removeEventListener("keydown", key, true);
+      this.unConfirm = null;
+    };
+  }
+
+  /** The reply's delay from the box to his ears: the jitter buffer's average, the output's latency, half the round trip. */
+  private readPlayout(now: number): void {
+    if (now - this.playoutAt < PLAYOUT_EVERY_MS || typeof this.pc.getStats !== "function") return;
+    this.playoutAt = now;
+    void this.pc.getStats().then((stats) => {
+      let jitter = 0;
+      let rtt = 0;
+      stats.forEach((r: any) => {
+        if (r.type === "inbound-rtp" && r.kind === "audio" && r.jitterBufferEmittedCount > 0) jitter = (r.jitterBufferDelay / r.jitterBufferEmittedCount) * 1000;
+        if (r.type === "candidate-pair" && r.nominated && typeof r.currentRoundTripTime === "number") rtt = r.currentRoundTripTime * 1000;
+      });
+      const ctx = this.ctx as AudioContext & { outputLatency?: number; baseLatency?: number };
+      const out = ((ctx.outputLatency || 0) + (ctx.baseLatency || 0)) * 1000;
+      this.playoutMs = Math.round(jitter + out + rtt / 2);
+    }, () => {});
   }
 
   private tick(buf: Float32Array, lbuf: Float32Array): void {
@@ -323,6 +371,7 @@ export class BrainConversation {
         this.lastPlaying = now;
         this.thinkingSince = null;
         this.stretch ??= { at: now, ducks: 0, duckedMs: 0, capped: 0, pausedTicks: 0 };
+        this.readPlayout(now);
         // The reply arrives but its element is not playing (the analyser hears the track, he hears nothing).
         if (this.el.paused === true) {
           this.stretch.pausedTicks++;
@@ -340,14 +389,14 @@ export class BrainConversation {
     if (!this.muted) {
       this.levelAn.getFloatTimeDomainData(lbuf);
       const level = rms(lbuf);
-      // Local barge-in: he talks over the reply → it goes silent now, not when the box's stop arrives.
+      // Local barge-in: he talks over the reply → it ducks now and the box holds it, not when the box's stop arrives.
       const playing = now - this.lastPlaying < SPEAKING_HANG_MS;
       if (playing && level > BARGE_RMS) {
         this.bargeSince ??= now;
         if (!this.ducked && !this.duckHeld && now - this.bargeSince >= BARGE_MS) {
           this.ducked = true;
           this.duckedAt = now;
-          this.el.volume = 0;
+          this.el.volume = this.volume * DUCK_GAIN;
           if (this.stretch) this.stretch.ducks++;
           this.o.log?.("voice brain barge-in", { level: Math.round(level * 1000) / 1000 });
           this.duck(true);
@@ -355,10 +404,10 @@ export class BrainConversation {
       } else if (level <= BARGE_RMS) this.bargeSince = null;
       if (this.ducked) {
         if (level > SPEECH_RMS) this.lastSpeech = now;
-        // The reply stopped (the box took the interruption), or he stopped and it went on (it didn't): sound back.
-        // Still playing DUCK_MAX_MS later: the box didn't take it either, whatever the level says.
+        // The reply stopped (the box took the interruption, or holds it), or he went quiet: sound back (a held reply
+        // goes on from the box a moment later). Still playing DUCK_MAX_MS later: the box didn't take it either.
         const capped = playing && now - this.duckedAt >= DUCK_MAX_MS;
-        if (!playing || now - this.lastSpeech >= RESUME_MS || capped) {
+        if (!playing || now - this.lastSpeech >= UNDUCK_MS || capped) {
           this.ducked = false;
           this.el.volume = this.volume;
           // Still playing: the box didn't take it (a "yeah"), the voice goes on. Quiet: maybe the box cut the reply.
@@ -446,6 +495,7 @@ export class BrainConversation {
     this.endStretch(this.d.now());
     this.ended = true;
     this.unGesture?.();
+    this.unConfirm?.();
     if (this.timer) clearInterval(this.timer);
     for (const t of this.mic.getTracks()) t.stop();
     try {
@@ -478,7 +528,7 @@ export class BrainConversation {
 
   /** What is audible from the reply now (its level × the element's volume): the waves, and the barge-in measure. */
   audibleVolume(): number {
-    return this.getOutputVolume() * (this.ducked ? 0 : this.el.volume);
+    return this.getOutputVolume() * this.el.volume;
   }
 
   async setOutputDevice(id: string): Promise<void> {

@@ -3,7 +3,7 @@
 // barge-in the box never takes does not silence the rest of the reply.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BARGE_MS, BrainConversation, DUCK_MAX_MS, RECONNECT_EVERY_MS, REPLAY_EVERY_MS, SPEECH_WINDOW, TICK_MS, voiced } from "../../src/voiceBrainClient.ts";
+import { BARGE_MS, BrainConversation, DUCK_GAIN, DUCK_MAX_MS, RECONNECT_EVERY_MS, REPLAY_EVERY_MS, SPEECH_WINDOW, TICK_MS, voiced } from "../../src/voiceBrainClient.ts";
 import { SHIPPED } from "../../src/voiceShip.ts";
 
 /** Levels a tick at a time (25 ms): true = above SPEECH_RMS. Returns how many ticks counted as his voice. */
@@ -144,7 +144,7 @@ async function playingCall(o: { play: () => Promise<void>; paused: () => boolean
   const c = await BrainConversation.start({ post: f.post, convId: "main", device: "laptop", deps, log: (ev, data) => logs.push({ ev, data }) });
   f.pcs[0]!.set("connected");
   (f.pcs[0]!.ontrack as (ev: unknown) => void)({ streams: [{}], track: {} });
-  return { c, now, logs, el };
+  return { c, now, logs, el, posts: f.posts };
 }
 
 const ticks = (n = 4) => new Promise((r) => setTimeout(r, TICK_MS * n));
@@ -187,14 +187,16 @@ test("a reply the WebView refused to play is asked again while its audio arrives
   assert.ok(Number(stretch!.data.pausedTicks) > 0);
 });
 
-test("a barge-in that the box never takes (the reply goes on) gives the sound back after DUCK_MAX_MS, for the rest of it", async () => {
+test("a barge-in ducks the reply and tells the box; one the box never takes gives the sound back after DUCK_MAX_MS, for the rest of it", async () => {
   const mic = { level: 0.1 };
   const p = await playingCall({ play: async () => {}, paused: () => false, mic });
   try {
     await ticks();
     p.now.t += BARGE_MS;
     await ticks();
-    assert.equal(p.el.volume, 0, "silenced at once");
+    assert.equal(p.el.volume, DUCK_GAIN, "ducked at once (-20 dB), not muted");
+    const duck = p.posts.find((x) => /\/duck$/.test(x.path));
+    assert.equal(duck?.body.on, true, "the box is told (it holds the playhead)");
     // The room (or the reply's echo) stays above the speech level: the old rule kept it silent to the end.
     p.now.t += DUCK_MAX_MS;
     await ticks();

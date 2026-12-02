@@ -20,7 +20,7 @@ from pipecat.frames.frames import (  # noqa: E402
     VADUserStoppedSpeakingFrame,
 )
 
-from bot import CallStats, CueTrack, FreshWordsStartStrategy, Gate, ResultFlow, SttWatch, clean_noise, listener_sound, spoken_words, turn_settled  # noqa: E402
+from bot import CallStats, CueTrack, HoldClock, HoldRule, FreshWordsStartStrategy, Gate, ResultFlow, SttWatch, clean_noise, listener_sound, spoken_words, turn_settled  # noqa: E402
 
 Q = Gate.QUIET_SECS
 
@@ -249,7 +249,7 @@ def test_an_interruption_drops_the_cues_not_reached_and_says_what_was_heard():
     t.strip("One two three \u27E6c7\u27E7 four five.")
     for w in ["One", "two"]:
         t.played(w)
-    assert t.cut() == {"words": 2, "pending": 1}
+    assert t.cut() == {"words": 2, "sent": 2, "pending": 1}
     assert t.pending == [] and t.words_out == 0
     assert spoken_words("x = 2 , so — yes") == ["x", "2", "so", "yes"]
 
@@ -284,6 +284,57 @@ def test_a_pause_after_every_two_sentences_and_it_is_never_a_word():
     assert t.paced("Three.") == "Three."
     assert spoken_words(out)[-1] == "too."
     assert t.paced("Short. Short.") == "Short. Short."
+
+
+def test_heard_only_counts_the_words_that_started_before_his_duck():
+    import time as _t
+    t = CueTrack()
+    t.strip("One two three four.")
+    for w in ["One", "two"]:
+        t.played(w)
+    t.times = [100.0, 100.3]  # when each started playing here
+    t.played("three")
+    t.times[-1] = 100.6
+    t.hold_at(100.45)  # his device ducked then (its playout delay taken off)
+    assert t.cut() == {"words": 2, "sent": 3, "pending": 0}
+    # No duck (a typed stop): the words of the last playout delay were not heard yet.
+    t.played("four")
+    t.playout = 5.0
+    assert t.cut()["words"] == 0 and _t.time() > 0
+
+
+def test_a_hold_goes_on_unconfirmed_after_his_sound_ends_and_never_past_the_cap():
+    r = HoldRule()
+    assert r.start(10.0) and not r.start(10.1)
+    # A cough: his voice on, then off at 10.3; nothing for CONFIRM_SECS after: on from where it held.
+    assert r.due(10.2, True, -1e9) is None
+    assert r.due(10.5, False, 10.3) is None
+    assert r.due(10.3 + HoldRule.CONFIRM_SECS, False, 10.3) == "unconfirmed"
+    # A sound the box's VAD never heard (a keyboard): CONFIRM_SECS from the hold.
+    r = HoldRule(); r.start(0.0)
+    assert r.due(0.39, False, -1e9) is None and r.due(0.4, False, -1e9) == "unconfirmed"
+    # One word still being heard waits for the next; he talks on without words: the cap.
+    r = HoldRule(); r.start(0.0); r.word_pending = True
+    assert r.due(1.0, False, 0.2) is None
+    assert r.due(HoldRule.MAX_SECS, True, -1e9) == "max"
+
+
+def test_the_clock_stops_while_the_reply_is_held():
+    c = HoldClock()
+    raw = [1_000]
+    c._raw = lambda: raw[0]
+    assert c.get_time() == 1_000
+    c.hold(); raw[0] = 5_000
+    assert c.get_time() == 1_000
+    c.release(); raw[0] = 6_000
+    assert c.get_time() == 2_000
+
+
+def test_the_stt_spellings_of_a_hum_or_a_nod_are_listening_not_a_turn():
+    for heard in ["MM hump.", "Mmm, hum.", "Mmm hmm.", "Uh-huh.", "Mhmm.", "Yeah, fine.", "Okay, good.", "Hmm.", "Mm-hmm.", "Yep."]:
+        assert listener_sound(heard, True) == "listening", heard
+    for turn in ["Wait.", "Why?", "Hum what?", "Stop, give me an example.", "Mm, why the square root?", "Okay so why that"]:
+        assert listener_sound(turn, True) != "listening", turn
 
 
 if __name__ == "__main__":

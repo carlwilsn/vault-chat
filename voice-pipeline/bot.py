@@ -48,7 +48,9 @@ import aiohttp
 from aiohttp import web
 from loguru import logger
 
+import numpy as np
 from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.clocks.system_clock import SystemClock
 from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
@@ -174,6 +176,178 @@ def make_brain(call: dict):
         model="pi",
         retry_timeout_secs=120.0,
     )
+
+
+# ---------------------------------------------------------------- two-stage barge-in: duck on the device, hold here
+
+
+class HoldClock(SystemClock):
+    """The task's clock, stopped while the reply is held: the TTS's word timings (pts) and the transport's release of
+    them follow the audio, so a held reply's captions, board cues and heard-word count wait with its sound."""
+
+    def __init__(self):
+        super().__init__()
+        self.held_ns = 0
+        self.hold_at: int | None = None
+
+    def _raw(self) -> int:
+        return super().get_time()
+
+    def get_time(self) -> int:
+        t = self._raw()
+        if t == 0:
+            return 0
+        return (self.hold_at if self.hold_at is not None else t) - self.held_ns
+
+    def hold(self) -> None:
+        if self.hold_at is None:
+            self.hold_at = self._raw()
+
+    def release(self) -> None:
+        if self.hold_at is not None:
+            self.held_ns += self._raw() - self.hold_at
+            self.hold_at = None
+
+
+def _patch_audio_track() -> None:
+    """The WebRTC track plays silence, without taking its queued audio, while `vc_hold` is set: the playhead holds and
+    the transport's next write waits behind it (nothing is dropped; it plays on from there)."""
+    from pipecat.transports.smallwebrtc import transport as swt
+
+    track = swt.RawAudioTrack
+    if getattr(track, "_vc_hold_patch", False):
+        return
+    orig = track.recv
+
+    async def recv(self):
+        if not getattr(self, "vc_hold", False) or not self._auto_silence:
+            return await orig(self)
+        if self._timestamp > 0:
+            wait = self._start + (self._timestamp / self._sample_rate) - time.time()
+            if wait > 0:
+                await asyncio.sleep(wait)
+        if not getattr(self, "vc_hold", False):
+            return await orig(self)
+        import fractions
+
+        from av import AudioFrame
+
+        samples = np.zeros(self._samples_per_10ms, dtype=np.int16)
+        frame = AudioFrame.from_ndarray(samples[None, :], layout="mono")
+        frame.sample_rate = self._sample_rate
+        frame.pts = self._timestamp
+        frame.time_base = fractions.Fraction(1, self._sample_rate)
+        self._timestamp += self._samples_per_10ms
+        return frame
+
+    track.recv = recv
+    track._vc_hold_patch = True
+
+
+class HoldRule:
+    """When a held reply goes on (pure; tested in test_gate.py). His device ducked the voice (a sound over it) and the
+    box holds the playhead; the box's word gate decides. A turn taken (his words) cuts it: `confirmed`. Words that are
+    him listening ("mm-hmm", "yeah"): `backchannel`, on at once. Else, once his voice has been quiet CONFIRM_SECS (a
+    cough, a chair, a keyboard: no words come), `unconfirmed`, on from where it held. Never longer than MAX_SECS."""
+
+    CONFIRM_SECS = 0.4
+    MAX_SECS = 2.5
+
+    def __init__(self):
+        self.since: float | None = None
+        self.word_pending = False
+
+    def start(self, now: float) -> bool:
+        if self.since is not None:
+            return False
+        self.since = now
+        self.word_pending = False
+        return True
+
+    def due(self, now: float, voice: bool, voice_off_at: float) -> str | None:
+        if self.since is None:
+            return None
+        if now - self.since >= self.MAX_SECS:
+            return "max"
+        if voice or self.word_pending:
+            return None
+        if now - max(self.since, voice_off_at) >= self.CONFIRM_SECS:
+            return "unconfirmed"
+        return None
+
+
+class Hold(FrameProcessor):
+    """After the transport: holds the reply's playhead while the box decides about a sound over it (HoldRule), and
+    releases it — a cut (InterruptionFrame) drops what was held as usual."""
+
+    def __init__(self, transport, clock: HoldClock, quiet: "Quiet", cues: "CueTrack | None" = None, call_id: str | None = None):
+        super().__init__()
+        self.transport = transport
+        self.clock = clock
+        self.quiet = quiet
+        self.cues = cues
+        self.call_id = call_id
+        self.rule = HoldRule()
+        self.loop: asyncio.Task | None = None
+        self.playout = 0.15  # the device's buffer + output delay (s), as it last reported
+
+    def _track(self):
+        return getattr(getattr(self.transport, "_client", None), "_audio_output_track", None)
+
+    def start(self, playout_ms: float | None = None) -> None:
+        if playout_ms is not None and 0 <= playout_ms < 2000:
+            self.playout = playout_ms / 1000
+            if self.cues is not None:
+                self.cues.playout = self.playout
+        g = self.quiet.gate
+        if not g.bot:
+            return  # nothing playing: nothing to hold
+        if not self.rule.start(time.monotonic()):
+            return
+        t = self._track()
+        if t is not None:
+            t.vc_hold = True
+        self.clock.hold()
+        if self.cues is not None:
+            self.cues.hold_at(time.time() - self.playout)
+        jlog(ev="hold.start", call=self.call_id)
+        if self.loop is None or self.loop.done():
+            self.loop = asyncio.create_task(self._watch())
+
+    def release(self, why: str) -> None:
+        if self.rule.since is None:
+            return
+        ms = round((time.monotonic() - self.rule.since) * 1000)
+        self.rule.since = None
+        t = self._track()
+        if t is not None:
+            t.vc_hold = False
+        self.clock.release()
+        if self.cues is not None and why != "confirmed":
+            self.cues.hold_at(None)
+        jlog(ev="hold.end", call=self.call_id, why=why, ms=ms)
+
+    def listening(self) -> None:
+        """His words were him listening: the reply goes on now."""
+        self.rule.word_pending = False
+        self.release("backchannel")
+
+    def pending(self, on: bool) -> None:
+        self.rule.word_pending = on
+
+    async def _watch(self):
+        while self.rule.since is not None:
+            await asyncio.sleep(0.03)
+            g = self.quiet.gate
+            why = self.rule.due(time.monotonic(), g.voice, g.voice_off_at)
+            if why:
+                self.release(why)
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, InterruptionFrame):
+            self.release("confirmed")
+        await self.push_frame(frame, direction)
 
 
 # ---------------------------------------------------------------- small processors
@@ -587,6 +761,11 @@ class CueTrack:
         self.pending: list[tuple[int, int]] = []  # (words before it, cue id)
         self.sentences = 0  # since the last pause (paced)
         self.words_since = 0
+        # Heard-only: when each word since the last cut started playing here (wall clock), the device's delay behind
+        # that (its jitter buffer and output, as it reports it), and the moment its duck took the sound away.
+        self.times: list[float] = []
+        self.playout = 0.0
+        self.heard_before: float | None = None
         self.pre = _CuePre(self)
         self.post = _CuePost(self)
 
@@ -624,7 +803,13 @@ class CueTrack:
             return []
         due = self._due(self.words_out)
         self.words_out += n
+        self.times.extend([time.time()] * n)
         return due
+
+    def hold_at(self, t: float | None) -> None:
+        """His device ducked the voice at `t` (wall clock, its playout delay taken off): words starting after that were
+        not heard, if this turns into a cut. None: the reply went on (the hold was released)."""
+        self.heard_before = t
 
     def finished(self) -> list[int]:
         """The voice stopped: cues after its last word (a block at the reply's end) are reached too."""
@@ -636,10 +821,15 @@ class CueTrack:
         return due
 
     def cut(self) -> dict:
-        """Interrupted: what was heard; the rest never plays."""
-        out = {"words": self.words_out, "pending": len(self.pending)}
+        """Interrupted: what was heard (words that started playing on his device before his duck, or before now less
+        its playout delay); the rest never plays."""
+        limit = self.heard_before if self.heard_before is not None else time.time() - self.playout
+        heard = sum(1 for t in self.times if t <= limit)
+        out = {"words": heard, "sent": self.words_out, "pending": len(self.pending)}
         self.pending = []
         self.words_out = 0
+        self.times = []
+        self.heard_before = None
         return out
 
     def _fire(self, body: dict) -> None:
@@ -692,7 +882,7 @@ class _CuePost(FrameProcessor):
                     self.track._fire({"cue": c, "at": time.time()})
             elif isinstance(frame, InterruptionFrame):
                 cut = self.track.cut()
-                if cut["words"] or cut["pending"]:
+                if cut["sent"] or cut["pending"]:
                     jlog(ev="cue.cut", **cut)
                 self.track._fire({"cut": {**cut, "at": time.time()}})
         await self.push_frame(frame, direction)
@@ -721,7 +911,7 @@ def cue_sender(call: dict):
     return send
 
 
-async def speak_channel(call: dict, task: PipelineTask, quiet: Quiet, cut=None):
+async def speak_channel(call: dict, task: PipelineTask, quiet: Quiet, cut=None, hold: "Hold | None" = None):
     """The conversation's speech outside a request (typed turns, results): said when both are quiet. `cut` stops what the
     voice is saying (SpeechCut.cut, below the brain); without one (tests), an interruption queued at the task."""
 
@@ -771,6 +961,15 @@ async def speak_channel(call: dict, task: PipelineTask, quiet: Quiet, cut=None):
                                 if not line.startswith("data:"):
                                     continue
                                 msg = json.loads(line[5:])
+                                if "hold" in msg:
+                                    # His device ducked the voice (a sound over it): hold the playhead while the word
+                                    # gate decides. "confirm": a click or a key on his device while it is held cuts it.
+                                    if hold is not None and msg["hold"] is True:
+                                        hold.start(msg.get("playoutMs"))
+                                    elif msg["hold"] == "confirm" and hold is not None and hold.rule.since is not None:
+                                        jlog(ev="hold.confirm", call=call["id"], by=msg.get("by"))
+                                        await task.queue_frame(InterruptionFrame())
+                                    continue
                                 if msg.get("interrupt") is True:
                                     # Cancel the held piece (including an in-flight freshness check) and the
                                     # transport continuity. Pipecat owns cancellation of already queued audio.
@@ -808,6 +1007,17 @@ BACKCHANNEL = {"mm", "hmm", "mhm", "mmhmm", "uh", "huh", "um", "ah", "oh", "yeah
 TAKES_TURN = {"stop", "wait", "no", "nope", "hold", "hang", "pause", "sorry", "what", "why", "how", "where", "which", "who", "when", "excuse"}
 
 
+# How the STT spells a listener's sound ("MM hump.", "Mmm, hum.", "Uh-huh", "Mhmm"): hums and grunts, not words. Their
+# spellings missed the list above, so two of them took the turn and cut the reply (the probe bench, 2026-12-02: 6 of 22).
+HUM = re.compile(r"^(?:m+|h?m+h*m*|m+h+m+|u+h*m*|u+h+u+h*|h+u+m+p?h?|hu+h+|a+h+|o+h+|e+h+|ye+a*h*|ya+h*|yu+p|ok+a*y*|k+|mkay|hm+p?)$")
+# Two-word listener lines the STT also makes of a hum or a nod ("Yeah, fine.", "Okay, good.").
+LISTENER_WORDS = {"fine", "good", "nice", "great", "alright", "gotcha", "true", "exactly", "totally", "makes", "sense", "uh-huh"}
+
+
+def backchannel_word(w: str) -> bool:
+    return w in BACKCHANNEL or w in LISTENER_WORDS or bool(HUM.match(w))
+
+
 def listener_sound(text: str, final: bool) -> str | None:
     """While the reply plays: "listening" for his backchannel ("mm-hmm", "yeah", "okay") and for one stray word that is
     neither a question nor one of TAKES_TURN (a "mm-hmm" the STT heard as "Adam." stopped the lesson and restarted it:
@@ -816,6 +1026,8 @@ def listener_sound(text: str, final: bool) -> str | None:
     w = _words(text)
     if not w:
         return None
+    if len(w) <= 3 and "?" not in text and all(backchannel_word(x) for x in w):
+        return "listening"
     if set(w) <= BACKCHANNEL:
         return "listening"
     if len(w) == 1 and "?" not in text and w[0] not in TAKES_TURN:
@@ -863,10 +1075,15 @@ class FreshWordsStartStrategy(MinWordsUserTurnStartStrategy):
         if isinstance(frame, (TranscriptionFrame, InterimTranscriptionFrame)):
             w = _words(frame.text)
             heard = listener_sound(frame.text, isinstance(frame, TranscriptionFrame)) if self.listening() else None
+            hold = getattr(self, "hold", None)
             if heard == "listening":
+                if hold is not None:
+                    hold.listening()
                 await self.trigger_reset_aggregation()
                 return ProcessFrameResult.CONTINUE
             if heard == "wait":
+                if hold is not None:
+                    hold.pending(True)
                 return ProcessFrameResult.CONTINUE
             if isinstance(frame, InterimTranscriptionFrame) and self._last and time.monotonic() - self._last_at < self.ECHO_SECS:
                 if w and set(w) <= self._last:
@@ -926,6 +1143,11 @@ async def run_call(connection, call: dict):
     after_stt = AfterStt(quiet, stats, call["id"])
     send_cue = cue_sender(call) if BRAIN == "pi" else None
     cues = CueTrack(send_cue)
+    clock = HoldClock()
+    hold = Hold(transport, clock, quiet, cues, call["id"])
+    for strat in user_params.user_turn_strategies.start or []:
+        if isinstance(strat, FreshWordsStartStrategy):
+            strat.hold = hold
     pipeline = Pipeline(
         [
             transport.input(),
@@ -946,6 +1168,7 @@ async def run_call(connection, call: dict):
             StageCount(stats, {TTSAudioRawFrame: "tts_audio"}),
             transport.output(),
             cues.post,
+            hold,
             StageCount(stats, {BotStartedSpeakingFrame: "bot_spoke"}),
             pair.assistant(),
         ]
@@ -963,6 +1186,7 @@ async def run_call(connection, call: dict):
         pipeline,
         params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
         observers=[latency],
+        clock=clock,
         idle_timeout_secs=None,  # silence is Carl working, never a reason to end
     )
 
@@ -971,7 +1195,7 @@ async def run_call(connection, call: dict):
         # A provider's error (an STT refusing the key, a TTS out of quota) used to go only to the discarded stderr.
         stats.error(getattr(getattr(frame, "processor", None), "name", None) or "pipeline", getattr(frame, "error", frame))
 
-    side = asyncio.create_task(speak_channel(call, task, quiet, speech_cut.cut)) if BRAIN == "pi" else None
+    side = asyncio.create_task(speak_channel(call, task, quiet, speech_cut.cut, hold)) if BRAIN == "pi" else None
     after_stt.start(task)
     # The device offered this call again (its connection dropped and it reconnected): this pipeline replaces the old
     # one, which ends without ending the call on the box.
@@ -993,6 +1217,8 @@ async def run_call(connection, call: dict):
             side.cancel()
         if after_stt.loop:
             after_stt.loop.cancel()
+        if hold.loop:
+            hold.loop.cancel()
         if send_cue is not None:
             await send_cue.close()
         replaced = RUNS.get(call["id"]) is not task
@@ -1083,6 +1309,7 @@ async def say(request: web.Request) -> web.Response:
 
 
 def main():
+    _patch_audio_track()
     app = web.Application()
     app.router.add_post("/offer", offer)
     app.router.add_post("/say", say)

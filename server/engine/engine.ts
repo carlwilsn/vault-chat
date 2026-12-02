@@ -1981,8 +1981,8 @@ export class Engine {
    * A voice is saying this chat's reply (a call's voice, or a page reading the chat aloud): `add` is the next piece as
    * it starts playing (spoken form). The chat shows only these captions while it talks (meta `saying`), and keeps them
    * as the reply's record when it ends (a "said" note: the reply's text is what was said). `end: "cut"`: he cut it off
-   * (`text`, when given, is exactly what he heard): the unsaid rest goes from the agent's own context too, before his
-   * next turn starts (run() waits for it).
+   * (`text`, when given, is exactly what he heard): the agent is told so in a note in front of his next turn (append
+   * only; run() waits for it).
    */
   said(convId: string, b: { add?: string; ms?: number; end?: "done" | "cut"; text?: string }): void {
     let s = this.saying.get(convId);
@@ -2014,11 +2014,10 @@ export class Engine {
       await this.note(convId, [{ kind: "said", text, after: old.after, ...(cut ? { cut: true } : {}) }]);
       this.emit(convId, { type: "meta", patch: { saying: null } });
       if (!cut) return;
-      const threadId = this.picture(convId)?.meta.threadId as string | undefined;
-      const r = threadId && this.d.backend.heardOnly ? await this.d.backend.heardOnly(threadId, text).catch(() => "kept" as const) : "kept";
-      this.log(`heard-only on ${convId}: ${r} (${text.length} chars heard)`);
-      // The session could not be started again (work runs in it): it is told, in front of his next turn.
-      if (r === "kept") this.handover.set(convId, [this.handover.get(convId), `[Carl cut your last reply off. He heard only: "${text.slice(-600)}". Nothing after that was said, shown or drawn: treat it as never said.]`].filter(Boolean).join("\n"));
+      // Append-only: Claude Code owns its transcript (an edited history is refused, and restarting the session to
+      // rewrite it cost his next answer a cold start). The agent is told, in front of his next turn, what was heard.
+      this.log(`heard-only on ${convId}: noted (${text.length} chars heard)`);
+      this.handover.set(convId, [this.handover.get(convId), `[Carl cut your last reply off. He heard only: "${text.slice(-600)}". Nothing after that was said, shown or drawn: treat it as never said.]`].filter(Boolean).join("\n"));
     })().catch((e) => this.log(`said on ${convId}: ${(e as Error).message}`));
     this.cutting.set(convId, work);
     void work.finally(() => {

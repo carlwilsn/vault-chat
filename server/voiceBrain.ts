@@ -127,7 +127,7 @@ export function voiceCallRules(device: Device): string {
   // shows only what was said. A light nudge on length, the one rule a live call needs (slow work goes to the Agent
   // tool, so the voice never goes quiet), and the board.
   return `[A voice call is live on ${where}: your replies are read aloud as written, and the chat shows only what has been said. Keep them short: two or three spoken sentences answer what he asked (offer more, don't give it); when he is thinking aloud rather than asking, a line at most. A lookup in his notes is one Lookup {query} call (it finds and reads together); independent calls go at once, not one after another. Anything that takes more than a few seconds goes to the Agent tool in background mode (it notifies you when it completes or fails), and so does a long change to a file (rebuilding a PDF, a sheet, many edits): say in a line that you've sent it and carry on; when it reports back, tell him the result. A quick write you make yourself (one file, a short script you then run) is fine: your own shell steps stop after 20 s, so run anything longer in the background. Say something was done only when it was.
-${BOARD_RULES} It opens on his screen by itself. When he cuts you off, what you had not said yet was not drawn and is not in your record.]`;
+${BOARD_RULES} It opens on his screen by itself. When he cuts you off, you are told what he heard: what you had not said yet was not said or drawn, so treat it as never said.]`;
 }
 
 // ---------------------------------------------------------------- calls
@@ -992,11 +992,21 @@ export const DUCK_GRACE_MS = 1_200;
 /** POST /api/v1/brain/call/<id>/duck {on, resumed}: his device silenced the voice (he talks over it) or gave it back.
  *  On: the strokes on the page finish now and cues wait; off and resumed (a "yeah", the voice goes on): the held cues
  *  are drawn; off because the reply went quiet: drawn after a grace, unless the box's cut drops them first. */
-function boardDuck(d: Pick<BrainDeps, "logDir" | "showBoard">, c: Call, on: boolean, resumed: boolean): { status: number; body: Record<string, unknown> } {
+function boardDuck(d: Pick<BrainDeps, "logDir" | "showBoard">, c: Call, on: boolean, resumed: boolean, o: { playoutMs?: number; confirm?: string } = {}): { status: number; body: Record<string, unknown> } {
   c.lastActive = Date.now();
+  if (o.confirm) {
+    // A click or a key on his device while the voice is ducked: a real interruption, no words needed.
+    for (const ch of c.channels) ch.write(`data: ${JSON.stringify({ hold: "confirm", by: o.confirm })}\n\n`);
+    log(d, { ev: "board.duck", call: c.id, confirm: o.confirm });
+    return { status: 200, body: { ok: true } };
+  }
   if (on) {
     c.ducked = Date.now();
-    log(d, { ev: "board.duck", call: c.id, on: true });
+    // Two-stage barge-in: the device turned the voice down; the pipeline holds its playhead (nothing plays on unheard)
+    // while its word gate decides: his words cut it, a "mm-hmm" or a cough lets it go on from where it held.
+    const playoutMs = typeof o.playoutMs === "number" && Number.isFinite(o.playoutMs) ? Math.round(o.playoutMs) : undefined;
+    for (const ch of c.channels) ch.write(`data: ${JSON.stringify({ hold: true, ...(playoutMs !== undefined ? { playoutMs } : {}) })}\n\n`);
+    log(d, { ev: "board.duck", call: c.id, on: true, playoutMs: playoutMs ?? null });
     return { status: 200, body: { ok: true } };
   }
   // The voice goes on (a "yeah"): the board goes on now, with what waited. The device gave the sound back because the
@@ -1192,7 +1202,7 @@ export async function brainRoute(
     const c = calls.get(decodeURIComponent(duck[1]!));
     if (!c) return json(res, 404, { error: "no such call" }), true;
     const b = await readJson();
-    const r = boardDuck(d, c, b?.on === true, b?.resumed === true);
+    const r = boardDuck(d, c, b?.on === true, b?.resumed === true, { playoutMs: Number(b?.playoutMs), confirm: typeof b?.confirm === "string" ? b.confirm.slice(0, 20) : undefined });
     json(res, r.status, r.body);
     return true;
   }
