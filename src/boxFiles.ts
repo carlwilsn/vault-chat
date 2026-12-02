@@ -5,6 +5,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "./store";
 import { boxLinkFor, boxPost, fetchBoxFile } from "./boxChat";
+import { boxSyncNow } from "./vaultSync";
+import { holdBoxCopy } from "./liveReload";
+import { isUnreadableAsText } from "./fileKind";
 
 export const BOX_PREFIX = "box:";
 
@@ -44,4 +47,37 @@ export async function writeTextAt(path: string, contents: string): Promise<void>
   }
   const r = await boxPost(await link(), "/api/v1/vault/file", { path: boxAbs(path), text: contents });
   if (!r.ok) throw new Error(r.error ?? "the box refused the write");
+}
+
+/** Machine-local: the box keeps it, no sync ever brings it (pages the agent shows, lesson.html: server/lessonPage.ts). */
+const LOCAL_ONLY = /^\.vault-chat\/local\//;
+
+const onDisk = async (path: string): Promise<boolean> => {
+  try {
+    return await invoke<boolean>("path_exists", { path });
+  } catch {
+    // An older shell without the command: reading it says.
+    return invoke<string>("read_text_file", { path }).then(() => true, () => false);
+  }
+};
+
+/**
+ * A vault file for a tile, whoever opens it (a drop, the agent's openInPane, a restart or core swap putting tiles
+ * back): this disk's copy, else the box's, as a page in a chat gets it (src/InlineHtmlFrame.tsx). The box's copy is
+ * what a file the sync has not brought yet shows (the sync is kicked to catch the disk up behind it), and what a
+ * machine-local file (.vault-chat/local/, never synced) always shows; it is held as the file's live copy
+ * (liveReload.holdBoxCopy), so a PDF or image draws from it too. Text comes back; "" for what the viewer draws from bytes.
+ */
+export async function readForPane(path: string): Promise<string> {
+  if (isBoxPath(path)) return readTextAt(path);
+  const vault = useStore.getState().vaultPath;
+  const root = (vault ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+  const p = path.replace(/\\/g, "/");
+  const rel = root && p.toLowerCase().startsWith(root.toLowerCase() + "/") ? p.slice(root.length + 1) : null;
+  if (rel === null || (await onDisk(path))) return isUnreadableAsText(path) ? "" : invoke<string>("read_text_file", { path });
+  const l = await boxLinkFor(vault);
+  const bytes = l ? await fetchBoxFile(l, rel).catch(() => null) : null;
+  if (!bytes) throw new Error(`${rel} is not on this laptop and the box has no copy of it`);
+  if (!LOCAL_ONLY.test(rel) && vault) void boxSyncNow(vault, { pull: true }).catch(() => {});
+  return holdBoxCopy(path, bytes) ?? "";
 }

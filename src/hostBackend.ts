@@ -1,6 +1,6 @@
 // The app's HostBackend (src/hostApi.ts) bound to the store: the one place a plugin's host calls reach it.
 import { useStore } from "./store";
-import { readTextAt, boxPathOf } from "./boxFiles";
+import { readTextAt, readForPane, boxPathOf } from "./boxFiles";
 import { buildNote, noteAction, writeAllNotes } from "./notes";
 import { isUnreadableAsText } from "./fileKind";
 import { hostTheme } from "./mountHost";
@@ -44,14 +44,14 @@ function state(): HostState {
   return value;
 }
 
-/** Putting a file in a pane from inside the app: read it (the disk, or the box's copy) and place it. */
+/** Putting a file in a pane from inside the app: read it (the disk, or the box's copy: src/boxFiles.ts readForPane) and place it. */
 const appLayoutIO: LayoutIO = {
   async openInPane(path, pane) {
     const vault = useStore.getState().vaultPath;
     if (!vault) return { ok: false, error: "no vault is open" };
     const abs = /^([a-zA-Z]:)?[\\/]/.test(path) ? path : `${vault.replace(/[\\/]+$/, "")}/${path}`;
     try {
-      placeInPane(pane, abs, isUnreadableAsText(abs) ? "" : await readTextAt(abs));
+      placeInPane(pane, abs, await readForPane(abs));
       return { ok: true };
     } catch (e) {
       return { ok: false, error: `could not open ${path}: ${(e as Error)?.message ?? String(e)}` };

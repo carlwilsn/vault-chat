@@ -8,9 +8,8 @@
 import { useStore } from "./store";
 import { onZoomMoved } from "./plugins/viewer/zoom";
 import { PANE_SIDES, relToVault, sideOf } from "./paneLayout";
-import { invoke } from "@tauri-apps/api/core";
-import { isUnreadableAsText } from "./fileKind";
-import { SPOTS, rectEq, zoomTile, closeTile, ensureChatTile, ensureTilesStarted, fileTilesInPlace, fillTile, findLeaf, findSlot, focusTile, moveTile, newChatAt, openAt, openFilling, placeTile, restoreTiles, restoredFrom, setSplit, takeMigration, tileAtSide, tilesFromLegacy, tileOfPane, tilesForLayout, useTiles, type SavedTiles, type TileWhat } from "./tiles";
+import { readForPane } from "./boxFiles";
+import { SPOTS, spotName, rectEq, zoomTile, closeTile, ensureChatTile, ensureTilesStarted, fileTilesInPlace, fillTile, findLeaf, findSlot, focusTile, moveTile, newChatAt, openAt, openFilling, placeTile, restoreTiles, restoredFrom, setSplit, takeMigration, tileAtSide, tilesFromLegacy, tileOfPane, tilesForLayout, useTiles, type Rect, type SavedTiles, type TileWhat } from "./tiles";
 import type { HostLayout, LayoutOp, LayoutOpResult, LayoutResult, PaneSide, WebPageSeen } from "./layoutTypes";
 import { isPicking, isWebAddress, navigateWebPane, openWebInPane, paneKey, webPageAct } from "./webPane";
 import { signOutOfSites } from "./webProfile";
@@ -45,7 +44,7 @@ export async function restoreKeptTiles(get: () => Promise<{ layout?: unknown } |
     // The chats first (a chat tile names one).
     const listed = () => useStore.getState().conversationsLoaded && useStore.getState().conversations.length > 0;
     for (let i = 0; i < 80 && !listed(); i++) await new Promise((res) => setTimeout(res, 100));
-    const read = async (abs: string) => (isUnreadableAsText(abs) ? "" : await invoke<string>("read_text_file", { path: abs }));
+    const read = readForPane;
     if (Array.isArray(l.tiles)) {
       const ok = await restoreTiles({ tiles: l.tiles as SavedTiles["tiles"], tileSplit: l.tileSplit }, { vault, read, how: "box" });
       // The docked chat panel as kept (a layout from before it: restoreChatDock decides).
@@ -321,8 +320,8 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
         } else if (typeof op.path === "string" && op.path) {
           const vault = st().vaultPath ?? "";
           const abs = /^([a-zA-Z]:)?[\\/]/.test(op.path) ? op.path : `${vault.replace(/[\\/]+$/, "")}/${op.path}`;
-          const text = isUnreadableAsText(abs) ? "" : await invoke<string>("read_text_file", { path: abs });
-          what = { file: abs, text };
+          // This disk's copy, else the box's (not synced yet, or machine-local: .vault-chat/local/), as a chat's page.
+          what = { file: abs, text: await readForPane(abs) };
         } else return no("openInPane needs a path or a chat");
         if (op.spot === "full") return openFilling(what), done();
         if (op.spot) return openAt(what, SPOTS[op.spot]) ? done() : no("it can't go there");
@@ -462,6 +461,16 @@ export async function applyLayoutOps(ops: LayoutOp[], io: LayoutIO): Promise<Lay
   // Let the store's change reach the screen (Allotment resizes) before the sizes are read.
   if (typeof requestAnimationFrame === "function") await new Promise<void>((res) => requestAnimationFrame(() => setTimeout(res, 60)));
   return { ok: results.every((r) => r.ok), results, layout: readLayout(io.measure) };
+}
+
+/** Carl dropping a page from a chat on a spot (its header bar dragged: src/tileDrag.ts startPageDrag; the drop:
+ *  src/TileArea.tsx): the agent's own openInPane there, so it is read the same way (this disk, else the box's copy:
+ *  boxFiles.ts readForPane) and lands the same. `fill`: the center box, the whole viewer. */
+export function pageDropOp(path: string, spot: Rect, fill = false): LayoutOp {
+  return { op: "openInPane", path: relToVault(useStore.getState().vaultPath, path), spot: fill ? "full" : spotName(spot) };
+}
+export function dropPage(path: string, spot: Rect, fill = false): Promise<LayoutResult> {
+  return applyLayoutOps([pageDropOp(path, spot, fill)], { openInPane: async () => no("a drop names a spot, not a pane") });
 }
 
 /** A line for the agent / a log: what the layout is. */

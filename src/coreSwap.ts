@@ -306,9 +306,9 @@ export async function restoreAfterSwap(): Promise<void> {
     });
   try {
     await until(() => !!useStore.getState().vaultPath, 8000);
-    const [{ readTextAt }, draftMod] = await Promise.all([import("./boxFiles"), import("./plugins/composer/draft")]);
+    const [{ readForPane }, draftMod] = await Promise.all([import("./boxFiles"), import("./plugins/composer/draft")]);
     const done = await restoreSwapState(st, {
-      read: (p) => readTextAt(p),
+      read: (p) => readForPane(p),
       chatsLoaded: () => until(() => useStore.getState().conversations.some((c) => c.id === st.conv) || (useStore.getState().conversationsLoaded && useStore.getState().conversations.length > 0), 8000),
       setDraft: (x) => draftMod.useDraft.setState({ input: x.input, mentions: x.mentions as never, images: x.images as never, files: x.files as never }),
       frame: () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),

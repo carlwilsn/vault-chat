@@ -3,7 +3,8 @@
 // to draw its drop preview, and takes the drop. A plain click stays a click (the drag starts after a few pixels).
 /** newChat: "+ New chat", a project's "+" or a project row dragged out: a new chat in `place` ("main" or a project's
  *  slug) where it is dropped. */
-export type TileDragWhat = { kind: "chat"; chatId: string; title: string } | { kind: "tile"; tileId: string; title: string } | { kind: "newChat"; place: string; title: string };
+/** page: a vault page live in a chat (src/InlineHtmlFrame.tsx), by its header bar; `path`: the viewer's path for it. */
+export type TileDragWhat = { kind: "chat"; chatId: string; title: string } | { kind: "tile"; tileId: string; title: string } | { kind: "newChat"; place: string; title: string } | { kind: "page"; path: string; title: string };
 export type TileDragPoint = { what: TileDragWhat; x: number; y: number };
 
 let now: TileDragPoint | null = null;
@@ -95,7 +96,7 @@ function makePill(title: string, kind: string): { el: HTMLDivElement; ox: number
 export function pressToDrag(e: { clientX: number; clientY: number; pointerId: number; button: number }, what: TileDragWhat, from?: Element | null): void {
   if (e.button !== 0) return;
   const start = { x: e.clientX, y: e.clientY };
-  const kind = what.kind === "tile" ? ((from as HTMLElement | null | undefined)?.dataset?.tileKind ?? "file") : "chat";
+  const kind = what.kind === "tile" ? ((from as HTMLElement | null | undefined)?.dataset?.tileKind ?? "file") : what.kind === "page" ? "file" : "chat";
   let dragging = false;
   let shield: HTMLDivElement | null = null;
   let ghost: ReturnType<typeof makePill> | null = null;
@@ -213,6 +214,22 @@ export function startChatRowDrag(titleOf: (id: string) => string): () => void {
     if (row.dataset.el === "thread-main" && t?.closest('[data-el="place-chats"], [data-el="place-new"], button:not([data-el="place-toggle"])')) return;
     const id = row.dataset.chat ?? "main";
     pressToDrag(e, { kind: "chat", chatId: id, title: titleOf(id) }, row);
+  };
+  document.addEventListener("pointerdown", down, true);
+  return () => document.removeEventListener("pointerdown", down, true);
+}
+
+/**
+ * A page live in a chat (src/InlineHtmlFrame.tsx): its header bar (not its buttons) drags it into the tiles, as the
+ * docked chat's header does (src/chatDock.ts); the drop (src/TileArea.tsx) is the agent's openInPane at that spot.
+ */
+export function startPageDrag(): () => void {
+  const down = (e: PointerEvent) => {
+    const t = e.target as Element | null;
+    const head = t?.closest?.<HTMLElement>('[data-el="chat-html-head"][data-page]');
+    if (!head || t?.closest("button, a, input, select, textarea")) return;
+    e.preventDefault();
+    pressToDrag(e, { kind: "page", path: head.dataset.page!, title: head.dataset.title || head.dataset.page!.split(/[\\/]/).pop()! }, head);
   };
   document.addEventListener("pointerdown", down, true);
   return () => document.removeEventListener("pointerdown", down, true);

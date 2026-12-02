@@ -14,6 +14,9 @@ import { reportScroll, scrollHtmlWith } from "./scrollTarget";
 import { decodeTarget } from "./viewTarget";
 import { appPageTheme, pageThemeHead, PAGE_FRAME_ATTR } from "./pageTheme";
 import { useAppMode } from "./useAppMode";
+import { isBoxPath } from "./boxFiles";
+import { boxLinkFor, fetchBoxFile } from "./boxChat";
+import { embedRelativeImages, joinPagePath, planPageAssets, relativeAssetRefs } from "./inlineHtml";
 const LINK_INTERCEPT = `<script>(function(){
   function isExternal(href){ return /^(https?:|mailto:)/i.test(href); }
   function handle(e){
@@ -355,6 +358,37 @@ export async function scrollHtml(frame: () => HTMLIFrameElement | null, anchor: 
   return scrollHtmlWith((msg, pick, ms) => askFrame(frame, msg, pick, ms), decodeTarget(anchor), path, ++scrollReq);
 }
 
+/** A page this laptop does not have (the box's copy, src/boxFiles.ts readForPane: not synced yet, or machine-local
+ *  .vault-chat/local/): its relative images and media come from the box as well, embedded as data: URIs the way a page
+ *  in a chat gets them (src/InlineHtmlFrame.tsx). null: nothing to add (on this disk, or no such files). */
+function useBoxAssets(content: string, path: string | null | undefined, vault: string | null): string | null {
+  const [got, setGot] = useState<{ content: string; html: string } | null>(null);
+  useEffect(() => {
+    const refs = relativeAssetRefs(content);
+    if (!path || !vault || isBoxPath(path) || !refs.length || !insideVault(path, vault)) return;
+    let cancelled = false;
+    void (async () => {
+      if (await invoke<boolean>("path_exists", { path }).catch(() => true)) return;
+      const link = await boxLinkFor(vault);
+      if (!link || cancelled) return;
+      const dir = vaultRelative(path, vault).split("/").slice(0, -1).join("/");
+      const read = new Map<string, Uint8Array>();
+      await Promise.all(refs.map(async (ref) => {
+        const at = joinPagePath(dir, ref);
+        const bytes = at === null ? null : await fetchBoxFile(link, at).catch(() => null);
+        if (bytes) read.set(ref, bytes);
+      }));
+      if (cancelled || !read.size) return;
+      const plan = planPageAssets(new Map(refs.filter((r) => read.has(r)).map((r) => [r, read.get(r)!.length] as const)), { handoff: false });
+      setGot({ content, html: embedRelativeImages(content, new Map([...read].filter(([r]) => plan.inline.has(r)))) });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [content, path, vault]);
+  return got && got.content === content ? got.html : null;
+}
+
 export function HtmlView({ content, path }: { content: string; path?: string | null }) {
   // The page's last scroll (reported by scrollKeeper); a new path starts at the top.
   const scrollRef = useRef<{ path: string | null | undefined; y: number }>({ path, y: 0 });
@@ -375,11 +409,13 @@ export function HtmlView({ content, path }: { content: string; path?: string | n
   const off = pluginId !== null && desired?.state === "stopped";
   // Not known yet whether it runs: nothing of it is shown (a plugin turned off is never painted).
   const pending = pluginId !== null && desired === null;
+  const fromBox = useBoxAssets(content, path, vaultRoot);
   const srcDoc = useMemo(() => {
     if (base === undefined) return null;
-    const html = path ? rewriteAssetUrls(content, path, !base) : content;
+    const page = fromBox ?? content;
+    const html = path ? rewriteAssetUrls(page, path, !base) : page;
     return injectHeadScripts(base ? withBase(html, base) : html, scrollRef.current.y, live);
-  }, [content, path, base, live]);
+  }, [content, fromBox, path, base, live]);
   const mode = useAppMode();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);

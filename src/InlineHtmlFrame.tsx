@@ -320,8 +320,9 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
   };
   return (
     <span ref={wrapRef} className={big ? "fixed inset-3 z-[60] flex flex-col rounded-md border border-border bg-background shadow-2xl overflow-hidden" : "block my-2 rounded-md border border-border/60 overflow-hidden"} data-el="chat-html-wrap" data-big={big ? "" : undefined}>
-      <span className="flex items-center gap-2 px-2 py-1 border-b border-border/60 bg-muted/40 text-[11px] text-muted-foreground shrink-0">
-        <span className="truncate flex-1" title={src}>{title}</span>
+      {/* The header bar drags the page into the tiles (src/tileDrag.ts startPageDrag), as the docked chat's header. */}
+      <span className="flex items-center gap-2 px-2 py-1 border-b border-border/60 bg-muted/40 text-[11px] text-muted-foreground shrink-0 cursor-grab" data-el="chat-html-head" data-page={viewerPath(src, vaultPath)} data-title={title}>
+        <span className="truncate flex-1" title={`${src} (drag into the viewer)`}>{title}</span>
         {!inProcess && <span className="hidden sm:inline opacity-70 whitespace-nowrap" data-el="chat-html-hint">Click the page, then use the keyboard</span>}
         {!inProcess && <button data-offer="app/chat-rows.inline" type="button" onClick={toggleBig} className="inline-flex items-center gap-1 hover:text-foreground" data-el="chat-html-larger" title={big ? "Back to the chat" : "Show the page large"}>
           {big ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />} {big ? "Smaller" : "Larger"}

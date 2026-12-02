@@ -53,7 +53,7 @@ import {
 import { startActivityWatch } from "./activity";
 import { clearSavedLayouts } from "./paneLayout";
 import { startTiles, zoomTile } from "./tiles";
-import { startChatRowDrag, startDevDragHook } from "./tileDrag";
+import { startChatRowDrag, startDevDragHook, startPageDrag } from "./tileDrag";
 import { MAIN_ID } from "./threads";
 import { afterVaultReady, bootMark } from "./bootTiming";
 import { isSecondWindow } from "./windowKind";
@@ -108,6 +108,7 @@ export default function App() {
   useEffect(() => startDevDragHook(), []);
   // The docked chat drags out into the tiles by its header, and moves there (src/chatDock.ts).
   useEffect(() => startChatDockDrag(), []);
+  useEffect(() => startPageDrag(), []);
   useEffect(() => watchDockedChat(), []);
 
   const setFiles = useStore((s) => s.setFiles);

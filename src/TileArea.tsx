@@ -7,7 +7,8 @@
 // past it (the spot across takes its room).
 import { memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { invoke } from "@tauri-apps/api/core";
+import { readForPane } from "./boxFiles";
+import { dropPage } from "./layoutOps";
 import { useStore } from "./store";
 import { MarkdownView } from "./MarkdownView";
 import { SettingsPane } from "./SettingsPane";
@@ -15,7 +16,6 @@ import { Transcript } from "./plugins/chat/Transcript";
 import { ChatScope } from "./chatScope";
 import { _boxChatSession } from "./boxChat";
 import { treeDrag } from "./dnd";
-import { isUnreadableAsText } from "./fileKind";
 import { cn } from "./lib/utils";
 import { HEAD_CONTROLS } from "./TileTitle";
 import { pressToDrag, tileDrag, type TileDragWhat } from "./tileDrag";
@@ -113,7 +113,7 @@ function targetAt(area: HTMLElement, x: number, y: number, dragged: string | nul
 }
 
 /** A drag of something not on screen yet: a chat with no tile, "+ New chat" or a project row (a tile: no). */
-const freshDrag = (w: TileDragWhat) => w.kind === "newChat" || (w.kind === "chat" && !onScreen({ chat: w.chatId }));
+const freshDrag = (w: TileDragWhat) => w.kind === "newChat" || (w.kind === "chat" && !onScreen({ chat: w.chatId })) || (w.kind === "page" && !onScreen({ file: w.path }));
 
 /** Dev only: where a drop landed, for the preview's interaction recorder (preview/runtime/record.ts). */
 const devDrop = (detail: Record<string, unknown>) => {
@@ -176,7 +176,7 @@ export function TileArea() {
       devDrop({ kind: "file", path: d.path.split("/").slice(-2).join("/"), spot: spotName(t.spot) });
       void (async () => {
         try {
-          const text = isUnreadableAsText(d.path) ? "" : await invoke<string>("read_text_file", { path: d.path });
+          const text = await readForPane(d.path);
           if (t.fill) openFilling({ file: d.path, text });
           else openAt({ file: d.path, text }, t.spot);
         } catch (err) {
@@ -191,7 +191,13 @@ export function TileArea() {
       zone = null;
       setTarget(null);
       if (!t) return false;
-      devDrop({ kind: d.what.kind, ...(d.what.kind === "chat" ? { chat: d.what.chatId } : d.what.kind === "tile" ? { moved: d.what.tileId } : { place: d.what.place }), title: d.what.title, spot: spotName(t.spot) });
+      devDrop({ kind: d.what.kind, ...(d.what.kind === "chat" ? { chat: d.what.chatId } : d.what.kind === "tile" ? { moved: d.what.tileId } : d.what.kind === "page" ? { path: d.what.path.split("/").slice(-2).join("/") } : { place: d.what.place }), title: d.what.title, spot: spotName(t.spot) });
+      if (d.what.kind === "page") {
+        // A page from a chat: the agent's own openInPane at that spot (one path; it reads the box's copy of a page
+        // this laptop does not have: not synced yet, or machine-local).
+        void dropPage(d.what.path, t.spot, !!t.fill).then((r) => r.ok || console.error("[tiles] page drop failed:", r.results));
+        return true;
+      }
       if (d.what.kind === "newChat") {
         // A new chat in that place, right where it was dropped (the same rules as any drop).
         const place = d.what.place;
