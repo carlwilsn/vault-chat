@@ -782,7 +782,15 @@ export class Engine {
       return p ? ensureProjectThread(this.d.vault, slug, p.name, revived) : null;
     }
     // A client's optimistic new chat (Carl asked for a separate one): the id it chose becomes the conversation's.
-    if (/^[A-Za-z0-9_-]{6,80}$/.test(convId) && !logOf(this.d.vault).has(convId)) return createConv(this.d.vault, { ...init, kind: "separate" } as Partial<EngineConv>, first, convId);
+    if (/^[A-Za-z0-9_-]{6,80}$/.test(convId) && !logOf(this.d.vault).has(convId)) {
+      const made = await createConv(this.d.vault, { ...init, kind: "separate" } as Partial<EngineConv>, first, convId);
+      const voice = this.voiceEarly.get(convId);
+      if (voice) {
+        this.voiceEarly.delete(convId);
+        this.emit(convId, { type: "meta", patch: voice });
+      }
+      return made;
+    }
     return null;
   }
 
@@ -1960,8 +1968,15 @@ export class Engine {
   private spoken = new Map<string, number>();
   /** A voice's fields on the conversation (server/voiceBrain.ts: voiceCall, voiceCue), as a meta record. */
   voiceNote(convId: string, patch: Record<string, unknown>): void {
-    if (this.picture(convId)) this.emit(convId, { type: "meta", patch });
+    if (this.picture(convId)) return this.emit(convId, { type: "meta", patch });
+    // A call on a chat not made yet (a new chat he calls into before his first line): its fields go in with the chat's
+    // first record, so a page following it knows the call is the voice and does not speak too (one voice per reply).
+    const v = { ...this.voiceEarly.get(convId), ...patch };
+    if (Object.values(v).every((x) => x === null)) this.voiceEarly.delete(convId);
+    else this.voiceEarly.set(convId, v);
   }
+  /** voiceNote fields for chats not made yet (target() writes them when it makes the chat). */
+  private voiceEarly = new Map<string, Record<string, unknown>>();
   /**
    * A voice is saying this chat's reply (a call's voice, or a page reading the chat aloud): `add` is the next piece as
    * it starts playing (spoken form). The chat shows only these captions while it talks (meta `saying`), and keeps them
