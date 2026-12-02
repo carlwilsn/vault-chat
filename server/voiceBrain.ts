@@ -245,6 +245,13 @@ export const isOpener = (text: string): boolean => {
   const t = text.trim();
   return !!t && t.split(/\s+/).length <= 3 && !/\?\s*$/.test(t) && !STOP_RE.test(t);
 };
+/** A line cut off mid-sentence: it ends on a dash, or on a word that cannot end one (and, or, the, of, to, a…). */
+export const UNFINISHED_MS = 2_500;
+export const isUnfinished = (text: string): boolean => {
+  const t = text.trim();
+  if (!t || /[.!?]["')\]]*$/.test(t)) return false;
+  return /[-\u2013\u2014]$/.test(t) || /\b(?:and|or|but|so|the|a|an|of|to|in|on|with|for|that|which|then|because|if|is|are|my|your|its|this)$/i.test(t);
+};
 /** "Don't spoil it" (and the like) asks for no answers until he lifts it ("just tell me", "next question"). */
 export const NO_SPOIL_RE = /\b(?:don'?t|do not|no)\s+spoil|\bdon'?t (?:give|tell) me the (?:answer|rest)|\bwithout (?:your|any) help\b|\btrying to (?:do|work out|figure out) (?:it|this|that|the rest) (?:myself|on my own)\b/i;
 export const SPOIL_OK_RE = /\b(?:you can spoil it|spoil it now|just tell me|tell me the answer|give me the answer|show me the (?:answer|solution)|next (?:question|problem)|new problem|(?:question|problem) (?:two|three|four|five|[2-9])\b|part (?:b|c|d|two|three)\b)/i;
@@ -767,6 +774,9 @@ async function completions(d: BrainDeps, req: IncomingMessage, res: ServerRespon
   const s: Sink = { res, id: `chatcmpl-${rid(6)}`, sent: 0, t0, tFirst: null, tDelta: null, deltas: 0, text: "", created: Math.floor(t0 / 1000), done: false, utt: c.utt,
     current: () => calls.get(c.id) === c && c.utt === s.utt && c.armed && !c.dropping && c.ownTurn };
   if (isOpener(text)) s.holdUntil = t0 + OPENER_MS;
+  // His line stopped mid-sentence ("…in Python and-": the turn model ended it at a breath): its answer waits for the
+  // rest, which joins it as one line (the held reply is dropped when he goes on).
+  else if (isUnfinished(text)) s.holdUntil = t0 + UNFINISHED_MS;
   if (!text) {
     // Nothing new from Carl (an empty turn): nothing to say.
     finishSink(c, s);

@@ -9,7 +9,7 @@ const logDir = mkdtempSync(join(tmpdir(), "vc-brain-test-"));
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { speechReady } from "../speakMath";
 import { toSpeech } from "../speakable";
-import { HOLD_MS, NO_SPOIL_NOTE, OPENER_MS, STOP_RE, isThinkingAloud, workCalibration, brainRoute, lastUserText, resetBrainForTests, voiceCallRules, sayLocal, type BrainDeps, type BrainEngine } from "../voiceBrain";
+import { HOLD_MS, NO_SPOIL_NOTE, isUnfinished, OPENER_MS, STOP_RE, isThinkingAloud, workCalibration, brainRoute, lastUserText, resetBrainForTests, voiceCallRules, sayLocal, type BrainDeps, type BrainEngine } from "../voiceBrain";
 
 type Fake = BrainEngine & { emit(ev: any): void; messages: any[]; talker: any; interrupted: number; running: boolean; stopped: number; notes: any[]; saids: any[] };
 
@@ -931,4 +931,12 @@ describe("the board, in step with the voice", () => {
     await fetch(`${base}/api/v1/brain/call/${c.id}/duck`, { method: "POST", headers: { "x-device": "1" }, body: JSON.stringify({ on: true }) });
     expect((await post(c, "cue", { cue: 3 })).status).toBe(409);
   });
+});
+
+it("a line cut off mid-sentence is unfinished (its answer waits for the rest); a whole line or a question is not", () => {
+  expect(isUnfinished("Let's write a small Adam optimizer in Python and-")).toBe(true);
+  expect(isUnfinished("Circle the")).toBe(true);
+  expect(isUnfinished("Explain attention.")).toBe(false);
+  expect(isUnfinished("What's this?")).toBe(false);
+  expect(isUnfinished("Zoom into the softmax")).toBe(false);
 });
