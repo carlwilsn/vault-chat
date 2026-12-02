@@ -34,6 +34,7 @@ import { PAGE_MARK, Speakable, boardSource, isBoardPiece, isCuePiece, speechPiec
 import { BOARD_RULES, LESSON_PAGE } from "./lessonPage";
 import { isCommentary } from "../src/convlog/commentary";
 import { speechReady } from "./speakMath";
+import { type TalkerKeys, type TalkerLine, alreadySaidNote, talkerOpener } from "./talker";
 
 export type BrainEngine = {
   message(b: { convId?: string | null; text?: string; context?: string; source?: string; via?: string; client?: string; clientMsgId?: string; continues?: boolean; unqueue?: string }): Promise<Record<string, unknown> | null>;
@@ -54,6 +55,8 @@ export type BrainEngine = {
   /** Stop the running turn and the work started since `since` (his previous line; server/engine stopWork). */
   stopWork?(convId: string, since?: number, stopped?: string[]): Promise<number>;
   /** What a voice on the conversation waits on (the waiting line's inputs). */
+  /** The conversation's last lines (his and the replies said), for the talker's opener (server/talker.ts). */
+  recent?(convId: string, n: number): TalkerLine[];
 };
 
 export type BrainDeps = {
@@ -78,6 +81,8 @@ export type BrainDeps = {
   /** The box's state folder (legacy engine preferences are ignored: there is one voice). */
   stateDir?: string | null;
   pipelineReady?: () => Promise<boolean>;
+  /** The talker's keys (the key store, by name); absent or empty: no talker, the agent speaks first. */
+  talkerKeys?: () => TalkerKeys;
   /** Put the board page in front of him on the laptop (Show), the first time a call draws on it. */
   showBoard?: (path: string) => void;
   pipelineState?: () => { wanted: boolean; running: boolean; settingUp: boolean; error: string | null; failure?: unknown };
@@ -229,6 +234,12 @@ type Call = {
   heldCues: { n: number; at: number | null }[];
   /** Board blocks dropped undrawn since his last line. */
   undrawn: number;
+  /** The talker's opener of the reply now starting: where its words begin in `spoken` (the reply's captions start there
+   *  once his line's turn starts; until then they wait, so the opener lands after his line in the chat). */
+  openerFrom: number | null;
+  /** The seam after the talker's opener: its last word's index in `spoken` and when that word started playing (the
+   *  gap to the agent's first word is logged: brain.jsonl "seam"). */
+  seam: { last: number; at: number | null } | null;
 };
 
 /** The assistant message streaming now: its pieces not yet said; `live` once it is clearly a reply (it is said as it
@@ -353,6 +364,8 @@ export async function startCall(d: BrainDeps, b: { convId?: unknown; device?: un
     played: 0,
     captioned: 0,
     replyEnded: false,
+    openerFrom: null,
+    seam: null,
   };
   engine.setTalker(convId, { model: call.model, rules: voiceCallRules(device), thinking });
   call.untap = engine.tap(convId, (ev) => onPi(d, call, ev));
@@ -505,8 +518,9 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
     // A new reply: the last one's cue is not this one's (a board that comes up now starts from this reply's blocks).
     if (c.pageBlocks) c.engine.voiceNote?.(c.convId, { voiceCue: null });
     c.pageBlocks = 0;
-    // A new reply: its captions start where the voice's words are now.
-    c.replyFrom = c.captioned = spokenWords(c.spoken).length;
+    // A new reply: its captions start where the voice's words are now (or where the talker's opener of it began).
+    c.replyFrom = c.captioned = c.openerFrom ?? spokenWords(c.spoken).length;
+    c.openerFrom = null;
     c.replyEnded = false;
     if (c.sink) c.sink.utt = c.utt;
     c.steer = null;
@@ -660,6 +674,17 @@ function writeChunk(s: Sink, text: string): void {
   }
   // The first SPOKEN words (a cue mark alone says nothing): brain.jsonl firstMs, what he waits for.
   if (s.tFirst == null && !/^\s*(?:\u27E6c\d+\u27E7\s*)*$/.test(text)) s.tFirst = Date.now();
+  const piece = (s.sent > 0 ? " " : "") + text;
+  s.sent++;
+  s.text += piece;
+  s.res.write(`data: ${JSON.stringify({ id: s.id, object: "chat.completion.chunk", created: s.created, model: "pi", choices: [{ index: 0, delta: { content: piece }, finish_reason: null }] })}\n\n`);
+}
+
+/** The talker's opener: said into his request at once (his line's turn is not armed yet; nothing else is in the
+ *  response before it). */
+function speakNow(s: Sink, text: string): void {
+  if (s.done) return;
+  s.tFirst ??= Date.now();
   const piece = (s.sent > 0 ? " " : "") + text;
   s.sent++;
   s.text += piece;
@@ -876,6 +901,24 @@ async function completions(d: BrainDeps, req: IncomingMessage, res: ServerRespon
   else if (SPOIL_OK_RE.test(text)) c.noSpoil = false;
   if (c.noSpoil) notes.push(NO_SPOIL_NOTE);
   if (isThinkingAloud(said)) notes.push(THINKING_ALOUD_NOTE);
+  // The talker: its opening clause is said now, while the agent thinks; the agent is told it and continues from it.
+  // Only for a new line he asked (not a steer of a running turn, a stop, an opener, half a line, thinking aloud).
+  const keys = d.talkerKeys?.();
+  if (keys && (keys.google || keys.openai) && process.env.VC_TALKER !== "off" && !c.engine.isRunning(c.convId) && !wentOn && !c.noSpoil && !STOP_RE.test(text) && !isOpener(text) && !isUnfinished(text) && !isThinkingAloud(said)) {
+    const ac = new AbortController();
+    res.once("close", () => ac.abort());
+    const preMs = Date.now() - t0;
+    const r = await talkerOpener({ line: said, recent: c.engine.recent?.(c.convId, 6) ?? [], keys, signal: ac.signal });
+    log(d, { ev: "talker", call: c.id, req: s.id, provider: r.provider, preMs, firstMs: r.firstMs, ms: r.ms, text: r.text, ...(r.error ? { error: r.error } : {}) });
+    if (calls.get(c.id) !== c || c.sink !== s || s.done) return;
+    if (r.text) {
+      c.openerFrom = spokenWords(c.spoken).length;
+      c.spoken += (c.spoken ? " " : "") + r.text;
+      c.seam = { last: spokenWords(c.spoken).length - 1, at: null };
+      speakNow(s, r.text);
+      notes.push(alreadySaidNote(r.text));
+    }
+  }
   const out = await c.engine.message({ convId: c.convId, text: said, source: "voice", ...(notes.length ? { context: notes.join("\n") } : {}), via: "voice", client: c.device, clientMsgId: `v-${s.id}`, ...(wentOn ? { continues: true } : {}) }).catch((e): Record<string, unknown> => ({ error: (e as Error).message }));
   // A newer completion/call may have overtaken native interrupt/acceptance.
   // The old input remains in pi's history, but cannot mutate the new transport.
@@ -918,6 +961,9 @@ export const spokenWords = (t: string): string[] => t.split(/\s+/).filter((w) =>
 function boardCue(d: Pick<BrainDeps, "logDir" | "showBoard">, c: Call, b: any): { status: number; body: Record<string, unknown> } {
   c.lastActive = Date.now();
   if (b?.cut && typeof b.cut === "object") {
+    if (c.openerFrom !== null) c.replyFrom = c.openerFrom;
+    c.openerFrom = null;
+    c.seam = null;
     const words = spokenWords(c.spoken);
     const heard = typeof b.cut.words === "number" && b.cut.words >= 0 ? Math.min(b.cut.words, words.length) : words.length;
     const pending = drawCues(c);
@@ -938,7 +984,18 @@ function boardCue(d: Pick<BrainDeps, "logDir" | "showBoard">, c: Call, b: any): 
   }
   if (typeof b?.said === "number" && b.cue === undefined) {
     // The voice has played this many words since the last cut: the chat's captions follow it.
+    const before = c.played;
     c.played = Math.max(c.played, Math.floor(b.said));
+    const sm = c.seam;
+    if (sm && c.played > before) {
+      const at = typeof b.at === "number" ? b.at * 1000 : Date.now();
+      // Word k starts playing when the count passes k: the opener's last word, then the agent's first.
+      if (sm.at === null && c.played > sm.last && before <= sm.last) sm.at = at;
+      if (sm.at !== null && c.played > sm.last + 1) {
+        log(d, { ev: "seam", call: c.id, gapMs: Math.round(at - sm.at) });
+        c.seam = null;
+      }
+    }
     captions(c);
     return { status: 200, body: { ok: true } };
   }
@@ -974,7 +1031,7 @@ function boardCue(d: Pick<BrainDeps, "logDir" | "showBoard">, c: Call, b: any): 
  *  all written and all played, it was said whole (engine said()). */
 function captions(c: Call): void {
   const words = spokenWords(c.spoken);
-  const upto = Math.min(c.played, words.length);
+  const upto = Math.min(c.played, words.length, c.openerFrom ?? Infinity);
   if (upto > c.captioned) {
     const add = words.slice(Math.max(c.captioned, c.replyFrom), upto).join(" ");
     c.captioned = upto;

@@ -184,6 +184,42 @@ describe("voice with one brain", () => {
     expect(said).not.toContain("**");
   });
 
+  it("the talker's opening clause is said first, and the agent is told it was already said (glue: no tools, no memory)", async () => {
+    const { startCall } = await import("../voiceBrain");
+    const real = globalThis.fetch;
+    const enc = new TextEncoder();
+    globalThis.fetch = (async (u: any, init?: any) => {
+      if (!String(u).includes("generativelanguage")) return real(u, init);
+      const body = new ReadableStream({ start(c) { c.enqueue(enc.encode(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "Softmax turns scores into probabilities." }] } }] })}\n\n`)); c.close(); } });
+      return new Response(body, { status: 200 });
+    }) as typeof fetch;
+    try {
+      const deps = { vault: "/v", engine: async () => eng, elKey: () => "k", voiceId: () => "v", botUrl: "", selfUrl: "", logDir, talkerKeys: () => ({ google: "g", openai: null }) };
+      const r = await startCall(deps, { convId: "conv-123456", device: "laptop" });
+      const srv = createServer(async (req, res) => {
+        const url = new URL(req.url ?? "/", "http://x");
+        const body = async () => { const ch: Buffer[] = []; for await (const c of req) ch.push(c as Buffer); return JSON.parse(Buffer.concat(ch).toString() || "{}"); };
+        await brainRoute(deps, req, res, url.pathname, req.method ?? "GET", true, body);
+      });
+      await new Promise<void>((ok) => srv.listen(0, "127.0.0.1", () => ok()));
+      const b2 = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+      const p = fetch(`${b2}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${r.body.token}`, "content-type": "application/json" }, body: JSON.stringify({ messages: [{ role: "user", content: "what does softmax do" }], stream: true }) });
+      await until(() => eng.messages.length);
+      expect(eng.messages[0].context).toContain("«Softmax turns scores into probabilities.»");
+      eng.emit({ type: "vc_turn_start", kind: "user", origin: "voice" });
+      eng.emit(delta("It exponentiates each score and divides by the sum, so they add to one. "));
+      eng.emit({ type: "message_end", message: { role: "assistant" } });
+      eng.emit({ type: "vc_turn_end", status: "completed" });
+      const said = (await sse(await p)).filter((l) => l !== "[DONE]").map((l) => JSON.parse(l).choices[0].delta.content ?? "").join("");
+      expect(said.startsWith("Softmax turns scores into probabilities.")).toBe(true);
+      expect(said).toContain("It exponentiates each score");
+      expect(brainEvents().some((e) => e.ev === "talker" && e.provider === "gemini")).toBe(true);
+      await new Promise((ok) => srv.close(ok));
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+
   it("progress commentary written beside a tool call is never spoken; the answer after the tool is (any model: GPT-6.1 Sol's 'I'll check…' preamble)", async () => {
     const c = await call();
     const p = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: "what's in chan work" }] }) });

@@ -156,6 +156,10 @@ def make_tts(call: dict):
             # The brain already sends whole speakable pieces (server/speakable.ts): synthesise each as it comes, no
             # second round of sentence buffering here (it held a first clause until the sentence ended).
             text_aggregation_mode=TextAggregationMode.TOKEN if BRAIN == "pi" else TextAggregationMode.SENTENCE,
+            # Each piece is a whole clause or sentence: synthesise it at once. TOKEN mode otherwise leaves ElevenLabs'
+            # own chunk schedule on, which held a short piece (the talker's opener) until ~120 characters or the end
+            # of the reply arrived (the talker bench, 2026-12-02: opener ready at 0.43 s, heard at 3.4 s).
+            auto_mode=True if BRAIN == "pi" else None,
         )
     if tts == "kokoro":
         from pipecat.services.tts_service import TextAggregationMode

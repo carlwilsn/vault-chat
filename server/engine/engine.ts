@@ -2042,6 +2042,17 @@ export class Engine {
   private saying = new Map<string, Saying<Live>>();
   /** A cut reply's record being made: his next turn starts after it. */
   private cutting = new Map<string, Promise<void>>();
+  /** The chat's last `n` lines with words (his and the replies), oldest first: the talker's context (server/talker.ts). */
+  recent(convId: string, n: number): { role: "carl" | "you"; text: string }[] {
+    const items = this.picture(convId)?.items ?? [];
+    const out: { role: "carl" | "you"; text: string }[] = [];
+    for (let i = items.length - 1; i >= 0 && out.length < n; i--) {
+      const it = items[i]!;
+      if ((it.kind === "user" || it.kind === "assistant") && it.text?.trim()) out.push({ role: it.kind === "user" ? "carl" : "you", text: it.text.trim().slice(0, 600) });
+    }
+    return out.reverse();
+  }
+
   /** A voice is saying this chat's reply now. */
   sayingNow(convId: string): boolean {
     return this.saying.has(convId);

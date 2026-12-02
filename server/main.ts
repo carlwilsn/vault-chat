@@ -464,6 +464,7 @@ async function main(): Promise<void> {
       vault: v.path,
       engine: async () => engineOf(v),
       elKey: () => keyValue(ELEVENLABS_VOICE_KEY),
+      talkerKeys: () => ({ google: keyValue("GOOGLE_API_KEY"), openai: keyValue("OPENAI_API_KEY") }),
       voiceId: () => String(readSetting("voice") ?? "nPczCjzI2devNBz1zQrb"),
       elevenlabsPluginOn: () => !pluginStopped(cfg.vault, ELEVENLABS_VOICE_PLUGIN),
       localVoiceReady,
