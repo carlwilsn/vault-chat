@@ -62,7 +62,65 @@ function build(ctx: BuildCtx): void {
   ctx.conversations([conv(ctx.now, DESKTOP)]);
 }
 
+// R code in a note reads as it does in the chat (highlighted, a rounded panel,
+// long lines scroll instead of wrapping), in the viewer and in the live editor.
+const CODE_NOTE = "R code.md";
+const CODE_CONV = "c-markdown-code";
+const R_CODE = [
+  "# Route 2: grid. Score, normalize, then sample to get stats",
+  "grid   <- seq(0, 15, length.out = 1000)",
+  "score  <- sapply(grid, function(l) prod(dpois(y, l))) * dgamma(grid, 2, 0.5)",
+  "lambda <- sample(grid, 1e5, replace = TRUE, prob = post)",
+  "",
+  "ratio <- sapply(lambda[1:1e4], function(l) {",
+  "  z <- rpois(5, l)",
+  "  var(z) / mean(z)",
+  "})",
+  'obs   <- var(y) / mean(y)                      # real data: 2.5 / 5 = 0.5',
+  'mean(ratio <= obs)                             # 0.26: 26% of fake datasets look like ours',
+].join("\n");
+const CODE_MD = `# Posterior predictive check\n\nThe grid route, then the check:\n\n\`\`\`r\n${R_CODE}\n\`\`\`\n\nIn a list:\n\n- the same check\n\n  \`\`\`r\n  mean(ratio <= obs)                             # 0.26: 26% of fake datasets look like ours\n  \`\`\`\n\nText after the code.\n`;
+
+function buildCode(ctx: BuildCtx): void {
+  ctx.write(CODE_NOTE, CODE_MD);
+  ctx.conversations([
+    {
+      id: CODE_CONV,
+      title: "R code in a reply",
+      source: "manual",
+      status: "idle",
+      unread: false,
+      createdAt: ctx.now - 30 * MIN,
+      lastActivityAt: ctx.now - 29 * MIN,
+      messages: [
+        { role: "user", content: "Show me the grid route and the check." },
+        { role: "assistant", content: CODE_MD.replace(/^# .*\n\n/, "") },
+      ],
+    },
+  ]);
+}
+
 export const markdownScenarios: Scenario[] = [
+  {
+    id: "markdown-code",
+    title: "Markdown — R code in a note, as the chat shows it",
+    group: "Markdown",
+    notes: "A note with R blocks (one long-line comment) in the viewer, the same text as a chat reply beside it: both highlighted, a rounded panel, long lines scroll. Ctrl+E: the live editor shows the blocks the same way until the cursor goes into one.",
+    build: buildCode,
+    activeConversation: CODE_CONV,
+    open: [{ file: CODE_NOTE, mode: "view" }, { chat: true }, { conversation: CODE_CONV }, { sleep: 800 }],
+    surfaces: ["desktop"],
+  },
+  {
+    id: "markdown-code-edit",
+    title: "Markdown — R code in the live editor",
+    group: "Markdown",
+    notes: "The R note in the live editor beside the chat: blocks render as in the chat; click one to edit its source.",
+    build: buildCode,
+    activeConversation: CODE_CONV,
+    open: [{ file: CODE_NOTE, mode: "edit" }, { chat: true }, { conversation: CODE_CONV }, { sleep: 800 }],
+    surfaces: ["desktop"],
+  },
   {
     id: "markdown-corpus",
     title: "Markdown — the corpus in the viewer, a chat reply and the phone",

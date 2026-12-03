@@ -158,7 +158,7 @@ const liveTheme = EditorView.theme({
     width: "1ch",
   },
   ".cm-fenced-line": {
-    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+    fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
     fontSize: "0.9em",
     background: "hsl(var(--muted) / 0.5)",
   },
@@ -206,6 +206,8 @@ const liveTheme = EditorView.theme({
   ".cm-tex-sub": { color: "hsl(var(--tex-sub))", fontStyle: "normal" },
   ".cm-tex-num": { color: "hsl(var(--tex-num))", fontStyle: "normal" },
   ".cm-tex-esc": { color: "hsl(var(--tex-esc))", fontStyle: "normal" },
+  // A rendered code block (pre styles: App.css, shared with the viewer). Spacing is the wrapper's padding (see below).
+  ".cm-code-block": { display: "block", padding: "0.6em 0" },
   ".cm-html-block": {
     display: "block",
     padding: "0.25em 0",

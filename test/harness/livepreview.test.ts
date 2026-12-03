@@ -135,3 +135,30 @@ test("a vault page in image syntax is the live page widget, its src resolved aga
   });
   assert.ok(same);
 });
+
+test("live editor: a fenced code block renders as the viewer and the chat show it, its source when the cursor is in it", () => {
+  const long = "mean(ratio <= obs)                             # 0.26: 26% of fake datasets look like ours";
+  const doc = "Before\n\n```r\nf <- function(l) {\n  z <- rpois(5, l)\n}\n" + long + "\n```\n\n- item\n\n  ```r\n  g <- function() {\n    TRUE\n  }\n  ```\n\nAfter\n";
+  const widgets = (cursor: number) => {
+    const state = EditorState.create({ doc, selection: EditorSelection.cursor(cursor), extensions: [markdown({ extensions: [Table, DisplayMath] }), currentFileField] });
+    const tree = ensureSyntaxTree(state, state.doc.length, 10_000)!;
+    const out: Array<{ text: string; src: string }> = [];
+    buildDecorations(state, tree).between(0, doc.length, (from, to, value) => {
+      const w = (value.spec as { widget?: { kind?: string; src?: string } }).widget;
+      if (w?.kind === "code") out.push({ text: doc.slice(from, to), src: w.src! });
+    });
+    return out;
+  };
+  const both = widgets(0);
+  assert.equal(both.length, 2, "both blocks render");
+  assert.ok(both[0].text.startsWith("```r") && both[0].text.endsWith("```"), "the whole block, fences included");
+  assert.ok(both[1].src.includes("\ng <- function() {\n  TRUE\n}\n"), "a list item's indent goes, the code's own stays");
+  const html = markdownHtml(both[0].src, "note");
+  assert.match(html, /<pre><code class="hljs language-r">/, "highlighted as the viewer's and the chat's");
+  assert.match(html, /hljs-comment/);
+  assert.ok(html.includes("look like ours"), "the long line is one line");
+  // The cursor inside the first block: its source, the other stays rendered.
+  const inside = widgets(doc.indexOf("rpois"));
+  assert.equal(inside.length, 1);
+  assert.ok(inside[0].text.includes("g <- function()"));
+});

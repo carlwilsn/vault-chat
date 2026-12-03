@@ -28,34 +28,85 @@ import { changedRev, onFileChanged, useChangedFiles } from "./changedFiles";
 
 const hideDeco = Decoration.replace({});
 
-/** A rendered fragment of markdown (a table, an HTML block), through the
- *  viewer's pipeline. Block quote / list prefixes on its lines go first. */
+/** A rendered fragment of markdown (a table, an HTML block, a fenced code
+ *  block), through the viewer's pipeline. Block quote / list prefixes on its
+ *  lines go first. */
 class RenderedBlockWidget extends WidgetType {
   constructor(
     readonly src: string,
-    readonly kind: "table" | "html",
+    readonly kind: "table" | "html" | "code",
   ) {
     super();
   }
   eq(other: RenderedBlockWidget) {
     return other.src === this.src && other.kind === this.kind;
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const wrap = document.createElement("div");
     // Spacing is PADDING on the wrapper, not margin on the table: CodeMirror
     // measures a block widget by its border-box height, which excludes
     // margin — a margin makes clicks below it land too low. (note 2c611cee)
-    wrap.className = this.kind === "table" ? "cm-table-wrap" : "cm-html-block";
+    // A code block is the viewer's (and the chat's) own: highlight.js colours, a rounded panel, long lines scroll.
+    wrap.className = this.kind === "table" ? "cm-table-wrap" : this.kind === "code" ? "cm-code-block" : "cm-html-block";
     // Rendered HTML flows as HTML: the editor's `white-space: pre-wrap` would
     // turn the whitespace between tags into blank lines above the table.
     wrap.style.whiteSpace = "normal";
     wrap.innerHTML = markdownHtml(this.src, "note").trim();
     if (this.kind === "table") wrap.querySelectorAll("table").forEach((t) => t.classList.add("cm-table"));
+    if (this.kind === "code") wrap.addEventListener("mousedown", (e) => this.clickIntoCode(view, wrap, e));
     return wrap;
   }
-  ignoreEvent() {
-    return false;
+  /** A click on rendered code puts the cursor at that character of its source
+   *  (the block opens as source there), not at the block's end; a press on its
+   *  horizontal scrollbar just scrolls. */
+  private clickIntoCode(view: EditorView, wrap: HTMLElement, e: MouseEvent) {
+    if (e.button !== 0) return;
+    const pre = wrap.querySelector("pre");
+    const code = pre?.querySelector("code");
+    if (!pre || !code) return;
+    if (e.target === pre && e.offsetY > pre.clientTop + pre.clientHeight) return; // the scrollbar
+    e.preventDefault();
+    const lines = this.src.split("\n"); // [fence, ...body, fence]
+    let row = 0;
+    let col = 0;
+    const hit = caretAt(e.clientX, e.clientY);
+    if (hit && code.contains(hit.node)) {
+      const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+      let before = "";
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (n === hit.node) {
+          before += (n.textContent ?? "").slice(0, hit.offset);
+          break;
+        }
+        before += n.textContent ?? "";
+      }
+      row = before.split("\n").length - 1;
+      col = before.length - before.lastIndexOf("\n") - 1;
+    }
+    const doc = view.state.doc;
+    const first = doc.lineAt(view.posAtDOM(wrap));
+    const n = Math.min(first.number + 1 + row, first.number + Math.max(1, lines.length - 2), doc.lines);
+    const line = doc.line(n);
+    const own = lines[Math.min(row + 1, lines.length - 1)] ?? "";
+    const pos = Math.min(line.to, line.from + Math.max(0, line.length - own.length) + col);
+    view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+    view.focus();
   }
+  ignoreEvent(e: Event) {
+    // Rendered code takes its own presses (clickIntoCode); everything else goes to the editor.
+    return this.kind === "code" && e.type === "mousedown";
+  }
+}
+
+/** The text node and offset under a point (caretPositionFromPoint where there is one). */
+function caretAt(x: number, y: number): { node: Node; offset: number } | null {
+  const d = document as Document & { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null };
+  if (d.caretPositionFromPoint) {
+    const p = d.caretPositionFromPoint(x, y);
+    return p ? { node: p.offsetNode, offset: p.offset } : null;
+  }
+  const r = document.caretRangeFromPoint?.(x, y);
+  return r ? { node: r.startContainer, offset: r.startOffset } : null;
 }
 
 class BulletWidget extends WidgetType {
@@ -331,6 +382,21 @@ function dedentBlock(src: string): string {
     .join("\n");
 }
 
+/** A fenced block's source with its quote / list prefix (the fence line's
+ *  own, as long as each line has it) taken off, its indentation kept. */
+function stripFencePrefix(src: string): string {
+  const lines = src.split("\n");
+  const prefix = /^[ \t]*(?:>[ \t]?)*[ \t]*/.exec(lines[0])![0];
+  if (!prefix) return src;
+  return lines
+    .map((l) => {
+      let i = 0;
+      while (i < prefix.length && i < l.length && (l[i] === prefix[i] || (/[ \t]/.test(l[i]) && /[ \t]/.test(prefix[i])))) i++;
+      return l.slice(i);
+    })
+    .join("\n");
+}
+
 const INLINE_NODES = new Set(["StrongEmphasis", "Emphasis", "InlineCode", "Link"]);
 
 /** `tree`: the parse to read (tests pass a complete one; the editor reads
@@ -477,6 +543,14 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
         }
         const firstIsFence = /^\s*(?:>\s?)*\s*(```|~~~)/.test(startLine.text);
         const lastIsFence = endLine.number !== startLine.number && /^\s*(?:>\s?)*\s*(```|~~~)\s*$/.test(endLine.text);
+        // A whole block, cursor outside it: rendered as the viewer and the chat show it (highlighted, no wrapping).
+        // Click into it (or move the cursor onto it) for its source. A ```widget block stays source (the viewer mounts it).
+        if (!a && firstIsFence && lastIsFence && info !== "widget") {
+          const src = stripFencePrefix(doc.sliceString(startLine.from, endLine.to));
+          builder.push(Decoration.replace({ widget: new RenderedBlockWidget(src, "code"), block: true }).range(startLine.from, endLine.to));
+          widgetBlocks.push([startLine.from, endLine.to]);
+          return false;
+        }
         for (let ln = startLine.number; ln <= endLine.number; ln++) {
           builder.push(Decoration.line({ class: "cm-fenced-line" }).range(doc.line(ln).from));
         }

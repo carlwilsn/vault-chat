@@ -258,10 +258,12 @@
   .prose-md code {
     @apply bg-muted px-1.5 py-0.5 rounded text-[0.9em] font-mono;
   }
-  .prose-md pre {
+  /* A note's code block, in the viewer and as the live editor's widget (src/livePreview.ts): the chat's panel. */
+  .prose-md pre, .cm-code-block pre {
     @apply bg-muted/60 border border-border/60 rounded-lg p-4 my-3 overflow-auto text-[13px] font-mono;
   }
-  .prose-md pre code { @apply bg-transparent p-0; }
+  .prose-md pre code, .cm-code-block pre code { @apply bg-transparent p-0; }
+  .cm-code-block pre { @apply my-0; }
   .prose-md ul { @apply my-3 pl-6 list-disc; }
   .prose-md ol { @apply my-3 pl-6 list-decimal; }
   .prose-md li { @apply my-1; }
