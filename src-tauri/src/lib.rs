@@ -5907,6 +5907,22 @@ pub fn run() {
             std::thread::spawn(move || responder.respond(vault_page::respond(&request)));
         })
         .on_window_event(|window, event| {
+            // The app's own page follows its window's size on every resize (Windows Snap to half / a quarter,
+            // Win+arrows, maximize / restore, a move to a screen of another scale). wry 0.54 sizes it from a WM_SIZE
+            // hook on the window, and dropping any native view laid over that window (web_embed.rs: an inline or
+            // background web page, made with build_as_child) removes that hook too (its InnerWebView::drop detaches the
+            // parent subclass whether or not the view was a child). After the first such page closed, the window
+            // resized but the page in it kept its old size: laid out at full width and clipped in a half-screen
+            // window, the title bar buttons and the chat off its edge (Carl 12-02). So it is sized here on every resize
+            // of every app window (a no-op while the hook still works). Windows only: elsewhere no such hook.
+            #[cfg(windows)]
+            {
+                match event {
+                    tauri::WindowEvent::Resized(size) => fit_app_webview(window, *size),
+                    tauri::WindowEvent::ScaleFactorChanged { new_inner_size, .. } => fit_app_webview(window, *new_inner_size),
+                    _ => {}
+                }
+            }
             // The agent's Drive window (src/driveHost.ts) belongs to the main window: it goes with it. Left alone it
             // kept the process alive with no main window (its keep-warm timer lived in main), as an undecorated
             // window Carl could not close (2026-11-17, v0.9.38).
@@ -6284,5 +6300,22 @@ mod github_auth_tests {
                 version
             );
         }
+    }
+}
+
+#[cfg(windows)]
+/// The app's own webview in `window` (its content, not a page laid over it) to the window's whole client area, `size`
+/// (physical px). Nothing while minimized (0×0). See on_window_event.
+fn fit_app_webview(window: &tauri::Window, size: tauri::PhysicalSize<u32>) {
+    use tauri::Manager;
+    if size.width == 0 || size.height == 0 {
+        return;
+    }
+    if let Some(w) = window.app_handle().get_webview_window(window.label()) {
+        let webview: &tauri::Webview = w.as_ref();
+        let _ = webview.set_bounds(tauri::Rect {
+            position: tauri::PhysicalPosition::new(0, 0).into(),
+            size: size.into(),
+        });
     }
 }
