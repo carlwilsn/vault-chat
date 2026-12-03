@@ -228,6 +228,12 @@ test("laptop files: list, read, write and copy out reach only the user profile, 
   mk("OneDrive - Northwestern/IEMS 303/readme.txt", "hello from OneDrive\n");
   mk("OneDrive - Northwestern/IEMS 303/big.txt", "a".repeat(20_000));
   mk("OneDrive - Northwestern/IEMS 303/tiny.bin", "\u0000\u0001\u0002");
+  // A synced SharePoint library's organisation folder: no OneDrive in its name, only its desktop.ini (as on Carl's laptop).
+  mk("Northwestern University/desktop.ini", "[.ShellClassInfo]\r\nIconResource=C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe,6\r\n");
+  mk("Northwestern University/Moses Chan - iems-303-2027SP/syllabus.txt", "syllabus");
+  // A known folder's desktop.ini without OneDrive, and a folder merely named like OneDrive's temp: neither is one.
+  mk("Documents/desktop.ini", "[.ShellClassInfo]\r\nLocalizedResourceName=@%SystemRoot%\\system32\\shell32.dll,-21770\r\nIconResource=%SystemRoot%\\system32\\imageres.dll,-112\r\n");
+  mk("OneDriveCloudTemp/x.tmp");
   mk("AppData/Local/Google/Chrome/User Data/Default/Cookies", "secret");
   mk(".ssh/id_ed25519", "secret");
   mk("Documents/id_rsa", "secret");
@@ -265,14 +271,18 @@ test("laptop files: list, read, write and copy out reach only the user profile, 
   const off = model.onTreeEvent((n, d) => events.push([n, d]));
 
   // The state names the profile and its OneDrive folders.
-  assert.deepEqual(await read("laptop"), { home, oneDrive: [`${home}/OneDrive - Northwestern`] });
+  assert.deepEqual(await read("laptop"), { home, oneDrive: [`${home}/Northwestern University`, `${home}/OneDrive - Northwestern`] });
+  // desktop.ini is read as Windows writes it: UTF-8/ANSI or UTF-16 LE with a BOM.
+  const ini = "[.ShellClassInfo]\r\nIconResource=C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe,6\r\n";
+  assert.equal(laptop.oneDriveIni(new Uint8Array([0xff, 0xfe, ...Buffer.from(ini, "utf16le")])), true);
+  assert.equal(laptop.oneDriveIni(new TextEncoder().encode("[.ShellClassInfo]\r\nIconResource=%SystemRoot%\\system32\\imageres.dll,-112\r\n")), false);
   // The profile listed: AppData, NTUSER and dot folders left out, and it says so.
   const top = await ok("laptopList", {});
   assert.equal(top.path, home);
-  assert.deepEqual(top.entries.map((e: any) => e.name), ["Documents", "OneDrive - Northwestern"]);
+  assert.deepEqual(top.entries.map((e: any) => e.name), ["Documents", "Northwestern University", "OneDrive - Northwestern", "OneDriveCloudTemp"]);
   assert.match(top.withheld, /2 entries not listed/);
   const docs = await ok("laptopList", { path: "~/Documents" });
-  assert.deepEqual(docs.entries, [{ name: "notes.txt", size: 5 }]);
+  assert.deepEqual(docs.entries, [{ name: "desktop.ini", size: 138 }, { name: "notes.txt", size: 5 }]);
   const od = await ok("laptopList", { path: `${home.replace(/\//g, "\\")}\\OneDrive - Northwestern\\IEMS 303` });
   assert.deepEqual(od.entries.map((e: any) => [e.name, e.size]), [["big.txt", 20_000], ["readme.txt", 20], ["tiny.bin", 3]]);
   // Outside the profile, or a secret store: refused, saying why.

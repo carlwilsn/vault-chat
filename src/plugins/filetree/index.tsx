@@ -106,7 +106,7 @@ export function fileTreeOffers(): Offers {
         },
       },
       laptop: {
-        description: "This laptop beyond the vault: its user profile (home), where the laptop actions reach, and its OneDrive folders; null outside the laptop app.",
+        description: "This laptop beyond the vault: its user profile (home), where the laptop actions reach, and its OneDrive folders (OneDrive, OneDrive - <Org>, and <Org>: the folder of synced SharePoint libraries); null outside the laptop app.",
         read: () => laptopRoots(),
       },
       rows: {

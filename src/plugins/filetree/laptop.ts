@@ -158,14 +158,33 @@ export async function copyToLaptop(sources: string[], to: unknown) {
   return { to: dst, copies };
 }
 
-/** The profile and its OneDrive folders (state; listed at most once a minute). */
+/** True when a folder's desktop.ini (UTF-8/ANSI or UTF-16, as Windows writes either) names OneDrive: Explorer gives
+ *  OneDrive's own folders that icon, and a synced shared library's organisation folder ("Northwestern University",
+ *  beside "OneDrive - Northwestern University") carries no other mark the shell can read. */
+export function oneDriveIni(bytes: Uint8Array): boolean {
+  const s = new TextDecoder(bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : "utf-8").decode(bytes).replace(/\0/g, "");
+  return /^\s*IconResource\s*=.*\bOneDrive(\.exe|\b)/im.test(s);
+}
+
+/** The profile and its OneDrive folders (state; listed at most once a minute): the top-level folders named OneDrive
+ *  ("OneDrive", "OneDrive - <Org>") and those whose desktop.ini names OneDrive (synced SharePoint libraries' "<Org>"). */
 let rootsCache: { at: number; v: unknown } | null = null;
 export async function laptopRoots(now = Date.now()): Promise<unknown> {
   if (rootsCache && now - rootsCache.at < 60_000) return rootsCache.v;
   try {
     const home = await laptopHome();
-    const all = await invoke<Entry[]>("list_dir", { path: home });
-    const v = { home, oneDrive: all.filter((e) => e.is_dir && /^onedrive\b/i.test(e.name)).map((e) => fwd(e.path)) };
+    const dirs = (await invoke<Entry[]>("list_dir", { path: home })).filter((e) => e.is_dir && !withheld(e.name));
+    const marked = await Promise.all(
+      dirs.map(async (e) => {
+        if (/^onedrive\b/i.test(e.name)) return true;
+        try {
+          return oneDriveIni(new Uint8Array(await invoke<number[]>("read_binary_file", { path: `${fwd(e.path)}/desktop.ini` })));
+        } catch {
+          return false;
+        }
+      }),
+    );
+    const v = { home, oneDrive: dirs.filter((_, i) => marked[i]).map((e) => fwd(e.path)) };
     rootsCache = { at: now, v };
     return v;
   } catch {
