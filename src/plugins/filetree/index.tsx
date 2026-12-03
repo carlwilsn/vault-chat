@@ -24,6 +24,7 @@ import {
   hideName,
   loadHidden,
   moveEntries,
+  notifyTree,
   onTreeEvent,
   openFile,
   patternOf,
@@ -37,6 +38,7 @@ import {
   unhide,
   useTree,
   visibleItems, uploadInto } from "./model";
+import { copyToLaptop, guardLaptop, laptopHome, laptopRoots, listLaptop, readLaptop, writeLaptop } from "./laptop";
 
 const S = () => useStore.getState();
 /** The rows the state lists at most (a whole vault open is thousands). */
@@ -66,6 +68,7 @@ const paths = (a: Record<string, unknown>, key = "paths"): string[] => {
 const rels = (ps: Iterable<string>) => [...ps].map((p) => relOf(p));
 
 const PATH = { type: "string", description: "A vault-relative path, as the state lists it." };
+const LAPTOP = { type: "string", description: 'A path on this laptop: absolute (C:\\Users\\…\\OneDrive\\…), "~/…" or relative to the user profile. Only inside the profile; never AppData, dot folders or key files.' };
 const PATHS = { type: "array", items: { type: "string" }, description: "Vault-relative paths." };
 
 /** The plugin's offers (exported for tests). */
@@ -101,6 +104,10 @@ export function fileTreeOffers(): Offers {
           const lines = useTree.getState().hiddenLines;
           return { paths: lines.filter((l) => !patternOf(l)), patterns: lines.map(patternOf).filter(Boolean) };
         },
+      },
+      laptop: {
+        description: "This laptop beyond the vault: its user profile (home), where the laptop actions reach, and its OneDrive folders; null outside the laptop app.",
+        read: () => laptopRoots(),
       },
       rows: {
         description: `The rows the tree shows now, in order (path, dir, depth, open, and a nested git repo's markers: gitDirty = its uncommitted changes, gitWarn = why it won't sync), at most ${ROWS_MAX}, and how many there are.`,
@@ -230,18 +237,55 @@ export function fileTreeOffers(): Offers {
         },
       },
       upload: {
-        description: "Upload files from this laptop's disk into a vault folder, as the tree's Upload… does (each copied, renamed on a clash; one commit): sources are absolute laptop paths; into a vault folder (left out: the selected folder, else the vault). Only when Carl asks.",
+        description: "Upload files or folders from this laptop's disk into a vault folder, as the tree's Upload… does (each copied, renamed on a clash; one commit): sources are laptop paths (in the user profile, as laptopList's); into a vault folder (left out: the selected folder, else the vault). Then they sync to the box.",
         args: { type: "object", properties: { sources: { type: "array", items: { type: "string" } }, into: PATH }, required: ["sources"], additionalProperties: false },
         run: async (a) => {
           const v = S().vaultPath;
           if (!v) throw new Error("no vault is open");
           const dir = a.into !== undefined ? entryAt(a.into) : null;
           if (dir && !dir.is_dir) throw new Error(`${relOf(dir.path)} is not a folder`);
-          const srcs = Array.isArray(a.sources) ? a.sources.map(String) : [];
+          const home = await laptopHome();
+          const srcs = Array.isArray(a.sources) ? a.sources.map((p) => guardLaptop(p, home)) : [];
           if (!srcs.length) throw new Error("sources: the laptop paths to upload");
           const made = await uploadInto(dir?.path ?? useTree.getState().selectedDir ?? v, srcs);
           if (!made.length) throw new Error("nothing was copied (see the app's log)");
           return { uploaded: made.map((p) => relOf(p)) };
+        },
+      },
+      laptopList: {
+        description: "List a folder on this laptop outside the vault (path left out: the user profile, where OneDrive, Documents, Downloads are): names, folders, file sizes. Read only.",
+        args: { type: "object", properties: { path: LAPTOP }, additionalProperties: false },
+        run: (a) => listLaptop(a.path),
+      },
+      laptopRead: {
+        description: "Read a file on this laptop outside the vault: text 8000 characters at a time (offset: where to go on), a binary file under 6 KB as base64; a bigger binary (a PDF): upload it into the vault and read it on the box.",
+        args: { type: "object", properties: { path: LAPTOP, offset: { type: "integer", minimum: 0 } }, required: ["path"], additionalProperties: false },
+        run: async (a) => {
+          const r = await readLaptop(a.path, Number(a.offset) || 0);
+          notifyTree("laptopRead", { path: r.path, size: r.size });
+          return r;
+        },
+      },
+      laptopWrite: {
+        description: "Write a new text file on this laptop outside the vault (its folders made). Never overwrites: a file already there is an error and stays as it was.",
+        args: { type: "object", properties: { path: LAPTOP, text: { type: "string" } }, required: ["path", "text"], additionalProperties: false },
+        run: async (a) => {
+          const r = await writeLaptop(a.path, String(a.text ?? ""));
+          notifyTree("laptopWritten", r);
+          return r;
+        },
+      },
+      copyToLaptop: {
+        description: 'Copy vault files or folders (paths, vault-relative) into a folder on this laptop outside the vault (to; made if missing), e.g. finished PDFs into his OneDrive. Never overwrites: a name already there gets " (1)"; the answer says where each landed.',
+        args: { type: "object", properties: { paths: PATHS, to: LAPTOP }, required: ["paths", "to"], additionalProperties: false },
+        run: async (a) => {
+          const srcs = paths(a);
+          const hidden = srcs.find((p) => relOf(p).split("/").some((s) => s.startsWith(".")));
+          if (hidden) throw new Error(`${relOf(hidden)} is in a dot folder (.git, .vault-chat): not copied out`);
+          const r = await copyToLaptop(srcs, a.to);
+          const out = { to: r.to, copies: r.copies.map((c) => ({ from: relOf(c.from), to: c.to })) };
+          notifyTree("copiedToLaptop", out);
+          return out;
         },
       },
       refresh: {
@@ -263,6 +307,9 @@ export function fileTreeOffers(): Offers {
       unhidden: { description: "Hide-list lines were removed: lines." },
       selected: { description: "The selection changed: paths." },
       uploaded: { description: "Files from the laptop's disk were copied in (Upload…, an OS drop): paths, or into and files." },
+      laptopRead: { description: "A file on the laptop outside the vault was read: path, size." },
+      laptopWritten: { description: "A new file was written on the laptop outside the vault: path, bytes." },
+      copiedToLaptop: { description: "Vault files were copied to the laptop outside the vault: to, copies [{from, to}]." },
     },
   };
 }

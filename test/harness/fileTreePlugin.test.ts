@@ -122,12 +122,12 @@ test("mounted through the host, it draws the tree (folders closed) and declares 
   assert.deepEqual(rowPaths(host), ["Physics", "Real", "draft.md"]);
   const d = listOffers().find((p) => p.id === "app/filetree")!;
   assert.ok(d, "listed while it runs");
-  assert.deepEqual(d.state.map((s) => s.name), ["root", "expanded", "selected", "filter", "hidden", "rows"]);
+  assert.deepEqual(d.state.map((s) => s.name), ["root", "expanded", "selected", "filter", "hidden", "laptop", "rows"]);
   assert.deepEqual(
     d.actions.map((a) => a.name),
-    ["open", "reveal", "expand", "collapse", "select", "create", "rename", "move", "delete", "hide", "unhide", "setFilter", "upload", "refresh"],
+    ["open", "reveal", "expand", "collapse", "select", "create", "rename", "move", "delete", "hide", "unhide", "setFilter", "upload", "laptopList", "laptopRead", "laptopWrite", "copyToLaptop", "refresh"],
   );
-  assert.deepEqual(d.events.map((e) => e.name), ["opened", "created", "renamed", "moved", "deleted", "hidden", "unhidden", "selected", "uploaded", "stateChanged"]);
+  assert.deepEqual(d.events.map((e) => e.name), ["opened", "created", "renamed", "moved", "deleted", "hidden", "unhidden", "selected", "uploaded", "laptopRead", "laptopWritten", "copiedToLaptop", "stateChanged"]);
 });
 
 test("read: the vault, the rows on screen, nothing open or selected", async () => {
@@ -219,6 +219,102 @@ test("create, rename, move and delete: on disk, on screen, as events", async () 
   assert.ok(!rowPaths(host).includes("Real/11-5 idea.md"));
   off();
   assert.deepEqual(events, ["created", "renamed", "moved", "deleted"]);
+});
+
+test("laptop files: list, read, write and copy out reach only the user profile, never a secret store, never overwrite", async () => {
+  // A laptop profile on disk: OneDrive with a course folder, AppData, .ssh, a key file; the shell's commands as Node.
+  const home = fs.mkdtempSync(path.join(path.dirname(vault), "vc-laptop-home-"));
+  const mk = (rel: string, text = "x") => (fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true }), fs.writeFileSync(path.join(home, rel), text));
+  mk("OneDrive - Northwestern/IEMS 303/readme.txt", "hello from OneDrive\n");
+  mk("OneDrive - Northwestern/IEMS 303/big.txt", "a".repeat(20_000));
+  mk("OneDrive - Northwestern/IEMS 303/tiny.bin", "\u0000\u0001\u0002");
+  mk("AppData/Local/Google/Chrome/User Data/Default/Cookies", "secret");
+  mk(".ssh/id_ed25519", "secret");
+  mk("Documents/id_rsa", "secret");
+  mk("Documents/server.pem", "secret");
+  mk("Documents/notes.txt", "notes");
+  mk("NTUSER.DAT", "hive");
+  put("Deliverable/report.pdf", "%PDF-1.7 fake");
+  put("Deliverable/figs/f1.png", "png");
+  put(".vault-chat/secret.json", "{}");
+  useStore.setState({ files: await (fsCommands as any).list_markdown_files({ vault }) } as any);
+  const laptop = await import("../../src/plugins/filetree/laptop.ts");
+  laptop._resetLaptop();
+  fake.setHandler("plugin:path|resolve_directory", () => home);
+  fake.setHandler("list_dir", (a: any) => (fsCommands as any).list_dir(a));
+  fake.setHandler("read_binary_file", ({ path: p }: any) => [...fs.readFileSync(p)]);
+  fake.setHandler("path_exists", ({ path: p }: any) => fs.existsSync(p));
+  fake.setHandler("file_sizes", ({ root, paths: ps }: any) => ps.map((p: string) => { try { const st = fs.statSync(path.join(root, p)); return st.isFile() ? st.size : null; } catch { return null; } }));
+  // lib.rs copy_into_vault: a file or folder into dstDir (made), a clash renamed " (n)".
+  fake.setHandler("copy_into_vault", ({ dstDir, src }: any) => {
+    fs.mkdirSync(dstDir, { recursive: true });
+    const name = path.basename(src);
+    const ext = fs.statSync(src).isDirectory() ? "" : path.extname(name);
+    const stem = name.slice(0, name.length - ext.length);
+    let t = path.join(dstDir, name);
+    for (let n = 1; fs.existsSync(t); n++) t = path.join(dstDir, `${stem} (${n})${ext}`);
+    fs.cpSync(src, t, { recursive: true });
+    return t;
+  });
+  const fails = async (action: string, args: Record<string, unknown>, re: RegExp) => {
+    const r = await actOffers("file tree", action, args);
+    assert.equal(r.ok, false, `${action} ${JSON.stringify(args)} should fail`);
+    assert.match(r.error!, re);
+  };
+  const events: [string, any][] = [];
+  const off = model.onTreeEvent((n, d) => events.push([n, d]));
+
+  // The state names the profile and its OneDrive folders.
+  assert.deepEqual(await read("laptop"), { home, oneDrive: [`${home}/OneDrive - Northwestern`] });
+  // The profile listed: AppData, NTUSER and dot folders left out, and it says so.
+  const top = await ok("laptopList", {});
+  assert.equal(top.path, home);
+  assert.deepEqual(top.entries.map((e: any) => e.name), ["Documents", "OneDrive - Northwestern"]);
+  assert.match(top.withheld, /2 entries not listed/);
+  const docs = await ok("laptopList", { path: "~/Documents" });
+  assert.deepEqual(docs.entries, [{ name: "notes.txt", size: 5 }]);
+  const od = await ok("laptopList", { path: `${home.replace(/\//g, "\\")}\\OneDrive - Northwestern\\IEMS 303` });
+  assert.deepEqual(od.entries.map((e: any) => [e.name, e.size]), [["big.txt", 20_000], ["readme.txt", 20], ["tiny.bin", 3]]);
+  // Outside the profile, or a secret store: refused, saying why.
+  await fails("laptopList", { path: path.dirname(home) }, /outside Carl's user profile/);
+  await fails("laptopList", { path: "~/../.." }, /outside|above the top/);
+  await fails("laptopRead", { path: "~/.ssh/id_ed25519" }, /dot folder/);
+  await fails("laptopRead", { path: "AppData/Local/Google/Chrome/User Data/Default/Cookies" }, /AppData/);
+  await fails("laptopRead", { path: "~/Documents/id_rsa" }, /key or credential/);
+  await fails("laptopRead", { path: "~/Documents/server.pem" }, /key or credential/);
+  await fails("laptopRead", { path: "~/OneDrive - Northwestern/../.ssh/id_ed25519" }, /dot folder/);
+  await fails("upload", { sources: ["~/.ssh/id_ed25519"] }, /dot folder/);
+  // Read: text in chunks, a tiny binary as base64.
+  assert.equal((await ok("laptopRead", { path: "~/OneDrive - Northwestern/IEMS 303/readme.txt" })).text, "hello from OneDrive\n");
+  const big = await ok("laptopRead", { path: "~/OneDrive - Northwestern/IEMS 303/big.txt" });
+  assert.deepEqual([big.text.length, big.end, big.chars], [8000, 8000, 20_000]);
+  assert.match(big.more, /offset: 8000/);
+  assert.equal((await ok("laptopRead", { path: "~/OneDrive - Northwestern/IEMS 303/big.txt", offset: 16_000 })).text.length, 4000);
+  assert.equal((await ok("laptopRead", { path: "~/OneDrive - Northwestern/IEMS 303/tiny.bin" })).base64, "AAEC");
+  await fails("laptopRead", { path: "~/OneDrive - Northwestern" }, /not a file/);
+  // Write: a new file only.
+  const w = await ok("laptopWrite", { path: "~/OneDrive - Northwestern/IEMS 303/new/todo.txt", text: "do it" });
+  assert.equal(fs.readFileSync(path.join(home, "OneDrive - Northwestern/IEMS 303/new/todo.txt"), "utf8"), "do it");
+  assert.equal(w.bytes, 5);
+  await fails("laptopWrite", { path: "~/OneDrive - Northwestern/IEMS 303/readme.txt", text: "gone" }, /already exists/);
+  assert.equal(fs.readFileSync(path.join(home, "OneDrive - Northwestern/IEMS 303/readme.txt"), "utf8"), "hello from OneDrive\n");
+  // Copy out: a folder and a file into OneDrive; again: renamed, nothing overwritten.
+  const to = "~/OneDrive - Northwestern/IEMS 303/Case 2";
+  const c = await ok("copyToLaptop", { paths: ["Deliverable"], to });
+  assert.deepEqual(c.copies, [{ from: "Deliverable", to: `${home}/OneDrive - Northwestern/IEMS 303/Case 2/Deliverable` }]);
+  assert.equal(fs.readFileSync(path.join(home, "OneDrive - Northwestern/IEMS 303/Case 2/Deliverable/report.pdf"), "utf8"), "%PDF-1.7 fake");
+  assert.ok(fs.existsSync(path.join(home, "OneDrive - Northwestern/IEMS 303/Case 2/Deliverable/figs/f1.png")));
+  const again = await ok("copyToLaptop", { paths: ["Deliverable/report.pdf"], to: `${to}/Deliverable` });
+  assert.equal(again.copies[0].to, `${home}/OneDrive - Northwestern/IEMS 303/Case 2/Deliverable/report (1).pdf`);
+  await fails("copyToLaptop", { paths: [".vault-chat/secret.json"], to }, /nothing at .vault-chat\/secret.json|dot folder/);
+  await fails("copyToLaptop", { paths: ["Deliverable"], to: "~/AppData/Roaming" }, /AppData/);
+  await fails("copyToLaptop", { paths: ["Deliverable"], to: "~/OneDrive - Northwestern/IEMS 303/readme.txt" }, /is a file/);
+  // What it did, as events (the box's history): reads by path and size, never their contents.
+  off();
+  const names = events.map(([n]) => n);
+  assert.ok(names.includes("laptopRead") && names.includes("laptopWritten") && names.includes("copiedToLaptop"), names.join());
+  for (const [n, d] of events) if (n === "laptopRead") assert.deepEqual(Object.keys(d).sort(), ["path", "size"]);
+  fs.rmSync(home, { recursive: true, force: true });
 });
 
 test("unmounted (the supervisor's stop), it offers nothing", async () => {
