@@ -33,6 +33,8 @@ import { registerPane, emitPaneEvent } from "./panes";
 import { TileHeadActions, useFileTile } from "../../TileTitle";
 import { isWebAddress } from "../../webPane";
 import { WebPane } from "./WebPane";
+import { NotePageEmbed } from "../../InlineHtmlFrame";
+import { isHtmlSrc } from "../../inlineHtml";
 
 function resolveRelative(baseFile: string, rel: string): string {
   const sep = baseFile.includes("\\") ? "\\" : "/";
@@ -181,6 +183,19 @@ const VaultImage = memo(function VaultImage({ src, alt, ...rest }: ComponentProp
   }
   if (!url) return <span className="text-muted-foreground italic">[{alt || src}]</span>;
   return <img src={url} alt={alt} data-src={src} {...rest} />;
+});
+
+/** A note's image syntax: a vault page (`![label](page.html)`) runs live, as in a chat (NotePageEmbed); anything else is
+ *  an image. */
+const NoteImage = memo(function NoteImage(props: ComponentPropsWithoutRef<"img">) {
+  const currentFile = useStore((s) => s.currentFile);
+  const { src, alt, title } = props;
+  if (typeof src === "string" && currentFile && isHtmlSrc(src) && !/^(https?|data|blob):/i.test(src)) {
+    const cleaned = localPathFromUrl(src);
+    const path = /^([a-zA-Z]:[\/\\]|[\/\\])/.test(cleaned) ? cleaned : resolveRelative(currentFile, cleaned);
+    return <NotePageEmbed path={path} alt={alt} sizeHint={title} />;
+  }
+  return <VaultImage {...props} />;
 });
 
 // Publishes the visible-text window for follow-along voice mode.
@@ -478,7 +493,7 @@ function FilePane({ paneId }: Props) {
     [],
   );
   const markdownComponents = useMemo(
-    () => ({ a: SafeAnchor, img: VaultImage, input: renderInput, pre: NotePre }),
+    () => ({ a: SafeAnchor, img: NoteImage, input: renderInput, pre: NotePre }),
     [renderInput],
   );
 

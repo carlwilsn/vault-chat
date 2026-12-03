@@ -107,3 +107,31 @@ test("live editor: images (spaces in the path too) become widgets, but not in co
   const inCode = decorate("```\n![x](y.png)\n```\n", 0).filter((d) => d.widget === "ImageWidget");
   assert.deepEqual(inCode, []);
 });
+
+test("a vault page in image syntax is the live page widget, its src resolved against the note's folder", () => {
+  const doc = "intro\n\n![Coin flips](page.html \"height=480\")\n\n![pic](a.png)\n\n![web](https://x.org/p.html)\n";
+  const state = EditorState.create({
+    doc,
+    selection: EditorSelection.cursor(0),
+    extensions: [markdown({ extensions: [Table, DisplayMath] }), currentFileField.init(() => "/v/Studying/notes.md")],
+  });
+  const tree = ensureSyntaxTree(state, state.doc.length, 10_000)!;
+  const widgets: { name: string; w: Record<string, unknown> }[] = [];
+  buildDecorations(state, tree).between(0, doc.length, (_f, _t, value) => {
+    const w = (value.spec as { widget?: Record<string, unknown> & { constructor: { name: string } } }).widget;
+    if (w) widgets.push({ name: w.constructor.name, w });
+  });
+  const page = widgets.find((x) => x.name === "PageWidget");
+  assert.ok(page, "the page is a PageWidget");
+  assert.equal(page!.w.path, "/v/Studying/page.html");
+  assert.equal(page!.w.sizeHint, "height=480");
+  assert.deepEqual(widgets.filter((x) => x.name === "ImageWidget").map((x) => x.w.src), ["a.png", "https://x.org/p.html"]);
+  // A rebuild (typing elsewhere) makes an equal widget, so CodeMirror keeps the one frame.
+  const again = buildDecorations(state, tree);
+  let same = false;
+  again.between(0, doc.length, (_f, _t, value) => {
+    const w = (value.spec as { widget?: { eq(o: unknown): boolean; constructor: { name: string } } }).widget;
+    if (w?.constructor.name === "PageWidget") same = w.eq(page!.w);
+  });
+  assert.ok(same);
+});

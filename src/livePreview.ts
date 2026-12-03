@@ -23,6 +23,7 @@ import katex from "katex";
 import { scanMath, texForRender, type MathSpan } from "./mdMath";
 import { localPathFromUrl, safeUrl } from "./mdPipeline";
 import { markdownHtml } from "./mdHtml";
+import { isHtmlSrc } from "./inlineHtml";
 
 const hideDeco = Decoration.replace({});
 
@@ -194,6 +195,45 @@ class ImageWidget extends WidgetType {
   }
   ignoreEvent() {
     return false;
+  }
+}
+
+/** A vault .html in image syntax: the live page a chat shows (InlineHtmlFrame's NotePageEmbed, a React root of its own
+ *  in the widget). eq() keeps one frame across rebuilds (typing elsewhere, a cursor move), so the page keeps its state;
+ *  its own clicks and keys stay its own (ignoreEvent). */
+const pageRoots = new WeakMap<HTMLElement, { unmount(): void }>();
+class PageWidget extends WidgetType {
+  constructor(
+    readonly path: string,
+    readonly alt: string,
+    readonly sizeHint: string | undefined,
+  ) {
+    super();
+  }
+  eq(other: PageWidget) {
+    return other.path === this.path && other.alt === this.alt && other.sizeHint === this.sizeHint;
+  }
+  toDOM() {
+    const wrap = document.createElement("span");
+    wrap.className = "cm-page-widget";
+    wrap.style.display = "block";
+    wrap.style.whiteSpace = "normal";
+    let gone = false;
+    pageRoots.set(wrap, { unmount: () => void (gone = true) });
+    // Loaded when drawn: the headless tests of this file never pull in React and the app.
+    void import("./InlineHtmlFrame").then(({ mountNotePage }) => {
+      if (!gone) pageRoots.set(wrap, mountNotePage(wrap, this.path, this.alt, this.sizeHint));
+    });
+    return wrap;
+  }
+  destroy(dom: HTMLElement) {
+    const root = pageRoots.get(dom);
+    pageRoots.delete(dom);
+    // Not inside CodeMirror's own update (React warns on a synchronous unmount during a render it did not start).
+    queueMicrotask(() => root?.unmount());
+  }
+  ignoreEvent() {
+    return true;
   }
 }
 
@@ -485,8 +525,14 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
         const s = line.from + m.index;
         const e = s + m[0].length;
         if (inCode(s) || inMath(s, e) || widgetBlocks.some(([a, b]) => s >= a && e <= b)) continue;
-        const raw = m[2].trim().replace(/^<|>$/g, "").replace(/\s+"[^"]*"$/, "");
-        builder.push(Decoration.replace({ widget: new ImageWidget(raw, m[1], baseFile) }).range(s, e));
+        const target = m[2].trim().replace(/^<|>$/g, "");
+        const raw = target.replace(/\s+"[^"]*"$/, "");
+        // A page beside the note (not a web address): live, as in a chat; its title is a size (`"height=640"`).
+        const widget =
+          isHtmlSrc(raw) && baseFile && !/^(https?|data|blob):/i.test(raw)
+            ? new PageWidget(resolveImageSrc(baseFile, raw), m[1], /\s+"([^"]*)"$/.exec(target)?.[1])
+            : new ImageWidget(raw, m[1], baseFile);
+        builder.push(Decoration.replace({ widget }).range(s, e));
       }
     }
   }

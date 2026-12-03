@@ -3,15 +3,16 @@
 // nothing from the network), sized to its content by its own reports, with an
 // "Open in viewer" control (the page opens in the file viewer like any file). The page's bytes come the way ChatImage's do (box
 // conversation: the box's file route; local: the vault on disk).
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createElement, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { inlineChanged, registerInlineFrame } from "./inlineFrames";
 import { invoke } from "@tauri-apps/api/core";
+import { createRoot } from "react-dom/client";
 import { Maximize2, Minimize2, PanelRight } from "lucide-react";
 import { useStore } from "./store";
 import { readChatImage } from "./chatImage";
 import { localPathFromUrl } from "./mdPipeline";
 import { boxLinkFor, fetchBoxFile } from "./boxChat";
-import { LIVE_CONV_ATTR, pageIsLive, parseLiveMount } from "./liveBridge";
+import { insideVault, LIVE_CONV_ATTR, pageIsLive, parseLiveMount, vaultRelative } from "./liveBridge";
 import { useChatScope } from "./chatScope";
 import { PluginMount } from "./PluginMount";
 import { PluginOff } from "./PluginOff";
@@ -147,7 +148,26 @@ function OpenInViewerRow({ name, onOpen }: { name: string; onOpen: () => void })
   );
 }
 
-function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer = true, size = "auto", viewerButton = true }: { src: string; alt?: string; sizeHint?: string } & InlineHtmlChoices) {
+/** How a page in a note reads its bytes: the note is a file on this disk, so the page and its siblings are read from it
+ *  first (as the note's images are), the box's copy only for one the sync has not brought yet (readForPane's order). */
+function noteIo(vaultPath: string | null) {
+  const box = async (path: string) => {
+    const link = await boxLinkFor(vaultPath);
+    return link ? fetchBoxFile(link, vaultRelative(path, vaultPath)).catch(() => null) : null;
+  };
+  return {
+    local: async (path: string): Promise<ArrayLike<number>> => {
+      try { return await invoke<number[]>("read_binary_file", { path }); } catch (e) {
+        const bytes = insideVault(path, vaultPath) ? await box(path) : null;
+        if (!bytes) throw e;
+        return bytes;
+      }
+    },
+    box: async () => null,
+  };
+}
+
+function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer = true, size = "auto", viewerButton = true, inNote = false }: { src: string; alt?: string; sizeHint?: string; inNote?: boolean } & InlineHtmlChoices) {
   const [big, setBig] = useState(false);
   const [drag, setDrag] = useState<number | null>(null);
   const wrapRef = useRef<HTMLSpanElement | null>(null);
@@ -164,7 +184,8 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
   });
   // `raw`: the file as written (the viewer gets it when media is handed off, it reads the files itself); `media`: too-big video/audio the frame asks for (pageMediaScript).
   const [state, setState] = useState<{ key: string; html: string | null; css: string; raw?: string | null; media?: Map<string, ArrayLike<number>> } | null>(null);
-  const key = JSON.stringify([src, vaultPath, convId]);
+  // A note's copy reads from the disk, whichever chat is open (noteIo).
+  const key = JSON.stringify([src, vaultPath, inNote ? null : convId]);
   // The page changed under us (an edit saved in the viewer, the agent's write, a box sync): re-read it, once the
   // writes settle. The previous page stays on screen meanwhile and the frame keeps its height, so it is one quiet reload.
   const rev = useChangedFiles((s) => changedRev(s, viewerPath(src, vaultPath)));
@@ -185,14 +206,9 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
     const wait = rev ? 300 : 0;
     const timer = setTimeout(() => void (async () => {
       const cleaned = localPathFromUrl(src);
+      const io = inNote ? noteIo(vaultPath) : { local: (path: string) => invoke<number[]>("read_binary_file", { path }), box: async () => { const link = await boxLinkFor(vaultPath); return link ? (path: string) => (convId ? fetchBoxFile(link, path, convId) : Promise.resolve(null)) : null; } };
       const [page, css] = await Promise.all([
-        readChatImage(cleaned, vaultPath, files, {
-          local: (path) => invoke<number[]>("read_binary_file", { path }),
-          box: async () => {
-            const link = await boxLinkFor(vaultPath);
-            return link ? (path) => (convId ? fetchBoxFile(link, path, convId) : Promise.resolve(null)) : null;
-          },
-        }).catch(() => null),
+        readChatImage(cleaned, vaultPath, files, io).catch(() => null),
         appStylesText().catch(() => ""),
       ]);
       if (cancelled) return;
@@ -204,7 +220,6 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
         // else); too-big media is handed to the frame on its request (planPageAssets, the message listener below).
         const dir = cleaned.replace(/[?#].*$/, "").split("/").slice(0, -1).join("/");
         const read = new Map<string, ArrayLike<number>>();
-        const io = { local: (path: string) => invoke<number[]>("read_binary_file", { path }), box: async () => { const link = await boxLinkFor(vaultPath); return link ? (path: string) => (convId ? fetchBoxFile(link, path, convId) : Promise.resolve(null)) : null; } };
         const refs = relativeAssetRefs(html);
         await Promise.all(refs.map(async (ref) => {
           const at = joinPagePath(dir, ref);
@@ -254,8 +269,8 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
   const desired = usePluginDesired(pagePath);
   // What it shows and its buttons, for app/chat-rows' inline state and action (src/inlineFrames.ts).
   const idRef = useRef(`html:${Math.random().toString(36).slice(2, 9)}`);
-  const liveRef = useRef({ src, title, big, drag, inViewer, placement, live, vaultPath });
-  liveRef.current = { src, title, big, drag, inViewer, placement, live, vaultPath };
+  const liveRef = useRef({ src, title, big, drag, inViewer, placement, live, vaultPath, inNote });
+  liveRef.current = { src, title, big, drag, inViewer, placement, live, vaultPath, inNote };
   useEffect(
     () =>
       registerInlineFrame({
@@ -263,7 +278,7 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
         kind: "html",
         state: () => {
           const l = liveRef.current;
-          return { page: l.src, title: l.title, larger: l.big, height: l.drag, inViewer: l.inViewer || l.placement === "viewer" };
+          return { page: l.src, title: l.title, larger: l.big, height: l.drag, inViewer: l.inViewer || l.placement === "viewer", ...(l.inNote ? { in: "note" } : {}) };
         },
         act: {
           larger: (a) => {
@@ -366,3 +381,24 @@ export const InlineHtmlFrame = memo(function InlineHtmlFrame({ src, alt, sizeHin
     </span>
   );
 });
+
+/** A vault .html in a Markdown note (`![label](page.html)`, in edit mode src/livePreview.ts, in view mode the viewer's
+ *  image renderer): the same live page a chat shows, its src resolved against the note's folder. Inside the vault it is
+ *  known by its vault path, as everywhere else (its vc.state, the record of Carl's input, PluginRead). Not one of the
+ *  chat's embeds (src/inlineEmbeds.ts): a note's copy never folds into an "older version" row. */
+export function NotePageEmbed({ path, alt, sizeHint }: { path: string; alt?: string; sizeHint?: string }) {
+  const vaultPath = useStore((s) => s.vaultPath);
+  const src = insideVault(path, vaultPath) ? vaultRelative(path, vaultPath) : path;
+  return (
+    <span className="block" data-el="note-html-embed">
+      <LiveInlineHtml src={src} alt={alt} sizeHint={sizeHint} foldInViewer={false} inNote />
+    </span>
+  );
+}
+
+/** NotePageEmbed in an element of its own (the live editor's widget, src/livePreview.ts PageWidget). */
+export function mountNotePage(el: HTMLElement, path: string, alt?: string, sizeHint?: string): { unmount(): void } {
+  const root = createRoot(el);
+  root.render(createElement(NotePageEmbed, { path, alt, sizeHint }));
+  return root;
+}

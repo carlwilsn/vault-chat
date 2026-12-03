@@ -1,0 +1,17 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Coin flips</title>
+<style>body{margin:0;padding:16px 20px;font:14px/1.45 Georgia,serif;color:#111;background:#fff}
+button{font:inherit;font-size:13px;padding:5px 12px;border:1px solid #111;background:#fff;color:#111;border-radius:3px;cursor:pointer;margin-right:8px}
+#flips{font-family:monospace;margin-top:10px;word-break:break-all;min-height:16px}
+img{display:block;margin-top:10px;width:120px}</style></head><body>
+<h1 style="font-size:17px;margin:0 0 8px">Flip the coin</h1>
+<button id="f1">Flip 1</button><button id="f10">Run experiment (10 flips)</button><button id="reset">Reset</button>
+<p>Heads: <b id="h">0</b> of <b id="n">0</b> &middot; posterior mean <b id="m">0.500</b></p>
+<div id="flips"></div>
+<img src="coin.svg" alt="sibling image">
+<script>
+let h=0,n=0,s="";const $=id=>document.getElementById(id);
+function draw(){$("h").textContent=h;$("n").textContent=n;$("m").textContent=((h+1)/(n+2)).toFixed(3);$("flips").textContent=s;vc.state.set("flips",{h,n});}
+function flip(k){for(let i=0;i<k;i++){const x=Math.random()<0.6;h+=x;n++;s+=x?"H":"T";}draw();}
+$("f1").onclick=()=>flip(1);$("f10").onclick=()=>flip(10);$("reset").onclick=()=>{h=n=0;s="";draw();};
+</script></body></html>
