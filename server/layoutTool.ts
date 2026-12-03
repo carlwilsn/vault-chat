@@ -44,10 +44,10 @@ function parseOps(a: Record<string, unknown>): Op[] | string {
     if (!(OPS as readonly string[]).includes(action)) return `Unknown layout action "${action}". Use get or one of: ${OPS.join(", ")}.`;
     const op: Op = { op: action };
     // A tile by its id (layout.tiles), a spot by name, a chat or a page, as the UI does them.
-    const tileArgs = typeof o.tile === "string" || typeof o.spot === "string" || typeof o.chat === "string";
+    const tileArgs = typeof o.tile === "string" || typeof o.spot === "string" || typeof o.chat === "string" || (action === "openInPane" && typeof o.beside === "string");
     if (o.spot !== undefined && !SPOTS.includes(String(o.spot))) return `spot is one of: ${SPOTS.join(", ")}.`;
     if ((action === "closePane" || action === "openInPane") && tileArgs) {
-      for (const k of ["tile", "spot", "chat"]) if (o[k] !== undefined) op[k] = o[k];
+      for (const k of ["tile", "spot", "chat", "beside"]) if (o[k] !== undefined) op[k] = o[k];
       if (typeof o.path === "string" && o.path.trim()) op.path = o.path.trim();
       // A web tile (tile) to an address (url), as its address bar's Enter.
       if (action === "openInPane" && typeof o.tile === "string" && o.url !== undefined) {

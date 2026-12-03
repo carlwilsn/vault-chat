@@ -92,4 +92,47 @@ export const markdownScenarios: Scenario[] = [
     open: [{ file: NOTE, mode: "edit" }, { sleep: 800 }],
     surfaces: ["desktop"],
   },
+  {
+    id: "markdown-links",
+    title: "Markdown — a link in a note opens beside it",
+    group: "Markdown",
+    notes:
+      "A study note alone in the viewer. Click a link in it: the note stays and the linked file opens in the other half (box:workspace openInPane {beside}). Click another: it takes the place of the tile looked at least recently, never the note's.",
+    build: buildLinks,
+    open: [{ file: "Study.md", mode: "view" }, { sleep: 400 }],
+    surfaces: ["desktop"],
+  },
+  {
+    id: "markdown-links-three",
+    title: "Markdown — a link with three tiles open replaces the least recent",
+    group: "Markdown",
+    notes:
+      "The note at the left, Bayes page.html top right, Other note.md bottom right (focused last). Click the top-right tile, then a link in the note: the bottom-right tile (looked at longest ago) is replaced; the note and the top-right tile stay.",
+    build: buildLinks,
+    open: [
+      { file: "Study.md", mode: "view" },
+      { sleep: 300 },
+      {
+        run: async ({ vault }) => {
+          const { openAt, SPOTS } = await import(/* @vite-ignore */ "/src/tiles.ts");
+          const { invoke } = await import(/* @vite-ignore */ "@tauri-apps/api/core");
+          const read = (f: string) => invoke<string>("read_text_file", { path: `${vault}/${f}` });
+          openAt({ file: `${vault}/Bayes page.html`, text: await read("Bayes page.html") }, SPOTS["top-right"]);
+          openAt({ file: `${vault}/Other note.md`, text: await read("Other note.md") }, SPOTS["bottom-right"]);
+        },
+      },
+      { sleep: 400 },
+    ],
+    surfaces: ["desktop"],
+  },
 ];
+
+function buildLinks(ctx: BuildCtx): void {
+  ctx.write(
+    "Study.md",
+    "# Case 2 study note\n\nWork through these in order:\n\n- [Bayes page](Bayes%20page.html)\n- [Other note](Other%20note.md)\n- [Third note](sub/Third.md)\n- [Anthropic](https://www.anthropic.com)\n\nThe note itself stays here while the links open beside it.\n",
+  );
+  ctx.write("Bayes page.html", "<!doctype html><html><body style=\"font-family:sans-serif;padding:24px\"><h1>Bayes page</h1><p>P(A|B) = P(B|A) P(A) / P(B)</p></body></html>");
+  ctx.write("Other note.md", "# Other note\n\nA second note, opened from the study note.\n");
+  ctx.write("sub/Third.md", "# Third note\n\nIn a subfolder.\n");
+}

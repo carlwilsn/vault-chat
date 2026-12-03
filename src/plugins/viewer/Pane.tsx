@@ -70,14 +70,14 @@ function SafeAnchor(props: ComponentPropsWithoutRef<"a"> & { node?: unknown }) {
     e.preventDefault();
     e.stopPropagation();
     console.log("[SafeAnchor] click href=", href);
-    tryOpenLink(href).catch((err) => console.error("[link] failed:", err));
+    tryOpenLink(href, e.currentTarget).catch((err) => console.error("[link] failed:", err));
   };
   const isExternal = /^(https?:|mailto:)/i.test(href);
   if (isExternal) {
     return <a data-offer="app/viewer.open" href={href} {...rest} onClick={onClick}>{children}</a>;
   }
   return (
-    <a data-offer="app/viewer.open"
+    <a data-offer="box:workspace.openInPane"
       role="link"
       data-href={href}
       className="cursor-pointer text-primary underline underline-offset-2 hover:opacity-80"

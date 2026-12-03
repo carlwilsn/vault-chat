@@ -21,8 +21,10 @@ function resolveRelative(baseFile: string, rel: string): string {
 // Resolve a link href and open it in the viewer. Returns true if the
 // link was handled (caller should preventDefault); false if it's a
 // non-navigation href (in-page anchor, empty) that the caller should
-// leave alone.
-export async function tryOpenLink(href: string | null | undefined): Promise<boolean> {
+// leave alone. `from`: the clicked element; a link in a file's tile (a
+// note) opens beside that tile and the note stays (Carl 12-03), through
+// the agent's own box:workspace openInPane {beside}.
+export async function tryOpenLink(href: string | null | undefined, from?: Element | null): Promise<boolean> {
   if (!href) return false;
   if (href.startsWith("#")) return false;
 
@@ -41,7 +43,10 @@ export async function tryOpenLink(href: string | null | undefined): Promise<bool
     return true;
   }
 
-  const { vaultPath, currentFile, setCurrentFile } = useStore.getState();
+  const { vaultPath, setCurrentFile } = useStore.getState();
+  const tile = from?.closest?.("[data-tile-kind='file'][data-tile]")?.getAttribute("data-tile") ?? null;
+  // Relative to the note it is in (its pane's file), else the active one.
+  const currentFile = (tile && from?.closest?.("[data-file]")?.getAttribute("data-file")) || useStore.getState().currentFile;
 
   // Percent-escapes decoded: `[x](My%20Note.md)` (and a wiki link's
   // `[[My Note]]`) names the file "My Note.md".
@@ -63,6 +68,15 @@ export async function tryOpenLink(href: string | null | undefined): Promise<bool
   const candidates = [target];
   const byName = findVaultFileByTail(cleaned);
   if (byName && byName !== target) candidates.push(byName);
+  if (tile) {
+    const known = (p: string) => useStore.getState().files.some((f) => !f.is_dir && f.path === p);
+    const path = candidates.find(known) ?? target;
+    const { relInVault } = await import("./fileChip");
+    const { layoutOnLaptop } = await import("./layoutOnLaptop");
+    const a = await layoutOnLaptop({ type: "layout", id: "", ops: [{ op: "openInPane", path: relInVault(path) || path, beside: tile }] });
+    if (!a.ok) console.error("[link] failed to open beside:", path, a.error);
+    return true;
+  }
   for (const path of candidates) {
     try {
       const content = isUnreadableAsText(path)
@@ -112,7 +126,7 @@ export function useGlobalAnchorClickHandler(): void {
       if (href.startsWith("#")) return;
       e.preventDefault();
       e.stopPropagation();
-      tryOpenLink(href).catch((err) => console.error("[link] failed:", err));
+      tryOpenLink(href, anchor).catch((err) => console.error("[link] failed:", err));
     };
     const onAuxClick = (e: MouseEvent) => {
       if (e.button === 1) onClick(e);

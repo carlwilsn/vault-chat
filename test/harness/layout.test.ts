@@ -386,6 +386,42 @@ test("a web pane's address bar: what was typed opens through the agent's own ope
   assert.deepEqual(l.panes.map((p: any) => p.file ?? p.url), ["a.md", "https://duckduckgo.com/?q=green%20tree%20frog"]);
 });
 
+test("openInPane beside (Carl 12-03, a link clicked in a note): the note stays; alone it splits, else the tile looked at least recently goes", async () => {
+  W("d.md", "# D\n");
+  const fx = { add: (_n: string, f: () => void) => f } as any;
+  const api = createHostApi(appHostBackend, fx, () => true, (f) => f);
+  const { focusTile } = await import("../../src/tiles.ts");
+  const spots = (l: any) => (l.tiles as any[]).map((t) => `${t.spot}=${t.empty ? "-" : (t.file ?? t.chat).split("/").pop()}`).join(" ");
+  const tileOf = (l: any, f: string) => (l.tiles as any[]).find((t) => t.file?.endsWith(f)).tile as string;
+  let r = await api.layout.apply({ op: "openInPane", path: "a.md", spot: "full" });
+  assert.equal(spots(r.layout), "full=a.md");
+  const note = tileOf(r.layout, "a.md");
+  // Alone: the other half (through the agent's own tool, as the click sends it).
+  const t = await Layout({ action: "openInPane", path: "b.md", beside: note });
+  assert.equal(t.ok, true, t.text);
+  assert.equal(spots(layoutOf(t.text)), "left=a.md right=b.md");
+  // Two tiles: the other one is replaced, never the note.
+  r = await api.layout.apply({ op: "openInPane", path: "c.md", beside: note });
+  assert.equal(spots(r.layout), "left=a.md right=c.md");
+  // Three: the least recently looked at goes.
+  r = await api.layout.apply({ op: "openInPane", path: "b.md", spot: "bottom-right" });
+  assert.equal(spots(r.layout), "left=a.md top-right=c.md bottom-right=b.md");
+  focusTile(tileOf(r.layout, "c.md"));
+  focusTile(note);
+  r = await api.layout.apply({ op: "openInPane", path: "d.md", beside: note });
+  assert.equal(spots(r.layout), "left=a.md top-right=c.md bottom-right=d.md");
+  // On screen already: focused, nothing replaced.
+  r = await api.layout.apply({ op: "openInPane", path: "c.md", beside: note });
+  assert.equal(spots(r.layout), "left=a.md top-right=c.md bottom-right=d.md");
+  // An empty spot first.
+  r = await api.layout.apply({ op: "closePane", tile: tileOf(r.layout, "c.md") });
+  r = await api.layout.apply({ op: "openInPane", path: "b.md", beside: note });
+  assert.match(spots(r.layout), /^left=a\.md .*b\.md/);
+  assert.equal(r.ok, true);
+  r = await api.layout.apply({ op: "openInPane", path: "b.md", beside: "nope" });
+  assert.equal(r.ok, false);
+});
+
 test("bad input is refused before anything is sent; an offline laptop is said honestly", async () => {
   const n = sent.length;
   // A file with no pane goes where new things go (tiles); a spot that isn't one is refused here.
@@ -528,3 +564,4 @@ test("the docked chat panel (Carl 11-26): the list overlay alone, a closed tile'
     off();
   }
 });
+

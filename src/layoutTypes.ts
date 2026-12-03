@@ -18,7 +18,9 @@ export type LayoutOp =
   // empty spot takes it away); openInPane also opens a chat, in a spot or a tile's spot (neither: where new
   // things go); moveTile is a drag of a tile to a spot; page opens / closes the Settings or Notes modal.
   | { op: "closePane"; pane?: PaneSide; tile?: string }
-  | { op: "openInPane"; path?: string; chat?: string; pane?: PaneSide; tile?: string; spot?: TileSpot; url?: undefined }
+  // beside (a tile id): next to that tile, never in its place (alone: the other half; else an empty spot, else the
+  // tile looked at least recently), as a link clicked in a note.
+  | { op: "openInPane"; path?: string; chat?: string; pane?: PaneSide; tile?: string; spot?: TileSpot; beside?: string; url?: undefined }
   /** A web page (url: pane left out puts it in place of the active pane's). */
   | { op: "openInPane"; url: string; pane?: PaneSide; tile?: string }
   /** The web page in a pane (left out: the active one): Back, Forward, Reload, Open in browser (url: another address);

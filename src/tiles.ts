@@ -373,6 +373,7 @@ function dropContent(c: TileContent | null): void {
 export function focusTile(id: string, reveal = false): void {
   const slot = findSlot(slots(), id);
   if (!slot) return;
+  seenAt.set(id, ++seenTick);
   const t = useTiles.getState();
   if (t.focused !== id || reveal) useTiles.setState({ focused: id, ...(reveal ? { reveal: t.reveal + 1 } : {}) });
   const c = slot.content;
@@ -380,6 +381,10 @@ export function focusTile(id: string, reveal = false): void {
   if (c?.type === "file" && c.paneId && s.activePaneId !== c.paneId) s.setActivePane(c.paneId);
   // A chat tile is only focused: the docked chat panel (src/App.tsx) keeps the active chat (Carl 11-26).
 }
+
+/** When each spot was last focused (higher: more recent; none: not since the app started), for openBeside. */
+const seenAt = new Map<string, number>();
+let seenTick = 0;
 
 /** Where a new chat goes: into a tile (replacing its chat: a chat tile's New chat), a spot, or the whole viewer
  *  (a "+ New chat" or project row dropped there). */
@@ -463,6 +468,25 @@ export function placeTile(what: TileWhat): string {
   });
   focusTile(id, true);
   return id;
+}
+
+/**
+ * Open something next to a tile, never in its place (a link clicked in a note, Carl 12-03: the note stays): the tile
+ * alone, the viewer splits and it takes the other half; an empty spot, there; else in place of the tile Carl looked at
+ * least recently (focused longest ago, then the first in place order). On screen already: its tile is focused. Null
+ * when there is no such tile.
+ */
+export function openBeside(what: TileWhat, from: string): string | null {
+  const src = findSlot(slots(), from);
+  if (!src) return null;
+  const have = existingTile(what);
+  if (have) return focusTile(have.id, true), have.id;
+  const others = [...slots()].filter((s) => s.id !== from).sort(byPlace);
+  if (!others.length) return openAt(what, src.rect.x === 0 ? SPOTS.right : SPOTS.left);
+  const empty = others.find((s) => !s.content);
+  if (empty) return openAt(what, empty.id);
+  const oldest = others.reduce((a, b) => ((seenAt.get(b.id) ?? 0) < (seenAt.get(a.id) ?? 0) ? b : a));
+  return openAt(what, oldest.id);
 }
 
 /** Open something filling the viewer (a file or chat dropped in the center box, as a tile dragged there: fillTile):
@@ -877,10 +901,18 @@ export function startTiles(): () => void {
     if (s.panes === p.panes && s.currentFile === p.currentFile && s.activeConversationId === p.activeConversationId && s.conversationsLoaded === p.conversationsLoaded) return;
     reconcile(snap(s), snap(p));
   });
+  // A click inside a tile's page (an HTML file's frame) never reaches the tile's own pointerdown: the window's blur
+  // says it, and that tile counts as looked at (openBeside's "least recently").
+  const onBlur = () => setTimeout(() => {
+    const id = document.activeElement?.tagName === "IFRAME" ? document.activeElement.closest("[data-tile]")?.getAttribute("data-tile") : null;
+    if (id) seenAt.set(id, ++seenTick);
+  }, 0);
+  if (typeof window !== "undefined") window.addEventListener?.("blur", onBlur);
   return () => {
     started = false;
     useStore.setState({ setCurrentFile: orig });
     off();
+    if (typeof window !== "undefined") window.removeEventListener?.("blur", onBlur);
   };
 }
 

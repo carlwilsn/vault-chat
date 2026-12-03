@@ -9,7 +9,7 @@ import { useStore } from "./store";
 import { onZoomMoved } from "./plugins/viewer/zoom";
 import { PANE_SIDES, relToVault, sideOf } from "./paneLayout";
 import { readForPane } from "./boxFiles";
-import { SPOTS, spotName, rectEq, zoomTile, closeTile, ensureChatTile, ensureTilesStarted, fileTilesInPlace, fillTile, findLeaf, findSlot, focusTile, moveTile, newChatAt, openAt, openFilling, placeTile, restoreTiles, restoredFrom, setSplit, takeMigration, tileAtSide, tilesFromLegacy, tileOfPane, tilesForLayout, useTiles, type Rect, type SavedTiles, type TileWhat } from "./tiles";
+import { SPOTS, spotName, rectEq, zoomTile, closeTile, ensureChatTile, ensureTilesStarted, fileTilesInPlace, fillTile, findLeaf, findSlot, focusTile, moveTile, newChatAt, openAt, openBeside, openFilling, placeTile, restoreTiles, restoredFrom, setSplit, takeMigration, tileAtSide, tilesFromLegacy, tileOfPane, tilesForLayout, useTiles, type Rect, type SavedTiles, type TileWhat } from "./tiles";
 import type { HostLayout, LayoutOp, LayoutOpResult, LayoutResult, PaneSide, WebPageSeen } from "./layoutTypes";
 import { isPicking, isWebAddress, navigateWebPane, openWebInPane, paneKey, webPageAct } from "./webPane";
 import { signOutOfSites } from "./webProfile";
@@ -339,10 +339,11 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
         }
         return done(openWebInPane(op.url.trim(), op.pane).landed);
       }
-      if (op.chat || op.tile || op.spot || (!op.pane && op.path)) {
+      if (op.chat || op.tile || op.spot || op.beside || (!op.pane && op.path)) {
         // a file or a chat in a spot (a half, a quarter or full, as a drag there; or a spot's id: in it);
         // neither: where new things go (an empty spot, else the whole viewer). No stacking: what it covers closes.
         if (op.tile && !findSlot(useTiles.getState().slots, op.tile)) return no(`no tile "${op.tile}" (see the layout's tiles)`);
+        if (op.beside && !findSlot(useTiles.getState().slots, op.beside)) return no(`no tile "${op.beside}" (see the layout's tiles)`);
         if (op.spot && op.spot !== "full" && !(op.spot in SPOTS)) return no(`spot is one of full, ${Object.keys(SPOTS).join(", ")}`);
         let what: TileWhat;
         if (op.chat) {
@@ -354,6 +355,7 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
           // This disk's copy, else the box's (not synced yet, or machine-local: .vault-chat/local/), as a chat's page.
           what = { file: abs, text: await readForPane(abs) };
         } else return no("openInPane needs a path or a chat");
+        if (op.beside) return openBeside(what, op.beside) ? done() : no("it can't go there");
         if (op.spot === "full") return openFilling(what), done();
         if (op.spot) return openAt(what, SPOTS[op.spot]) ? done() : no("it can't go there");
         if (op.tile) return openAt(what, op.tile) ? done() : no("it can't go there");
