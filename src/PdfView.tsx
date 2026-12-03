@@ -19,6 +19,11 @@ const BASE_RENDER_SCALE = 1.5;
 // stays bounded — at MAX_ZOOM × BASE_RENDER_SCALE × fitScale a long doc
 // would otherwise eat several GB of canvas memory.
 const RENDER_SCALE_CAP = 3;
+// Cap on one page's bitmap (device pixels, 4096²): a page fitted to a wide pane, zoomed and on a hi-DPI screen asked
+// for 4200×5400 (91 MB, twice over while it becomes a static bitmap); past this the bitmap is upscaled a little.
+const MAX_PAGE_PIXELS = 4096 * 4096;
+/** The pane's width the pages fit (the scroller's box less its padding and the pages' margin; no scrollbar in it). */
+const fitWidthOf = (scroller: HTMLElement) => scroller.getBoundingClientRect().width - 64;
 
 /** A page pdf.js finished drawing into `work`, as a canvas holding a static bitmap (its "bitmaprenderer" context):
  *  same size, still a canvas (drawImage / toDataURL / the marquee read it as before), but never re-copied by the
@@ -152,11 +157,9 @@ export function PdfView({
   // without re-running its setup. zoomRef tracks the current zoom so
   // renderPage can read it at render time without going stale.
   const zoomRef = useRef(1);
-  const pageStatesRef = useRef<
-    Array<{ rendered: boolean; renderTask: { cancel(): void } | null }>
-  >([]);
-  const renderPageRef = useRef<((idx: number) => Promise<void>) | null>(null);
-  const tearDownPageRef = useRef<((idx: number) => void) | null>(null);
+  // Every drawn page is out of date (zoom, pane width or screen density changed): redrawn in place, the old pixels
+  // stretched over the page until its new ones are there.
+  const invalidateRef = useRef<(() => void) | null>(null);
   const syncWindowRef = useRef<(() => void) | null>(null);
 
   // Ctrl+M fires a `vc-marquee-toggle` window event from the top-level
@@ -248,6 +251,10 @@ export function PdfView({
     let resizeObserver: ResizeObserver | null = null;
     let syncRaf = 0;
     let stopSync: (() => void) | null = null;
+    let scheduleSync = () => {};
+    // Bumped when every drawn page went out of date: a render started before finishes into nothing and draws again.
+    let gen = 0;
+    const failures: number[] = [];
 
     const renderPage = async (idx: number) => {
       if (cancelled) return;
@@ -260,13 +267,16 @@ export function PdfView({
       // height}` keeps the layout box at the unzoomed display
       // dimensions — CSS zoom on the host wrapper still owns visual
       // scaling, but now the pixels behind it match the zoom level.
+      const myGen = gen;
       const z = Math.min(zoomRef.current, RENDER_SCALE_CAP);
-      const renderViewport = state.page.getViewport({
-        scale: state.fitScale * BASE_RENDER_SCALE * z,
-      });
+      const dpr = window.devicePixelRatio || 1;
+      let scale = state.fitScale * BASE_RENDER_SCALE * z;
+      const unit = state.page.getViewport({ scale: 1 });
+      const area = unit.width * unit.height * scale * scale * dpr * dpr;
+      if (area > MAX_PAGE_PIXELS) scale *= Math.sqrt(MAX_PAGE_PIXELS / area);
+      const renderViewport = state.page.getViewport({ scale });
       state.renderViewport = renderViewport;
 
-      const dpr = window.devicePixelRatio || 1;
       // pdf.js draws into a detached canvas: its 2D context is CPU-backed (willReadFrequently, no HWA), and a CPU
       // canvas on screen is copied into a new compositor resource on every frame the app paints, so a big PDF beside
       // the composer made each keystroke pay for its page canvases (Carl: 67 ms a key next to a 617-page book).
@@ -286,14 +296,26 @@ export function PdfView({
       try {
         await task.promise;
       } catch {
-        // RenderingCancelledException — page was torn down mid-render.
-        state.renderTask = null;
         work.width = work.height = 0;
+        // Torn down mid-render (tearDownPage took the task first): nothing to do. Otherwise the render failed (a
+        // canvas the webview could not allocate mid-resize, a worker hiccup): try again shortly, a few times, instead
+        // of leaving the page blank until the next scroll.
+        if (state.renderTask !== task) return;
+        state.renderTask = null;
+        const n = (failures[idx] = (failures[idx] ?? 0) + 1);
+        if (!cancelled && n <= 4) setTimeout(() => scheduleSync(), 250 * n);
         return;
       }
       if (cancelled || state.renderTask !== task) {
         work.width = work.height = 0;
         if (state.renderTask === task) state.renderTask = null;
+        return;
+      }
+      if (myGen !== gen) {
+        // Zoom, pane width or density moved while it drew: draw again at the new ones.
+        work.width = work.height = 0;
+        state.renderTask = null;
+        scheduleSync();
         return;
       }
       const canvas = await showStatic(work);
@@ -302,19 +324,29 @@ export function PdfView({
         return;
       }
       state.renderTask = null;
-      canvas.style.width = `${state.displayViewport.width}px`;
-      canvas.style.height = `${state.displayViewport.height}px`;
+      if (myGen !== gen) {
+        canvas.width = canvas.height = 0;
+        scheduleSync();
+        return;
+      }
+      failures[idx] = 0;
+      // The page's box (pageWrap) has its size; the bitmap fills it, so pixels drawn for an older size stretch over
+      // the page until the new ones replace them (no blank flash on a window resize or a zoom).
+      canvas.style.width = "100%";
+      canvas.style.height = "100%";
+      canvas.style.display = "block";
       canvas.className = "pdf-page shadow-md rounded";
       canvas.dataset.page = String(idx + 1);
-      wrap.appendChild(canvas);
 
       const textLayerDiv = document.createElement("div");
       textLayerDiv.className = "pdf-text-layer";
       textLayerDiv.style.setProperty("--scale-factor", String(state.fitScale));
-      wrap.appendChild(textLayerDiv);
+      // The older drawing (if any) goes in the same step the new one comes in.
+      wrap.replaceChildren(canvas, textLayerDiv);
+      state.rendered = true;
 
       const textContent = await state.page.getTextContent();
-      if (cancelled) return;
+      if (cancelled || textLayerDiv.parentNode !== wrap) return;
 
       const TL = (pdfjs as unknown as {
         TextLayer?: new (o: {
@@ -354,14 +386,12 @@ export function PdfView({
           }
         }
       }
-
-      state.rendered = true;
     };
 
     const tearDownPage = (idx: number) => {
       const state = pageStates[idx];
       const wrap = wrappers[idx];
-      if (!state || !wrap || !state.rendered) return;
+      if (!state || !wrap || (!state.rendered && !state.renderTask && !wrap.firstChild)) return;
       if (state.renderTask) {
         try {
           state.renderTask.cancel();
@@ -392,7 +422,9 @@ export function PdfView({
         }
         setPages(doc!.numPages);
 
-        const containerWidth = host.clientWidth - 32;
+        const scroller0 = scrollRef.current;
+        let fittedWidth = scroller0 ? fitWidthOf(scroller0) : host.clientWidth - 32;
+        let drawnDpr = window.devicePixelRatio || 1;
 
         // Fetch all PageProxy in parallel — pdf.js queues internally,
         // and parallel `getPage` is dramatically faster than serial.
@@ -409,7 +441,7 @@ export function PdfView({
         for (let i = 0; i < proxies.length; i++) {
           const page = proxies[i];
           const unscaled = page.getViewport({ scale: 1 });
-          const fitScale = Math.max(0.8, containerWidth / unscaled.width);
+          const fitScale = Math.max(0.8, fittedWidth / unscaled.width);
           const displayViewport = page.getViewport({ scale: fitScale });
           const renderViewport = page.getViewport({
             scale: fitScale * BASE_RENDER_SCALE,
@@ -422,8 +454,13 @@ export function PdfView({
           pageWrap.style.height = `${displayViewport.height}px`;
           pageWrap.dataset.page = String(i + 1);
 
+          // Centred by auto margins, not justify-content: a page wider than the pane (zoomed in, a window snapped to
+          // half the screen) overflows to the right and scrolls; centred by justify-content its left part was cut
+          // off where no scrollbar reaches.
+          pageWrap.style.margin = "0 auto";
+          pageWrap.style.flexShrink = "0";
           const outerWrap = document.createElement("div");
-          outerWrap.className = "flex justify-center";
+          outerWrap.className = "flex";
           outerWrap.appendChild(pageWrap);
           host.appendChild(outerWrap);
 
@@ -440,9 +477,6 @@ export function PdfView({
         // Surface the rendering machinery so the zoom-change effect
         // can re-rasterize visible pages without re-running this
         // whole `[path]`-scoped setup.
-        pageStatesRef.current = pageStates;
-        renderPageRef.current = renderPage;
-        tearDownPageRef.current = tearDownPage;
 
         // Background: pull all pages' text content for ask-mode context and phrase targets. A few pages at a
         // time with the main thread handed back in between (each page's text is decoded on the main thread: all
@@ -504,20 +538,85 @@ export function PdfView({
             void renderPage(i);
           }
           for (let i = 0; i < pageStates.length; i++) {
-            if (!pageStates[i]!.rendered) continue;
+            if (!pageStates[i]!.rendered && !wrappers[i]!.firstChild) continue;
             const r = wrappers[i]!.getBoundingClientRect();
             if (r.bottom < sr.top - KEEP_MARGIN || r.top > sr.bottom + KEEP_MARGIN) tearDownPage(i);
           }
         };
-        const scheduleSync = () => {
+        scheduleSync = () => {
           if (!syncRaf && !cancelled) syncRaf = requestAnimationFrame(syncWindow);
         };
+        const invalidate = () => {
+          gen++;
+          for (const st of pageStates) st.rendered = false;
+          scheduleSync();
+        };
+        invalidateRef.current = invalidate;
+
+        // The window resized (Snap to half the screen and back, maximize / restore, a split, the docked chat moved) or
+        // moved to a screen of another density: pages fit the pane's new width (zoom 1 = fit the pane) and are drawn
+        // again at the new size and density, once it has settled. Scrolled to the same place in the document.
+        let refitTimer: ReturnType<typeof setTimeout> | null = null;
+        const refit = () => {
+          refitTimer = null;
+          if (cancelled || !wrappers.length) return;
+          const r = scroller.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) return; // hidden or minimized: fit when it is back
+          const w = fitWidthOf(scroller);
+          const dprNow = window.devicePixelRatio || 1;
+          const widthMoved = w > 0 && Math.abs(w - fittedWidth) >= 2;
+          if (!widthMoved && dprNow === drawnDpr) return;
+          drawnDpr = dprNow;
+          if (widthMoved) {
+            const at = scroller.scrollHeight > 0 ? scroller.scrollTop / scroller.scrollHeight : 0;
+            fittedWidth = w;
+            for (let i = 0; i < pageStates.length; i++) {
+              const st = pageStates[i]!;
+              const unscaled = st.page.getViewport({ scale: 1 });
+              st.fitScale = Math.max(0.8, w / unscaled.width);
+              st.displayViewport = st.page.getViewport({ scale: st.fitScale });
+              wrappers[i]!.style.width = `${st.displayViewport.width}px`;
+              wrappers[i]!.style.height = `${st.displayViewport.height}px`;
+            }
+            scroller.scrollTop = at * scroller.scrollHeight;
+          }
+          invalidate();
+        };
+        const scheduleRefit = () => {
+          if (refitTimer) clearTimeout(refitTimer);
+          if (!cancelled) refitTimer = setTimeout(refit, 150);
+        };
+        const onResize = () => {
+          scheduleSync();
+          scheduleRefit();
+        };
+        // Back from hidden (minimized, another virtual desktop): check the pages near the view are drawn.
+        const onVisible = () => {
+          if (document.visibilityState === "visible") onResize();
+        };
+        let dprQuery: MediaQueryList | null = null;
+        const onDpr = () => {
+          watchDpr();
+          onResize();
+        };
+        const watchDpr = () => {
+          dprQuery?.removeEventListener("change", onDpr);
+          dprQuery = typeof window.matchMedia === "function" ? window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`) : null;
+          dprQuery?.addEventListener("change", onDpr);
+        };
+        watchDpr();
         scroller.addEventListener("scroll", scheduleSync, { passive: true });
-        resizeObserver = new ResizeObserver(scheduleSync);
+        resizeObserver = new ResizeObserver(onResize);
         resizeObserver.observe(scroller);
         resizeObserver.observe(host);
+        window.addEventListener("resize", onResize);
+        document.addEventListener("visibilitychange", onVisible);
         stopSync = () => {
           scroller.removeEventListener("scroll", scheduleSync);
+          window.removeEventListener("resize", onResize);
+          document.removeEventListener("visibilitychange", onVisible);
+          dprQuery?.removeEventListener("change", onDpr);
+          if (refitTimer) clearTimeout(refitTimer);
           if (syncRaf) cancelAnimationFrame(syncRaf);
         };
         syncWindowRef.current = scheduleSync;
@@ -552,9 +651,7 @@ export function PdfView({
           /* ignore */
         }
       }
-      pageStatesRef.current = [];
-      renderPageRef.current = null;
-      tearDownPageRef.current = null;
+      invalidateRef.current = null;
       if (doc) doc.destroy();
     };
   }, [path, rev]);
@@ -567,20 +664,11 @@ export function PdfView({
   // RENDER_SCALE_CAP, renderPage clamps the rasterization scale and
   // CSS zoom does the rest with mild bilinear blur.
   useEffect(() => {
+    if (zoomRef.current === zoom) return; // pages are drawn at this zoom already
     zoomRef.current = zoom;
     const timer = setTimeout(() => {
-      const states = pageStatesRef.current;
-      const renderFn = renderPageRef.current;
-      const teardownFn = tearDownPageRef.current;
-      if (!states.length || !renderFn || !teardownFn) return;
-      for (let i = 0; i < states.length; i++) {
-        if (states[i].rendered) {
-          teardownFn(i);
-          void renderFn(i);
-        }
-      }
-      // Zooming out brings more pages into view.
-      syncWindowRef.current?.();
+      // Redrawn in place (and zooming out brings more pages into view).
+      invalidateRef.current?.();
     }, 150);
     return () => clearTimeout(timer);
   }, [zoom]);

@@ -132,6 +132,37 @@ export function resizeColumns(c: { leftPanel?: number; chat?: number }, measure:
   return null;
 }
 
+/**
+ * The outer columns [files, tiles, chat] for a window whose columns add up to `total` px, after it was resized (Windows
+ * Snap to half or a quarter of the screen and back, maximize / restore, another monitor): each side column at the width
+ * Carl gave it (`want`; 0 = hidden), up to its cap, shrunk only as far as the tiles' minimum needs, each down to its own
+ * minimum in proportion to its room above it; the tiles take the rest. Without it a window snapped to half left the
+ * side columns at their minimums for good (the tiles took all the room when it grew back).
+ */
+export function fitColumns(
+  total: number,
+  want: { left: number; chat: number },
+  lim: { leftMin: number; leftMax: number; chatMin: number; tilesMin: number },
+): [number, number, number] {
+  let left = want.left > 0 ? Math.max(lim.leftMin, Math.min(lim.leftMax, want.left)) : 0;
+  let chat = want.chat > 0 ? Math.max(lim.chatMin, want.chat) : 0;
+  const over = left + chat + lim.tilesMin - total;
+  if (over > 0) {
+    const roomL = left > 0 ? left - lim.leftMin : 0;
+    const roomC = chat > 0 ? chat - lim.chatMin : 0;
+    const room = roomL + roomC;
+    if (room > 0) {
+      const take = Math.min(over, room);
+      const takeL = Math.round((take * roomL) / room);
+      left -= takeL;
+      chat -= take - takeL;
+    }
+  }
+  left = Math.round(left);
+  chat = Math.round(chat);
+  return [left, Math.max(0, Math.round(total) - left - chat), chat];
+}
+
 // Column widths a core swap put back (src/coreSwap.ts): the new window's first file listing refits the file tree
 // (src/App.tsx resets the columns when its fit width changes), which would undo them; for a short while after the
 // swap the refit puts them back instead.

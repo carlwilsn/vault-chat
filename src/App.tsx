@@ -12,7 +12,7 @@ import { AutoHideTitlebar } from "./AutoHideTitlebar";
 import { NotePopup } from "./NotePopup";
 import { VoiceSlot } from "./VoiceSlot";
 import { PlaceMount } from "./PluginMount";
-import { reapplyKeptColumns, registerOuterResize, sashMoved, TILES_SNAP } from "./layoutOps";
+import { domMeasure, fitColumns, reapplyKeptColumns, registerOuterResize, sashMoved, TILES_SNAP } from "./layoutOps";
 import { placeModule } from "./places";
 import { ASK_PLUGIN, CHAT_PLUGIN, CHAT_ROWS_PLUGIN, CHATS_PLUGIN, COMPOSER_PLUGIN, CONTEXT_PLUGIN, ELEVENLABS_VOICE_PLUGIN, FILETREE_PLUGIN, NOTES_PLUGIN, SETTINGS_PLUGIN, TITLEBAR_PLUGIN, VAULTS_PLUGIN, VIEWER_PLUGIN } from "./appPlugins";
 import * as titlebarPlugin from "./plugins/titlebar";
@@ -246,7 +246,15 @@ export default function App() {
   // the three columns fit inside the window instead of running off its right edge (160+340+320 = 820 px did).
   const narrow = useNarrowWindow();
   // The sashes' own resize, for box:workspace's resize (src/layoutOps.ts): what dragging them does.
-  useEffect(() => registerOuterResize((sizes) => (sizes[1] < TILES_SNAP ? setTiles({ collapsed: true, loose: false }, collapsedSizes(sizes)) : setTiles({ collapsed: false, loose: false }, sizes))), []);
+  useEffect(
+    () =>
+      registerOuterResize((sizes) => {
+        if (sizes[1]! < TILES_SNAP) return setTiles({ collapsed: true, loose: false }, collapsedSizes(sizes));
+        setTiles({ collapsed: false, loose: false }, sizes);
+        keepCols(sizes, true);
+      }),
+    [],
+  );
   useEffect(() => {
     // preferredSize updates the library's preference, not its current width.
     // Refit through its native API without replacing the conversation owner.
@@ -254,6 +262,78 @@ export default function App() {
     // Right after a core swap: the widths Carl had, not the fitted ones (src/coreSwap.ts).
     reapplyKeptColumns();
   }, [fitWidth]);
+
+  // The side columns' widths as Carl left them (a sash dragged, the agent's resize, a panel opened, the fit after a
+  // listing). A window resize (Windows Snap to half or a quarter and back, maximize / restore, a monitor of another
+  // size) is Allotment's own relayout: the tiles (high priority) take every pixel gained and the side columns give up
+  // every pixel lost, so a snap to half and back left Files and the chat at their minimums for good. Here a window
+  // resize puts them back at these widths, shrunk only as far as the new window needs (layoutOps.ts fitColumns).
+  const outerRef = useRef<HTMLDivElement | null>(null);
+  const wantCols = useRef<{ left: number; chat: number } | null>(null);
+  const fitWidthRef = useRef(fitWidth);
+  fitWidthRef.current = fitWidth;
+  const fitTotal = useRef(0); // the width the columns were last fitted to
+  // Before any choice in this window: the columns as they were at the last width they were laid out for (a core swap's
+  // kept widths, the ones the last window had), taken as the choice at the first window resize.
+  const baseCols = useRef<number[] | null>(null);
+  const defaultCols = () => {
+    const b = baseCols.current;
+    return { left: b && b[0]! > 0 ? b[0]! : Math.min(fitWidthRef.current, 480), chat: b && b[2]! > 0 ? b[2]! : 440 };
+  };
+  const applyingCols = useRef(false);
+  const colLimits = () => ({ leftMin: window.innerWidth < 900 ? 120 : 160, chatMin: 300 });
+  /** Widths chosen (a sash dragged, the agent's resize, the fit after a listing): kept. Allotment's own relayouts (a
+   *  window resize, a column's limits changing with it) are not a choice and are not kept. */
+  const keepCols = (sizes: number[], chosen: boolean) => {
+    if (!chosen || applyingCols.current || tilesRef.current.collapsed || sizes.length < 3) return;
+    const w = wantCols.current ?? defaultCols();
+    if (sizes[0]! > 0) w.left = sizes[0]!;
+    if (sizes[2]! > 0) w.chat = sizes[2]!;
+    wantCols.current = w;
+  };
+  useEffect(() => {
+    const el = outerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let raf = 0;
+    const fit = (tries = 0) => {
+      raf = 0;
+      const m = domMeasure().sizes;
+      const total = Math.round(el.getBoundingClientRect().width);
+      if (!m || total <= 0) return; // minimized: fitted when it is back
+      const cur = [m.leftPanel, m.viewer, m.chat];
+      // Allotment lays its columns out for the new width in its own observer: until it has, wait a frame.
+      if (Math.abs(cur[0]! + cur[1]! + cur[2]! - total) > 2) {
+        if (tries < 5) raf = requestAnimationFrame(() => fit(tries + 1));
+        return;
+      }
+      if (!fitTotal.current) {
+        fitTotal.current = total;
+        return;
+      }
+      if (Math.abs(total - fitTotal.current) <= 1) return;
+      fitTotal.current = total;
+      if (tilesRef.current.collapsed) return; // the chat has the whole window: it keeps it
+      const st = useStore.getState();
+      const leftOpen = !st.leftCollapsed;
+      const chatOpen = chatDockedRef.current;
+      const want = (wantCols.current ??= defaultCols());
+      const panelCap = Math.max(220, Math.min(480, Math.round(window.innerWidth / 3)));
+      const next = fitColumns(total, { left: leftOpen ? want.left : 0, chat: chatOpen ? want.chat : 0 }, { ...colLimits(), leftMax: panelCap, tilesMin: 200 });
+      if (next.every((v, i) => Math.abs(v - cur[i]!) <= 1)) return;
+      applyingCols.current = true;
+      try {
+        layoutRef.current?.resize(next);
+      } finally {
+        applyingCols.current = false;
+      }
+    };
+    const ro = new ResizeObserver(() => fit());
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, []);
 
   // Fullscreen chat has no viewer, so "Capture a region" (the + menu, the voice
   // typed reply) shows the open file over the chat with the marquee on, and
@@ -641,7 +721,7 @@ export default function App() {
     <>
     <div className="relative h-full w-full bg-background flex flex-col">
       <AutoHideTitlebar><Titlebar /></AutoHideTitlebar>
-      <div className="flex-1 min-h-0">
+      <div ref={outerRef} className="flex-1 min-h-0">
         {/* Viewer navigation cannot replace the conversation's React owner.
             Refit file-tree widths through Allotment, not a React remount. A vault
             key here remounted ChatPane, discarded its draft and reader scroll,
@@ -652,6 +732,9 @@ export default function App() {
           ref={layoutRef}
           proportionalLayout={false}
           onChange={(sizes) => {
+            keepCols(sizes, !!outerRef.current?.querySelector(".split-view-sash-dragging"));
+            // Not a window resize's relayout (that one reports the new width before the columns are fitted to it).
+            if (!wantCols.current && (!fitTotal.current || Math.abs(sizes.reduce((a, b) => a + b, 0) - fitTotal.current) <= 2)) baseCols.current = sizes;
             sashMoved();
             // Collapsed tiles stay at 0 when space frees up (Files closed, a wider window), not only while dragged.
             const t = tilesRef.current;
