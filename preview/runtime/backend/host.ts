@@ -481,6 +481,8 @@ export const hostCommands: Record<string, (a: Record<string, any>) => unknown> =
       // The merge gate let the box's commit in: its files land in the working copy.
       for (const rel of merged) {
         const m = boxMerge[rel]!;
+        // A merge brings new folders too (an image in a new assets/).
+        fs.mkdirSync(`${vault}/${rel}`.replace(/\/[^/]*$/, ""), { recursive: true });
         fs.writeFileSync(`${vault}/${rel}`, typeof m === "function" ? m(fs.readText(`${vault}/${rel}`)) : m);
       }
       boxMerge = {};

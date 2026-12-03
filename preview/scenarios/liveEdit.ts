@@ -27,6 +27,8 @@ async function imgHas(text: string, ms: number): Promise<boolean> {
   return false;
 }
 const BOX = { box: "https://thinkbox.tail0a1b2.ts.net", vault: "summer-demo" };
+const GRID_NOTE = "notes/grid-method.md";
+const GRID_SVG = "notes/assets/grid-method.svg";
 const ADDED = "Update (agent): the 3.2B-token rerun is queued for tonight.";
 
 const edit = (old: string | null) =>
@@ -128,4 +130,50 @@ export const liveEditScenarios: Scenario[] = [
       },
     ],
   },
+  ...(["view", "edit"] as const).map(
+    (mode): Scenario => ({
+      id: mode === "view" ? "note-image-arrives" : "note-image-arrives-edit",
+      title: `A note's image shows when its file arrives after the note (${mode === "view" ? "viewer" : "live editor"})`,
+      group: "Files · live",
+      clock: "2026-12-03T10:00:00",
+      notes:
+        "Box mode. The agent wrote a note and an SVG beside it on the box; the laptop's sync brought the note first, so its image shows “image not found”. The next sync merges the SVG: the open note draws it in place, without reopening. Before: the mark stayed until the note was reopened.",
+      build: (ctx) => {
+        P3.build(ctx);
+        ctx.write(GRID_NOTE, "# Grid method\n\nThe grid, step by step:\n\n![grid](assets/grid-method.svg)\n\nRead it row by row.\n");
+      },
+      host: () => ({
+        sync: {
+          box: BOX,
+          boxChat: { convs: {}, steps: [{ merge: { [GRID_SVG]: dog("purple") }, events: [{ vault: BOX.vault, type: "vault_changed", paths: [GRID_SVG] }] }] },
+        },
+      }),
+      surfaces: ["desktop"],
+      open: [
+        { file: GRID_NOTE, mode },
+        { sleep: 1500 },
+        {
+          run: async () => {
+            const w = window as any;
+            const missing = () => /image not found/.test(document.body.textContent ?? "");
+            if (!missing()) throw new Error("note-image-arrives: the missing image's mark is not on screen");
+            if (await imgHas("purple", 300)) throw new Error("note-image-arrives: the image shows before its file exists");
+          },
+        },
+        { sleep: 2000 },
+        {
+          run: async () => {
+            const w = window as any;
+            const missing = () => /image not found/.test(document.body.textContent ?? "");
+            const t0 = performance.now();
+            w.__preview?.boxNext?.();
+            if (!(await imgHas("purple", 5000))) throw new Error("note-image-arrives: the image did not show within 5 s of the merge");
+            if (missing()) throw new Error("note-image-arrives: the not-found mark stayed");
+            console.info(`[note-image-arrives] image on screen ${Math.round(performance.now() - t0)} ms after the box's commit`);
+          },
+        },
+        { sleep: 800 },
+      ],
+    }),
+  ),
 ];

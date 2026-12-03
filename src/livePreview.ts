@@ -24,6 +24,7 @@ import { scanMath, texForRender, type MathSpan } from "./mdMath";
 import { localPathFromUrl, safeUrl } from "./mdPipeline";
 import { markdownHtml } from "./mdHtml";
 import { isHtmlSrc } from "./inlineHtml";
+import { changedRev, onFileChanged, useChangedFiles } from "./changedFiles";
 
 const hideDeco = Decoration.replace({});
 
@@ -131,8 +132,33 @@ const IMAGE_EXT_MIME: Record<string, string> = {
 };
 
 // Module-level cache so re-rendering the same image (a cursor move forces a
-// buildDecorations pass) doesn't re-read bytes from disk every time.
-const imageBlobCache = new Map<string, string>();
+// buildDecorations pass) doesn't re-read bytes from disk every time. Keyed by
+// the file's change count (src/changedFiles.ts): a file that arrives or
+// changes later (a box sync merge, the agent's write) is read again. A failed
+// read is never kept, so the next change tries again.
+const imageBlobCache = new Map<string, { rev: number; url: Promise<string> }>();
+
+function imageBlobUrl(resolved: string): Promise<string> {
+  const rev = changedRev(useChangedFiles.getState(), resolved);
+  const hit = imageBlobCache.get(resolved);
+  if (hit && hit.rev === rev) return hit.url;
+  const url = (async () => {
+    const bytes = await invoke<number[]>("read_binary_file", { path: resolved });
+    const dot = resolved.lastIndexOf(".");
+    const ext = dot > 0 ? resolved.slice(dot + 1).toLowerCase() : "";
+    const mime = IMAGE_EXT_MIME[ext] ?? `image/${ext || "png"}`;
+    return URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mime }));
+  })();
+  imageBlobCache.set(resolved, { rev, url });
+  url.then(
+    () => hit && void hit.url.then((old) => URL.revokeObjectURL(old), () => {}),
+    () => imageBlobCache.get(resolved)?.url === url && imageBlobCache.delete(resolved),
+  );
+  return url;
+}
+
+/** Each drawn image widget's follow of its file's changes (stopped in destroy). */
+const imageWatches = new WeakMap<HTMLElement, () => void>();
 
 class ImageWidget extends WidgetType {
   constructor(
@@ -171,27 +197,30 @@ class ImageWidget extends WidgetType {
       return wrap;
     }
     const resolved = resolveImageSrc(this.baseFile, this.src);
-    const cached = imageBlobCache.get(resolved);
-    if (cached) {
-      img.src = cached;
-      return wrap;
-    }
-    void (async () => {
-      try {
-        const bytes = await invoke<number[]>("read_binary_file", { path: resolved });
-        const dot = resolved.lastIndexOf(".");
-        const ext = dot > 0 ? resolved.slice(dot + 1).toLowerCase() : "";
-        const mime = IMAGE_EXT_MIME[ext] ?? `image/${ext || "png"}`;
-        const blob = new Blob([new Uint8Array(bytes)], { type: mime });
-        const url = URL.createObjectURL(blob);
-        imageBlobCache.set(resolved, url);
-        img.src = url;
-      } catch (err) {
-        console.warn("[live-editor] image load failed:", resolved, err);
-        fallback();
-      }
-    })();
+    let gen = 0;
+    const load = () => {
+      const mine = ++gen;
+      imageBlobUrl(resolved).then(
+        (url) => {
+          if (mine !== gen) return;
+          img.src = url;
+          if (img.parentNode !== wrap) wrap.replaceChildren(img);
+        },
+        (err) => {
+          if (mine !== gen) return;
+          console.warn("[live-editor] image load failed:", resolved, err);
+          fallback();
+        },
+      );
+    };
+    load();
+    // Not there yet (the note synced ahead of it) or changed since: shown when its file lands.
+    imageWatches.set(wrap, onFileChanged(resolved, load));
     return wrap;
+  }
+  destroy(dom: HTMLElement) {
+    imageWatches.get(dom)?.();
+    imageWatches.delete(dom);
   }
   ignoreEvent() {
     return false;

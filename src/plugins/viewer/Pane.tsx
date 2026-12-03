@@ -24,7 +24,7 @@ import { landMarkdown, reportScroll } from "../../scrollTarget";
 import { decodeTarget } from "../../viewTarget";
 import { findVaultFileByTail, tryOpenLink } from "../../linkNav";
 import { noteEditedFile } from "../../commit-controller";
-import { CHANGE_LABEL, applyDiskContent, noteOwnWrite, pendingBoxText, registerDirty, setDiskChanged, settleOpenFile, useLiveFiles } from "../../liveReload";
+import { CHANGE_LABEL, applyDiskContent, changedRev, noteOwnWrite, pendingBoxText, registerDirty, setDiskChanged, settleOpenFile, useChangedFiles, useLiveFiles } from "../../liveReload";
 
 import { flipNthTaskCheckbox, localPathFromUrl } from "../../mdPipeline";
 import { hit, shortcutHint } from "../../shortcuts";
@@ -97,28 +97,39 @@ function SafeAnchor(props: ComponentPropsWithoutRef<"a"> & { node?: unknown }) {
 // local file:// URLs directly, so we always go through read_binary_file.
 // Wrapped in memo so a parent re-render (mode toggle, scroll ratio
 // update, sibling state change) doesn't re-fire the disk-read effect
-// for every image in the document.
+// for every image in the document. The file arriving or changing later
+// (a box sync merge, the agent's write: liveReload's useChangedFiles) reads
+// it again, so an image the note synced ahead of shows once it lands.
 const VaultImage = memo(function VaultImage({ src, alt, ...rest }: ComponentPropsWithoutRef<"img">) {
   const currentFile = useStore((s) => s.currentFile);
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const local = !!src && !!currentFile && !/^(https?:|data:|blob:)/i.test(src);
+  // `assets/my%20plot.png` (markdown percent-encodes a path with spaces)
+  // is the file "assets/my plot.png".
+  const cleaned = local ? localPathFromUrl(src!) : "";
+  const resolved = !local ? "" : /^([a-zA-Z]:[\/\\]|[\/\\])/.test(cleaned) ? cleaned : resolveRelative(currentFile!, cleaned);
+  const rev = useChangedFiles((s) => (resolved ? changedRev(s, resolved) : 0));
+  // The blob on screen: a re-read keeps it until the new one is set (no flash), and it goes with the image.
+  const shown = useRef<string | null>(null);
+  const show = useCallback((next: string) => {
+    const prev = shown.current;
+    shown.current = next;
+    setUrl(next);
+    setFailed(null);
+    if (prev) URL.revokeObjectURL(prev);
+  }, []);
+  useEffect(() => () => void (shown.current && URL.revokeObjectURL(shown.current)), []);
 
   useEffect(() => {
-    setFailed(null);
     if (!src || !currentFile) return;
     // External / data / blob URLs — leave alone.
-    if (/^(https?:|data:|blob:)/i.test(src)) {
+    if (!local) {
+      setFailed(null);
       setUrl(src);
       return;
     }
     let cancelled = false;
-    let objectUrl: string | null = null;
-    // `assets/my%20plot.png` (markdown percent-encodes a path with spaces)
-    // is the file "assets/my plot.png".
-    const cleaned = localPathFromUrl(src);
-    const resolved = /^([a-zA-Z]:[\/\\]|[\/\\])/.test(cleaned)
-      ? cleaned
-      : resolveRelative(currentFile, cleaned);
     (async () => {
       try {
         const bytes = await invoke<number[]>("read_binary_file", { path: resolved });
@@ -142,8 +153,7 @@ const VaultImage = memo(function VaultImage({ src, alt, ...rest }: ComponentProp
                         ? "image/x-icon"
                         : `image/${ext || "png"}`;
         const blob = new Blob([new Uint8Array(bytes)], { type: mime });
-        objectUrl = URL.createObjectURL(blob);
-        setUrl(objectUrl);
+        show(URL.createObjectURL(blob));
       } catch (err) {
         // Not where the link points: a vault file of that name (an Obsidian
         // `![[shot.png]]` lives in an attachments folder).
@@ -154,8 +164,7 @@ const VaultImage = memo(function VaultImage({ src, alt, ...rest }: ComponentProp
             if (cancelled) return;
             const ext = byName.slice(byName.lastIndexOf(".") + 1).toLowerCase();
             const blob = new Blob([new Uint8Array(bytes)], { type: ext === "svg" ? "image/svg+xml" : ext === "jpg" ? "image/jpeg" : `image/${ext || "png"}` });
-            objectUrl = URL.createObjectURL(blob);
-            setUrl(objectUrl);
+            show(URL.createObjectURL(blob));
             return;
           } catch {
             // fall through to the not-found mark
@@ -167,9 +176,8 @@ const VaultImage = memo(function VaultImage({ src, alt, ...rest }: ComponentProp
     })();
     return () => {
       cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [src, currentFile]);
+  }, [src, currentFile, local, cleaned, resolved, rev, show]);
 
   if (failed) {
     // Say it plainly: a missing image, not bracketed text that reads like a

@@ -22,6 +22,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "./store";
 import { fileKind, isUnreadableAsText } from "./fileKind";
 import { merge3 } from "./merge3";
+import { noteChanged } from "./changedFiles";
 
 const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
 
@@ -42,12 +43,8 @@ type LiveFiles = {
 };
 export const useLiveFiles = create<LiveFiles>(() => ({ diskChanged: {}, revs: {} }));
 
-/** Text files (any, open or not) that were just seen changing, normalized path → count. An inline chat page re-reads on a bump. */
-export const useChangedFiles = create<{ revs: Record<string, number> }>(() => ({ revs: {} }));
-export const changedRev = (s: { revs: Record<string, number> }, path: string): number => s.revs[norm(path)] ?? 0;
-function noteChanged(k: string): void {
-  useChangedFiles.setState((s) => ({ revs: { ...s.revs, [k]: (s.revs[k] ?? 0) + 1 } }));
-}
+/** Files (any, open or not) just seen changing (src/changedFiles.ts): an inline chat page, a note's image re-read on a bump. */
+export { changedRev, useChangedFiles } from "./changedFiles";
 
 export function fileRev(path: string | null | undefined): number {
   return path ? useLiveFiles.getState().revs[norm(path)] ?? 0 : 0;

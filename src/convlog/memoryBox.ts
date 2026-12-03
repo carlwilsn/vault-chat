@@ -338,6 +338,11 @@ export class MemoryBox {
       return i >= 0 ? list.splice(i, 1)[0] : undefined;
     };
     for (const ev of st.events ?? []) {
+      // A box signal no chat owns (vault_changed, file_changed): the laptop hears it on /poll as the real box sends it.
+      if (!ev.convId && (ev.type === "vault_changed" || ev.type === "file_changed")) {
+        this.emit(null, { type: "signal", signal: ev });
+        continue;
+      }
       const id = String(ev.convId ?? "");
       if (!id || !this.picture(id)) continue;
       const running = !!this.picture(id)!.meta.running;
