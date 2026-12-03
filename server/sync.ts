@@ -358,7 +358,11 @@ exit 0
   private async pushBox(): Promise<void> {
     const s = this.status;
     try {
-      const r = await runGit(this.vault, ["push", "-q", this.bare, `refs/heads/${this.BRANCH}:refs/heads/${BOX_BRANCH}`], {
+      // --no-verify: the bare repo is a local path and LFS bytes already live in this working copy's store
+      // (server/lfs.ts), so a pre-push hook has nothing to do. git-lfs installs one on its own wherever it is set
+      // up machine-wide (its filter-process then wins over ours), and that hook fails every push once a file over
+      // 50 MB is committed ("missing protocol"), stopping the vault's sync for good.
+      const r = await runGit(this.vault, ["push", "-q", "--no-verify", this.bare,`refs/heads/${this.BRANCH}:refs/heads/${BOX_BRANCH}`], {
         env: { VC_PUSHER: "box" },
       });
       if (r.code !== 0) throw new Error(`git push ${this.BRANCH === BOX_BRANCH ? BOX_BRANCH : `${this.BRANCH} → ${BOX_BRANCH}`} (exit ${r.code}): ${r.stderr.trim()}`);
