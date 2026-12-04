@@ -358,7 +358,11 @@ exit 0
   private async pushBox(): Promise<void> {
     const s = this.status;
     try {
-      const r = await runGit(this.vault, ["push", "-q", this.bare, `refs/heads/${this.BRANCH}:refs/heads/${BOX_BRANCH}`], {
+      // --no-verify: the hub is a local path whose LFS store is this working copy's own (server/lfs.ts), so the
+      // working copy's pre-push hook has nothing to do. With git-lfs installed system-wide its filter-process
+      // outranks the box's filter and drops in its pre-push hook, which then fails every push of a commit with a
+      // file over 50 MB ("batch request: missing protocol") and holds sync there. The hub's pre-receive still runs.
+      const r = await runGit(this.vault, ["push", "-q", "--no-verify", this.bare, `refs/heads/${this.BRANCH}:refs/heads/${BOX_BRANCH}`], {
         env: { VC_PUSHER: "box" },
       });
       if (r.code !== 0) throw new Error(`git push ${this.BRANCH === BOX_BRANCH ? BOX_BRANCH : `${this.BRANCH} → ${BOX_BRANCH}`} (exit ${r.code}): ${r.stderr.trim()}`);

@@ -208,6 +208,17 @@ describe("box sync loop", () => {
     expect(needs).toEqual([true, false]);
   });
 
+  it("pushes past a working copy's pre-push hook (git-lfs installed system-wide drops one in; the hub is local)", async () => {
+    const hook = join(box, ".git", "hooks", "pre-push");
+    mkdirSync(join(box, ".git", "hooks"), { recursive: true });
+    writeFileSync(hook, "#!/bin/sh\necho 'batch request: missing protocol' >&2\nexit 1\n", { mode: 0o755 });
+    writeFileSync(join(box, "after-hook.md"), "x\n");
+    await sync.runOnce();
+    expect(sync.status.lastError).toBeNull();
+    expect(sync.status.ok).toBe(true);
+    expect(bareRef("refs/heads/box")).toBe(head(box));
+  });
+
   it("refuses to sync a working copy that is not on box", async () => {
     git(box, "checkout", "-q", "-b", "elsewhere");
     await sync.runOnce();
