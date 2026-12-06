@@ -45,4 +45,7 @@ export type Note = {
    *  second card (report 8dabd9b1). The feedback queue treats any fixer verdict
    *  older than this stamp as stale, so the ticket becomes actionable again. */
   reopened_at?: string;
+  /** The chat this note is sent to (its id; "main": Main): a note to the agent there (server/noteWake.ts), as the
+   *  phone editor's "Send to". Left out: a plain note (or one addressed "@agent …": Main). */
+  to?: string | null;
 };

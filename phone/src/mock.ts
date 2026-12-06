@@ -37,9 +37,14 @@ export function installMock() {
     if (u === "/notifications/hide") { DB.notifs = DB.notifs.filter((x) => x.id !== body.id); return reply({ ok: true }); }
     if (u === "/notes" && (opts?.method || "GET") === "POST") {
       const id = "nt" + Date.now().toString(36);
-      DB.notes.unshift(note(id, String(body.text || ""), Date.now()));
+      const n = note(id, String(body.text || ""), Date.now()) as NoteItem & { anchors?: unknown[]; to?: string };
+      if (Array.isArray(body.photos)) n.anchors = body.photos.map((p: string, i: number) => ({ source_path: p, source_kind: "image", source_anchor: null, primary: i === 0 }));
+      if (body.to) n.to = body.to;
+      DB.notes.unshift(n);
       return reply({ ok: true, id });
     }
+    if (u === "/api/v2/attachment") return reply({ ok: true, path: ".vault-chat/attachments/mock/" + body.name, name: body.name, size: String(body.dataBase64 || "").length });
+    if (u === "/conversations") return reply({ vault: "school2", conversations: [{ id: "c1", kind: "separate", title: "CS 336 Exam Review" }, { id: "c2", kind: "separate", title: "HW8 Layout" }] });
     if (u === "/notes") { const ns = DB.notes.filter((n) => n.status !== "cleared"); return reply({ open: ns.filter((n) => n.status === "open").length, notes: ns }); }
     if (u === "/notes/status") { const n = DB.notes.find((x) => x.id === body.id); if (n) { n.status = body.status === "open" ? "open" : "resolved"; n.last_updated = iso(Date.now()); } return reply({ ok: true }); }
     if (u === "/notes/edit") { const n = DB.notes.find((x) => x.id === body.id); if (!n) return reply({ error: "note not found" }); n.user_draft = body.text; n.title = null; n.last_updated = iso(Date.now()); return reply({ ok: true }); }

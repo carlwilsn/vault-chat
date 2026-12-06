@@ -1,6 +1,6 @@
 // The phone app: a notification center (Alerts: the alerts Notify and the box send; tap one to read it whole, swipe
 // it away to archive it) and a notes app (Notes: Carl's notes, Open / Resolved, search, a full-screen editor whose
-// body is live markdown), plus Settings (push on this phone, a test push, the box). Everything else — chat, voice,
+// body is live markdown; a new note can carry photos and be sent to a chat, whose agent takes it up), plus Settings (push on this phone, a test push, the box). Everything else — chat, voice,
 // viewers, files, pages and plugins — is the laptop's. It drives the shell React renders (App.tsx) through element ids.
 import { installMock } from "./mock";
 import { createPhoneMarkdown, domToHtml } from "./markdown";
@@ -209,12 +209,18 @@ export function boot(): void {
     while (lines.length && !lines[0].trim()) lines.shift();
     return { title, body: lines.join("\n").trimEnd() };
   };
+  /** A note's photos: its image anchors' vault paths (box:notes photos). */
+  const notePhotos = (n): string[] => (Array.isArray(n.anchors) ? n.anchors : []).filter((a) => a && a.source_kind === "image" && a.source_path).map((a) => String(a.source_path));
   const joinNote = (title: string, body: string) => (title && body ? title + "\n" + body : title || body);
   function noteCardParts(n) {
     const { title, body } = noteParts(n);
     let t = n.title ? String(n.title) : title.replace(/^#{1,6}\s+/, "");
+    const pics = notePhotos(n).length;
+    if (!t && pics) t = pics === 1 ? "Photo" : pics + " photos";
     if (!t && n.anchors && n.anchors[0] && n.anchors[0].source_path) t = String(n.anchors[0].source_path).split("/").pop();
-    return { t: t || "Note", b: plain(n.title ? noteText(n) : body) };
+    const b = plain(n.title ? noteText(n) : body);
+    const tag = pics && t !== "Photo" && t !== pics + " photos" ? (pics === 1 ? "1 photo" : pics + " photos") : "";
+    return { t: t || "Note", b: [tag, b].filter(Boolean).join(" · ") };
   }
   const noteTime = (n) => { const t = Date.parse(n.last_updated || n.timestamp || ""); return isFinite(t) ? age(t) : ""; };
   async function loadNotes() {
@@ -333,7 +339,72 @@ export function boot(): void {
     if (!t && b) { t = b.split("\n")[0].trim(); b = b.slice(b.indexOf("\n") + 1 || b.length).trim(); }
     return joinNote(t, b);
   };
-  function edUpd() { $("edSave").disabled = !String($("edT").value || "").trim() && !lines.join("").trim(); }
+  function edUpd() {
+    $("edSave").disabled = !String($("edT").value || "").trim() && !lines.join("").trim() && !(!cur && shots.length);
+    $("edSave").textContent = !cur && $("edTo").value ? "Send" : "Save";
+  }
+
+  // ---------- a new note's photos and Send to ----------
+  // Photo: the camera or the gallery (the system's picker); each photo is made at most 2048 px on its long side (a
+  // JPEG) and uploaded at once to the box's attachments area (POST /api/v2/attachment, .vault-chat/attachments/<day>/),
+  // so Save only names them (box:notes add {photos}). Send to: a chat (its id) the note goes to (box:notes add {to}): the
+  // agent there takes it up, the photos with it. The last choice is remembered on this phone.
+  type Shot = { url: string; path?: string; up?: Promise<void>; err?: string };
+  let shots: Shot[] = [];
+  let chats: { id: string; title: string }[] = [];
+  const TO_KEY = "vc_phone_to";
+  const fileB64 = (b: Blob) => new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).replace(/^data:[^,]*,/, "")); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
+  async function shrink(f: File): Promise<{ blob: Blob; ext: string }> {
+    try {
+      const bmp = await createImageBitmap(f, { imageOrientation: "from-image" } as ImageBitmapOptions);
+      const k = Math.min(1, 2048 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
+      const blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.85));
+      if (blob && blob.size) return { blob, ext: ".jpg" };
+    } catch {}
+    const m = /\.([a-z0-9]{2,5})$/i.exec(f.name || "");
+    return { blob: f, ext: m ? "." + m[1].toLowerCase() : ".jpg" };
+  }
+  const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+  function renderShots() {
+    const saved = cur ? notePhotos(cur).map((p) => ({ url: fileUrl(p) } as Shot)) : shots;
+    $("edPh").innerHTML = saved.map((x, i) => '<div class="th' + (!cur && !x.path ? " up" : "") + '"><img src="' + esc(x.url) + '" alt="photo ' + (i + 1) + '">' + (cur ? "" : '<button data-rm="' + i + '" aria-label="Remove photo">×</button>') + "</div>").join("");
+    edUpd();
+  }
+  function addShot(f: File) {
+    const x: Shot = { url: URL.createObjectURL(f) };
+    x.up = (async () => {
+      try {
+        const { blob, ext } = await shrink(f);
+        const d = await postOk("/api/v2/attachment", { name: "phone-" + stamp() + "-" + (shots.indexOf(x) + 1) + ext, dataBase64: await fileB64(blob) });
+        x.path = String(d.path);
+      } catch (e) { x.err = String((e as Error).message || e); shots = shots.filter((y) => y !== x); toast("Couldn't upload the photo: " + x.err); }
+      renderShots();
+    })();
+    shots.push(x);
+    renderShots();
+  }
+  $("edPhoto").onclick = () => $("edFile").click();
+  $("edFile").addEventListener("change", () => { for (const f of Array.from(($("edFile") as HTMLInputElement).files || [])) addShot(f); $("edFile").value = ""; });
+  $("edPh").addEventListener("click", (e) => { const b = (e.target as HTMLElement).closest("[data-rm]") as HTMLElement | null; if (b) { shots.splice(+b.dataset.rm!, 1); renderShots(); } });
+  function fillTo() {
+    let want = "";
+    try { want = localStorage.getItem(TO_KEY) || ""; } catch {}
+    const opts = [{ id: "", title: "Just a note" }, { id: "main", title: "Main" }, ...chats];
+    if (!opts.some((o) => o.id === want)) want = "";
+    $("edTo").innerHTML = opts.map((o) => '<option value="' + esc(o.id) + '"' + (o.id === want ? " selected" : "") + ">" + esc(o.title) + "</option>").join("");
+    edUpd();
+  }
+  async function loadChats() {
+    try {
+      const d = await (await api("/conversations")).json();
+      chats = (d.conversations || []).filter((c) => c && c.id && c.id !== "main" && (c.kind === "separate" || c.kind === "project")).slice(0, 15).map((c) => ({ id: String(c.id), title: String(c.title || "Chat").slice(0, 60) }));
+      if (!cur) fillTo();
+    } catch {}
+  }
+  $("edTo").addEventListener("change", () => { try { localStorage.setItem(TO_KEY, $("edTo").value); } catch {} edUpd(); });
   function openEditor(n: any) {
     cur = n || null;
     const p = n ? noteParts(n) : { title: "", body: "" };
@@ -342,6 +413,10 @@ export function boot(): void {
     lines = p.body.split("\n"); act = -1; rBody();
     base = edValue();
     $("edFt").style.display = n ? "" : "none";
+    $("edTools").style.display = n ? "none" : "";
+    shots = [];
+    if (!n) { fillTo(); void loadChats(); }
+    renderShots();
     if (n) $("edRes").textContent = n.status === "resolved" ? "Reopen" : "Resolve";
     document.body.classList.add("editing");
     $("ed").classList.add("on");
@@ -360,9 +435,12 @@ export function boot(): void {
   /** Write the editor's text if it changed (a new note: add; a saved one: edit in place). True when it is saved. */
   async function saveEditor(): Promise<boolean> {
     const text = edValue();
-    if (!text) return false;
-    if (cur) { if (text !== base) await postOk("/notes/edit", { id: cur.id, text }); }
-    else await postOk("/notes", { text });
+    if (cur) { if (text && text !== base) await postOk("/notes/edit", { id: cur.id, text }); return !!text || notePhotos(cur).length > 0; }
+    await Promise.all(shots.map((x) => x.up));
+    const photos = shots.map((x) => x.path).filter(Boolean);
+    if (!text && !photos.length) return false;
+    const to = String($("edTo").value || "");
+    await postOk("/notes", { text, ...(photos.length ? { photos } : {}), ...(to ? { to } : {}) });
     return true;
   }
   let saving = false;
@@ -370,10 +448,12 @@ export function boot(): void {
     if (saving || $("edSave").disabled) return;
     saving = true;
     const wasNew = !cur;
+    const sel = $("edTo") as HTMLSelectElement;
+    const sentTo = wasNew && sel.value ? sel.options[sel.selectedIndex]?.text || "chat" : "";
     try {
       if (!(await saveEditor())) return;
       closeEditor();
-      toast("Saved");
+      toast(sentTo ? "Sent to " + sentTo : "Saved");
       if (wasNew) { setFilter("open"); $("nScroll").scrollTop = 0; }
       void loadNotes();
     } catch (e) { toast("Couldn't save: " + ((e as Error).message || e)); }

@@ -113,6 +113,18 @@ body.kbup .ed-ft{display:none}
 #edT{flex:none;font-size:22px;font-weight:700;padding:16px 20px 8px;color:var(--fg)}
 #edT::placeholder{color:#555}
 #edB{flex:1;min-height:0;overflow-y:auto;padding:4px 20px 40px;line-height:1.5;cursor:text;-webkit-overflow-scrolling:touch}
+/* a new note's photo button and Send to; its (or a saved note's) photos as a strip of thumbnails */
+.ed-tools{flex:none;display:flex;align-items:center;gap:10px;padding:2px 20px 8px}
+.ed-photo{display:flex;align-items:center;gap:6px;height:34px;padding:0 12px;border-radius:var(--r);background:var(--sec);font-size:14px;font-weight:500}
+.ed-photo svg{width:18px;height:18px}
+.ed-to{flex:1;min-width:0;display:flex;align-items:center;gap:6px;justify-content:flex-end;color:var(--muted);font-size:13px}
+.ed-to select{min-width:0;max-width:62vw;height:34px;padding:0 8px;border-radius:var(--r);background:var(--sec);color:var(--fg);border:0;font:inherit;font-size:14px}
+.ed-ph{flex:none;display:flex;gap:8px;overflow-x:auto;padding:0 20px 8px}
+.ed-ph:empty{display:none}
+.ed-ph .th{position:relative;flex:none;width:84px;height:84px;border-radius:var(--r);overflow:hidden;background:var(--sec);border:1px solid var(--border)}
+.ed-ph .th img{width:100%;height:100%;object-fit:cover;display:block}
+.ed-ph .th.up img{opacity:.45}
+.ed-ph .th button{position:absolute;top:3px;right:3px;width:22px;height:22px;border-radius:11px;background:rgba(0,0,0,.7);color:#fff;font-size:14px;line-height:22px}
 .ed-ft{flex:none;display:flex;gap:10px;padding:12px 16px max(16px,var(--bot));border-top:1px solid var(--border)}
 .ed-ft button{flex:1;height:42px;border-radius:var(--r);background:var(--sec);font-weight:500}
 .ed-ft .danger{color:var(--danger)}

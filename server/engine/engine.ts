@@ -472,6 +472,7 @@ export class Engine {
   private resumeQueue = new Set<string>();
   private firstUp = true;
   private timers: NodeJS.Timeout[] = [];
+  private offNotes: (() => void) | null = null;
   private firing = new Set<string>();
   private childOf = new Map<string, string>(); // subagent threadId → parent conversation id
   /** Captures already sent to each conversation's model (in memory): one is never attached twice. */
@@ -698,12 +699,21 @@ export class Engine {
     this.timers.push(setInterval(() => this.scoped(() => void this.tickJobs()), 15_000));
     // Notes Carl addresses to the agent (his phone, his Notes): each is a turn in Main.
     this.timers.push(setInterval(() => this.scoped(() => void this.notesToAgent()), 15_000));
+    // ...and at once when a note is written (a photo sent from the phone lands in its chat in a second, not 15).
+    void import("../notesStorage").then(({ onNotesChanged }) => {
+      let t: NodeJS.Timeout | null = null;
+      this.offNotes = onNotesChanged(() => {
+        if (t) clearTimeout(t);
+        t = setTimeout(() => this.scoped(() => void this.notesToAgent()), 300);
+      });
+    });
     // A project's folder that came back without the engine (moved back by hand): its thread back on every list.
     this.timers.push(setInterval(() => void this.scoped(() => this.ensureThreads()).catch(() => {}), 15_000));
   }
 
   stop(): void {
     for (const t of this.timers) clearInterval(t);
+    this.offNotes?.();
   }
 
   /** External clients have explicit vault/device/conversation context, never
@@ -3512,7 +3522,8 @@ export class Engine {
     return projectOfThread(conv.id);
   }
 
-  /** Notes Carl addresses to the agent (src/noteWake): each becomes a turn in Main, the one conversation every surface continues. */
+  /** Notes Carl addresses to the agent (server/noteWake.ts): each becomes a turn in the chat it was sent to (its `to`),
+   *  else in Main, the one conversation every surface continues; its photos go with it as the turn's images. */
   async notesToAgent(): Promise<void> {
     if (shuttingDown) return;
     // Notes are the box's, one set for every vault: only the main vault's engine answers them.
@@ -3520,8 +3531,20 @@ export class Engine {
     const { newNotesForAgent } = await import("../noteWake");
     const notes = (await (await import("../../src/notes")).readNotes(this.d.vault).catch(() => [])) as never[];
     for (const n of newNotesForAgent(this.d.vault, notes)) {
-      this.log(`note ${n.id} asks the agent → Main`);
-      await this.message({ convId: MAIN_ID, text: `Carl left you a note (note ${n.id}, in his Notes; maybe from his phone): "${n.ask}". Do what it asks; when done, resolve the note (PluginAct box:notes resolve) and tell him in one line.`, via: "note", queue: true }).catch((e) => this.log(`note ${n.id}: ${e}`));
+      const photos = n.photos ?? [];
+      const at = n.to && n.to !== MAIN_ID ? ownerVault(n.to, this.d.vault) : this.d.vault;
+      const convId = at ? n.to ?? MAIN_ID : MAIN_ID;
+      this.log(`note ${n.id} asks the agent → ${convId}${photos.length ? ` (${photos.length} photo(s))` : ""}`);
+      const said = n.ask ? `: "${n.ask}"` : "";
+      const pics = photos.length
+        ? ` It carries ${photos.length === 1 ? "a photo" : `${photos.length} photos`}${at === this.d.vault ? " (with this message)" : ""}: ${photos.map((p) => join(this.d.vault, p)).join(", ")}.`
+        : "";
+      const lost = n.to && !at ? ` He sent it to chat ${n.to}, which is not on the box; it came to Main.` : "";
+      const text = `Carl left you a note (note ${n.id}, in his Notes; maybe from his phone)${said}.${pics}${lost} ${n.ask ? "Do what it asks" : "Take it up"}; when done, resolve the note (PluginAct box:notes resolve) and tell him in one line.`;
+      const send = at && at !== this.d.vault
+        ? (await import("../projectRoutes")).routeMessage({ convId, text, queue: true })
+        : this.message({ convId, text, via: "note", queue: true, ...(photos.length ? { imagePaths: photos } : {}) });
+      await send.catch((e) => this.log(`note ${n.id}: ${e}`));
     }
   }
 

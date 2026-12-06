@@ -177,6 +177,11 @@ export function setConversationRouter(fn: Send, vaults: () => VaultRef[]): void 
   vaultsNow = vaults;
 }
 
+/** A message to any conversation on the box, on the engine of the vault that holds it (null: no router yet). */
+export function routeMessage(b: Parameters<Send>[0]): Promise<Record<string, unknown> | null> {
+  return route ? route(b) : Promise.resolve(null);
+}
+
 /** box:chats openProject: Carl's explicit ask to start or work on a project (or go back to Main). Never throws. */
 export async function openProject(vault: string, args: Record<string, unknown>, d: OpenProjectDeps = {}): Promise<{ ok: boolean; text: string; convId?: string }> {
   const want = typeof args.project === "string" ? args.project.trim() : "";

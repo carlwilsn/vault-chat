@@ -3,9 +3,13 @@
 // State: the open and the resolved notes. Actions: add, edit (in place: never a second note to fix one), resolve, reopen,
 // delete (as the panel's clear: it leaves every view, git history keeps it), clearResolved. The app's Notes panel and
 // the phone call these through the box's /notes routes (server/http.ts), the agent through PluginAct {plugin: "box:notes"}.
-// Each write is read back from the file and the result says only what the file now holds. A markdown write-up is a
+// A note can carry photos (image files in the vault, as image anchors: the phone's camera) and be sent to a chat
+// (`to`: the agent there takes it up, server/noteWake.ts). Each write is read back from the file and the result says only what the file now holds. A markdown write-up is a
 // vault .md file, not a note.
+import { existsSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { buildNote, type Note } from "../../src/notes";
+import { notePhotos } from "../noteWake";
 import { appendGlobalNote, globalNotes, onNotesChanged, writeGlobalNotes } from "../notesStorage";
 import type { ActResult, Noun } from "./index";
 
@@ -31,7 +35,9 @@ const row = (n: Note, len: number) => ({
   at: s(n.timestamp).slice(0, 16),
   ...(n.title ? { title: one(s(n.title), 80) } : {}),
   text: one(noteText(n), len),
-  ...(n.anchors?.[0]?.source_path ? { source: n.anchors[0].source_path } : {}),
+  ...(n.anchors?.[0]?.source_path && n.anchors[0].source_kind !== "image" ? { source: n.anchors[0].source_path } : {}),
+  ...(notePhotos(n).length ? { photos: notePhotos(n) } : {}),
+  ...(n.to ? { to: n.to } : {}),
 });
 
 /** The headless store keeps a copy of the main vault's notes (the phone's relay routes): reread it after a write. */
@@ -73,7 +79,7 @@ export function notesNoun(vault: string): Noun {
     id: "notes",
     name: "Notes",
     state: {
-      open: { description: "Carl's open notes (the Notes panel), newest first: {id, at, title?, text, source?}", read: () => all().filter((n) => n.status === "open").sort(newest).slice(0, 50).map((n) => row(n, 400)) },
+      open: { description: "Carl's open notes (the Notes panel), newest first: {id, at, title?, text, source?, photos? (vault paths of the photos it carries: Read them), to? (the chat it was sent to)}", read: () => all().filter((n) => n.status === "open").sort(newest).slice(0, 50).map((n) => row(n, 400)) },
       resolved: { description: "the newest 20 resolved notes", read: () => all().filter((n) => n.status === "resolved").sort(newest).slice(0, 20).map((n) => row(n, 160)) },
     },
     actions: {
@@ -87,6 +93,8 @@ export function notesNoun(vault: string): Noun {
             anchors: { type: "array", items: { type: "object" }, description: "what the note composer (Ctrl+N) captured: its anchors (source, selection, a captured picture)" },
             turns: { type: "array", items: { type: "object" }, description: "a Ctrl+K exchange the note keeps" },
             id: { type: "string", description: "the id the app already gave it (left out: a new one)" },
+            photos: { type: "array", items: { type: "string" }, description: "images it carries: vault paths of image files (the phone's camera uploads them to .vault-chat/attachments first)" },
+            to: { type: "string", description: "send it to a chat (its id, or \"main\"): the agent there takes it up, photos and all, as the phone's Send to" },
           },
           required: ["text"],
           additionalProperties: false,
@@ -94,13 +102,22 @@ export function notesNoun(vault: string): Noun {
         run: (a) =>
           guard("add", async () => {
             const text = s(a.text).trim();
-            const anchors = Array.isArray(a.anchors) ? (a.anchors as never[]) : s(a.source_path) ? [{ source_path: s(a.source_path), source_kind: "code" as const, source_anchor: null, primary: true }] : [];
+            const anchors: any[] = Array.isArray(a.anchors) ? (a.anchors as never[]) : s(a.source_path) ? [{ source_path: s(a.source_path), source_kind: "code" as const, source_anchor: null, primary: true }] : [];
+            const photos = (Array.isArray(a.photos) ? a.photos : []).map((p) => s(p).replace(/\\/g, "/").replace(/^\.?\/+/, "")).filter(Boolean);
+            for (const p of photos) {
+              const abs = join(vault, ...p.split("/"));
+              if (p.split("/").includes("..") || !/\.(png|jpe?g|gif|webp|heic|heif)$/i.test(p) || !existsSync(abs) || !statSync(abs).isFile())
+                return fail(`photo ${p} is not an image file in the vault; nothing was saved.`);
+              anchors.push({ source_path: p, source_kind: "image" as const, source_anchor: null, primary: !anchors.length });
+            }
+            const to = s(a.to).trim();
             const turns = Array.isArray(a.turns) ? (a.turns as never[]) : [];
             if (!text && !anchors.length && !turns.length) return fail("add needs the note's text; nothing was saved.");
-            const note = { ...buildNote({ anchors, userDraft: text || null, turns }), ...(s(a.id) && !all().some((n) => n.id === s(a.id)) ? { id: s(a.id) } : {}) };
+            const note = { ...buildNote({ anchors, userDraft: text || null, turns }), ...(to ? { to } : {}), ...(s(a.id) && !all().some((n) => n.id === s(a.id)) ? { id: s(a.id) } : {}) };
             appendGlobalNote(vault, note);
             if (!all().some((n) => n.id === note.id)) return fail(`the note was written but is not in ${NOTES_FILE} when read back; it was not saved.`);
-            return done(`Saved note ${note.id} in your global notes (${NOTES_FILE} on the box): every vault's Notes reads this same note.`);
+            const extra = `${photos.length ? ` It carries ${photos.length === 1 ? "a photo" : `${photos.length} photos`} (${photos.join(", ")}).` : ""}${to ? ` Sent to chat ${to}: the agent there takes it up.` : ""}`;
+            return done(`Saved note ${note.id} in your global notes (${NOTES_FILE} on the box): every vault's Notes reads this same note.${extra}`);
           }),
       },
       edit: {

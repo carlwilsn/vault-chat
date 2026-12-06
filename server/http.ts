@@ -788,7 +788,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
       const b = await jsonBody(req);
       // The notes noun's add (server/model/notes.ts): the note composer's save, the panel's and the phone's are the agent's box:notes add.
       const args: Record<string, unknown> = { text: typeof b.text === "string" ? b.text : "" };
-      for (const k of ["source_path", "anchors", "turns", "id"]) if (b[k] !== undefined) args[k] = b[k];
+      for (const k of ["source_path", "anchors", "turns", "id", "photos", "to"]) if (b[k] !== undefined) args[k] = b[k];
       const r = await notesNoun(vault).actions.add!.run(args, "app");
       return json(res, r.ok ? 200 : 400, { ...r, id: typeof b.id === "string" ? b.id : undefined, error: r.ok ? undefined : r.text });
     }
