@@ -4206,13 +4206,22 @@ async fn vault_sync_pull(vault: String) -> Result<SyncOpResult, String> {
         // advance them to their configured branch tip. This runs on every
         // pull cycle (~30s) so self-healing no longer requires a local edit.
         sync_nested_repos(&vault, false);
-        // Commit any gitlink pointer bumps that sync_nested_repos produced.
-        let (st, _, _) = run_git(&vault, &["status", "--porcelain", "--ignore-submodules=dirty"])
-            .unwrap_or_default();
-        if !st.trim().is_empty() {
+        // Commit any gitlink pointer bumps that sync_nested_repos produced —
+        // and ONLY those. An `add -A` here swept the user's in-flight edits into
+        // a "submodule pointers" commit, skipping both guards the regular commit
+        // path applies: a follower's mission zone went out unsanitized, and a
+        // pointer to an unpushed sub-repo commit was published (stranding other
+        // machines on a lost ref). Everything else waits for commit_local.
+        let gitlinks = changed_gitlink_paths(&vault);
+        if !gitlinks.is_empty() {
             let (hn, he) = human_identity(&vault);
-            let _ = run_git_as(&vault, &hn, &he, &["add", "-A"]);
-            let _ = run_git_as(&vault, &hn, &he, &["commit", "-q", "-m", "vault-chat: auto-sync submodule pointers"]);
+            let mut add: Vec<&str> = vec!["add", "--"];
+            add.extend(gitlinks.iter().map(|s| s.as_str()));
+            let _ = run_git_as(&vault, &hn, &he, &add);
+            hold_unpushed_submodule_gitlinks(&vault);
+            if !matches!(run_git(&vault, &["diff", "--cached", "--quiet"]), Ok((_, _, 0))) {
+                let _ = run_git_as(&vault, &hn, &he, &["commit", "-q", "-m", "vault-chat: auto-sync submodule pointers"]);
+            }
         }
         Ok(SyncOpResult {
             ok: true,
@@ -4223,6 +4232,27 @@ async fn vault_sync_pull(vault: String) -> Result<SyncOpResult, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Tracked submodule paths whose checked-out commit differs from the index
+/// (a gitlink pointer bump), from `git diff --raw` (mode 160000). Content
+/// edits, untracked files and dirty submodule trees are not included.
+fn changed_gitlink_paths(vault: &str) -> Vec<String> {
+    match run_git(vault, &["diff", "--raw", "--no-abbrev", "--ignore-submodules=dirty"]) {
+        Ok((out, _, 0)) => parse_gitlink_raw(&out),
+        _ => vec![],
+    }
+}
+
+fn parse_gitlink_raw(raw: &str) -> Vec<String> {
+    raw.lines()
+        .filter_map(|l| {
+            let (meta, path) = l.split_once('\t')?;
+            let mut f = meta.trim_start_matches(':').split_whitespace();
+            let (a, b) = (f.next()?, f.next()?);
+            (a == "160000" || b == "160000").then(|| path.to_string())
+        })
+        .collect()
 }
 
 /// A follower checkout is a CONTENT WRITER, not a mission host. Historically it
@@ -5029,6 +5059,27 @@ mod keystore_tests {
     fn wrong_passphrase_is_rejected() {
         let blob = keystore_encrypt_bytes("right-pass", b"secret").expect("encrypt");
         assert!(keystore_decrypt_bytes("wrong-pass", &blob).is_err());
+    }
+}
+
+#[cfg(test)]
+mod pull_pointer_commit_tests {
+    use super::parse_gitlink_raw;
+
+    /// The pull's pointer-bump commit stages only gitlinks, never the user's
+    /// in-flight edits (which commit_local sanitizes and holds first).
+    #[test]
+    fn only_gitlinks_are_picked() {
+        let z = "0".repeat(40);
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let raw = format!(
+            ":160000 160000 {a} {b} M\tprojects/torchtitan\n\
+             :100644 100644 {a} {b} M\tnotes/today.md\n\
+             :100644 000000 {a} {z} D\t.vault-chat/supervisor/state.json\n\
+             :000000 160000 {z} {b} A\tcode/new-sub\n"
+        );
+        assert_eq!(parse_gitlink_raw(&raw), vec!["projects/torchtitan", "code/new-sub"]);
+        assert!(parse_gitlink_raw("").is_empty());
     }
 }
 
