@@ -224,6 +224,8 @@ interface MockDB {
   notes: NoteItem[];
   threads?: Record<string, ChatThread>;
   notifClearTs?: number;
+  /** What Send sent (POST /api/v2/intent): the chat, the message and how many photos. */
+  sent?: Array<{ convId: string; text: string; images: number }>;
   /** The vault's projects (GET /projects). */
   projects?: Array<{ slug: string; name: string }>;
   /** Projects deleted in the mock (restoreProject puts them back). */

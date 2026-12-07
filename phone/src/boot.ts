@@ -1,6 +1,6 @@
 // The phone app: a notification center (Alerts: the alerts Notify and the box send; tap one to read it whole, swipe
-// it away to archive it) and a notes app (Notes: Carl's notes, Open / Resolved, search, a full-screen editor whose
-// body is live markdown; a new note can carry photos and be sent to a chat, whose agent takes it up), plus Settings (push on this phone, a test push, the box). Everything else — chat, voice,
+// it away to archive it), a notes app (Notes: Carl's notes, Open / Resolved, search, a full-screen editor whose
+// body is live markdown) and Send (photos he takes, sent into a chat as his own message), plus Settings (push on this phone, a test push, the box). Everything else — chat, voice,
 // viewers, files, pages and plugins — is the laptop's. It drives the shell React renders (App.tsx) through element ids.
 import { installMock } from "./mock";
 import { createPhoneMarkdown, domToHtml } from "./markdown";
@@ -74,19 +74,24 @@ export function boot(): void {
   let page = "alerts";
   let unreadN = 0, offlineStreak = 0, boxVersion = "";
   function setPage(name) {
-    page = name === "notes" ? "notes" : "alerts";
-    document.body.classList.remove("page-alerts", "page-notes");
+    page = name === "notes" || name === "send" ? name : "alerts";
+    document.body.classList.remove("page-alerts", "page-notes", "page-send");
     document.body.classList.add("page-" + page);
     document.querySelectorAll<HTMLElement>(".tab[data-page]").forEach((t) => t.classList.toggle("on", t.dataset.page === page));
-    $("title").textContent = page === "notes" ? "Notes" : "Alerts";
+    $("title").textContent = page === "notes" ? "Notes" : page === "send" ? "Send" : "Alerts";
     if (page !== "notes") setSearch(false);
     openAlert = null;
     if (page === "alerts") void loadAlerts();
-    else void loadNotes();
+    else if (page === "notes") void loadNotes();
+    else void loadSendChats();
     // What it shows, for the box (box:links phone view).
     if (!MOCK) void post("/api/v1/phone/view", { page }).catch(() => {});
   }
-  document.querySelectorAll<HTMLElement>(".tab[data-page]").forEach((t) => (t.onclick = () => setPage(t.dataset.page)));
+  document.querySelectorAll<HTMLElement>(".tab[data-page]").forEach((t) => (t.onclick = () => {
+    setPage(t.dataset.page);
+    // Send with no photo yet: straight to the camera / gallery (in the tap, so the system lets it open).
+    if (page === "send" && !pics.length) pickPhotos();
+  }));
   function setBadge() { const b = $("badge"); b.textContent = String(unreadN); b.classList.toggle("zero", unreadN === 0); }
   function setOffline(off) { document.body.classList.toggle("offline", off); showBox(); }
   async function refreshBadge() { try { const d = await (await api("/notifications")).json(); if (typeof d.unread === "number") { unreadN = d.unread; setBadge(); } } catch {} }
@@ -209,18 +214,12 @@ export function boot(): void {
     while (lines.length && !lines[0].trim()) lines.shift();
     return { title, body: lines.join("\n").trimEnd() };
   };
-  /** A note's photos: its image anchors' vault paths (box:notes photos). */
-  const notePhotos = (n): string[] => (Array.isArray(n.anchors) ? n.anchors : []).filter((a) => a && a.source_kind === "image" && a.source_path).map((a) => String(a.source_path));
   const joinNote = (title: string, body: string) => (title && body ? title + "\n" + body : title || body);
   function noteCardParts(n) {
     const { title, body } = noteParts(n);
     let t = n.title ? String(n.title) : title.replace(/^#{1,6}\s+/, "");
-    const pics = notePhotos(n).length;
-    if (!t && pics) t = pics === 1 ? "Photo" : pics + " photos";
     if (!t && n.anchors && n.anchors[0] && n.anchors[0].source_path) t = String(n.anchors[0].source_path).split("/").pop();
-    const b = plain(n.title ? noteText(n) : body);
-    const tag = pics && t !== "Photo" && t !== pics + " photos" ? (pics === 1 ? "1 photo" : pics + " photos") : "";
-    return { t: t || "Note", b: [tag, b].filter(Boolean).join(" · ") };
+    return { t: t || "Note", b: plain(n.title ? noteText(n) : body) };
   }
   const noteTime = (n) => { const t = Date.parse(n.last_updated || n.timestamp || ""); return isFinite(t) ? age(t) : ""; };
   async function loadNotes() {
@@ -339,72 +338,7 @@ export function boot(): void {
     if (!t && b) { t = b.split("\n")[0].trim(); b = b.slice(b.indexOf("\n") + 1 || b.length).trim(); }
     return joinNote(t, b);
   };
-  function edUpd() {
-    $("edSave").disabled = !String($("edT").value || "").trim() && !lines.join("").trim() && !(!cur && shots.length);
-    $("edSave").textContent = !cur && $("edTo").value ? "Send" : "Save";
-  }
-
-  // ---------- a new note's photos and Send to ----------
-  // Photo: the camera or the gallery (the system's picker); each photo is made at most 2048 px on its long side (a
-  // JPEG) and uploaded at once to the box's attachments area (POST /api/v2/attachment, .vault-chat/attachments/<day>/),
-  // so Save only names them (box:notes add {photos}). Send to: a chat (its id) the note goes to (box:notes add {to}): the
-  // agent there takes it up, the photos with it. The last choice is remembered on this phone.
-  type Shot = { url: string; path?: string; up?: Promise<void>; err?: string };
-  let shots: Shot[] = [];
-  let chats: { id: string; title: string }[] = [];
-  const TO_KEY = "vc_phone_to";
-  const fileB64 = (b: Blob) => new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).replace(/^data:[^,]*,/, "")); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
-  async function shrink(f: File): Promise<{ blob: Blob; ext: string }> {
-    try {
-      const bmp = await createImageBitmap(f, { imageOrientation: "from-image" } as ImageBitmapOptions);
-      const k = Math.min(1, 2048 / Math.max(bmp.width, bmp.height));
-      const c = document.createElement("canvas");
-      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
-      c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
-      const blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.85));
-      if (blob && blob.size) return { blob, ext: ".jpg" };
-    } catch {}
-    const m = /\.([a-z0-9]{2,5})$/i.exec(f.name || "");
-    return { blob: f, ext: m ? "." + m[1].toLowerCase() : ".jpg" };
-  }
-  const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
-  function renderShots() {
-    const saved = cur ? notePhotos(cur).map((p) => ({ url: fileUrl(p) } as Shot)) : shots;
-    $("edPh").innerHTML = saved.map((x, i) => '<div class="th' + (!cur && !x.path ? " up" : "") + '"><img src="' + esc(x.url) + '" alt="photo ' + (i + 1) + '">' + (cur ? "" : '<button data-rm="' + i + '" aria-label="Remove photo">×</button>') + "</div>").join("");
-    edUpd();
-  }
-  function addShot(f: File) {
-    const x: Shot = { url: URL.createObjectURL(f) };
-    x.up = (async () => {
-      try {
-        const { blob, ext } = await shrink(f);
-        const d = await postOk("/api/v2/attachment", { name: "phone-" + stamp() + "-" + (shots.indexOf(x) + 1) + ext, dataBase64: await fileB64(blob) });
-        x.path = String(d.path);
-      } catch (e) { x.err = String((e as Error).message || e); shots = shots.filter((y) => y !== x); toast("Couldn't upload the photo: " + x.err); }
-      renderShots();
-    })();
-    shots.push(x);
-    renderShots();
-  }
-  $("edPhoto").onclick = () => $("edFile").click();
-  $("edFile").addEventListener("change", () => { for (const f of Array.from(($("edFile") as HTMLInputElement).files || [])) addShot(f); $("edFile").value = ""; });
-  $("edPh").addEventListener("click", (e) => { const b = (e.target as HTMLElement).closest("[data-rm]") as HTMLElement | null; if (b) { shots.splice(+b.dataset.rm!, 1); renderShots(); } });
-  function fillTo() {
-    let want = "";
-    try { want = localStorage.getItem(TO_KEY) || ""; } catch {}
-    const opts = [{ id: "", title: "Just a note" }, { id: "main", title: "Main" }, ...chats];
-    if (!opts.some((o) => o.id === want)) want = "";
-    $("edTo").innerHTML = opts.map((o) => '<option value="' + esc(o.id) + '"' + (o.id === want ? " selected" : "") + ">" + esc(o.title) + "</option>").join("");
-    edUpd();
-  }
-  async function loadChats() {
-    try {
-      const d = await (await api("/conversations")).json();
-      chats = (d.conversations || []).filter((c) => c && c.id && c.id !== "main" && (c.kind === "separate" || c.kind === "project")).slice(0, 15).map((c) => ({ id: String(c.id), title: String(c.title || "Chat").slice(0, 60) }));
-      if (!cur) fillTo();
-    } catch {}
-  }
-  $("edTo").addEventListener("change", () => { try { localStorage.setItem(TO_KEY, $("edTo").value); } catch {} edUpd(); });
+  function edUpd() { $("edSave").disabled = !String($("edT").value || "").trim() && !lines.join("").trim(); }
   function openEditor(n: any) {
     cur = n || null;
     const p = n ? noteParts(n) : { title: "", body: "" };
@@ -413,10 +347,6 @@ export function boot(): void {
     lines = p.body.split("\n"); act = -1; rBody();
     base = edValue();
     $("edFt").style.display = n ? "" : "none";
-    $("edTools").style.display = n ? "none" : "";
-    shots = [];
-    if (!n) { fillTo(); void loadChats(); }
-    renderShots();
     if (n) $("edRes").textContent = n.status === "resolved" ? "Reopen" : "Resolve";
     document.body.classList.add("editing");
     $("ed").classList.add("on");
@@ -435,12 +365,9 @@ export function boot(): void {
   /** Write the editor's text if it changed (a new note: add; a saved one: edit in place). True when it is saved. */
   async function saveEditor(): Promise<boolean> {
     const text = edValue();
-    if (cur) { if (text && text !== base) await postOk("/notes/edit", { id: cur.id, text }); return !!text || notePhotos(cur).length > 0; }
-    await Promise.all(shots.map((x) => x.up));
-    const photos = shots.map((x) => x.path).filter(Boolean);
-    if (!text && !photos.length) return false;
-    const to = String($("edTo").value || "");
-    await postOk("/notes", { text, ...(photos.length ? { photos } : {}), ...(to ? { to } : {}) });
+    if (!text) return false;
+    if (cur) { if (text !== base) await postOk("/notes/edit", { id: cur.id, text }); }
+    else await postOk("/notes", { text });
     return true;
   }
   let saving = false;
@@ -448,12 +375,10 @@ export function boot(): void {
     if (saving || $("edSave").disabled) return;
     saving = true;
     const wasNew = !cur;
-    const sel = $("edTo") as HTMLSelectElement;
-    const sentTo = wasNew && sel.value ? sel.options[sel.selectedIndex]?.text || "chat" : "";
     try {
       if (!(await saveEditor())) return;
       closeEditor();
-      toast(sentTo ? "Sent to " + sentTo : "Saved");
+      toast("Saved");
       if (wasNew) { setFilter("open"); $("nScroll").scrollTop = 0; }
       void loadNotes();
     } catch (e) { toast("Couldn't save: " + ((e as Error).message || e)); }
@@ -473,6 +398,97 @@ export function boot(): void {
     try { await postOk("/notes/delete", { id: cur.id }); closeEditor(); toast("Deleted"); void loadNotes(); }
     catch (e) { toast("Couldn't delete: " + ((e as Error).message || e)); }
   };
+
+  // ---------- send: photos into a chat ----------
+  // Photos (the system's picker: camera or gallery, several at once; each made at most 2048 px on its long side, a
+  // JPEG), the chat they go to (first: the one Carl last wrote in, on any device; Main and his recent chats) and an
+  // optional message. Sent as his own message in that chat, as the laptop composer sends a pasted picture
+  // (POST /api/v2/intent {type: "send", images}; the box keeps them in that chat's vault, .vault-chat/captures/).
+  // The agent's way to put pictures in a chat is box:chats post {images}.
+  type Pic = { url: string; data: Promise<{ mime: string; dataBase64: string } | null> };
+  let pics: Pic[] = [];
+  let sendTo: { id: string; title: string }[] = [{ id: "main", title: "Main" }];
+  let sending = false;
+  const fileB64 = (b: Blob) => new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).replace(/^data:[^,]*,/, "")); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
+  async function shrink(f: File): Promise<{ mime: string; dataBase64: string } | null> {
+    try {
+      const bmp = await createImageBitmap(f, { imageOrientation: "from-image" } as ImageBitmapOptions);
+      const k = Math.min(1, 2048 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
+      const blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.85));
+      if (blob && blob.size) return { mime: "image/jpeg", dataBase64: await fileB64(blob) };
+    } catch {}
+    try { return /^image\/(png|jpeg|gif|webp)$/.test(f.type) ? { mime: f.type, dataBase64: await fileB64(f) } : null; } catch { return null; }
+  }
+  function pickPhotos() { $("sdFile").click(); }
+  function sendUpd() {
+    document.body.classList.toggle("sd-has", pics.length > 0);
+    $("sdSend").disabled = sending || !pics.length;
+  }
+  function renderPics() {
+    $("sdGrid").innerHTML = pics.length
+      ? pics.map((x, i) => '<div class="sd-th"><img src="' + esc(x.url) + '" alt="photo ' + (i + 1) + '"><button data-rm="' + i + '" aria-label="Remove photo">×</button></div>').join("")
+        + (pics.length < 8 ? '<button class="sd-add" id="sdMore" aria-label="Add a photo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>' : "")
+      : "";
+    sendUpd();
+  }
+  $("sdPick").onclick = pickPhotos;
+  $("sdFile").addEventListener("change", () => {
+    const files = Array.from(($("sdFile") as HTMLInputElement).files || []).slice(0, Math.max(0, 8 - pics.length));
+    for (const f of files) pics.push({ url: URL.createObjectURL(f), data: shrink(f) });
+    $("sdFile").value = "";
+    renderPics();
+  });
+  $("sdGrid").addEventListener("click", (e) => {
+    const t = e.target as HTMLElement;
+    if (t.closest("#sdMore")) return pickPhotos();
+    const b = t.closest("[data-rm]") as HTMLElement | null;
+    if (b) { URL.revokeObjectURL(pics[+b.dataset.rm!]?.url || ""); pics.splice(+b.dataset.rm!, 1); renderPics(); }
+  });
+  /** The chats to send to: Main and his recent chats; the one he last wrote in is chosen. */
+  async function loadSendChats() {
+    try {
+      const d = await (await api("/conversations")).json();
+      const rows = (d.conversations || []).filter((c) => c && c.id && c.id !== "main" && (c.kind === "separate" || c.kind === "project"));
+      const pick = rows.slice(0, 15);
+      const last = typeof d.last === "string" ? d.last : "";
+      if (last && last !== "main" && !pick.some((c) => c.id === last)) { const c = rows.find((x) => x.id === last); if (c) pick.unshift(c); }
+      sendTo = [{ id: "main", title: "Main" }, ...pick.map((c) => ({ id: String(c.id), title: String(c.title || "Chat").slice(0, 60) }))];
+      const sel = $("sdTo") as HTMLSelectElement;
+      const keep = sel.dataset.touched === "1" ? sel.value : "";
+      const want = sendTo.some((o) => o.id === keep) ? keep : sendTo.some((o) => o.id === last) ? last : "main";
+      sel.innerHTML = sendTo.map((o) => '<option value="' + esc(o.id) + '"' + (o.id === want ? " selected" : "") + ">" + esc(o.title) + "</option>").join("");
+    } catch {}
+  }
+  $("sdTo").addEventListener("change", () => { $("sdTo").dataset.touched = "1"; });
+  const sdText = $("sdText") as HTMLTextAreaElement;
+  const growText = () => { sdText.style.height = "auto"; sdText.style.height = Math.min(120, sdText.scrollHeight + 2) + "px"; };
+  sdText.addEventListener("input", growText);
+  sdText.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendPhotos(); } });
+  async function sendPhotos() {
+    if (sending || !pics.length) return;
+    const sel = $("sdTo") as HTMLSelectElement;
+    const convId = sel.value || "main";
+    const title = sel.options[sel.selectedIndex]?.text || "Main";
+    sending = true; sendUpd();
+    toast("Sending…");
+    try {
+      const images = (await Promise.all(pics.map((x) => x.data))).filter(Boolean);
+      if (!images.length) throw new Error("the photos could not be read");
+      const id = "phone-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      await postOk("/api/v2/intent", { type: "send", convId, clientId: id, rid: id, text: sdText.value.trim(), images, client: "phone" });
+      for (const x of pics) URL.revokeObjectURL(x.url);
+      pics = []; sdText.value = ""; growText(); sdText.blur();
+      sel.dataset.touched = "";
+      renderPics();
+      toast("Sent to " + title);
+    } catch (e) { toast("Couldn't send: " + ((e as Error).message || e)); }
+    finally { sending = false; sendUpd(); }
+  }
+  wireTap($("sdSend"), () => void sendPhotos());
+  renderPics();
 
   // ---------- settings ----------
   // A bottom sheet behind the gear: push on this phone, a test push, the box's version and connection.
@@ -595,7 +611,7 @@ export function boot(): void {
       if (s.type === "notif") { void refreshBadge(); if (page === "alerts") softReload(loadAlerts); }
       else if (s.type === "file_changed" && typeof s.path === "string" && /(^|\/)\.vault-chat\/notes\.jsonl$/.test(s.path)) { if (page === "notes") softReload(loadNotes); }
       // box:links showOnPhone: the agent switched the page, as the tabs do.
-      else if (s.type === "phone.page" && (s.page === "alerts" || s.page === "notes")) setPage(s.page);
+      else if (s.type === "phone.page" && (s.page === "alerts" || s.page === "notes" || s.page === "send")) setPage(s.page);
       else if (s.type === "phone.push" && typeof s.on === "boolean") void setPush(s.on);
       // The phone app itself switched off (server/surfaces.ts): the box's /phone now says so; go there.
       else if (s.type === "plugin.desired" && s.plugin === "app/phone" && s.state === "stopped" && !MOCK) {
@@ -608,7 +624,7 @@ export function boot(): void {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
     void pollLoop(); void refreshBadge();
-    if (page === "alerts") softReload(loadAlerts); else softReload(loadNotes);
+    if (page === "alerts") softReload(loadAlerts); else if (page === "notes") softReload(loadNotes); else void loadSendChats();
   });
   // Whether Carl is looking at the phone (the app on screen): the box keeps the phone quiet meanwhile (server/pushGate.ts).
   startAttentionBeat({ device: "phone", convId: () => null, post: (b) => (MOCK ? undefined : api("/api/v1/attention", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b), keepalive: true })) });
@@ -656,13 +672,13 @@ export function boot(): void {
   if (qs.get("conv") || qs.get("ask") || qs.get("notif")) {
     openFromLink(location.search);
     try { const u = new URL(location.href); ["conv", "ask", "notif"].forEach((k) => u.searchParams.delete(k)); history.replaceState(history.state, "", u.pathname + u.search + u.hash); } catch {}
-  } else setPage(qs.get("page") === "notes" ? "notes" : "alerts");
+  } else setPage(qs.get("page") === "notes" || qs.get("page") === "send" ? qs.get("page") : "alerts");
   void refreshBadge();
   void pollLoop();
   setInterval(() => {
     if (document.visibilityState !== "visible") return;
     void refreshBadge();
     // The ages ("5m") move on: redraw what is not being touched.
-    if (Date.now() > listBusyUntil) { if (page === "alerts") renderAlerts(); else renderNotes(); }
+    if (Date.now() > listBusyUntil) { if (page === "alerts") renderAlerts(); else if (page === "notes") renderNotes(); }
   }, 45000);
 }

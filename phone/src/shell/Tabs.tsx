@@ -1,5 +1,5 @@
-// The bottom tab bar: Alerts (with the unread count) and Notes.
-import { Bell, Pencil } from "./icons";
+// The bottom tab bar: Alerts (with the unread count), Notes and Send (photos into a chat).
+import { Bell, Camera, Pencil } from "./icons";
 
 export function Tabs() {
   return (
@@ -14,6 +14,10 @@ export function Tabs() {
       <button className="tab" data-page="notes">
         <Pencil />
         Notes
+      </button>
+      <button className="tab" data-page="send">
+        <Camera />
+        Send
       </button>
     </nav>
   );

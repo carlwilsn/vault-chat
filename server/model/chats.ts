@@ -25,7 +25,7 @@ export type ChatsCtl = {
   restoreProject: (project: string) => Promise<ActResult>;
   deleteProject: (project: string, folder: boolean) => Promise<ActResult>;
   openProject: (args: Record<string, unknown>) => Promise<ActResult>;
-  post: (id: string, text: string) => Promise<ActResult>;
+  post: (id: string, text: string, images?: string[]) => Promise<ActResult>;
   compact: (id?: string, focus?: string) => Promise<ActResult>;
   cost: (id?: string, project?: string) => Promise<ActResult>;
   /** Call `fn` when a chat or a project may have changed: a record in any chat vault's log (a message, a title, a
@@ -132,9 +132,9 @@ export function chatsNoun(ctl: ChatsCtl): Noun {
         run: (a) => ctl.compact(s(a.id) || undefined, s(a.focus) || undefined),
       },
       post: {
-        description: "hand work to the chat that already owns it: posts a message there, which starts its own turn (it tells Carl itself; don't wait). Never this chat, never for something Carl should just be told (Notify)",
-        args: obj({ id: str("the chat's id"), text: str("what that chat should do, in full") }, ["id", "text"]),
-        run: (a) => ctl.post(s(a.id), s(a.text)),
+        description: "hand work to the chat that already owns it: posts a message there, which starts its own turn (it tells Carl itself; don't wait). Never this chat, never for something Carl should just be told (Notify). images: pictures that go with it, as a pasted image does (Carl's phone sends his photos to a chat the same way, as his own message)",
+        args: obj({ id: str("the chat's id"), text: str("what that chat should do, in full"), images: { type: "array", items: { type: "string" }, description: "vault paths of images (png, jpg, gif, webp) it carries, at most 8" } }, ["id", "text"]),
+        run: (a) => ctl.post(s(a.id), s(a.text), Array.isArray(a.images) ? a.images.map(String).filter(Boolean) : undefined),
       },
     },
     watch: (fn) => ctl.watch(fn),

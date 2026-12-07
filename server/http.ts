@@ -45,7 +45,7 @@ import { syncReadBarrier } from "./syncReadBarrier";
 import { validKeyName } from "./keys";
 import { createProjectWithThread, folderRoute, projectsList } from "./projectRoutes";
 import { vaultPath } from "./vaultPath";
-import { activityImageRoute, activityPost } from "./activity";
+import { activityImageRoute, activityPost, readActivity } from "./activity";
 import PHONE_PAGE_INLINE from "../src-tauri/assets/phone.html";
 import PHONE_SW_INLINE from "../src-tauri/assets/phone-sw.js?raw";
 import ICON_PNG_INLINE from "../src-tauri/assets/icon-apple-touch.png";
@@ -596,7 +596,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
   // What the phone shows (its page): box:links' phone view, watched.
   if (path === "/api/v1/phone/view" && method === "POST") {
     const b = await jsonBody(req);
-    setDeviceView("phone", { page: b.page === "notes" ? "notes" : "alerts", ...(typeof b.sheet === "string" ? { sheet: b.sheet } : {}) });
+    setDeviceView("phone", { page: b.page === "notes" || b.page === "send" ? b.page : "alerts", ...(typeof b.sheet === "string" ? { sheet: b.sheet } : {}) });
     return json(res, 200, { ok: true });
   }
   if (path === "/api/v1/attention" && method === "POST") {
@@ -764,12 +764,16 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
     case "GET /phone":
       return send(res, 200, "text/html; charset=utf-8", phonePage());
     case "GET /conversations": {
-      // Every vault's conversations (Main: the main vault's), whatever vault is open.
-      if (!hooks.vaultList) return json(res, 200, conversationsSummary(vault));
-      const parts = hooks.vaultList().map((v) => ({ v, s: conversationsSummary(v.path) as { vault: string; conversations: any[] } }));
-      const rows = parts.flatMap(({ v, s }) => s.conversations.filter((c) => ownerVault(c.id, cfg.vault) === v.path));
+      // Every vault's conversations (Main: the main vault's), whatever vault is open, and `last`: the chat Carl last
+      // wrote in, on any device (the activity stream's chat pointers; the phone's Send picks it first).
+      const vs = hooks.vaultList ? hooks.vaultList() : [scope];
+      const parts = vs.map((v) => ({ v, s: conversationsSummary(v.path) as { vault: string; conversations: any[] } }));
+      const rows = hooks.vaultList ? parts.flatMap(({ v, s }) => s.conversations.filter((c) => ownerVault(c.id, cfg.vault) === v.path)) : parts[0]!.s.conversations;
       rows.sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0));
-      return json(res, 200, { vault: (conversationsSummary(open.path) as { vault: string }).vault, conversations: rows.slice(0, 60) });
+      // His own lines carry the device he typed or spoke on; a handoff or a note's turn carries none.
+      const said = vs.flatMap((v) => readActivity(v.path, Date.now(), 7 * 24 * 3600_000).filter((e) => e.kind === "chat" && e.convId && e.device));
+      const last = said.sort((a, b) => b.ts - a.ts)[0]?.convId ?? null;
+      return json(res, 200, { vault: (conversationsSummary(open.path) as { vault: string }).vault, conversations: rows.slice(0, 60), last });
     }
     case "GET /conversation": {
       const n = parseInt(q("n"), 10);
@@ -788,7 +792,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
       const b = await jsonBody(req);
       // The notes noun's add (server/model/notes.ts): the note composer's save, the panel's and the phone's are the agent's box:notes add.
       const args: Record<string, unknown> = { text: typeof b.text === "string" ? b.text : "" };
-      for (const k of ["source_path", "anchors", "turns", "id", "photos", "to"]) if (b[k] !== undefined) args[k] = b[k];
+      for (const k of ["source_path", "anchors", "turns", "id"]) if (b[k] !== undefined) args[k] = b[k];
       const r = await notesNoun(vault).actions.add!.run(args, "app");
       return json(res, r.ok ? 200 : 400, { ...r, id: typeof b.id === "string" ? b.id : undefined, error: r.ok ? undefined : r.text });
     }

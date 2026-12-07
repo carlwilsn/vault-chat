@@ -472,7 +472,6 @@ export class Engine {
   private resumeQueue = new Set<string>();
   private firstUp = true;
   private timers: NodeJS.Timeout[] = [];
-  private offNotes: (() => void) | null = null;
   private firing = new Set<string>();
   private childOf = new Map<string, string>(); // subagent threadId → parent conversation id
   /** Captures already sent to each conversation's model (in memory): one is never attached twice. */
@@ -699,21 +698,12 @@ export class Engine {
     this.timers.push(setInterval(() => this.scoped(() => void this.tickJobs()), 15_000));
     // Notes Carl addresses to the agent (his phone, his Notes): each is a turn in Main.
     this.timers.push(setInterval(() => this.scoped(() => void this.notesToAgent()), 15_000));
-    // ...and at once when a note is written (a photo sent from the phone lands in its chat in a second, not 15).
-    void import("../notesStorage").then(({ onNotesChanged }) => {
-      let t: NodeJS.Timeout | null = null;
-      this.offNotes = onNotesChanged(() => {
-        if (t) clearTimeout(t);
-        t = setTimeout(() => this.scoped(() => void this.notesToAgent()), 300);
-      });
-    });
     // A project's folder that came back without the engine (moved back by hand): its thread back on every list.
     this.timers.push(setInterval(() => void this.scoped(() => this.ensureThreads()).catch(() => {}), 15_000));
   }
 
   stop(): void {
     for (const t of this.timers) clearInterval(t);
-    this.offNotes?.();
   }
 
   /** External clients have explicit vault/device/conversation context, never
@@ -1121,7 +1111,7 @@ export class Engine {
     const device = body.client ?? null;
     appendActivity(this.d.vault, chatPointerEntry({ convId: id, title, user: shown, project: typeof proj === "string" ? proj : null, device }));
     for (const im of itemImages.filter((x) => x.path.startsWith(".vault-chat/captures/")))
-      appendActivity(this.d.vault, { kind: "capture", modality: "chat", text: `pasted into "${title}"`, path: im.path, convId: id, ...(device ? { device } : {}) });
+      appendActivity(this.d.vault, { kind: "capture", modality: "chat", text: device === "phone" ? `a photo from his phone, sent to "${title}"` : `pasted into "${title}"`, path: im.path, convId: id, ...(device ? { device } : {}) });
     // A new line from him while a voice says the reply is him cutting in (typed or spoken): what he did not hear yet is
     // never said (said(): the chat and the agent's context lose it).
     if (this.saying.has(id) && !body.continues) this.said(id, { end: "cut" });
@@ -1130,7 +1120,7 @@ export class Engine {
     // An open question: this message is the answer.
     if (this.live.get(id)?.ask || conv.pendingAsk) {
       await this.answer(id, shown, clientId);
-      return { ok: true, convId: id, answered: true };
+      return { ok: true, convId: id, answered: true, ...(itemImages.length ? { images: itemImages.length } : {}) };
     }
     // A loaded thread can accept native steer/follow_up even while prompt
     // preflight compacts. Do not poll a second "started" state for 60 seconds:
@@ -1178,7 +1168,7 @@ export class Engine {
       try {
         if (kind === "queue") await this.d.backend.followUp(l.threadId, { texts: [sent], context: hostContext, request: { ...request, via: body.via ?? kind }, images: paths });
         else await this.d.backend.steer(l.threadId, l.turnId, { texts: [sent], context: hostContext, request: { ...request, via: body.via ?? kind }, images: paths });
-        return { ok: true, convId: id, ...(kind === "queue" ? { queued: true, qid: clientId } : { steered: true }) };
+        return { ok: true, convId: id, ...(kind === "queue" ? { queued: true, qid: clientId } : { steered: true }), ...(itemImages.length ? { images: itemImages.length } : {}) };
       } catch (e) {
         l.feed.forget(clientId);
         this.setPending(id, undefined, clientId);
@@ -1192,7 +1182,7 @@ export class Engine {
     const held = this.compacting.has(id);
     if (held) this.setPending(id, { id: clientId, kind: "queue", text: shown, at: Date.now() });
     void this.run(id, shown, "user", { images: paths, hostContext, itemImages, clientId, origin, device: validDevice(device), ...(body.via ? { via: body.via } : {}), ...(held ? { held: true } : {}) }).catch((e) => this.log(`turn failed: ${e}`));
-    return { ok: true, convId: id, ...(held ? { queued: true, qid: clientId } : {}) };
+    return { ok: true, convId: id, ...(held ? { queued: true, qid: clientId } : {}), ...(itemImages.length ? { images: itemImages.length } : {}) };
   }
 
   /** Take back a message pi has not delivered yet: pi's queue is cleared and the others go back in, in order. */
@@ -1520,17 +1510,19 @@ export class Engine {
         if (!target) return { ok: false, text: id ? `No chat ${id}.` : "cost needs id or project: this request has no chat." };
         return { ok: true, text: `Chat "${target.title}": $${(target.costUsd ?? 0).toFixed(4)}${target.costMissingCalls ? ` (+${target.costMissingCalls} call(s) without a cost)` : ""}. (Costs land a few seconds after each turn.)` };
       },
-      post: async (target, body) => {
+      post: async (target, body, images) => {
         if (!target || !body) return { ok: false, text: "post needs id and text. Nothing was posted." };
         if (target === self) return { ok: false, text: "That is this chat. Answer here instead of posting to yourself." };
         const to = await readConv(vault, target);
         if (!to) return { ok: false, text: `No chat with id "${target}". box:chats list lists them.` };
         if (LEGACY_SOURCES.has(to.source)) return { ok: false, text: `"${to.title}" is an archived mission thread: it is readable, never run.` };
         // It starts a turn there the way any message does, so that chat's own engine, tools and rules apply.
-        const r = await this.message({ convId: target, text: body, via: "handoff" });
+        const r = await this.message({ convId: target, text: body, via: "handoff", ...(images?.length ? { imagePaths: images } : {}) });
         if (r?.error) return { ok: false, text: `Not posted: ${String(r.error)}` };
+        const pics = Number(r?.images ?? 0);
+        if (images?.length && pics < images.length) this.log(`post to ${target}: ${images.length - pics} image(s) not found`);
         const waiting = r?.queued === true || r?.steered === true;
-        return { ok: true, text: `Posted to "${to.title}" (${target}); it ${waiting ? "has it waiting and will take it when its current turn ends" : "is taking its own turn"}. It will tell Carl itself, so do not wait or report for it.` };
+        return { ok: true, text: `Posted to "${to.title}" (${target})${images?.length ? ` with ${pics} of ${images.length} image(s)${pics < images.length ? " (the others are not image files in that chat's vault: it was told they arrived empty)" : ""}` : ""}; it ${waiting ? "has it waiting and will take it when its current turn ends" : "is taking its own turn"}. It will tell Carl itself, so do not wait or report for it.` };
       },
       watch: (fn) => {
         const f = folded(fn, 300);
@@ -3522,8 +3514,7 @@ export class Engine {
     return projectOfThread(conv.id);
   }
 
-  /** Notes Carl addresses to the agent (server/noteWake.ts): each becomes a turn in the chat it was sent to (its `to`),
-   *  else in Main, the one conversation every surface continues; its photos go with it as the turn's images. */
+  /** Notes Carl addresses to the agent (src/noteWake): each becomes a turn in Main, the one conversation every surface continues. */
   async notesToAgent(): Promise<void> {
     if (shuttingDown) return;
     // Notes are the box's, one set for every vault: only the main vault's engine answers them.
@@ -3531,20 +3522,8 @@ export class Engine {
     const { newNotesForAgent } = await import("../noteWake");
     const notes = (await (await import("../../src/notes")).readNotes(this.d.vault).catch(() => [])) as never[];
     for (const n of newNotesForAgent(this.d.vault, notes)) {
-      const photos = n.photos ?? [];
-      const at = n.to && n.to !== MAIN_ID ? ownerVault(n.to, this.d.vault) : this.d.vault;
-      const convId = at ? n.to ?? MAIN_ID : MAIN_ID;
-      this.log(`note ${n.id} asks the agent → ${convId}${photos.length ? ` (${photos.length} photo(s))` : ""}`);
-      const said = n.ask ? `: "${n.ask}"` : "";
-      const pics = photos.length
-        ? ` It carries ${photos.length === 1 ? "a photo" : `${photos.length} photos`}${at === this.d.vault ? " (with this message)" : ""}: ${photos.map((p) => join(this.d.vault, p)).join(", ")}.`
-        : "";
-      const lost = n.to && !at ? ` He sent it to chat ${n.to}, which is not on the box; it came to Main.` : "";
-      const text = `Carl left you a note (note ${n.id}, in his Notes; maybe from his phone)${said}.${pics}${lost} ${n.ask ? "Do what it asks" : "Take it up"}; when done, resolve the note (PluginAct box:notes resolve) and tell him in one line.`;
-      const send = at && at !== this.d.vault
-        ? (await import("../projectRoutes")).routeMessage({ convId, text, queue: true })
-        : this.message({ convId, text, via: "note", queue: true, ...(photos.length ? { imagePaths: photos } : {}) });
-      await send.catch((e) => this.log(`note ${n.id}: ${e}`));
+      this.log(`note ${n.id} asks the agent → Main`);
+      await this.message({ convId: MAIN_ID, text: `Carl left you a note (note ${n.id}, in his Notes; maybe from his phone): "${n.ask}". Do what it asks; when done, resolve the note (PluginAct box:notes resolve) and tell him in one line.`, via: "note", queue: true }).catch((e) => this.log(`note ${n.id}: ${e}`));
     }
   }
 

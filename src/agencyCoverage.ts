@@ -98,7 +98,7 @@ export const COVERAGE: Record<string, Coverage> = {
   "box/notes-to-agent": { state: ["box:notes"] },
 
   // ---------------------------------------------------------------- phone
-  "phone/src/App.tsx": { state: ["box:notes", "box:alerts", "box:links"] },
+  "phone/src/App.tsx": { state: ["box:notes", "box:alerts", "box:links", "box:chats"] },
   "phone/src/main.tsx": { none: "the entry point" },
 };
 

@@ -276,6 +276,12 @@ describe("vault-scoped routes (the real server)", () => {
     expect((await ids("/conversations?vault=physics")).sort()).toEqual(all);
     const h = await (await fetch(srv.base + "/conversations", { headers: { "x-vc-vault": "physics" } })).json();
     expect(h.conversations.map((c: any) => c.id).sort()).toEqual(all);
+    // `last`: the chat Carl last wrote in, in any vault, on a device (the phone's Send picks it first); a line with no
+    // device (a handoff, a note's turn) does not count.
+    const line = (convId: string, ts: number, device?: string) => JSON.stringify({ ts, kind: "chat", modality: "chat", text: "t", convId, ...(device ? { device } : {}) }) + "\n";
+    mkdirSync(join(home, "physics", ".vault-chat", "local"), { recursive: true });
+    appendFileSync(join(home, "physics", ".vault-chat", "local", "activity.jsonl"), line("cphys", Date.now() - 5000, "laptop") + line("cmain", Date.now() - 1000));
+    expect((await (await fetch(srv.base + "/conversations")).json()).last).toBe("cphys");
     // A conversation is read from the vault that holds it, whichever is named.
     expect((await fetch(srv.base + "/conversation?id=cphys")).status).toBe(200);
     expect((await fetch(srv.base + "/conversation?id=cphys&vault=physics")).status).toBe(200);

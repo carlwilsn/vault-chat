@@ -91,12 +91,13 @@ export function boxOffers(d: BoxOfferDeps): BoxOffer[] {
           run: (a) => closeBoxTerminal(String(a.tty ?? "")),
         },
         showOnPhone: {
-          description: "switch the phone app to a page (alerts or notes), as its menu does; it follows the next time its feed answers (it must be open)",
-          args: obj({ page: { type: "string", enum: ["alerts", "notes"] } }, ["page"]),
+          description: "switch the phone app to a page (alerts, notes, or send: photos into a chat), as its menu does; it follows the next time its feed answers (it must be open)",
+          args: obj({ page: { type: "string", enum: ["alerts", "notes", "send"] } }, ["page"]),
           run: (a) => {
             if (linkStates().phone.control !== "up") return { ok: false, text: "The phone app is not open (its feed is down); nothing was shown." };
-            signal(d.vault, { type: "phone.page", page: a.page === "notes" ? "notes" : "alerts" });
-            return { ok: true, text: `The phone shows ${a.page === "notes" ? "Notes" : "Alerts"}.` };
+            const page = a.page === "notes" || a.page === "send" ? a.page : "alerts";
+            signal(d.vault, { type: "phone.page", page });
+            return { ok: true, text: `The phone shows ${page === "notes" ? "Notes" : page === "send" ? "Send" : "Alerts"}.` };
           },
         },
       },

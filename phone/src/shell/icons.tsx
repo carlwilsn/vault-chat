@@ -40,8 +40,13 @@ export const Plus = () => (
   </Ico>
 );
 export const Camera = () => (
-  <Ico>
+  <Ico w="1.8">
     <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
     <circle cx="12" cy="13" r="3" />
+  </Ico>
+);
+export const ArrowUp = () => (
+  <Ico w="2.2">
+    <path d="M12 19V5M5 12l7-7 7 7" />
   </Ico>
 );
