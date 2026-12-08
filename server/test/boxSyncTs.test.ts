@@ -431,6 +431,35 @@ describe("box sync (TypeScript cycle) on real repos", { concurrent: true }, () =
     expect(read(r.laptop, ".gitattributes")).not.toContain("renamed.bin");
   });
 
+  it.skipIf(!HAS_LFS)("a file over 50 MB the merge gate commits is still owed to the box's LFS store", async () => {
+    const r = await rig("gatebig");
+    r.boxCommit([["from-box.md", "box\n"]], "box work");
+    // Written between the cycle's first commit and the merge: the gate commits it before merging (worktreeDirty).
+    const body = bigBody(11, BOX_MAX_FILE_BYTES + 3);
+    const ran: string[][] = [];
+    let wrote = false;
+    const g: Git = {
+      ...nodeGit,
+      async run(cwd, args, o) {
+        ran.push(args);
+        if (!wrote && args.includes("merge-tree")) {
+          wrote = true;
+          writeFileSync(join(r.laptop, "late.bin"), body);
+        }
+        return nodeGit.run(cwd, args, o);
+      },
+    };
+    const rep = await boxSyncCycle(g, s(r.laptop));
+    expect(wrote).toBe(true);
+    expect(rep.merged, JSON.stringify(rep)).toBe(true);
+    expect(git(r.laptop, ["log", "-1", "--format=%s", "HEAD^1"])).toBe("vault-chat: sync");
+    expect(ran.some((a) => a.includes("lfs") && a.includes("push")), "the gate's big file went to the box's LFS store").toBe(true);
+    expect(rep.big_upload_error).toBeNull();
+    expect(parseState(read(r.laptop, ".git/vault-chat-box-sync.json")).lfs_owed).toEqual([]);
+    const ptr = git(r.bare, ["show", "master:late.bin"]);
+    expect(statSync(lfsObject(r.bare, ptr)).size).toBe(body.length);
+  });
+
   it("files the old rule kept out go through LFS (without git-lfs here: no raw blob)", async () => {
     const r = await rig("bigmigrate");
     const size = BOX_MAX_FILE_BYTES + 3;

@@ -358,7 +358,11 @@ exit 0
   private async pushBox(): Promise<void> {
     const s = this.status;
     try {
-      const r = await runGit(this.vault, ["push", "-q", this.bare, `refs/heads/${this.BRANCH}:refs/heads/${BOX_BRANCH}`], {
+      // --no-verify: the hub is a local path on this disk, and the box's LFS bytes are served from the working copy's
+      // own store (server/lfs.ts), so no pre-push hook has work here. A machine with git-lfs installed system-wide
+      // gets its pre-push hook written into the working copy on the first file over 50 MB, and that hook refuses a
+      // path remote ("batch request: missing protocol"): every push failed from then on.
+      const r = await runGit(this.vault, ["push", "-q", "--no-verify", this.bare, `refs/heads/${this.BRANCH}:refs/heads/${BOX_BRANCH}`], {
         env: { VC_PUSHER: "box" },
       });
       if (r.code !== 0) throw new Error(`git push ${this.BRANCH === BOX_BRANCH ? BOX_BRANCH : `${this.BRANCH} → ${BOX_BRANCH}`} (exit ${r.code}): ${r.stderr.trim()}`);
