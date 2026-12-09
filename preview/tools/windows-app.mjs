@@ -1,0 +1,245 @@
+// The Windows check of the REAL app (.github/workflows/windows-check.yml): the built vault-chat.exe, in WebView2, on
+// Windows, before Carl runs it. Two parts:
+//  1. Self-tests (src-tauri/src/self_test.rs): the app drives itself with a steps file from test/selftest/ and exits
+//     0 or 1. Run: smoke in a fresh temp vault, smoke in a vault path with spaces and non-ASCII letters, status, and
+//     the tour (file tree, editor, PDF) in a copy of test/selftest/tour-vault.
+//  2. The window, as Windows moves it (report 35: 22 of 68 walls were Windows/native bugs, e.g. split screen and snap):
+//     the app is held open by a long self-test wait, WebView2 is opened to CDP (WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS),
+//     and the window is snapped left and right, put in a quarter, made small, maximized, minimized and restored with
+//     Win32 calls. After each, the page must fill the window, not overflow it, and throw nothing.
+//
+//   node preview/tools/windows-app.mjs --exe src-tauri/target/debug/vault-chat.exe --out <dir>
+// Writes <out>/summary.md (a table, also the job summary) and <out>/results.json; exits 1 when anything failed.
+import { spawn, execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, cpSync, appendFileSync } from "node:fs";
+import { join, resolve, dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const argv = process.argv.slice(2);
+const opt = (k, d) => {
+  const i = argv.indexOf(`--${k}`);
+  return i >= 0 ? argv[i + 1] : d;
+};
+const EXE = resolve(opt("exe", join(ROOT, "src-tauri/target/debug/vault-chat.exe")));
+const OUT = resolve(opt("out", join(tmpdir(), "vc-windows-check")));
+const only = opt("only", "")?.split(",").filter(Boolean);
+mkdirSync(OUT, { recursive: true });
+const rows = [];
+const row = (part, name, ok, detail) => {
+  rows.push({ part, name, ok, detail });
+  console.log(`${ok ? "ok  " : "FAIL"} ${part} ${name}${detail ? `: ${detail}` : ""}`);
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// The app's own data, so every launch starts as a fresh install (WebView2's localStorage keeps the last vault).
+function freshAppData() {
+  for (const base of [process.env.LOCALAPPDATA, process.env.APPDATA]) {
+    if (base) rmSync(join(base, "com.vault-chat.app"), { recursive: true, force: true });
+  }
+}
+
+/** One launch of the app with these extra env vars; resolves with its exit code (null: killed at `limitMs`). */
+function launch(env, logName, limitMs) {
+  const log = join(OUT, `${logName}.app.log`);
+  const child = spawn(EXE, [], { env: { ...process.env, ANTHROPIC_BASE_URL: "http://127.0.0.1:9", ...env }, stdio: ["ignore", "pipe", "pipe"], windowsHide: false });
+  child.stdout.on("data", (d) => appendFileSync(log, d));
+  child.stderr.on("data", (d) => appendFileSync(log, d));
+  const done = new Promise((res) => {
+    const guard = setTimeout(() => {
+      kill(child.pid);
+      res(null);
+    }, limitMs);
+    child.on("exit", (code) => {
+      clearTimeout(guard);
+      res(code);
+    });
+  });
+  return { child, done };
+}
+
+function kill(pid) {
+  try {
+    execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
+  } catch {
+    /* already gone */
+  }
+}
+
+// ── 1. Self-tests ────────────────────────────────────────────────────────────
+async function selftest(name, stepsFile, vault) {
+  if (only?.length && !only.includes(name)) return;
+  freshAppData();
+  const steps = JSON.parse(readFileSync(join(ROOT, "test/selftest", stepsFile), "utf8"));
+  const plan = Array.isArray(steps) ? { steps } : steps;
+  if (vault) plan.vault = vault;
+  delete plan.pace; // no recording here: full speed
+  const stepsPath = join(OUT, `${name}.steps.json`);
+  const resPath = join(OUT, `${name}.result.json`);
+  writeFileSync(stepsPath, JSON.stringify(plan, null, 2));
+  const t0 = Date.now();
+  const { done } = launch({ VC_SELFTEST: stepsPath, VC_SELFTEST_OUT: resPath, VC_SELFTEST_TIMEOUT: "420" }, name, 480_000);
+  const code = await done;
+  const took = `${Math.round((Date.now() - t0) / 1000)} s`;
+  if (!existsSync(resPath)) return row("selftest", name, false, `no results file (exit ${code}, ${took}); see ${name}.app.log`);
+  const res = JSON.parse(readFileSync(resPath, "utf8"));
+  const bad = (res.steps ?? []).find((s) => !s.ok);
+  const why = bad ? `step ${bad.i} ${bad.action}: ${bad.error ?? ""}` : res.error ?? "";
+  const passed = (res.steps ?? []).filter((s) => s.ok).length;
+  row("selftest", name, res.ok === true && code === 0, `${passed}/${plan.steps.length} steps, ${took}${res.ok && code === 0 ? "" : `, exit ${code}: ${why}`.slice(0, 300)}`);
+}
+
+// ── 2. The window ────────────────────────────────────────────────────────────
+// Win32 through PowerShell: the app's top-level window by its process, moved, shown and measured.
+const PS_PRELUDE = `
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public class W {
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  public struct RECT { public int L, T, R, B; }
+}
+"@
+Add-Type -AssemblyName System.Windows.Forms
+`;
+function ps(script) {
+  return execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", PS_PRELUDE + script], { encoding: "utf8", timeout: 60_000 }).trim();
+}
+function hwndOf(pid) {
+  const h = ps(`(Get-Process -Id ${pid}).MainWindowHandle`);
+  return /^\d+$/.test(h) && h !== "0" ? h : null;
+}
+function workArea() {
+  const [x, y, w, h] = ps(`$a=[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea; "$($a.X) $($a.Y) $($a.Width) $($a.Height)"`).split(" ").map(Number);
+  return { x, y, w, h };
+}
+function rect(h) {
+  const [l, t, r, b, icon, zoom] = ps(`$r=New-Object W+RECT; [W]::GetWindowRect([IntPtr]${h}, [ref]$r) | Out-Null; "$($r.L) $($r.T) $($r.R) $($r.B) $([int][W]::IsIconic([IntPtr]${h})) $([int][W]::IsZoomed([IntPtr]${h}))"`).split(" ").map(Number);
+  return { x: l, y: t, w: r - l, h: b - t, minimized: icon === 1, maximized: zoom === 1 };
+}
+const SW = { MAXIMIZE: 3, MINIMIZE: 6, RESTORE: 9 };
+const show = (h, c) => ps(`[W]::ShowWindow([IntPtr]${h}, ${c}) | Out-Null; [W]::SetForegroundWindow([IntPtr]${h}) | Out-Null`);
+const place = (h, r) => ps(`[W]::ShowWindow([IntPtr]${h}, ${SW.RESTORE}) | Out-Null; [W]::SetWindowPos([IntPtr]${h}, [IntPtr]0, ${r.x}, ${r.y}, ${r.w}, ${r.h}, 0x0044) | Out-Null`);
+
+async function windowChecks() {
+  if (only?.length && !only.includes("window")) return;
+  freshAppData();
+  const port = 9333;
+  const stepsPath = join(OUT, "window.steps.json");
+  // Held open: the window paints, its server answers, then a long wait while the checks below move it.
+  writeFileSync(stepsPath, JSON.stringify({ steps: [{ waitFor: "#root > *", timeout: 30000 }, { expect: { health: "server", timeout: 120000 } }, ...Array(17).fill({ wait: 10000 })] }));
+  const { child, done } = launch(
+    { VC_SELFTEST: stepsPath, VC_SELFTEST_OUT: join(OUT, "window.result.json"), VC_SELFTEST_TIMEOUT: "240", WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
+    "window",
+    260_000,
+  );
+  let browser;
+  try {
+    let hwnd = null;
+    for (let i = 0; i < 60 && !hwnd; i++) {
+      await sleep(1000);
+      hwnd = hwndOf(child.pid);
+    }
+    if (!hwnd) return row("window", "opens", false, "no main window in 60 s");
+    // WebView2 answers CDP once it is up.
+    for (let i = 0; i < 60 && !browser; i++) {
+      browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 5000 }).catch(() => null);
+      if (!browser) await sleep(1000);
+    }
+    if (!browser) return row("window", "opens", false, "WebView2 never answered CDP (remote debugging)");
+    const pages = browser.contexts().flatMap((c) => c.pages());
+    const page = pages.find((p) => /tauri\.localhost|^tauri:/.test(p.url())) ?? pages[0];
+    if (!page) return row("window", "opens", false, `no page among ${pages.length} targets`);
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e?.message ?? e).split("\n")[0]));
+    page.on("console", (m) => m.type() === "error" && errors.push(`console: ${m.text().split("\n")[0].slice(0, 200)}`));
+    await page.waitForSelector("#root > *", { timeout: 60000 });
+    await sleep(3000);
+    row("window", "opens", true, `${page.url()}`);
+    const wa = workArea();
+    const half = Math.floor(wa.w / 2);
+    const layouts = [
+      ["snap left half", () => place(hwnd, { x: wa.x, y: wa.y, w: half, h: wa.h })],
+      ["snap right half", () => place(hwnd, { x: wa.x + half, y: wa.y, w: wa.w - half, h: wa.h })],
+      ["top-right quarter", () => place(hwnd, { x: wa.x + half, y: wa.y, w: wa.w - half, h: Math.floor(wa.h / 2) })],
+      ["small (520x440)", () => place(hwnd, { x: wa.x + 40, y: wa.y + 40, w: 520, h: 440 })],
+      ["maximized", () => show(hwnd, SW.MAXIMIZE)],
+      ["minimized, then restored", async () => {
+        show(hwnd, SW.MINIMIZE);
+        await sleep(1500);
+        show(hwnd, SW.RESTORE);
+      }],
+    ];
+    for (const [name, act] of layouts) {
+      const before = errors.length;
+      await act();
+      await sleep(1500);
+      const r = rect(hwnd);
+      const m = await page.evaluate(() => {
+        const root = document.getElementById("root")?.getBoundingClientRect();
+        return {
+          iw: innerWidth,
+          ih: innerHeight,
+          sw: document.documentElement.scrollWidth,
+          sh: document.documentElement.scrollHeight,
+          rw: root ? Math.round(root.width) : 0,
+          rh: root ? Math.round(root.height) : 0,
+          dpr: devicePixelRatio,
+          painted: !!document.querySelector("#root > *"),
+        };
+      });
+      const problems = [];
+      if (r.minimized) problems.push("still minimized");
+      // A frameless window: the page is the whole window (a few px of resize border at most), at this DPI.
+      const cssW = r.w / m.dpr, cssH = r.h / m.dpr;
+      if (Math.abs(m.iw - cssW) > 20 || Math.abs(m.ih - cssH) > 20) problems.push(`page ${m.iw}x${m.ih} does not follow the window ${Math.round(cssW)}x${Math.round(cssH)}`);
+      if (m.sw > m.iw + 1) problems.push(`overflows sideways (${m.sw} > ${m.iw})`);
+      if (m.sh > m.ih + 1) problems.push(`overflows down (${m.sh} > ${m.ih})`);
+      if (!m.painted || m.rw < m.iw - 2 || m.rh < m.ih - 2) problems.push(`the app does not fill the page (root ${m.rw}x${m.rh})`);
+      if (errors.length > before) problems.push(...errors.slice(before));
+      await page.screenshot({ path: join(OUT, `window-${name.replace(/\W+/g, "-")}.png`) }).catch(() => {});
+      row("window", name, problems.length === 0, problems.length ? problems.join("; ") : `window ${r.w}x${r.h}${r.maximized ? " maximized" : ""}, page ${m.iw}x${m.ih} @${m.dpr}x`);
+    }
+  } catch (e) {
+    row("window", "checks", false, String(e?.message ?? e).split("\n")[0]);
+  } finally {
+    await browser?.close().catch(() => {});
+    kill(child.pid);
+    await done;
+  }
+}
+
+if (!existsSync(EXE)) {
+  console.error(`no app at ${EXE}`);
+  process.exit(2);
+}
+const unicode = join(tmpdir(), "My Vault ü日本", "Notes Ä é");
+const tourVault = join(tmpdir(), "Tour Vault");
+rmSync(tourVault, { recursive: true, force: true });
+cpSync(join(ROOT, "test/selftest/tour-vault"), tourVault, { recursive: true });
+await selftest("smoke", "smoke.json");
+await selftest("smoke-unicode-path", "smoke.json", unicode);
+await selftest("status", "status.json");
+await selftest("tour", "tour.json", tourVault);
+await windowChecks();
+
+const failed = rows.filter((r) => !r.ok);
+const md = [
+  `## Windows: the real app (${failed.length ? `${failed.length} FAILED` : "all passed"})`,
+  "",
+  "| part | check | result | detail |",
+  "|---|---|---|---|",
+  ...rows.map((r) => `| ${r.part} | ${r.name} | ${r.ok ? "pass" : "**FAIL**"} | ${String(r.detail ?? "").replace(/\|/g, "/").replace(/\n/g, " ")} |`),
+  "",
+].join("\n");
+writeFileSync(join(OUT, "summary.md"), md);
+writeFileSync(join(OUT, "results.json"), JSON.stringify({ ok: failed.length === 0, rows }, null, 2));
+if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + "\n");
+console.log(`\n${rows.length - failed.length}/${rows.length} passed`);
+process.exit(failed.length ? 1 : 0);

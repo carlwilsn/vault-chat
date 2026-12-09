@@ -972,7 +972,17 @@ export const hostCommands: Record<string, (a: Record<string, any>) => unknown> =
   },
   bash_cancel: () => null,
 
+  // ---- start-up: self-test, installer pick, status file, first-run tutorial (all inert in the preview) ----
+  selftest_config: () => null,
+  setup_take: () => null,
+  app_status_write: () => null,
+  first_run_seed: () => ({ seeded: false, why: "preview" }),
+  // No local server in the preview: the app works as it does with no server carried.
+  local_server_start: () => null,
+
   // ---- Tauri plugins ----
+  // @tauri-apps/api/path: every base directory is the preview's own home.
+  "plugin:path|resolve_directory": () => "C:/Users/preview",
   "plugin:app|version": () => cfg.appVersion ?? "0.6.32",
   "plugin:app|name": () => "vault-chat",
   "plugin:app|tauri_version": () => "2.10.1",

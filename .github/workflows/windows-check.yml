@@ -1,0 +1,118 @@
+name: windows-check
+
+# The floor, checked where Carl runs the app (report 35: 22 of 68 walls were Windows/native bugs he found first; every
+# other check runs on Linux, in headless Chromium with a faked Tauri). On a Windows runner this builds the REAL app
+# (debug, no installer) and:
+#   1. runs it: self-tests in WebView2 (smoke, a vault path with spaces and non-ASCII letters, status, the tour) and
+#      the window as Windows moves it (snap halves, a quarter, small, maximized, minimized and restored), driven over
+#      CDP: preview/tools/windows-app.mjs;
+#   2. replays every preview harness scenario (desktop and phone) in Edge, WebView2's engine: preview/test.mjs.
+#
+# When: the shell's ship calls it (ship.yml windows_check) and the release is published only when it passes; on its
+# own on a push to main that changes the interface (src/, phone/, preview/), nightly, by hand, and for a pushed tag
+# win-lab-<anything> (checks that commit, unshipped, before it is submitted).
+# Cost: the repo is public, so GitHub-hosted runner minutes are free (checked 12-09); a newer push cancels an older
+# interface run.
+# Read results on the box: gh run list -R carlwilsn/vault-chat -w windows-check; gh run view <id> --log-failed
+# (the job summary holds the table; the proof artifact the screenshots, results JSON and app logs).
+on:
+  push:
+    branches: [main]
+    tags: ["win-lab-*"]
+    paths:
+      - "src/**"
+      - "phone/**"
+      - "preview/**"
+      - "index.html"
+      - "vite.config.ts"
+      - "test/selftest/**"
+      - ".github/workflows/windows-check.yml"
+  schedule:
+    - cron: "17 9 * * *" # nightly, 03:17 in Chicago
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      sha:
+        description: The commit to check (ship.yml's tagged release child)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    concurrency:
+      group: windows-check-${{ inputs.sha || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'push' && !inputs.sha }}
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+      PROOF: ${{ github.workspace }}/win-proof
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: windows-check
+
+      - run: npm ci
+        timeout-minutes: 15
+
+      - name: Cache the Tectonic binary
+        uses: actions/cache@v4
+        with:
+          path: |
+            src-tauri/binaries/tectonic*
+            src-tauri/binaries/VERSION
+          key: tectonic-${{ runner.os }}-${{ hashFiles('scripts/download-tectonic.mjs') }}
+
+      # beforeBuildCommand fetches Tectonic and the Node runtime, packs the server the app carries and builds the core.
+      - name: Build the app (debug, no installer)
+        timeout-minutes: 60
+        run: npx tauri build --debug --no-bundle
+
+      - name: Preview harness dependencies
+        run: npm ci --prefix preview
+        timeout-minutes: 10
+
+      - name: The real app on Windows (self-tests, the window)
+        id: app
+        timeout-minutes: 30
+        shell: bash
+        run: node preview/tools/windows-app.mjs --exe src-tauri/target/debug/vault-chat.exe --out "$PROOF/app"
+
+      - name: Every harness scenario in Edge
+        id: scenarios
+        if: ${{ !cancelled() }}
+        timeout-minutes: 60
+        shell: bash
+        run: |
+          mkdir -p "$PROOF/scenarios"
+          node preview/serve.mjs --port 1500 > "$PROOF/scenarios/serve.log" 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:1500/before/__preview/info > /dev/null && break; sleep 2; done
+          set -o pipefail
+          PREVIEW_BEFORE=http://127.0.0.1:1500/before node preview/test.mjs --side before --shots "$PROOF/scenarios" | tee "$PROOF/scenarios/result.txt"
+          rc=$?
+          { echo "## Harness scenarios in Edge"; echo; echo '```'; grep -E '^(FAIL|ok)|^      |passed$' "$PROOF/scenarios/result.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          kill %1 2>/dev/null || true
+          exit $rc
+
+      - name: Keep the proof
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-proof
+          path: win-proof
+          retention-days: 14

@@ -389,13 +389,25 @@ jobs:
           gh release upload "v${{ needs.prepare.outputs.version }}" \
             --repo "${{ github.repository }}" --clobber release-server/*
 
+  # The real app on Windows (windows-check.yml): the tagged child built, self-tested in WebView2, its window snapped
+  # and resized, every harness scenario in Edge. It runs beside the builds; `manifest` needs it, so a red check leaves
+  # the release a draft that no updater sees (the native change never reaches Carl's laptop).
+  windows_check:
+    needs: prepare
+    if: needs.prepare.outputs.has_changes == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/windows-check.yml
+    with:
+      sha: ${{ needs.prepare.outputs.sha }}
+
   # ── Phase 3: one complete updater manifest, then publish ─────────────────
   # Every build is done and its files are on the draft. Assemble a SINGLE
   # latest.json covering every platform (replacing the per-job race that kept
   # dropping a platform), check the server files are there, and only then
   # publish the draft — the moment `releases/latest` moves to this version.
   manifest:
-    needs: [prepare, build_windows, build_linux, build_server]
+    needs: [prepare, build_windows, build_linux, build_server, windows_check]
     if: needs.prepare.outputs.has_changes == 'true'
     runs-on: ubuntu-latest
     permissions:
