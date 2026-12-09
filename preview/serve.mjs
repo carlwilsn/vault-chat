@@ -185,6 +185,8 @@ const server = createServer(async (req, res) => {
       const file = resolve(dir, "." + decodeURIComponent(url.pathname));
       if (!file.startsWith(dir + "/") || !existsSync(file) || !statSync(file).isFile()) return void ((res.statusCode = 404), res.end("not in the bundle"));
       res.setHeader("content-type", { ...MIME, ".woff2": "font/woff2", ".woff": "font/woff", ".wasm": "application/wasm", ".mjs": "text/javascript" }[extname(file)] ?? "application/octet-stream");
+      // Bundle files keep their names from build to build (vite.config.ts): never from a cache.
+      res.setHeader("cache-control", "no-store");
       return void res.end(readFileSync(file));
     }
     let p = url.pathname === "/" ? "/index.html" : url.pathname;

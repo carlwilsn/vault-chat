@@ -10,7 +10,7 @@ import { CORE_BOX_API } from "../../src/coreBundle.ts";
 
 installFakeTauri(makeTempVault("vc-corefollow-"));
 // After the fake app is in place (the store reads its storage when it loads).
-const { followCoreOnce } = await import("../../src/coreFollow.ts");
+const { followCoreOnce, makeLooker } = await import("../../src/coreFollow.ts");
 
 const OFFER = { version: "abcd1234", sha256: "abcd1234" + "0".repeat(56), commit: "a".repeat(40), commitTime: 200, needs: { commands: ["app_ready"], plugins: ["dialog"], boxApi: CORE_BOX_API }, seq: 5 };
 const status = (o: Partial<CoreStatus> = {}): CoreStatus => ({ shell: "0.9.40", active: "built-in", activeCommit: null, ready: true, current: null, previous: null, bad: [], events: [], commands: ["app_ready", "core_ready"], plugins: ["dialog"], baked: { commit: "b".repeat(40), commitTime: 100 }, ...o });
@@ -183,4 +183,71 @@ test("a core's words: what Carl can see and behind-the-scenes fixes; a change's 
   assert.deepEqual(quiet, { what: "behind-the-scenes fixes, nothing to look at", changes: ["Faster chat sync"], looks: [], triable: false });
   assert.equal(coreCard([c("Box voice: z", { frontend: false, visible: false })], "1".repeat(40)).triable, false);
   assert.equal(coreCard(null, "1".repeat(40)).triable, true, "unknown (an older box)");
+});
+
+test("looks: one at a time, a look asked for meanwhile runs right after (never lost), a failed one is retried soon", async () => {
+  const timers: { f: () => void; ms: number }[] = [];
+  const setTimer = (f: () => void, ms: number) => {
+    const t = { f, ms };
+    timers.push(t);
+    return t;
+  };
+  const clearTimer = (t: unknown) => {
+    const i = timers.indexOf(t as never);
+    if (i >= 0) timers.splice(i, 1);
+  };
+  const gates: ((r: unknown) => void)[] = [];
+  let runs = 0;
+  const once = () => {
+    runs++;
+    return new Promise<any>((ok) => gates.push(ok));
+  };
+  const L = makeLooker(once, { setTimer, clearTimer, retryMs: [5, 50], capMs: 1_000_000 });
+  const tick = () => new Promise((r) => setImmediate(r));
+  const ok = { step: { kind: "stay", why: "running it already" }, did: "nothing" };
+  // A landing arrives while the first look fetches: it shares nothing stale, a second look runs after the first.
+  const a = L.look();
+  const b = L.look();
+  const c = L.look();
+  assert.equal(runs, 1);
+  gates[0]!(ok);
+  assert.deepEqual(await a, ok);
+  await tick();
+  assert.equal(runs, 2, "the look asked for mid-fetch runs right after");
+  const later = { step: { kind: "install", offer: OFFER }, did: "installed" };
+  gates[1]!(later);
+  assert.deepEqual(await b, later);
+  assert.deepEqual(await c, later, "every ask made meanwhile gets the newer look");
+  await tick();
+  assert.equal(runs, 2);
+  // A look that fails (the box out of reach) is looked at again after 5, then 50: not on the 5-minute look.
+  const d = L.look();
+  gates[2]!({ step: { kind: "none", why: "out of reach" }, did: "nothing", error: "timeout" });
+  await d;
+  await tick();
+  const retry = timers.filter((t) => t.ms !== 1_000_000);
+  assert.deepEqual(retry.map((t) => t.ms), [5]);
+  timers.splice(timers.indexOf(retry[0]!), 1);
+  retry[0]!.f();
+  assert.equal(runs, 4);
+  gates[3]!({ step: { kind: "none", why: "x" }, did: "failed", error: "fetch failed" });
+  await tick();
+  await tick();
+  assert.deepEqual(timers.filter((t) => t.ms !== 1_000_000).map((t) => t.ms), [50]);
+  // An event before the retry: the retry is dropped for the look, and a success resets the backoff.
+  const e = L.look();
+  assert.equal(timers.filter((t) => t.ms !== 1_000_000).length, 0);
+  gates[4]!(ok);
+  await e;
+  await tick();
+  assert.equal(timers.filter((t) => t.ms !== 1_000_000).length, 0);
+});
+
+test("a look that never answers is let go at the cap: the next look runs", async () => {
+  let runs = 0;
+  const L = makeLooker(() => (runs++ === 0 ? new Promise<any>(() => {}) : Promise.resolve({ step: { kind: "stay", why: "x" }, did: "nothing" })), { capMs: 20, retryMs: [1_000_000] });
+  assert.equal(await L.look(), null);
+  assert.equal(L.busy(), false);
+  assert.deepEqual(await L.look(), { step: { kind: "stay", why: "x" }, did: "nothing" });
+  assert.equal(runs, 2);
 });

@@ -7,7 +7,7 @@
 //             scripts/core-publish.ts; <state>/core-bundles/work/<commit12>/ is a build's scratch and its result.json.
 //   publisher on while Carl's setting corePublish is true (the default; false: nothing is built, no bundle lands (a
 //             keep on app/core is refused) and none is offered; the laptop runs its installed core).
-//             Every 5 s, main of the vault-chat repo on this box (VC_CORE_REPO, default ~/vc/projects/vault-chat;
+//             When main moves (a watch on its ref), each second while a build runs, else every 5 s: main of the vault-chat repo on this box (VC_CORE_REPO, default ~/vc/projects/vault-chat;
 //             VC_CORE_PUBLISH=0 turns it off for good). A new main starts one build through the existing StartJob path
 //             (server/engine/jobs.ts startJobWith: its memory ceiling, low CPU/IO share, outside this server's memory: a
 //             vite build takes ~3.6 GB). Two failed builds of one commit: given up.
@@ -24,7 +24,7 @@
 //             A switch (the laptop's loader fell back, or the agent's word) is a plugin.change through /api/v2/supervisor.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { BUILT_IN, decision, landing, type ChangeKind, type ChangeRecord } from "../src/pluginDrafts";
@@ -401,16 +401,59 @@ export function pruneCores(stateDir: string, changes: readonly ChangeRecord[]): 
   }
 }
 
-let timer: ReturnType<typeof setInterval> | null = null;
-/** At boot (the box that owns the log): look every 5 s. Off with VC_CORE_PUBLISH=0, or with no repo. */
+/** The publisher's look intervals: while a build runs (its result.json lands it at once), and otherwise (the fallback:
+ *  main moving is an event, watchMain). */
+export const PUBLISH_BUSY_MS = 1_000;
+export const PUBLISH_IDLE_MS = 5_000;
+
+let stopPublisher: (() => void) | null = null;
+/** main of `repo` moving (the ship's update-ref writes refs/heads/main or packed-refs): `fn`, a few ms later. Returns
+ *  the stop. A watch that cannot start leaves only the timed look. */
+export function watchMain(repo: string, fn: () => void): () => void {
+  const offs: (() => void)[] = [];
+  let soon: ReturnType<typeof setTimeout> | null = null;
+  const kick = () => {
+    if (soon) return;
+    soon = setTimeout(() => {
+      soon = null;
+      fn();
+    }, 150);
+    soon.unref?.();
+  };
+  const git = join(repo, ".git");
+  for (const [dir, names] of [[join(git, "refs", "heads"), ["main", "main.lock"]], [git, ["packed-refs", "packed-refs.lock"]]] as const) {
+    try {
+      const w = watch(dir, { persistent: false }, (_e, name) => {
+        if (!name || names.includes(String(name) as never)) kick();
+      });
+      w.on("error", () => {});
+      offs.push(() => w.close());
+    } catch {
+      /* no watch here: the timed look still sees it */
+    }
+  }
+  return () => {
+    for (const off of offs) off();
+    if (soon) clearTimeout(soon);
+  };
+}
+
+/** At boot (the box that owns the log): look when main moves (watchMain), every second while a build runs (its result
+ *  lands at once), else every 5 s. Off with VC_CORE_PUBLISH=0, or with no repo. */
 export function startCorePublisher(d: Omit<PublisherDeps, "repo"> & { repo?: string }): boolean {
   const repo = d.repo ?? coreRepo();
   if (process.env.VC_CORE_PUBLISH === "0" || process.platform !== "linux" || !existsSync(join(repo, ".git")) || !existsSync(join(repo, "node_modules"))) return false;
-  if (timer) clearInterval(timer);
+  stopPublisher?.();
   let lastLine = "";
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let stopped = false;
   const look = () => {
+    if (stopped) return;
+    if (timer) clearTimeout(timer);
+    timer = null;
+    let line = "";
     try {
-      const line = publishTick({ ...d, repo });
+      line = publishTick({ ...d, repo });
       if (line !== lastLine && line !== "up to date" && !line.startsWith("building ")) console.log(`[core] ${line}`);
       lastLine = line;
       if (d.on()) {
@@ -420,12 +463,20 @@ export function startCorePublisher(d: Omit<PublisherDeps, "repo"> & { repo?: str
     } catch (e) {
       console.error(`[core] ${(e as Error).message}`);
     }
+    // A build under way (just started, or still running): its result is looked for each second, so a stored bundle
+    // lands within a second of its build (report 37: two 5 s ticks were 5-10 s of every landing).
+    const busy = line.startsWith("building ");
+    timer = setTimeout(look, busy ? PUBLISH_BUSY_MS : PUBLISH_IDLE_MS);
+    timer.unref?.();
   };
-  // Every 5 s (a git rev-parse and a few small reads): a new main is built, and a finished build lands, within
-  // seconds, not on the next minute (report 31: the minute look cost ~45 s a ship).
-  timer = setInterval(look, 5_000);
+  const unwatch = watchMain(repo, look);
+  stopPublisher = () => {
+    stopped = true;
+    unwatch();
+    if (timer) clearTimeout(timer);
+  };
+  timer = setTimeout(look, PUBLISH_IDLE_MS);
   timer.unref?.();
-  setTimeout(look, 5_000).unref?.();
   return true;
 }
 

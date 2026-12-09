@@ -226,6 +226,8 @@ export function previewPlugin(opts) {
           const p = resolve(dir, "." + decodeURIComponent(url.pathname));
           if (!p.startsWith(dir + "/") || !existsSync(p) || !statSync(p).isFile()) return void ((res.statusCode = 404), res.end("not in the bundle"));
           res.setHeader("content-type", { ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".woff": "font/woff", ".wasm": "application/wasm" }[extname(p).toLowerCase()] ?? MIME[extname(p).toLowerCase()] ?? "application/octet-stream");
+          // Bundle files keep their names from build to build (vite.config.ts): never from a cache.
+          res.setHeader("cache-control", "no-store");
           return void res.end(readFileSync(p));
         }
         if (url.pathname.startsWith("/__preview/fixture/")) {

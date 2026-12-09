@@ -28,6 +28,12 @@ export default defineConfig(async () => ({
   // The app's version on every app-log line (src/debugLog.ts).
   define: { __APP_REVISION__: JSON.stringify(appRevision), __APP_VERSION__: JSON.stringify(appVersion) },
 
+  // File names without a content hash: a change renames nothing, so only the chunks whose own code changed differ, and
+  // the laptop's loader (src-tauri/src/core_loader.rs install: files by sha256) fetches only those (report 37: a one-file
+  // edit refetched 32 files / 7.9 MB with hashed names, 2 files / 4.0 MB without). Nothing caches by name: the loader
+  // serves each bundle at the app's origin with no cache headers, the box's routes carry the version in the path.
+  build: { rollupOptions: { output: { entryFileNames: "assets/[name].js", chunkFileNames: "assets/[name].js", assetFileNames: "assets/[name][extname]" } } },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

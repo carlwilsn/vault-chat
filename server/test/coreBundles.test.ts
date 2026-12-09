@@ -400,3 +400,32 @@ describe("a box-built core says which version it is", () => {
     rmSync(repo, { recursive: true, force: true });
   });
 });
+
+describe("the core lands on an event", () => {
+  it("main moving is seen at once (a watch on its ref), not on the next timed look", async () => {
+    const { watchMain } = await import("../coreBundles");
+    const repo = mkdtempSync(join(tmpdir(), "vc-core-watch-"));
+    try {
+      execFileSync("git", ["init", "-q", "-b", "main", repo]);
+      execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+      let seen = 0;
+      const stop = watchMain(repo, () => seen++);
+      try {
+        // As the ship promotes it: update-ref writes main.lock and renames it over refs/heads/main.
+        execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "two"]);
+        const t0 = Date.now();
+        while (!seen && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 20));
+        expect(seen).toBeGreaterThan(0);
+        expect(Date.now() - t0).toBeLessThan(1500);
+        // Many writes in a burst: one look.
+        const before = seen;
+        await new Promise((r) => setTimeout(r, 400));
+        expect(seen).toBe(before);
+      } finally {
+        stop();
+      }
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});

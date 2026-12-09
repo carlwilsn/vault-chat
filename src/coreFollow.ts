@@ -2,7 +2,9 @@
 //
 //   ready     src/main.tsx calls core_ready at the first paint: the native loader's handshake (src-tauri/src/core_loader.rs).
 //             A box bundle that never gets here is the loader's to fall back from, not this code's.
-//   follow    once the first screen is interactive, then every 5 minutes and on an app/core change record: the loader's
+//   follow    once the first screen is interactive, on an app/core change record (any vault's feed), when the feed is back
+//             after an outage or the network is back, and every 5 minutes as the fallback (makeLooker: one look at a
+//             time, one more after it when asked meanwhile, a failed one retried within seconds): the loader's
 //             fallbacks are told to the box (a plugin.change switch by "auto", so the box stops offering what failed
 //             here); the box's offer is checked against the installed shell (its commands and plugins), the box's API
 //             and the installer's own core; a new bundle is fetched and checked by the loader in the background, and
@@ -234,26 +236,93 @@ export async function defaultDeps(): Promise<CoreDeps> {
   };
 }
 
-/** The follow's one look: the box's offer, fetched and checked (never swapped: that is OK's), then the Ready card
- *  shows, stays or goes. One look at a time: a second caller shares the look under way. */
-let looking: Promise<FollowResult | null> | null = null;
-export function lookForCore(): Promise<FollowResult | null> {
-  looking ??= (async () => {
-    try {
-      const deps = await defaultDeps();
-      const r = await followCoreOnce(deps);
-      if (r.did !== "nothing") console.info(`[core] ${r.did}${r.error ? `: ${r.error}` : ""}`);
-      // A fetched and checked bundle waits for Carl's OK on the Ready card; a failed fetch shows nothing.
-      if (r.did !== "failed") await (await import("./coreReady")).offerReady(r.step, r.status?.baked.commit ?? null, readyDeps(deps, r.status));
-      return r;
-    } catch (e) {
-      console.warn("[core] follow failed:", e);
-      return null;
-    } finally {
-      looking = null;
+/** How long one look may take: a fetch that never answers must not hold the follow (every later look, the event's and
+ *  the 5-minute one, would wait on it for good). */
+export const LOOK_CAP_MS = 120_000;
+/** A look that could not finish (the box out of reach, a fetch that failed, the cap): looked at again after these,
+ *  then each 5 minutes. */
+export const RETRY_MS: readonly number[] = [5_000, 15_000, 45_000, 120_000];
+
+export type Looker = { look: () => Promise<FollowResult | null>; busy: () => boolean };
+/** One look at a time, and none lost: a look asked for while one runs runs once more right after it (a landing that
+ *  arrives mid-fetch reaches the card then, not on the 5-minute look); a look that fails is retried soon. */
+export function makeLooker(once: () => Promise<FollowResult | null>, o: { capMs?: number; retryMs?: readonly number[]; setTimer?: (f: () => void, ms: number) => unknown; clearTimer?: (t: unknown) => void } = {}): Looker {
+  const setTimer = o.setTimer ?? ((f, ms) => setTimeout(f, ms));
+  const clearTimer = o.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
+  const retryMs = o.retryMs ?? RETRY_MS;
+  let current: Promise<FollowResult | null> | null = null;
+  let next: { promise: Promise<FollowResult | null>; resolve: (r: FollowResult | null) => void } | null = null;
+  let retry: unknown = null;
+  let fails = 0;
+  const failed = (r: FollowResult | null) => !r || r.did === "failed" || (r.step.kind === "none" && !!r.error);
+  const start = (): Promise<FollowResult | null> => {
+    if (retry !== null) clearTimer(retry);
+    retry = null;
+    const p = (async () => {
+      let cap: unknown = null;
+      try {
+        return await Promise.race([
+          once(),
+          new Promise<null>((ok) => {
+            cap = setTimer(() => {
+              console.warn(`[core] a look took over ${Math.round((o.capMs ?? LOOK_CAP_MS) / 1000)} s: the next one starts`);
+              ok(null);
+            }, o.capMs ?? LOOK_CAP_MS);
+          }),
+        ]);
+      } catch {
+        return null;
+      } finally {
+        if (cap !== null) clearTimer(cap);
+      }
+    })();
+    current = p;
+    void p.then((r) => {
+      current = null;
+      const n = next;
+      next = null;
+      if (n) return void start().then(n.resolve);
+      if (!failed(r)) return void (fails = 0);
+      retry = setTimer(() => {
+        retry = null;
+        void look();
+      }, retryMs[Math.min(fails++, retryMs.length - 1)]!);
+    });
+    return p;
+  };
+  const look = (): Promise<FollowResult | null> => {
+    if (!current) return start();
+    if (!next) {
+      let resolve!: (r: FollowResult | null) => void;
+      next = { promise: new Promise((ok) => (resolve = ok)), resolve };
     }
-  })();
-  return looking;
+    return next.promise;
+  };
+  return { look, busy: () => current !== null };
+}
+
+/** The follow's one look: the box's offer, fetched and checked (never swapped: that is OK's), then the Ready card
+ *  shows, stays or goes. */
+async function lookOnce(): Promise<FollowResult | null> {
+  try {
+    const deps = await defaultDeps();
+    const r = await followCoreOnce(deps);
+    if (r.did !== "nothing") console.info(`[core] ${r.did}${r.error ? `: ${r.error}` : ""}`);
+    // A fetched and checked bundle waits for Carl's OK on the Ready card; a failed fetch shows nothing (retried soon).
+    if (r.did !== "failed") await (await import("./coreReady")).offerReady(r.step, r.status?.baked.commit ?? null, readyDeps(deps, r.status));
+    return r;
+  } catch (e) {
+    console.warn("[core] follow failed:", e);
+    return null;
+  }
+}
+
+let looker: Looker | null = null;
+/** A look now (an app/core record, the feed back, Show update card, the 5-minute look): shares the one under way and
+ *  runs once more after it, so the answer is never older than the ask. */
+export function lookForCore(): Promise<FollowResult | null> {
+  looker ??= makeLooker(lookOnce);
+  return looker.look();
 }
 
 let started = false;
@@ -265,7 +334,11 @@ export function startCoreFollow(): void {
   look();
   // A newer core than the one Carl last acknowledged (a new installer's own; a swap's OK already acknowledged it): say what landed.
   void import("./landed").then((m) => m.startLanded()).catch(() => {});
-  // Every 5 minutes: a new offer (the Ready card), or the offer gone back to what runs (the card goes).
+  // On an event: an app/core record (a landing or a switch back, on any vault's feed: src/boxChat.ts), the feed back
+  // after an outage (a wake from sleep: the records it missed may come as a resync, without the record), the network
+  // back. Every 5 minutes as well, only as the fallback.
   window.setInterval(look, LOOK_MS);
   window.addEventListener("vc-core-changed", look);
+  window.addEventListener("vc-box-back", look);
+  window.addEventListener("online", look);
 }

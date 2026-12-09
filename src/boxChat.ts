@@ -511,6 +511,9 @@ class BoxChatSession {
   /** The box answered: up now, the outage over. */
   private markUp(): void {
     if (this.down !== false) vlog("box.feed", { state: "connected", cursor: this.cursor, epoch: this.epoch, ...(this.down ? { downMs: Date.now() - this.down } : {}) });
+    // Back after an outage (a wake from sleep, the network back, a box restart): the core follow looks now
+    // (src/coreFollow.ts), not on its 5-minute look, whatever records the outage hid.
+    if (typeof this.down === "number" && typeof window !== "undefined" && typeof window.dispatchEvent === "function") window.dispatchEvent(new CustomEvent("vc-box-back"));
     this.down = false;
     this.downSince = null;
     if (this.graceTimer) clearTimeout(this.graceTimer);
