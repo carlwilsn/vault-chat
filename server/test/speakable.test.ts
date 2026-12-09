@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { PAGE_MARK, Speakable, TABLE_LINE, isCuePiece, toSpeech } from "../speakable";
+import { OPEN_MARK, PAGE_MARK, Speakable, isCuePiece, toSpeech } from "../speakable";
 import { speechReady } from "../speakMath";
 
 const REAL: string[] = JSON.parse(readFileSync(join(__dirname, "voiceReplies.json"), "utf8"));
@@ -11,6 +11,7 @@ const REAL: string[] = JSON.parse(readFileSync(join(__dirname, "voiceReplies.jso
 const CODE_REPLY = "Here's the fix:\n\n```python\ndef f(x):\n    return x * 2\n```\n\nRun it again and it should pass.";
 const TABLE_REPLY = "Compare them:\n\n| Model | Speed |\n|---|---|\n| A | fast |\n| B | slow |\n\nA wins.";
 const LINKS = "See [the syllabus](https://canvas.example.edu/s/1) or https://example.com/a/b?c=1 and ![a graph of sin x](plot.png). 🎉";
+const VISUALS = "Here's the comparison:\n\n| Model | Speed |\n|---|---|\n| A | fast |\n\nThe loss curve ![loss](figs/loss.png) falls fast. The proof is on [page 12 of the lecture notes](Lectures/L7.pdf#page=12), after the lemma.";
 
 /** Stream `md` in chunks of `n` characters; everything said, joined. */
 function streamed(md: string, n: number): string {
@@ -44,14 +45,14 @@ describe("markdown → speech (one rule, deterministic)", () => {
     expect(s).toMatch(/less than or equal to/);
   });
 
-  it("a code block is never said (a cue for a page in its place); a table is one plain line; the prose around them is read", () => {
+  it("a code block and a table are never said (each a cue, shown in its place); the prose around them is read", () => {
     expect(toSpeech(CODE_REPLY)).toBe(`Here's the fix: Run it again and it should pass.`);
     expect(toSpeech("```\nx\n```")).toBe("");
-    expect(toSpeech(TABLE_REPLY)).toBe(`Compare them: ${TABLE_LINE} A wins.`);
+    expect(toSpeech(TABLE_REPLY)).toBe("Compare them: A wins.");
   });
 
   it("links by their text, a bare URL by its host, an image by its alt text, no emoji", () => {
-    expect(toSpeech(LINKS)).toBe("See the syllabus or a link to example.com and an image: a graph of sin x.");
+    expect(toSpeech(LINKS)).toBe("See the syllabus or a link to example.com and.");
   });
 
   it("is deterministic", () => {
@@ -67,6 +68,7 @@ describe("streaming says exactly the whole rendering", () => {
     ["code", CODE_REPLY],
     ["table", TABLE_REPLY],
     ["links", LINKS],
+    ["visuals", VISUALS],
   ] as const) {
     it(`${name}: chunks of 1, 7 and 40 characters`, () => {
       const whole = toSpeech(md);
@@ -97,7 +99,7 @@ describe("streaming says exactly the whole rendering", () => {
     expect(s.push(" here. ")).toHaveLength(1);
     const c = new Speakable();
     expect(c.push("```\nprint('a. b')\n")).toEqual([]);
-    expect(c.push("```\n")).toEqual([PAGE_MARK + "print('a. b')"]);
+    expect(c.push("```\n")).toEqual([PAGE_MARK + "```\nprint('a. b')\n```"]);
   });
 });
 
@@ -110,9 +112,36 @@ describe("fenced blocks: cues in their places, never said", () => {
       const out: string[] = [];
       for (let i = 0; i < reply.length; i += size) out.push(...s.push(reply.slice(i, i + size)));
       out.push(...s.flush());
-      expect(out.filter(isCuePiece)).toEqual([PAGE_MARK + "m_t = \\beta_1 m_{t-1}", PAGE_MARK + "v_t = g_t^2"]);
+      expect(out.filter(isCuePiece)).toEqual([PAGE_MARK + "```math\nm_t = \\beta_1 m_{t-1}\n```", PAGE_MARK + "```math\nv_t = g_t^2\n```"]);
       expect(out.filter((p) => !isCuePiece(p)).join(" ")).toBe(toSpeech(reply));
     }
     expect(PAGE_MARK.startsWith("\u0000")).toBe(true); // no text a model writes starts so
+  });
+});
+
+describe("what a call shows at a word: a table, an image, a vault file", () => {
+  it("each is a cue in its place, never said; a link to a vault file is said and opens at its first word", () => {
+    for (const size of [1, 5, 9, 400]) {
+      const s = new Speakable();
+      const out: string[] = [];
+      for (let i = 0; i < VISUALS.length; i += size) out.push(...s.push(VISUALS.slice(i, i + size)));
+      out.push(...s.flush());
+      const at = (p: string) => out.indexOf(p);
+      const table = PAGE_MARK + "| Model | Speed |\n|---|---|\n| A | fast |";
+      const image = PAGE_MARK + "![loss](figs/loss.png)";
+      const open = OPEN_MARK + "Lectures/L7.pdf#page=12";
+      expect(out.filter(isCuePiece)).toEqual([table, image, open]);
+      // In order, each after the words that introduce it; the link's cue right after its first word ("page").
+      const words = (k: number) => out.slice(0, k).filter((p) => !isCuePiece(p)).join(" ").replace(/\s+/g, " ").trim();
+      expect(words(at(table))).toBe("Here's the comparison:");
+      expect(words(at(image))).toBe("Here's the comparison: The loss curve");
+      expect(words(at(open))).toMatch(/The proof is on page$/);
+    }
+    expect(toSpeech(VISUALS)).toBe("Here's the comparison: The loss curve falls fast. The proof is on page 12 of the lecture notes, after the lemma.");
+  });
+
+  it("a web link is only said", () => {
+    const s = new Speakable();
+    expect([...s.push("Read [the docs](https://x.org/a) now."), ...s.flush()].some(isCuePiece)).toBe(false);
   });
 });

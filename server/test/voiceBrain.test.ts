@@ -9,9 +9,9 @@ const logDir = mkdtempSync(join(tmpdir(), "vc-brain-test-"));
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { speechReady } from "../speakMath";
 import { toSpeech } from "../speakable";
-import { HOLD_MS, NO_SPOIL_NOTE, isUnfinished, OPENER_MS, STOP_RE, isThinkingAloud, workCalibration, brainRoute, lastUserText, resetBrainForTests, voiceCallRules, sayLocal, type BrainDeps, type BrainEngine } from "../voiceBrain";
+import { HOLD_MS, NO_SPOIL_NOTE, captionSpan, spokenWords, isUnfinished, OPENER_MS, STOP_RE, isThinkingAloud, workCalibration, brainRoute, lastUserText, resetBrainForTests, voiceCallRules, sayLocal, type BrainDeps, type BrainEngine } from "../voiceBrain";
 
-type Fake = BrainEngine & { emit(ev: any): void; messages: any[]; talker: any; interrupted: number; running: boolean; stopped: number; notes: any[]; saids: any[] };
+type Fake = BrainEngine & { emit(ev: any): void; messages: any[]; talker: any; interrupted: number; running: boolean; stopped: number; notes: any[]; saids: any[]; opens: string[] };
 
 function fakeEngine(): Fake {
   const taps = new Set<(ev: any) => void>();
@@ -19,6 +19,10 @@ function fakeEngine(): Fake {
     messages: [],
     notes: [],
     saids: [],
+    opens: [],
+    open(_c, target) {
+      f.opens.push(target);
+    },
     voiceNote(_c, patch) {
       f.notes.push(patch);
     },
@@ -908,19 +912,21 @@ describe("a page's blocks, in step with the voice", () => {
     // The voice reached the first block: the conversation says so (a page following it draws it now).
     expect((await post(c, "cue", { cue: 1, at: Date.now() / 1000 })).status).toBe(200);
     expect(cued()).toEqual([0]);
-    // The chat's captions follow the words the voice has played.
+    // The chat's captions follow the words the voice has played: the first block comes with the first word (nothing
+    // comes before it), as markdown in its place.
     expect((await post(c, "cue", { said: 4 })).status).toBe(200);
-    expect(eng.saids).toEqual([{ add: "Adam keeps a running" }]);
-    // He cut in after six words: the second block is never cued, a late cue for it is refused, the record is what he heard.
+    expect(eng.saids).toEqual([{ add: "\n\n```math\nm_t\n```\n\nAdam keeps a running" }]);
+    // He cut in after four words: the second block (due with "average.") is never cued, a late cue for it is refused,
+    // the record is what he heard.
     expect((await post(c, "cut", {})).status).toBe(404);
-    expect((await post(c, "cue", { cut: { words: 6, pending: 1 } })).status).toBe(200);
+    expect((await post(c, "cue", { cut: { words: 4, pending: 1 } })).status).toBe(200);
     expect((await post(c, "cue", { cue: 2 })).status).toBe(409);
     expect(cued()).toEqual([0]);
-    expect(eng.saids.at(-1)).toEqual({ end: "cut", text: "Adam keeps a running average. And" });
+    expect(eng.saids.at(-1)).toEqual({ end: "cut", text: "```math\nm_t\n```\n\nAdam keeps a running" });
     // His next line carries what he heard.
     const q = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: "wait, why squared?" }] }) });
     await until(() => eng.messages.length === 2);
-    expect(eng.messages[1].context).toContain('He heard up to: "…Adam keeps a running average. And"');
+    expect(eng.messages[1].context).toContain('He heard up to: "…Adam keeps a running"');
     expect(eng.messages[1].context).toContain("1 block(s) after that point were not shown");
     eng.emit({ type: "vc_turn_end", status: "completed" });
     await q;
@@ -946,6 +952,92 @@ describe("a page's blocks, in step with the voice", () => {
     eng.emit(delta("x"));
     await fetch(`${base}/api/v1/brain/call/${c.id}/duck`, { method: "POST", headers: { "x-device": "1" }, body: JSON.stringify({ on: true }) });
     expect((await post(c, "cue", { cue: 3 })).status).toBe(409);
+  });
+});
+
+describe("captions: exactly the words sent to the voice, never ahead of it", () => {
+  const capVault = mkdtempSync(join(tmpdir(), "vc-brain-cap-"));
+  async function capCall(): Promise<{ id: string; token: string }> {
+    const { startCall } = await import("../voiceBrain");
+    eng.saids.length = 0;
+    eng.opens.length = 0;
+    const r = await startCall({ vault: capVault, engine: async () => eng, elKey: () => "k", voiceId: () => "v", botUrl: "", selfUrl: "", logDir }, { convId: "conv-cap1", device: "laptop" });
+    return { id: String(r.body.callId), token: String(r.body.token) };
+  }
+  const post = (c: { id: string; token: string }, body: unknown) =>
+    fetch(`${base}/api/v1/brain/call/${c.id}/cue`, { method: "POST", headers: { authorization: `Bearer ${c.token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const duck = (c: { id: string }, body: unknown) => fetch(`${base}/api/v1/brain/call/${c.id}/duck`, { method: "POST", headers: { "x-device": "1" }, body: JSON.stringify(body) });
+  /** The captions so far, as the engine joins them (server/engine said). */
+  const shown = () => eng.saids.filter((b) => b.add).reduce((t: string, b) => (!t ? b.add.trim() : b.add.startsWith("\n") || t.endsWith("\n") ? t + b.add : `${t} ${b.add}`), "");
+  const wordsOf = (t: string) => spokenWords(t.replace(/\n\n[\s\S]*?\n\n/g, " "));
+  const TABLE = "| Optimizer | Steps |\n|---|---|\n| SGD | 900 |\n| Adam | 300 |";
+  const REPLY = `Adam converged in a third of the steps. Here's the comparison:\n\n${TABLE}\n\nThe loss curve ![loss](figs/loss.png) drops fast. The proof is on [page 12 of the lecture notes](Lectures/L7.pdf#page=12), after the lemma.`;
+
+  async function speak(c: { token: string }, reply: string): Promise<string> {
+    const p = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: "how did adam do?" }] }) });
+    await until(() => eng.messages.length);
+    eng.emit({ type: "vc_turn_start", kind: "user", origin: "voice" });
+    eng.emit({ type: "message_start", message: { role: "assistant" } });
+    for (let i = 0; i < reply.length; i += 9) eng.emit(delta(reply.slice(i, i + 9)));
+    eng.emit({ type: "message_end", message: { role: "assistant" } });
+    eng.emit({ type: "vc_turn_end", status: "completed" });
+    return (await sse(await p)).filter((l) => l !== "[DONE]").map((l) => JSON.parse(l).choices[0].delta.content ?? "").join("");
+  }
+
+  it("word by word as the voice plays them: never a word past the count, the table with the word that introduces it, the image at its word, the PDF opened at 'page'", async () => {
+    eng.messages.length = 0;
+    const c = await capCall();
+    const sent = await speak(c, REPLY);
+    const sentWords = spokenWords(sent.replace(/\u27E6c\d+\u27E7/g, " "));
+    expect(sentWords.join(" ")).toBe(toSpeech(REPLY));
+    for (let n = 1; n <= sentWords.length; n++) {
+      expect((await post(c, { said: n })).status).toBe(200);
+      // Exactly the first n words sent to the voice: nothing ahead, nothing else.
+      expect(wordsOf(shown())).toEqual(sentWords.slice(0, n));
+      const intro = sentWords.indexOf("comparison:") + 1;
+      expect(shown().includes(TABLE)).toBe(n >= intro);
+      expect(shown().includes("![loss](figs/loss.png)")).toBe(n >= sentWords.indexOf("curve") + 1);
+      expect(eng.opens).toEqual(n >= sentWords.indexOf("page") + 1 ? ["Lectures/L7.pdf#page=12"] : []);
+    }
+    // The table sits right after its sentence; the reply ends said whole.
+    expect(shown()).toContain(`Here's the comparison:\n\n${TABLE}\n\nThe loss curve\n\n![loss](figs/loss.png)\n\ndrops fast.`);
+    expect(eng.saids.at(-1)).toEqual({ end: "done" });
+  });
+
+  it("a barge-in: the record stops at the last word he heard, with only what was shown by then", async () => {
+    eng.messages.length = 0;
+    const c = await capCall();
+    await speak(c, REPLY);
+    await post(c, { said: 5 });
+    // He talks over it: his device ducks the voice; words that play meanwhile are not captioned.
+    await duck(c, { on: true, playoutMs: 150 });
+    await post(c, { said: 9 });
+    expect(wordsOf(shown())).toEqual(["Adam", "converged", "in", "a", "third"]);
+    // The pipeline's cut: he heard 6 words (before his duck on his device).
+    await post(c, { cut: { words: 6, sent: 9, pending: 3 } });
+    expect(eng.saids.at(-1)).toEqual({ end: "cut", text: "Adam converged in a third of" });
+    expect(eng.opens).toEqual([]);
+  });
+
+  it("a 'yeah' over it: the ducked captions catch up when the voice goes on", async () => {
+    eng.messages.length = 0;
+    const c = await capCall();
+    await speak(c, REPLY);
+    await post(c, { said: 3 });
+    await duck(c, { on: true });
+    await post(c, { said: 7 });
+    expect(wordsOf(shown())).toHaveLength(3);
+    await duck(c, { on: false, resumed: true });
+    expect(wordsOf(shown())).toEqual(["Adam", "converged", "in", "a", "third", "of", "the"]);
+  });
+
+  it("captionSpan: a visual comes with the word before it, one at the start with the first word, nothing past `to`", () => {
+    const w = ["one", "two", "three"];
+    const v = [{ at: 0, show: "A" }, { at: 2, show: "B" }, { at: 3, open: "x.pdf" }];
+    expect(captionSpan(w, v, 0, 1, true)).toEqual({ text: "\n\nA\n\none", open: [] });
+    expect(captionSpan(w, v, 1, 2)).toEqual({ text: "two\n\nB\n\n", open: [] });
+    expect(captionSpan(w, v, 2, 3)).toEqual({ text: "three", open: ["x.pdf"] });
+    expect(captionSpan(w, v, 2, 2)).toEqual({ text: "", open: [] });
   });
 });
 

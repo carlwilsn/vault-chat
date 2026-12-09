@@ -319,7 +319,7 @@ export function embedLines(text: string): string[] {
   return String(text ?? "").split("\n").filter((l) => /^\s*!\[[^\]\n]*\]\([^)\n]+\)\s*$/.test(l)).map((l) => l.trim());
 }
 
-/** The reply after his line `after` (to his next line) becomes one caption item: the words said (its page embeds kept). */
+/** The reply after his line `after` (to his next line) becomes one caption item: what was said (and shown at its words). */
 function saidReply(d: Draft, after: string | null, text: string, cut: boolean, at: number): void {
   let from = after ? d.items.findIndex((x) => x.id === after) : -1;
   if (from < 0) for (let i = d.items.length - 1; i >= 0; i--) if (d.items[i]!.kind === "user") { from = i; break; }
@@ -329,9 +329,8 @@ function saidReply(d: Draft, after: string | null, text: string, cut: boolean, a
   if (!reply.length) return;
   const keep = reply[0]!;
   const drop = new Set(reply.slice(1).map((x) => x.id));
-  const embeds = [...new Set(reply.flatMap((x) => embedLines(x.text ?? "")))];
-  const shown = [...embeds, text].filter((x) => x.trim()).join("\n\n");
-  d.items = d.items.filter((x) => !drop.has(x.id)).map((x) => (x === keep ? { ...x, text: shown, said: cut ? "cut" : "done", at: x.at || at } : x));
+  // The captions are the record whole: what a call showed at a word (a table, an image, a page) is in them, in its place.
+  d.items = d.items.filter((x) => !drop.has(x.id)).map((x) => (x === keep ? { ...x, text, said: cut ? "cut" : "done", at: x.at || at } : x));
 }
 
 /** A notice's change (src/changeFlow.ts), when it names one. */

@@ -226,22 +226,23 @@ def test_a_providers_error_is_kept_without_the_calls_secrets():
     assert "secret" not in repr(errors) and "Token" not in repr(errors)
 
 
-def test_a_page_cue_fires_as_the_first_word_after_it_starts_playing():
+def test_a_page_cue_fires_with_the_word_that_introduces_it():
     t = CueTrack()
     # The box's pieces as the TTS gets them: a cue before the first sentence, one between, one at the end.
     assert t.strip(" \u27E6c1\u27E7") == " "
     assert t.strip(" Adam keeps two running averages.") == " Adam keeps two running averages."
     assert t.strip(" \u27E6c2\u27E7 The first, m, is the momentum. \u27E6c3\u27E7") == "  The first, m, is the momentum. "
     assert t.pending == [(0, 1), (5, 2), (11, 3)]
-    # Word frames come out of the transport as each word starts.
+    # Word frames come out of the transport as each word starts: a cue comes with the word before it.
     assert t.played("Adam") == [1]
-    assert [t.played(w) for w in ["keeps", "two", "running", "averages."]] == [[], [], [], []]
-    assert t.played("The") == [2]
+    assert [t.played(w) for w in ["keeps", "two", "running"]] == [[], [], []]
+    assert t.played("averages.") == [2]
+    assert t.played("The") == []
     assert t.played("—") == []  # no letter, no word (as the box counts)
     for w in ["first,", "m,", "is", "the"]:
         t.played(w)
-    assert t.played("momentum.") == []
-    assert t.finished() == [3]
+    assert t.played("momentum.") == [3]
+    assert t.finished() == []
 
 
 def test_an_interruption_drops_the_cues_not_reached_and_says_what_was_heard():
@@ -335,6 +336,38 @@ def test_the_stt_spellings_of_a_hum_or_a_nod_are_listening_not_a_turn():
         assert listener_sound(heard, True) == "listening", heard
     for turn in ["Wait.", "Why?", "Hum what?", "Stop, give me an example.", "Mm, why the square root?", "Okay so why that"]:
         assert listener_sound(turn, True) != "listening", turn
+
+
+def test_captions_are_told_only_once_his_device_plays_the_word_and_a_cut_drops_a_late_one():
+    import asyncio
+
+    sent: list[dict] = []
+
+    async def send(body: dict) -> None:
+        sent.append(body)
+
+    async def run() -> None:
+        t = CueTrack(send)
+        t.playout = 0.05  # his device plays a word 50 ms after it starts here
+        t.strip("One two three four.")
+        t.played("One")
+        t._fire_heard(t.said_now())
+        await asyncio.sleep(0.01)
+        assert sent == []  # not yet: he has not heard "One"
+        await asyncio.sleep(0.06)
+        assert [b["said"] for b in sent] == [1]
+        assert t.said_now() is None  # no new word, nothing to tell
+        for w in ["two", "three"]:
+            t.played(w)
+        t._fire_heard(t.said_now())  # "three" starts here...
+        t.cut()  # ...and he cuts in before his device plays it: that caption never goes
+        await asyncio.sleep(0.08)
+        assert [b["said"] for b in sent] == [1]
+        # After the cut the count starts again from nothing.
+        t.played("Next")
+        assert t.said_now()["said"] == 1
+
+    asyncio.run(run())
 
 
 if __name__ == "__main__":

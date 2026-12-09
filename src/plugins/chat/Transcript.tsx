@@ -35,25 +35,8 @@ import { scopedState, useChatScope, useScopedStore } from "../../chatScope";
 import { Composer } from "../composer/Composer";
 import { openChatInTileOf } from "../../tiles";
 import { RowChat } from "../../rowOpen";
-import { captionAt, captionReply, gateReply, useDrawn, type Saying } from "../../voiceGate";
-
-/** The captions as they are now: the piece playing goes word by word with its sound. */
-function useCaption(saying: Saying | null): string {
-  const [now, setNow] = useState(0);
-  const seen = useRef<{ at: number; seenAt: number }>({ at: 0, seenAt: 0 });
-  if (saying && saying.at !== seen.current.at) seen.current = { at: saying.at, seenAt: Date.now() };
-  useEffect(() => {
-    if (!saying?.last) return;
-    const t = setInterval(() => setNow(Date.now()), 120);
-    const stop = setTimeout(() => clearInterval(t), Math.min(60_000, (saying.ms || 0) + 500));
-    return () => {
-      clearInterval(t);
-      clearTimeout(stop);
-    };
-  }, [saying?.at, saying?.last, saying?.ms]);
-  if (!saying) return "";
-  return captionAt(saying, seen.current.seenAt, Math.max(now, seen.current.seenAt));
-}
+import { gateReply, useDrawn } from "../../voiceGate";
+import { captionReply } from "../../voiceCaptions";
 
 const NO_SUBAGENTS: SubagentRec[] = [];
 
@@ -107,10 +90,11 @@ export function Transcript() {
   const activeConv = conversations.find((c) => c.id === activeConversationId);
   // A page reading the reply aloud: its blocks show here no earlier than the page draws them (src/voiceGate.ts).
   const drawn = useDrawn(activeConversationId, useStore((s) => s.activeConversationId));
-  // A voice saying the reply (a call, or a page reading it aloud): the chat shows only its captions (src/voiceGate.ts).
+  // A voice saying the reply (a call, or a page reading it aloud): the chat shows only its captions, exactly the words
+  // the voice has reached (src/voiceCaptions.ts).
   const saying = activeConv?.saying ?? null;
   const voice = !!activeConv?.voiceCall || drawn !== null;
-  const caption = useCaption(saying);
+  const caption = saying?.text ?? "";
   const shown = useMemo(() => {
     const g = gateReply(messages, streamingText, drawn);
     return captionReply(g.messages, g.live, saying, caption, voice);

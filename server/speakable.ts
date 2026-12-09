@@ -9,24 +9,27 @@
 //   list item            its text, as a sentence (bullets and numbers are not said)
 //   **bold**, _em_, `x`  the words (markers are not said)
 //   [text](url)          the text; a bare URL: "a link to <host>"
-//   ![alt](src)          "an image: <alt>" (no alt: nothing)
+//   [text](vault file)   the text, and OPEN_MARK + the file at its first word (a call opens it as the voice says it)
+//   ![alt](src)          nothing said: PAGE_MARK + the image in its place (a call shows it as the voice reaches it)
 //   math                 in words (server/speakMath.ts: Speech Rule Engine, ClearSpeak)
-//   ``` any block ```    nothing said: PAGE_MARK + the block in its place, so a call can say when its voice
-//                        reaches it (a page following the chat, vc.speak.follow, draws it then)
-//   | table |            "There's a table in the chat."
+//   ``` any block ```    nothing said: PAGE_MARK + the block in its place
+//   | table |            nothing said: PAGE_MARK + the table in its place
 //   ---, html tags, emoji  nothing
+//
+// A call's chat shows exactly these words as the voice says them (captions), and each marked piece (a block, a
+// table, an image) at the word that introduces it, never sooner (server/voiceBrain.ts captionSpan).
 //
 // Streaming (Speakable) cuts the same rendering into sentences as pi's text
 // arrives, never inside math, a code block or a table: what is spoken while
 // streaming is exactly toSpeech(whole reply), in order (tested).
 import { speakMath } from "./speakMath";
 
-/** A fenced block among the spoken pieces (a page following the chat draws it, vc.speak.follow): this mark, then the
- *  block's lines; never said, a cue in its place. */
+/** Something shown, not said (a fenced block, a table, an image): this mark, then its markdown; a cue in its place. */
 export const PAGE_MARK = "\u0000page\u0000";
-/** A piece the voice does not say but marks where it falls (a page's block). */
-export const isCuePiece = (p: string): boolean => p.startsWith(PAGE_MARK);
-export const TABLE_LINE = "There's a table in the chat.";
+/** A vault file the reply points at (a link to it): this mark, then the link's target, at the link's first word. */
+export const OPEN_MARK = "\u0000open\u0000";
+/** A piece the voice does not say but marks where it falls (PAGE_MARK, OPEN_MARK). */
+export const isCuePiece = (p: string): boolean => p.startsWith("\u0000");
 
 const EMOJI = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}]/gu;
 
@@ -54,16 +57,64 @@ const sentence = (t: string): string => {
   return /[.!?:;…]["'’”)\]]*$/.test(x) ? x : `${x}.`;
 };
 
-/** One complete line of markdown (outside code and tables) → speech. */
-function line(l: string): string {
-  if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(l)) return ""; // a rule
+/** An image, or a link (its text, its target). */
+const VISUAL = /!\[[^\]\n]*\]\([^)\s]+(?:\s+"[^"\n]*")?\)|(?<!!)\[([^\]\n]+)\]\(([^)\s]+)\)/g;
+/** A link's target in the vault (a path), not a web address, a mail link or an anchor. */
+const inVault = (t: string): boolean => !/^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/i.test(t);
+
+/** Prose → pieces: its speech; an image is shown in its place (PAGE_MARK), a link to a vault file opens at its first
+ *  word (OPEN_MARK). Without either, one piece: inline(t). */
+function prose(t: string): string[] {
+  const out: string[] = [];
+  let at = 0;
+  let text = "";
+  const said = () => {
+    if (text.trim()) out.push(inline(text));
+    text = "";
+  };
+  for (const m of t.matchAll(VISUAL)) {
+    const image = m[0].startsWith("!");
+    if (!image && !inVault(m[2]!)) continue;
+    text += t.slice(at, m.index);
+    at = m.index! + m[0].length;
+    if (image) {
+      // Punctuation right after it ends the words before it ("…and ![x](y)." is "…and.", then the image).
+      const tail = /^[.,;:!?…"'’”)]+/.exec(t.slice(at));
+      if (tail) {
+        text += tail[0];
+        at += tail[0].length;
+      }
+      said();
+      out.push(PAGE_MARK + m[0]);
+      continue;
+    }
+    const words = m[1]!.trim().split(/\s+/);
+    text += ` ${words[0]}`;
+    said();
+    out.push(OPEN_MARK + m[2]);
+    text = ` ${words.slice(1).join(" ")}`;
+  }
+  text += t.slice(at);
+  said();
+  return out.length ? out : [inline(t)];
+}
+
+/** The last spoken piece ends as a sentence (a heading or a list item). */
+function endSentence(ps: string[]): string[] {
+  for (let i = ps.length - 1; i >= 0; i--) if (!isCuePiece(ps[i]!) && ps[i]!.trim()) return ps.map((p, k) => (k === i ? sentence(p) : p));
+  return ps;
+}
+
+/** One complete line of markdown (outside code and tables) → speech pieces. */
+function line(l: string): string[] {
+  if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(l)) return []; // a rule
   const h = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/.exec(l);
-  if (h) return sentence(inline(h[1]!));
+  if (h) return endSentence(prose(h[1]!));
   const li = /^\s*(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/.exec(l);
-  if (li) return sentence(inline(li[1]!));
+  if (li) return endSentence(prose(li[1]!));
   const q = /^\s{0,3}(?:>\s?)+(.*)$/.exec(l);
-  if (q) return inline(q[1]!);
-  return inline(l);
+  if (q) return prose(q[1]!);
+  return prose(l);
 }
 
 const fold = (t: string): string => t.replace(/\s+/g, " ").replace(/\s+([.,!?;:])/g, "$1").trim();
@@ -92,11 +143,10 @@ function blocks(lines: string[], final: boolean): { out: string[]; rest: number 
       let j = i + 1;
       while (j < lines.length && !new RegExp(`^\\s{0,3}${f[1]![0]}{${f[1]!.length},}\\s*$`).test(lines[j]!)) j++;
       if (j >= lines.length && !final) return { out, rest: i };
-      const body = lines.slice(i + 1, j).join("\n");
-      // Data for a page (a JSON block a page draws from, src/pageChat.ts) says nothing: "a code block" would be noise.
-      // Any other block is something a page may draw (vc.speak.follow): a cue in its place, so a call says when its
-      // voice reaches it; nothing about it is said.
-      out.push(PAGE_MARK + body);
+      // Shown, not said: a cue in its place (the chat shows it when the voice reaches it).
+      const fence = lines.slice(i, Math.min(j + 1, lines.length));
+      if (j >= lines.length) fence.push(f[1]!);
+      out.push(PAGE_MARK + fence.join("\n"));
       i = j + 1;
       continue;
     }
@@ -104,7 +154,7 @@ function blocks(lines: string[], final: boolean): { out: string[]; rest: number 
       let j = i;
       while (j < lines.length && isTableLine(lines[j]!)) j++;
       if (j >= lines.length && !final) return { out, rest: i };
-      out.push(TABLE_LINE);
+      out.push(PAGE_MARK + lines.slice(i, j).join("\n"));
       i = j;
       continue;
     }
@@ -118,7 +168,7 @@ function blocks(lines: string[], final: boolean): { out: string[]; rest: number 
       i = j + 1;
       continue;
     }
-    out.push(line(l));
+    out.push(...line(l));
     i++;
   }
   return { out, rest: lines.length };
@@ -128,9 +178,14 @@ function blocks(lines: string[], final: boolean): { out: string[]; rest: number 
 const isProse = (l: string): boolean => !fenceOf(l) && !isTableLine(l) && !/^\s*(\$\$|\\\[)/.test(l);
 
 /** The rest of a line whose first `skip` characters were spoken: as line() would end it (a heading or item ends as a sentence). */
-function lineTail(l: string, skip: number): string {
-  const r = inline(l.slice(skip));
-  return /^\s{0,3}#{1,6}\s|^\s*(?:[-*+]|\d{1,3}[.)])\s/.test(l) ? sentence(r) : r;
+function lineTail(l: string, skip: number): string[] {
+  const r = prose(l.slice(skip));
+  return /^\s{0,3}#{1,6}\s|^\s*(?:[-*+]|\d{1,3}[.)])\s/.test(l) ? endSentence(r) : r;
+}
+
+/** A partial line ends inside a link or an image (a cut must not split it). */
+function openLink(t: string): boolean {
+  return (t.match(/\[/g)?.length ?? 0) > (t.match(/\]/g)?.length ?? 0) || /\]\([^)]*$/.test(t);
 }
 
 /** Where an open inline math span is in a partial line (a cut must not split it). */
@@ -161,12 +216,13 @@ export class Speakable {
     const nl = this.buf.lastIndexOf("\n");
     if (nl >= 0) {
       const lines = this.buf.slice(0, nl).split("\n");
-      const { out: said, rest } = blocks(lines, false);
-      if (rest > 0) {
-        // The first line was partly spoken already (mid-line): only the rest of it now.
-        if (this.spokenInLine && isProse(lines[0]!)) said[0] = lineTail(lines[0]!, this.spokenInLine);
-        out.push(...said);
-        this.buf = (rest < lines.length ? lines.slice(rest).join("\n") + "\n" : "") + this.buf.slice(nl + 1);
+      // The first line was partly spoken already (mid-line): only the rest of it now.
+      const tail = this.spokenInLine && isProse(lines[0]!) ? lineTail(lines[0]!, this.spokenInLine) : null;
+      const from = tail ? 1 : 0;
+      const { out: said, rest } = blocks(lines.slice(from), false);
+      if (tail || rest > 0) {
+        out.push(...(tail ?? []), ...said);
+        this.buf = (from + rest < lines.length ? lines.slice(from + rest).join("\n") + "\n" : "") + this.buf.slice(nl + 1);
         this.spokenInLine = 0;
       }
     }
@@ -185,12 +241,11 @@ export class Speakable {
         if (!/[.!?]/.test(m[0]) && end < FIRST_CLAUSE_MIN) continue;
         const head = cur.slice(0, end);
         if (/(?:\be\.g|\bi\.e|\bvs|\bDr|\bMr|\bMs|\bSt|\bFig|\bEq|^\s*\d{1,3})\.$/i.test(head)) continue;
-        if (openMath(head)) continue;
+        if (openMath(head) || openLink(head)) continue;
         cut = end;
       }
       if (cut > this.spokenInLine) {
-        const piece = this.spokenInLine === 0 ? line(cur.slice(0, cut)) : inline(cur.slice(this.spokenInLine, cut));
-        out.push(piece);
+        out.push(...(this.spokenInLine === 0 ? line(cur.slice(0, cut)) : prose(cur.slice(this.spokenInLine, cut))));
         this.spokenInLine = cut;
       }
     }
@@ -206,7 +261,7 @@ export class Speakable {
     this.spokenInLine = 0;
     if (!rest.trim()) return [];
     const lines = rest.split("\n");
-    if (skip && isProse(lines[0]!)) return [lineTail(lines[0]!, skip), ...blocks(lines.slice(1), true).out].map(foldPiece).filter(Boolean);
+    if (skip && isProse(lines[0]!)) return [...lineTail(lines[0]!, skip), ...blocks(lines.slice(1), true).out].map(foldPiece).filter(Boolean);
     return blocks(lines, true).out.map(foldPiece).filter(Boolean);
   }
 }

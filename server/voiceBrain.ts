@@ -30,7 +30,7 @@ import { appendFileSync, closeSync, mkdirSync, openSync, readSync, statSync } fr
 import { join, resolve } from "node:path";
 import { voiceProvider } from "./voiceProvider";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { Speakable, isCuePiece, toSpeech } from "./speakable";
+import { OPEN_MARK, PAGE_MARK, Speakable, isCuePiece, toSpeech } from "./speakable";
 import { isCommentary } from "../src/convlog/commentary";
 import { speechReady } from "./speakMath";
 import { type TalkerKeys, type TalkerLine, alreadySaidNote, pointsAtScreen, talkerOpener, warmTalker } from "./talker";
@@ -51,6 +51,8 @@ export type BrainEngine = {
   voiceNote?(convId: string, patch: Record<string, unknown>): void;
   /** A voice is saying the reply: captions as it goes, its record when it ends (server/engine/engine.ts said). */
   said?(convId: string, b: { add?: string; ms?: number; end?: "done" | "cut"; text?: string }): void;
+  /** The reply points at a vault file (a link to it) and the voice has reached it: open it on his screen. */
+  open?(convId: string, target: string, device: Device): void;
   /** Stop the running turn and the work started since `since` (his previous line; server/engine stopWork). */
   stopWork?(convId: string, since?: number, stopped?: string[]): Promise<number>;
   /** What a voice on the conversation waits on (the waiting line's inputs). */
@@ -127,10 +129,11 @@ const DEVICES: Device[] = ["laptop", "phone"];
 /** What pi is told once, in front of the call's first turn (it stays in the session). */
 export function voiceCallRules(device: Device): string {
   const where = device === "phone" ? "his phone" : "his laptop";
-  // One reply, written as always (markdown); the voice reads it aloud as written (server/speakable.ts), and the chat
-  // shows only what was said. A light nudge on length, the one rule a live call needs (slow work goes to the Agent
-  // tool, so the voice never goes quiet), and what a cut-off means.
-  return `[A voice call is live on ${where}: your replies are read aloud as written, and the chat shows only what has been said. Keep them short: two or three spoken sentences answer what he asked (offer more, don't give it); when he is thinking aloud rather than asking, a line at most. A lookup in his notes is one Lookup {query} call (it finds and reads together); independent calls go at once, not one after another. Anything that takes more than a few seconds goes to the Agent tool in background mode (it notifies you when it completes or fails), and so does a long change to a file (rebuilding a PDF, a sheet, many edits): say in a line that you've sent it and carry on; when it reports back, tell him the result. A quick write you make yourself (one file, a short script you then run) is fine: your own shell steps stop after 20 s, so run anything longer in the background. Say something was done only when it was. When he cuts you off, you are told what he heard: what you had not said yet was not said, so treat it as never said.]`;
+  // One reply: the voice reads it aloud (server/speakable.ts), and the chat shows exactly those words as they are spoken
+  // (captions), with what is shown rather than said (a table, an image, a block) at the word that introduces it. A light
+  // nudge on length, the one rule a live call needs (slow work goes to the Agent tool, so the voice never goes quiet),
+  // and what a cut-off means.
+  return `[A voice call is live on ${where}: your replies are read aloud, and the chat shows only the words spoken, as they are spoken. Write spoken prose: no headings, bullet lists or LaTeX (say a formula in words). Something better seen than heard (a table, an image, a short code block) goes right after the sentence that introduces it ("here's the comparison:"): it is never read aloud, and shows in the chat as your voice says that sentence's last word. A link to a vault file ([page 12 of the lecture notes](Lectures/L7.pdf#page=12)) opens it on his laptop as your voice says it. Keep them short: two or three spoken sentences answer what he asked (offer more, don't give it); when he is thinking aloud rather than asking, a line at most. A lookup in his notes is one Lookup {query} call (it finds and reads together); independent calls go at once, not one after another. Anything that takes more than a few seconds goes to the Agent tool in background mode (it notifies you when it completes or fails), and so does a long change to a file (rebuilding a PDF, a sheet, many edits): say in a line that you've sent it and carry on; when it reports back, tell him the result. A quick write you make yourself (one file, a short script you then run) is fine: your own shell steps stop after 20 s, so run anything longer in the background. Say something was done only when it was. When he cuts you off, you are told what he heard: what you had not said yet was not said, so treat it as never said.]`;
 }
 
 // ---------------------------------------------------------------- calls
@@ -148,6 +151,8 @@ type Sink = {
   done: boolean;
   utt: number;
   current: () => boolean;
+  /** What reaches the voice is noted as said here (the call's `spoken`: the captions are exactly the text sent). */
+  sentTo?: (text: string) => void;
   /** An opener ("Yo.", "Okay, cool."): its reply waits until then in `queued`, so the rest of his line can still come. */
   holdUntil?: number;
   queued?: string[];
@@ -210,7 +215,9 @@ type Call = {
   /** A page's blocks waiting for the voice to reach them: cue id → the block's place in the reply and its utterance. The
    *  pipeline posts the cue when the first word after it starts playing (voice-pipeline/bot.py CueTrack); a barge-in
    *  drops them. */
-  cues: Map<number, { utt: number; at: number; page: number }>;
+  cues: Map<number, { utt: number; at: number; page: number; show?: string; open?: string }>;
+  /** What the captions show or open at a word, not said: `at` the words of `spoken` before it (sentToVoice). */
+  visuals: Visual[];
   /** Captions: the words of `spoken` where the reply now playing starts, how many the voice has played (the pipeline's
    *  count since the last cut), how many of them the chat has, and whether the reply is all written. */
   replyFrom: number;
@@ -347,6 +354,7 @@ export async function startCall(d: BrainDeps, b: { convId?: unknown; device?: un
     lastActive: Date.now(),
     stopping: null,
     cues: new Map(),
+    visuals: [],
     cueSeq: 0,
     pageBlocks: 0,
     spoken: "",
@@ -623,13 +631,15 @@ function say(c: Call, list: string[]): void {
     if (isCuePiece(p)) {
       if (!c.armed) continue;
       const id = ++c.cueSeq;
-      // The k-th block of the reply: a page following this chat draws it when the voice gets here.
-      c.cues.set(id, { utt: c.utt, at: Date.now(), page: c.pageBlocks++ });
+      // The k-th block of the reply: a page following this chat draws it when the voice gets here; the captions show it
+      // (a block, a table, an image) or open it (a vault file) at the word before it.
+      const open = p.startsWith(OPEN_MARK) ? p.slice(OPEN_MARK.length) : undefined;
+      const show = p.startsWith(PAGE_MARK) ? p.slice(PAGE_MARK.length) : undefined;
+      c.cues.set(id, { utt: c.utt, at: Date.now(), page: open ? -1 : c.pageBlocks++, ...(show ? { show } : {}), ...(open ? { open } : {}) });
       p = cueMark(id);
     }
     // The answer to the words he went on from: shown in the chat, never said (his newest words get the answer).
     if (!c.armed) continue;
-    if (!isCuePiece(piece)) c.spoken += (c.spoken ? " " : "") + p;
     if (c.sink && !c.sink.done) {
       writeChunk(c.sink, p);
     } else if (!c.dropping && c.ownTurn) {
@@ -639,7 +649,25 @@ function say(c: Call, list: string[]): void {
   }
 }
 
+/** Text the voice was given: the call's `spoken` (the captions show these words, and only as the voice plays them). Added
+ *  where it is actually sent (the request's stream, the speak channel), never where it is only meant to be: a piece held,
+ *  dropped or answered elsewhere would shift every caption after it. A cue mark adds no words. */
+function sentToVoice(c: Call, text: string): void {
+  let at = 0;
+  const add = (t: string) => {
+    if (t.trim()) c.spoken += (c.spoken ? " " : "") + t.trim();
+  };
+  for (const m of text.matchAll(/\u27E6c(\d+)\u27E7/g)) {
+    add(text.slice(at, m.index));
+    at = m.index! + m[0].length;
+    const cue = c.cues.get(Number(m[1]));
+    if (cue?.show || cue?.open) c.visuals.push({ at: spokenWords(c.spoken).length, ...(cue.show ? { show: cue.show } : {}), ...(cue.open ? { open: cue.open } : {}) });
+  }
+  add(text.slice(at));
+}
+
 function toChannel(c: Call, p: string, utt: number): void {
+  if (c.channels.size) sentToVoice(c, p);
   const line = `data: ${JSON.stringify({ text: p, utt, at: Date.now() })}\n\n`;
   for (const ch of c.channels) ch.write(line);
   if (c.channels.size) c.channelSaid = true;
@@ -666,6 +694,7 @@ function writeChunk(s: Sink, text: string): void {
   const piece = (s.sent > 0 ? " " : "") + text;
   s.sent++;
   s.text += piece;
+  s.sentTo?.(text);
   s.res.write(`data: ${JSON.stringify({ id: s.id, object: "chat.completion.chunk", created: s.created, model: "pi", choices: [{ index: 0, delta: { content: piece }, finish_reason: null }] })}\n\n`);
 }
 
@@ -677,6 +706,7 @@ function speakNow(s: Sink, text: string): void {
   const piece = (s.sent > 0 ? " " : "") + text;
   s.sent++;
   s.text += piece;
+  s.sentTo?.(text);
   s.res.write(`data: ${JSON.stringify({ id: s.id, object: "chat.completion.chunk", created: s.created, model: "pi", choices: [{ index: 0, delta: { content: piece }, finish_reason: null }] })}\n\n`);
 }
 
@@ -788,7 +818,7 @@ async function completions(d: BrainDeps, req: IncomingMessage, res: ServerRespon
   res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
   res.flushHeaders();
   const s: Sink = { res, id: `chatcmpl-${rid(6)}`, sent: 0, t0, tFirst: null, tDelta: null, deltas: 0, text: "", created: Math.floor(t0 / 1000), done: false, utt: c.utt,
-    current: () => calls.get(c.id) === c && c.utt === s.utt && c.armed && !c.dropping && c.ownTurn };
+    current: () => calls.get(c.id) === c && c.utt === s.utt && c.armed && !c.dropping && c.ownTurn, sentTo: (t) => sentToVoice(c, t) };
   if (isOpener(text)) s.holdUntil = t0 + OPENER_MS;
   // His line stopped mid-sentence ("…in Python and-": the turn model ended it at a breath): its answer waits for the
   // rest, which joins it as one line (the held reply is dropped when he goes on).
@@ -902,9 +932,8 @@ async function completions(d: BrainDeps, req: IncomingMessage, res: ServerRespon
     if (calls.get(c.id) !== c || c.sink !== s || s.done) return;
     if (r.text) {
       c.openerFrom = spokenWords(c.spoken).length;
-      c.spoken += (c.spoken ? " " : "") + r.text;
-      c.seam = { last: spokenWords(c.spoken).length - 1, at: null };
       speakNow(s, r.text);
+      c.seam = { last: spokenWords(c.spoken).length - 1, at: null };
       notes.push(alreadySaidNote(r.text));
     }
   }
@@ -961,8 +990,9 @@ function voiceCue(d: Pick<BrainDeps, "logDir">, c: Call, b: any): { status: numb
       c.cutNote = `[He cut in while you were talking. He heard up to: "${heard ? "…" + words.slice(Math.max(0, heard - 16), heard).join(" ") : ""}"${heard < words.length ? `; the ${words.length - heard} words after that were not said` : ""}${pending ? `, and ${pending} block(s) after that point were not shown` : ""}.]`;
     }
     // What he heard is the reply's record, in the chat and in the agent's context (engine said()).
-    if (cut || c.engine.isRunning(c.convId)) c.engine.said?.(c.convId, { end: "cut", text: words.slice(Math.min(c.replyFrom, heard), heard).join(" ") });
+    if (cut || c.engine.isRunning(c.convId)) c.engine.said?.(c.convId, { end: "cut", text: captionSpan(words, c.visuals, Math.min(c.replyFrom, heard), heard, true).text.trim() });
     c.cues.clear();
+    c.visuals = [];
     c.heldCues = [];
     c.ducked = null;
     c.spoken = "";
@@ -1008,19 +1038,52 @@ function voiceCue(d: Pick<BrainDeps, "logDir">, c: Call, b: any): { status: numb
 }
 
 /** The chat's captions of the reply playing: the words the voice has played that it does not have yet; once the reply is
- *  all written and all played, it was said whole (engine said()). */
+ *  all written and all played, it was said whole (engine said()). The words are the text the voice was given (`spoken`,
+ *  sentToVoice), counted to where the pipeline says its sound is (its word timings, voice-pipeline/bot.py _CuePost).
+ *  While his device has the voice ducked (he talks over it) they hold: if that becomes a cut, the record is what he
+ *  heard before the duck; if the voice goes on, they catch up. */
 function captions(c: Call): void {
+  if (c.ducked !== null) return;
   const words = spokenWords(c.spoken);
   const upto = Math.min(c.played, words.length, c.openerFrom ?? Infinity);
   if (upto > c.captioned) {
-    const add = words.slice(Math.max(c.captioned, c.replyFrom), upto).join(" ");
+    const span = captionSpan(words, c.visuals, Math.max(c.captioned, c.replyFrom), upto, c.captioned <= c.replyFrom);
     c.captioned = upto;
-    if (add) c.engine.said?.(c.convId, { add });
+    if (span.text) c.engine.said?.(c.convId, { add: span.text });
+    for (const o of span.open) c.engine.open?.(c.convId, o, c.device);
   }
   if (c.replyEnded && upto >= words.length && words.length > c.replyFrom) {
     c.replyEnded = false;
     c.engine.said?.(c.convId, { end: "done" });
   }
+}
+
+/** Something the captions show (a block, a table, an image: its markdown) or open (a vault file) at a word: `at` is how
+ *  many words of the call's `spoken` come before it. */
+export type Visual = { at: number; show?: string; open?: string };
+
+/**
+ * The captions from word `from` up to word `to` (the words the voice has now started): the words, and each visual at
+ * its place, once the word before it has started (the word that introduces it: "here's the comparison:" brings the
+ * table with "comparison:"); one with no word before it (`head`: the reply's start) comes with the first word. Never a
+ * word or a visual past `to`. `open`: the vault files to open now.
+ */
+export function captionSpan(words: readonly string[], visuals: readonly Visual[], from: number, to: number, head = false): { text: string; open: string[] } {
+  const parts: string[] = [];
+  const open: string[] = [];
+  const place = (v: Visual) => {
+    if (v.show) parts.push(`\n\n${v.show.trim()}\n\n`);
+    if (v.open) open.push(v.open);
+  };
+  if (to <= from) return { text: "", open };
+  if (head) for (const v of visuals) if (v.at === from) place(v);
+  for (let k = from; k < to; k++) {
+    parts.push(words[k]!);
+    for (const v of visuals) if (v.at === k + 1) place(v);
+  }
+  let text = "";
+  for (const p of parts) text += !text || p.startsWith("\n") || text.endsWith("\n") ? p : ` ${p}`;
+  return { text: text.replace(/^\n+/, "\n\n").replace(/\n{3,}/g, "\n\n"), open };
 }
 
 /** A device's local barge-in holds a page's blocks at most this long (it gives the sound back within 2 s: DUCK_MAX_MS). */
@@ -1058,6 +1121,7 @@ function voiceDuck(d: Pick<BrainDeps, "logDir">, c: Call, on: boolean, resumed: 
     c.ducked = null;
     c.heldCues = [];
     for (const x of h) if (c.cues.has(x.n)) voiceCue(d, c, { cue: x.n, at: x.at });
+    captions(c);
   };
   if (resumed) release();
   else {

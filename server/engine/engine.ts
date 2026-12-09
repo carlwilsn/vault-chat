@@ -2079,7 +2079,9 @@ export class Engine {
         s = { text: "", after: lastUser?.id ?? null, live: this.live.get(convId) ?? null, timer: null, last: null };
         this.saying.set(convId, s);
       }
-      s.text = s.text ? `${s.text} ${b.add.trim()}` : b.add.trim();
+      // A shown block (a table, an image: the call's captions place it at its word) keeps its lines.
+      const add = b.add.replace(/^[ \t]+|[ \t]+$/g, "");
+      s.text = !s.text ? add.trim() : add.startsWith("\n") || s.text.endsWith("\n") ? s.text + add : `${s.text} ${add}`;
       s.last = { piece: b.add.trim(), at: Date.now(), ms: Number(b.ms) > 0 ? Number(b.ms) : 0 };
       if (s.timer) clearTimeout(s.timer);
       // A voice that went away without saying it ended: what it said is the record.
@@ -2109,6 +2111,18 @@ export class Engine {
     void work.finally(() => {
       if (this.cutting.get(convId) === work) this.cutting.delete(convId);
     });
+  }
+
+  /** A call's voice reached a link to a vault file in the reply (server/voiceBrain.ts captionSpan): it opens on his
+   *  laptop as the voice says it (Show, as the Show tool opens it). On the phone nothing opens. */
+  open(convId: string, target: string, device: "laptop" | "phone"): void {
+    if (device !== "laptop") return;
+    const [path, frag = ""] = target.split("#");
+    const page = Number(/(?:^|&)page=(\d+)/.exec(frag)?.[1]);
+    const vault = this.d.vault;
+    void show({ vault, device, emit: (ev) => this.d.broadcast?.(ev), vaults: this.d.vaultList }, { path: decodeURIComponent(path!), where: "laptop", ...(page > 0 ? { page } : {}) })
+      .then((r) => this.log(`voice open on ${convId}: ${target}: ${r.ok ? "opened" : r.text}`))
+      .catch((e) => this.log(`voice open on ${convId}: ${(e as Error).message}`));
   }
 
   /** The reply a voice is saying now, per chat (said()). */

@@ -754,7 +754,7 @@ BREAK_TAG = re.compile(r"<break\b[^>]*/?>")
 class CueTrack:
     """A page's blocks in step with the voice. `pre` (just before the TTS) takes each cue mark out of the text and notes
     after how many words it falls; `post` (after the transport, where the TTS's word frames come out as each word starts
-    playing) counts the words played and tells the box a cue the moment its first word starts (POST .../cue {cue}). An
+    playing) counts the words played and tells the box a cue when the word before it reaches his device (POST .../cue {cue}). An
     interruption drops the cues not reached and tells the box how many words were heard ({cut: {words}}); both counts
     start again from there. Pure counting (tested in test_gate.py); `send` does the posting."""
 
@@ -770,6 +770,9 @@ class CueTrack:
         self.times: list[float] = []
         self.playout = 0.0
         self.heard_before: float | None = None
+        # Captions: the words told to the box (said_now), and the cut count (a late caption of an earlier count is dropped).
+        self.said_sent = 0
+        self.epoch = 0
         self.pre = _CuePre(self)
         self.post = _CuePost(self)
 
@@ -801,14 +804,14 @@ class CueTrack:
         return "".join(out)
 
     def played(self, text: str) -> list[int]:
-        """Words now starting to play: the cues reached (in order)."""
+        """Words now starting to play: the cues reached (in order). A cue is reached with the word before it (the word
+        that introduces it: "here's the comparison:" brings its table), one at the start with the first word."""
         n = len(spoken_words(text))
         if not n:
             return []
-        due = self._due(self.words_out)
         self.words_out += n
         self.times.extend([time.time()] * n)
-        return due
+        return self._due(self.words_out)
 
     def hold_at(self, t: float | None) -> None:
         """His device ducked the voice at `t` (wall clock, its playout delay taken off): words starting after that were
@@ -832,13 +835,38 @@ class CueTrack:
         out = {"words": heard, "sent": self.words_out, "pending": len(self.pending)}
         self.pending = []
         self.words_out = 0
+        self.said_sent = 0
         self.times = []
         self.heard_before = None
+        self.epoch += 1
         return out
 
     def _fire(self, body: dict) -> None:
         if self.send:
             asyncio.create_task(self.send(body))
+
+    def said_now(self) -> dict | None:
+        """Captions: the words played so far (since the last cut), told to the box once his device plays them: a word's
+        frame comes out here as its sound starts here (ElevenLabs: its own word timing; Kokoro: the clause's text after
+        its audio), and his device plays it `playout` later. Never sooner: the chat must not show a word before he hears
+        it. A cut meanwhile drops it (the count started again; the cut says what he heard)."""
+        if self.words_out <= self.said_sent:
+            return None
+        self.said_sent = self.words_out
+        return {"said": self.words_out, "at": time.time() + self.playout}
+
+    def _fire_heard(self, body: dict) -> None:
+        if not self.send:
+            return
+        epoch, delay = self.epoch, self.playout
+
+        async def later() -> None:
+            if delay > 0:
+                await asyncio.sleep(delay)
+            if self.epoch == epoch:
+                await self.send(body)
+
+        asyncio.create_task(later())
 
 
 class _CuePre(FrameProcessor):
@@ -873,13 +901,13 @@ class _CuePost(FrameProcessor):
         await super().process_frame(frame, direction)
         if direction == FrameDirection.DOWNSTREAM:
             if isinstance(frame, TTSTextFrame):
-                before = self.track.words_out
                 for c in self.track.played(frame.text or ""):
                     jlog(ev="cue", cue=c)
-                    self.track._fire({"cue": c, "at": time.time()})
+                    self.track._fire_heard({"cue": c, "at": time.time() + self.track.playout})
                 # The words played so far (since the last cut): the chat's captions follow the voice word by word.
-                if self.track.words_out > before:
-                    self.track._fire({"said": self.track.words_out, "at": time.time()})
+                said = self.track.said_now()
+                if said:
+                    self.track._fire_heard(said)
             elif isinstance(frame, BotStoppedSpeakingFrame):
                 for c in self.track.finished():
                     jlog(ev="cue", cue=c, end=True)
