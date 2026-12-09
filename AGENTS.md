@@ -17,14 +17,9 @@ Claude Code with a window around it: the box server, the Tauri laptop app, the p
 - scripts/: release, core bundle (core-publish.ts, core-boot.ts), event-log tools.
 - test/harness/: frontend tests (node --test). test/selftest/: the app's self-test step files.
 
-## Test (the ship gate's six)
+## Test
 
-```
-npx tsc --noEmit -p . && npx tsc --noEmit -p phone && npx tsc -p server/tsconfig.json
-npm run test:harness
-npm run test:server
-NODE_OPTIONS=--max-old-space-size=6144 npm run build:server   # plus `npx vite build` for desktop changes
-```
+The box runs the checks, not you: spend your turns on the change. The typecheck of your tree runs beside you and its errors come back with your edits (a hook: never run tsc yourself). The ship runs the gate's six on every submit (the desktop, phone and server typechecks, `npm run test:harness`, `npm run test:server`, the server build and the core build + boot) and a failure comes back with its log when the box wakes you: never run these suites yourself before submitting. Run one test file by name only while you write or fix that test (`npx vitest run --config server/vitest.config.ts server/test/<file>`; harness: `node --import tsx --import ./test/harness/register.mjs --test test/harness/<file>`). Batch independent reads and searches into one message of parallel tool calls.
 
 Test instances never use the live ports 8848/8857.
 
