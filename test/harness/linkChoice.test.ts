@@ -96,6 +96,10 @@ const spots = (l: any) => (l.tiles as any[]).map((t) => `${t.spot}=${t.empty ? "
 const tilesNow = () => tiles.tilesForLayout((p: string) => (p.startsWith(vault) ? p.slice(vault.length + 1) : p)) as any[];
 const browserOpens = () => fake.calls.filter((c) => c.cmd === "plugin:opener|open_url").map((c) => c.args.url);
 const tick = () => new Promise((r) => setTimeout(r, 30));
+/** Until `ok()` holds (React commits when it gets to it: under a loaded gate later than any fixed wait), at most 10 s. */
+const until = async (ok: () => unknown, what: string) => {
+  for (const end = Date.now() + 10_000; !ok(); await new Promise((r) => setTimeout(r, 10))) if (Date.now() > end) assert.fail(`never: ${what}`);
+};
 
 before(async () => {
   resetPresence();
@@ -132,22 +136,19 @@ test("a link: Esc closes its choice; a click away too; nothing opens", async () 
   const before = browserOpens().length;
   try {
     assert.equal(await tryOpenLink("https://example.com/esc", a), true);
-    await tick();
     assert.equal(linkChoiceNow()?.url, "https://example.com/esc");
-    assert.ok(document.querySelector('[data-el="link-choice"]'), "the popover is drawn");
+    await until(() => document.querySelector('[data-el="link-choice"]'), "the popover is drawn");
     const esc = new Event("keydown", { cancelable: true }) as any;
     esc.key = "Escape";
     G.dispatchEvent(esc);
-    await tick();
     assert.equal(linkChoiceNow(), null);
-    assert.equal(document.querySelector('[data-el="link-choice"]'), null);
+    await until(() => !document.querySelector('[data-el="link-choice"]'), "the popover goes");
     // Again, and a press away from it.
     await tryOpenLink("https://example.com/esc", a);
-    await tick();
+    await until(() => document.querySelector('[data-el="link-choice"]'), "the popover is drawn again");
     const away = new G.PointerEvent("pointerdown", { clientX: 500, clientY: 500 });
     Object.defineProperty(away, "target", { value: document.body });
     G.dispatchEvent(away);
-    await tick();
     assert.equal(linkChoiceNow(), null);
     assert.equal(browserOpens().length, before, "nothing went to the browser");
     assert.equal(spots({ tiles: tilesNow() }), "full=a.md", "nothing opened in a tile");

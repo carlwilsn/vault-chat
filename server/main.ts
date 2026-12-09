@@ -496,36 +496,6 @@ async function main(): Promise<void> {
   // Behind the front: every request comes here from now on.
   if (cfg.backend) promote(cfg.stateDir, cfg.port);
 
-  // Landing (server/landing.ts): an accepted ship is landed once every part it changed runs it; <name>.landed then.
-  const landing = (await import("./landing")).startLanding({
-    workDir: join(process.env.HOME ?? "", "agent-work", "vault-chat"),
-    stateDir: cfg.stateDir,
-    repo: (await import("./coreBundles")).coreRepo(),
-    serverRev: (await import("./config")).SERVER_REV,
-  });
-  if (landing) setTimeout(landing.tick, 5_000).unref();
-
-  // Ship results are not delivered to project-vault-chat one by one (every lane's result woke that long chat:
-  // ~650k tokens each). The session that submitted waits for its own result in the background (Claude Code wakes it
-  // when the wait ends). VC_KEEP_GOING=1 brings the old delivery back.
-  const vcVault = vaultRefs().find((v) => v.name === "vault-chat");
-  if (vcVault && process.env.VC_KEEP_GOING === "1") {
-    (await import("./keepGoing")).startKeepGoing({
-      stateDir: cfg.stateDir,
-      workDir: join(process.env.HOME ?? "", "agent-work", "vault-chat"),
-      deliver: async (name, body) => (await engineOf(vcVault)).run("project-vault-chat", `Ship result ${name}:\n${body}\nRead this result and handle any actionable next work in the current assignment; if blocked, wait rather than recheck.`, "wake"),
-    });
-  }
-
-  // Only the box fires schedules: each due one is a message to the engine.
-  const { startSchedulerLoop } = await import("../src/schedulerLoop");
-  void startSchedulerLoop(cfg.vault, async (convId, text) => {
-    const out = await ready().message({ convId, text, client: "schedule" });
-    if (out?.error) console.warn(`[scheduler] the engine refused a schedule: ${out.error}`);
-  });
-
-  await startBoxSync(alert);
-
   let stopping = false;
   // `handedOver`: the hand-over already passed the idle sessions to the next server (SIGUSR2 below).
   const shutdown = async (sig: string, handedOver = false) => {
@@ -565,7 +535,40 @@ async function main(): Promise<void> {
       process.exit(!cfg.backend || sig === "hand-over" ? 0 : sig === "SIGINT" ? 130 : 143);
     });
   };
+  // At once, as it listens: a stop during the rest of the start (landing, the scheduler, box sync: seconds on a loaded
+  // box) is a clean shutdown, never the default kill (no hand-over of sessions, exit by signal).
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
+
+  // Landing (server/landing.ts): an accepted ship is landed once every part it changed runs it; <name>.landed then.
+  const landing = (await import("./landing")).startLanding({
+    workDir: join(process.env.HOME ?? "", "agent-work", "vault-chat"),
+    stateDir: cfg.stateDir,
+    repo: (await import("./coreBundles")).coreRepo(),
+    serverRev: (await import("./config")).SERVER_REV,
+  });
+  if (landing) setTimeout(landing.tick, 5_000).unref();
+
+  // Ship results are not delivered to project-vault-chat one by one (every lane's result woke that long chat:
+  // ~650k tokens each). The session that submitted waits for its own result in the background (Claude Code wakes it
+  // when the wait ends). VC_KEEP_GOING=1 brings the old delivery back.
+  const vcVault = vaultRefs().find((v) => v.name === "vault-chat");
+  if (vcVault && process.env.VC_KEEP_GOING === "1") {
+    (await import("./keepGoing")).startKeepGoing({
+      stateDir: cfg.stateDir,
+      workDir: join(process.env.HOME ?? "", "agent-work", "vault-chat"),
+      deliver: async (name, body) => (await engineOf(vcVault)).run("project-vault-chat", `Ship result ${name}:\n${body}\nRead this result and handle any actionable next work in the current assignment; if blocked, wait rather than recheck.`, "wake"),
+    });
+  }
+
+  // Only the box fires schedules: each due one is a message to the engine.
+  const { startSchedulerLoop } = await import("../src/schedulerLoop");
+  void startSchedulerLoop(cfg.vault, async (convId, text) => {
+    const out = await ready().message({ convId, text, client: "schedule" });
+    if (out?.error) console.warn(`[scheduler] the engine refused a schedule: ${out.error}`);
+  });
+
+  await startBoxSync(alert);
+
   // The updater's hand-over (server/deploy/vault-chat-update.sh): this server goes only when no agent turn or voice
   // call runs here. Busy: it stays and keeps serving, and the updater asks again (after its maximum wait, 2 h, the
   // updater stops this slot instead: vault-chat-update.sh handover). Background workers do not hold it (the updater

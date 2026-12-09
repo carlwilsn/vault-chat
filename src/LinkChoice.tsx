@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { create } from "zustand";
 import { pressToDrag, tileDrag } from "./tileDrag";
 import { webPageAct } from "./webPane";
@@ -30,7 +30,9 @@ export function LinkChoice() {
     mounted++;
     return () => void mounted--;
   }, []);
-  useEffect(() => {
+  // Attached as the popover is drawn (a layout effect, in the same commit): an Esc or a click right after it shows is
+  // never missed.
+  useLayoutEffect(() => {
     if (!at) return;
     const key = (e: KeyboardEvent) => e.key === "Escape" && (e.preventDefault(), closeLinkChoice());
     const away = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && closeLinkChoice();
