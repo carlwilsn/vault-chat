@@ -67,10 +67,12 @@ export function startWebProfile(): void {
 
 /** Sign out of every site in the app's web pages: their profile's cookies, storage and cache wiped, open pages
  *  reloaded. The one action behind the Settings button and the workspace noun's signOutOfSites. */
-export async function signOutOfSites(): Promise<{ ok: boolean; note?: string; error?: string }> {
+export async function signOutOfSites(by: "carl" | "agent" = "carl"): Promise<{ ok: boolean; note?: string; error?: string }> {
   if (!native()) return { ok: false, error: "web pages live only in the Windows or macOS app" };
   try {
     const open = await invoke<number>("web_profile_clear");
+    // The workspace layout's sitesSignedOut: the agent reads it, and its watch hears Carl's own sign-out.
+    useStore.setState({ webSignedOut: { at: new Date().toISOString(), by } });
     return { ok: true, note: `signed out of every site in the app's web pages (cookies and storage cleared${open ? `; ${open} open page${open === 1 ? "" : "s"} reloaded` : ""})` };
   } catch (e) {
     return { ok: false, error: `could not clear the web pages' profile: ${e instanceof Error ? e.message : String(e)}` };

@@ -648,7 +648,7 @@ function askCarl(doc: Document, framesOf: () => HTMLIFrameElement[], page: strin
       b.textContent = label;
       b.setAttribute("data-el", ok ? "live-grant-allow" : "live-grant-deny");
       b.style.cssText = `border:1px solid hsl(var(--border,0 0% 30%));border-radius:8px;padding:4px 12px;font:inherit;cursor:pointer;background:${primary ? "hsl(var(--primary,0 0% 85%))" : "transparent"};color:${primary ? "hsl(var(--primary-foreground,0 0% 10%))" : "inherit"}`;
-      b.onclick = () => answer(ok);
+      b.onclick = () => answer(ok); // data-offer="app/viewer.grant"
       return b;
     };
     row.append(mk("Not now", false, false), mk("Allow", true, true));
@@ -1147,7 +1147,7 @@ async function startMic(
     noteMic(page, null);
     reply(f, { id, ev: "done", mimeType: type });
   };
-  stopBtn.onclick = stop;
+  stopBtn.onclick = stop; // data-offer="app/viewer.stopMic"
   st.mic = { id, stop };
   noteMic(page, stop);
   // Chunks go out in order, and "done" only after the last one.

@@ -219,6 +219,7 @@ export function mountPlugin(
     btn.setAttribute("data-el", "plugin-reload");
     btn.setAttribute("type", "button");
     btn.textContent = "Reload";
+    // data-offer="box:pages.enable" (the agent remounts a stopped page by turning it off and on)
     btn.addEventListener("click", () => void reload());
     card.append(title, pre, btn);
     shadow.append(style(HOST_CSS), card);

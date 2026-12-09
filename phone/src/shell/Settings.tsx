@@ -13,13 +13,13 @@ export function Settings() {
               Checking…
             </div>
           </div>
-          <button className="sw" id="pushSw" role="switch" aria-checked="false" aria-label="Push on this phone">
+          <button className="sw" id="pushSw" data-offer="box:alerts.pushOnPhone" role="switch" aria-checked="false" aria-label="Push on this phone">
             <i></i>
           </button>
         </div>
         <div className="srow">
           <span className="sub">Test notification</span>
-          <button className="link" id="pushTestBtn">
+          <button className="link" id="pushTestBtn" data-offer="box:alerts.test">
             Send test
           </button>
         </div>

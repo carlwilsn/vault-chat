@@ -124,6 +124,8 @@ export type HostLayout = {
   sizes: { leftPanel: number; viewer: number; chat: number } | null;
   /** The web pages' downloads this session, newest first (at most 20): each saved to <vault>/.vault-chat/downloads. */
   downloads?: WebDownload[];
+  /** The web pages' last sign-out of every site this session (Settings' button or signOutOfSites): when, by whom. */
+  sitesSignedOut?: { at: string; by: "carl" | "agent" };
   /** Web pages playing in the background: no tile, their views alive and hidden (src/webBackground.ts). */
   background?: BackgroundPage[];
 };

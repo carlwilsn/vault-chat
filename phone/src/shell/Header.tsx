@@ -8,15 +8,15 @@ export function Header() {
       <div className="hdr">
         <h1 id="title">Alerts</h1>
         <span className="conn" id="conn">Connecting…</span>
-        <button className="ib" id="searchBtn" aria-label="search">
+        <button className="ib" id="searchBtn" aria-label="search" data-offer="box:links.setPhone">
           <Search />
         </button>
-        <button className="ib" id="gearBtn" aria-label="settings">
+        <button className="ib" id="gearBtn" aria-label="settings" data-offer="box:links.setPhone">
           <Gear />
         </button>
       </div>
       <div className="search" id="search">
-        <input id="q" type="search" placeholder="Search notes" autoComplete="off" enterKeyHint="search" />
+        <input id="q" data-offer="box:links.setPhone" type="search" placeholder="Search notes" autoComplete="off" enterKeyHint="search" />
       </div>
     </>
   );

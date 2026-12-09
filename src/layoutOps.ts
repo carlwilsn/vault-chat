@@ -278,6 +278,7 @@ export function readLayout(measure: () => Pick<HostLayout, "viewport" | "sizes">
     tileSplit: { ...useTiles.getState().split },
     ...measure(),
     ...(s.webDownloads.length ? { downloads: s.webDownloads } : {}),
+    ...(s.webSignedOut ? { sitesSignedOut: s.webSignedOut } : {}),
     ...(s.webBackground.length ? { background: s.webBackground } : {}),
   };
 }
@@ -471,7 +472,7 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
       return (await import("./webBackground")).backgroundAct(op.do, { url: op.url, play: op.play, pane: op.pane, id: op.id });
     }
     case "signOutOfSites": {
-      const r = await signOutOfSites();
+      const r = await signOutOfSites("agent");
       return r.ok ? done(r.note) : no(r.error ?? "not signed out");
     }
     default:

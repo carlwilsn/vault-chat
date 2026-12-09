@@ -48,6 +48,7 @@ function reconcile(d: Desired): void {
       btn.textContent = "Turn on";
       btn.setAttribute("data-el", "plugin-turn-on");
       btn.style.cssText = "font:inherit;padding:2px 10px;border-radius:6px;border:1px solid hsl(var(--border));background:transparent;color:inherit;cursor:pointer";
+      // data-offer="box:pages.enable"
       btn.onclick = () => void fetch(withVault("/api/v2/supervisor"), { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ plugin, state: "running" }) });
       off.append(line, btn);
       document.body.prepend(off);

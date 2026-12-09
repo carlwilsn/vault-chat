@@ -18,6 +18,8 @@ const { APP_PLUGINS } = await import("../../src/appPlugins.ts");
 const stub: any = new Proxy(function () {}, { get: (_t, k) => (k === Symbol.toPrimitive ? () => "" : k === "then" ? undefined : stub), apply: () => stub });
 
 const watched = new Map<string, boolean>();
+/** Whether a part offers state the agent reads (not only actions). */
+const stated = new Map<string, boolean>();
 /** Each part's offers, built by its own factory: part id → its action names (and whether it declares a watch). */
 async function runningOffers(): Promise<Map<string, Set<string>>> {
   const out = new Map<string, Set<string>>();
@@ -33,6 +35,7 @@ async function runningOffers(): Promise<Map<string, Set<string>>> {
       if (o?.state || o?.actions) {
         out.set(`app/${dir}`, acts);
         watched.set(`app/${dir}`, typeof o?.watch === "function");
+        stated.set(`app/${dir}`, Object.keys(o?.state ?? {}).length > 0);
       }
     }
   }
@@ -55,6 +58,10 @@ async function boxActions(): Promise<Map<string, Set<string>>> {
   const { boxOffers } = await import("../../server/boxOffers.ts");
   const ctl = new Proxy({}, { get: () => () => ({}) });
   const all = boxOffers({ vault: makeTempVault("vc-parity-box-"), stateDir: makeTempVault("vc-parity-state-"), jobs: ctl as never, chats: ctl as never });
+  for (const o of all) {
+    watched.set(o.id, typeof o.watch === "function");
+    stated.set(o.id, Object.keys(o.state ?? {}).length > 0);
+  }
   return new Map(all.map((o) => [o.id, new Set(Object.keys(o.actions))]));
 }
 
@@ -74,4 +81,30 @@ test("a control's data-offer names an action its part (or the box's noun) really
 test("every app part says when its state changes (offers.watch), so Carl's own changes wake a watch", async () => {
   await runningOffers();
   assert.deepEqual([...watched].filter(([, w]) => !w).map(([id]) => id), [], "a part with state needs watch: (fn) => unsubscribe over the stores its state reads");
+});
+
+// The parity score as a gate (report 35, Practice.md "Parity"): over every control on screen (every UI file, the phone's
+// shell and DOM-built controls too), the share the agent can read, change and watch: its data-offer names an action
+// its part really offers (change), that part offers state (read) and says when it changes, whoever changed it (watch);
+// a control exempt for a listed reason counts. Below 100 fails, naming each control that dropped and what it lacks.
+test("the parity score over every control on screen is 100 (read, change, watch)", async () => {
+  const offers = await runningOffers();
+  const box = await boxActions();
+  const all = uiControlFiles(ROOT).flatMap((f: string) => controlsIn(ROOT, f));
+  const lacks: string[] = [];
+  let read = 0, change = 0, watch = 0;
+  for (const c of all) {
+    if (!c.offer && c.exempt) { read++; change++; watch++; continue; }
+    const m = c.offer ? /^(app\/[\w-]+|box:[\w-]+)\.(\w+)$/.exec(c.offer) : null;
+    const part = m?.[1];
+    const has = part ? (part.startsWith("box:") ? box.get(part) : offers.get(part)) : undefined;
+    const r = !!part && stated.get(part) === true, ch = !!has?.has(m![2]!), w = !!part && watched.get(part) === true;
+    read += +r; change += +ch; watch += +w;
+    if (!(r && ch && w)) lacks.push(`${c.file}: ${c.offer ?? "(no offer)"} lacks ${[!r && "read (state)", !ch && "change (the action)", !w && "watch"].filter(Boolean).join(", ")}`);
+  }
+  const pct = (n: number) => Math.floor((n / all.length) * 1000) / 10;
+  console.log(`parity over ${all.length} controls: read ${pct(read)}%, change ${pct(change)}%, watch ${pct(watch)}%`);
+  assert.ok(all.length > 300, `the scan found only ${all.length} controls: it no longer reads every UI file`);
+  assert.ok(all.some((c: { file: string }) => c.file.startsWith("phone/src/shell/")) && all.some((c: { file: string }) => /\.ts:\d+$/.test(c.file)), "the phone's shell and DOM-built controls are scanned");
+  assert.deepEqual(lacks, []);
 });

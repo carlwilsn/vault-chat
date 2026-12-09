@@ -90,6 +90,27 @@ export function boxOffers(d: BoxOfferDeps): BoxOffer[] {
           args: obj({ tty: str("e.g. pts/3") }, ["tty"]),
           run: (a) => closeBoxTerminal(String(a.tty ?? "")),
         },
+        setPhone: {
+          description:
+            "change what the phone app shows, as Carl's taps do (its view: devices.phone.view, watched): page; settings (the Settings sheet open / closed); filter (notes: open / resolved); search (notes' search text, null: search closed); editor ({open: a note id or \"new\"; title, body: its text, unsaved until saved} or null: closed without saving); to and text (the Send draft's chat and message; photos only Carl picks). It follows the next time its feed answers (it must be open)",
+          args: obj({
+            page: { type: "string", enum: ["alerts", "notes", "send"] },
+            settings: { type: "boolean" },
+            filter: { type: "string", enum: ["open", "resolved"] },
+            search: { type: ["string", "null"] },
+            editor: { type: ["object", "null"], properties: { open: { type: "string" }, title: { type: "string" }, body: { type: "string" } }, additionalProperties: false },
+            to: { type: "string" },
+            text: { type: "string" },
+          }),
+          run: (a) => {
+            if (linkStates().phone.control !== "up") return { ok: false, text: "The phone app is not open (its feed is down); nothing was changed." };
+            const set: Record<string, unknown> = {};
+            for (const k of ["page", "settings", "filter", "search", "editor", "to", "text"]) if (k in a) set[k] = a[k];
+            if (!Object.keys(set).length) return { ok: false, text: "Name what to change (page, settings, filter, search, editor, to or text)." };
+            signal(d.vault, { type: "phone.set", ...set });
+            return { ok: true, text: `Sent to the phone: ${Object.keys(set).join(", ")}. Its view (devices.phone.view) follows once it applies it.` };
+          },
+        },
         showOnPhone: {
           description: "switch the phone app to a page (alerts, notes, or send: photos into a chat), as its menu does; it follows the next time its feed answers (it must be open)",
           args: obj({ page: { type: "string", enum: ["alerts", "notes", "send"] } }, ["page"]),

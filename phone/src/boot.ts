@@ -67,7 +67,7 @@ export function boot(): void {
     let tappedAt = 0;
     btn.addEventListener("pointerdown", (e) => e.preventDefault());
     btn.addEventListener("pointerup", (e) => { if (e.button > 0) return; e.preventDefault(); tappedAt = Date.now(); fn(); });
-    btn.addEventListener("click", () => { if (Date.now() - tappedAt < 700) return; fn(); });
+    btn.addEventListener("click", () => { if (Date.now() - tappedAt < 700) return; fn(); }); // data-offer-exempt="a UI primitive: each use names its own offer"
   }
 
   // ---------- pages ----------
@@ -84,9 +84,34 @@ export function boot(): void {
     if (page === "alerts") void loadAlerts();
     else if (page === "notes") void loadNotes();
     else void loadSendChats();
-    // What it shows, for the box (box:links phone view).
-    if (!MOCK) void post("/api/v1/phone/view", { page }).catch(() => {});
+    report();
   }
+  // What the phone shows, for the box (box:links devices: phone.view; its watch hears each change): the page, the
+  // Settings sheet, the notes' filter and search, the note editor's unsaved text and the Send draft. Carl's own
+  // change and the agent's (box:links setPhone, the "phone.set" signal below) both end here.
+  let reportT = 0, lastView = "";
+  function phoneView() {
+    const sel = $("sdTo") as HTMLSelectElement | null;
+    const open = $("ed")?.classList.contains("on");
+    return {
+      page,
+      ...(document.body.classList.contains("sh-on") ? { sheet: "settings" } : {}),
+      notes: { filter, search: $("search")?.classList.contains("on") ? String(($("q") as HTMLInputElement | null)?.value ?? "") : null },
+      ...(open ? { editor: { note: cur ? String(cur.id) : null, title: String(($("edT") as HTMLInputElement).value || ""), body: lines.join("\n"), unsaved: edValue() !== base } } : {}),
+      send: { photos: pics.length, to: sel?.value || "main", text: String(($("sdText") as HTMLTextAreaElement | null)?.value ?? "") },
+    };
+  }
+  function report() {
+    clearTimeout(reportT);
+    reportT = setTimeout(() => {
+      if (MOCK) return;
+      const v = JSON.stringify(phoneView());
+      if (v === lastView) return;
+      lastView = v;
+      void post("/api/v1/phone/view", JSON.parse(v)).catch(() => { lastView = ""; });
+    }, 250) as unknown as number;
+  }
+  // data-offer="box:links.setPhone" (page)
   document.querySelectorAll<HTMLElement>(".tab[data-page]").forEach((t) => (t.onclick = () => {
     setPage(t.dataset.page);
     // Send with no photo yet: straight to the camera / gallery (in the tap, so the system lets it open).
@@ -145,6 +170,7 @@ export function boot(): void {
     toast("Archived");
     try { await postOk("/notifications/hide", { id }); } catch { toast("Couldn't archive — try again"); void loadAlerts(); }
   }
+  // data-offer="box:alerts.markRead" (a tap opens an alert and marks it read)
   $("alScroll").addEventListener("click", (e) => {
     const sc = $("alScroll");
     if (sc.dataset.swiped) return;
@@ -242,8 +268,11 @@ export function boot(): void {
     filter = f === "resolved" ? "resolved" : "open";
     document.querySelectorAll<HTMLElement>("#seg button").forEach((x) => x.classList.toggle("on", x.dataset.f === filter));
     renderNotes();
+    report();
   }
+  // data-offer="box:links.setPhone" (notes.filter)
   $("seg").addEventListener("click", (e) => { const b = (e.target as HTMLElement).closest("button") as HTMLElement | null; if (b) setFilter(b.dataset.f); });
+  // data-offer="box:links.setPhone" (editor: a note opened)
   $("nScroll").addEventListener("click", (e) => {
     const row = (e.target as HTMLElement).closest(".row.note") as HTMLElement | null;
     const n = row && notes.find((x) => x.id === row.dataset.id);
@@ -254,9 +283,11 @@ export function boot(): void {
     $("search").classList.toggle("on", on);
     if (on) $("q").focus();
     else if (q || $("q").value) { $("q").value = ""; q = ""; renderNotes(); }
+    report();
   }
+  // data-offer="box:links.setPhone" (notes.search)
   $("searchBtn").onclick = () => setSearch(!$("search").classList.contains("on"));
-  $("q").addEventListener("input", () => { q = String($("q").value || "").trim().toLowerCase(); renderNotes(); });
+  $("q").addEventListener("input", () => { q = String($("q").value || "").trim().toLowerCase(); renderNotes(); report(); });
 
   // ---------- note editor ----------
   // Full screen: the title, and the body as live markdown — every line drawn except the one being typed in, which
@@ -300,6 +331,7 @@ export function boot(): void {
   // A mouse press would move the focus off the line being typed in before the click lands: keep it (a finger's tap
   // lands its click within the blur's grace below).
   edB.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" && !(e.target as HTMLElement).classList.contains("ln-in")) e.preventDefault(); });
+  // data-offer="box:links.setPhone" (editor.body: the lines are its text)
   edB.addEventListener("click", (e) => {
     const tg = e.target as HTMLElement;
     if (tg.classList.contains("ln-in")) return;
@@ -338,7 +370,7 @@ export function boot(): void {
     if (!t && b) { t = b.split("\n")[0].trim(); b = b.slice(b.indexOf("\n") + 1 || b.length).trim(); }
     return joinNote(t, b);
   };
-  function edUpd() { $("edSave").disabled = !String($("edT").value || "").trim() && !lines.join("").trim(); }
+  function edUpd() { $("edSave").disabled = !String($("edT").value || "").trim() && !lines.join("").trim(); report(); }
   function openEditor(n: any) {
     cur = n || null;
     const p = n ? noteParts(n) : { title: "", body: "" };
@@ -350,6 +382,7 @@ export function boot(): void {
     if (n) $("edRes").textContent = n.status === "resolved" ? "Reopen" : "Resolve";
     document.body.classList.add("editing");
     $("ed").classList.add("on");
+    report();
     if (!n) setTimeout(() => $("edT").focus(), 260);
   }
   function closeEditor() {
@@ -357,10 +390,11 @@ export function boot(): void {
     document.body.classList.remove("editing");
     $("ed").classList.remove("on");
     (document.activeElement as HTMLElement | null)?.blur?.();
+    report();
   }
   $("edT").addEventListener("input", edUpd);
   $("edT").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(lines.length && lines[0] === "" ? 0 : (lines.push(""), lines.length - 1)); } });
-  $("newBtn").onclick = () => openEditor(null);
+  $("newBtn").onclick = () => openEditor(null); // data-offer="box:links.setPhone" (editor: open a new note)
   wireTap($("edCancel"), closeEditor);
   /** Write the editor's text if it changed (a new note: add; a saved one: edit in place). True when it is saved. */
   async function saveEditor(): Promise<boolean> {
@@ -384,6 +418,7 @@ export function boot(): void {
     } catch (e) { toast("Couldn't save: " + ((e as Error).message || e)); }
     finally { saving = false; }
   });
+  // data-offer="box:notes.resolve"
   $("edRes").onclick = async () => {
     if (!cur) return;
     const reopen = cur.status === "resolved";
@@ -393,6 +428,7 @@ export function boot(): void {
       closeEditor(); toast(reopen ? "Reopened" : "Resolved"); void loadNotes();
     } catch (e) { toast("Couldn't update note: " + ((e as Error).message || e)); }
   };
+  // data-offer="box:notes.delete"
   $("edDel").onclick = async () => {
     if (!cur) return;
     try { await postOk("/notes/delete", { id: cur.id }); closeEditor(); toast("Deleted"); void loadNotes(); }
@@ -426,6 +462,7 @@ export function boot(): void {
   function sendUpd() {
     document.body.classList.toggle("sd-has", pics.length > 0);
     $("sdSend").disabled = sending || !pics.length;
+    report();
   }
   function renderPics() {
     $("sdGrid").innerHTML = pics.length
@@ -434,13 +471,14 @@ export function boot(): void {
       : "";
     sendUpd();
   }
-  $("sdPick").onclick = pickPhotos;
+  $("sdPick").onclick = pickPhotos; // data-offer="box:chats.post"
   $("sdFile").addEventListener("change", () => {
     const files = Array.from(($("sdFile") as HTMLInputElement).files || []).slice(0, Math.max(0, 8 - pics.length));
     for (const f of files) pics.push({ url: URL.createObjectURL(f), data: shrink(f) });
     $("sdFile").value = "";
     renderPics();
   });
+  // data-offer="box:chats.post"
   $("sdGrid").addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
     if (t.closest("#sdMore")) return pickPhotos();
@@ -462,10 +500,10 @@ export function boot(): void {
       sel.innerHTML = sendTo.map((o) => '<option value="' + esc(o.id) + '"' + (o.id === want ? " selected" : "") + ">" + esc(o.title) + "</option>").join("");
     } catch {}
   }
-  $("sdTo").addEventListener("change", () => { $("sdTo").dataset.touched = "1"; });
+  $("sdTo").addEventListener("change", () => { $("sdTo").dataset.touched = "1"; report(); });
   const sdText = $("sdText") as HTMLTextAreaElement;
   const growText = () => { sdText.style.height = "auto"; sdText.style.height = Math.min(120, sdText.scrollHeight + 2) + "px"; };
-  sdText.addEventListener("input", growText);
+  sdText.addEventListener("input", () => { growText(); report(); });
   sdText.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendPhotos(); } });
   async function sendPhotos() {
     if (sending || !pics.length) return;
@@ -498,13 +536,14 @@ export function boot(): void {
   }
   function openSettings() {
     document.body.classList.add("sh-on");
+    report();
     refreshPushUi();
     void api("/api/v1/health").then((r) => r.json()).then((d) => { if (d && d.version) boxVersion = String(d.version); showBox(); }).catch(() => showBox());
   }
-  const closeSettings = () => document.body.classList.remove("sh-on");
-  $("gearBtn").onclick = openSettings;
-  $("scrim").onclick = closeSettings;
-  $("grab").onclick = closeSettings;
+  const closeSettings = () => { document.body.classList.remove("sh-on"); report(); };
+  $("gearBtn").onclick = openSettings; // data-offer="box:links.setPhone" (settings)
+  $("scrim").onclick = closeSettings; // data-offer="box:links.setPhone" (settings)
+  $("grab").onclick = closeSettings; // data-offer="box:links.setPhone" (settings)
 
   // ---------- push ----------
   // This phone's own subscription: an existing permission grant never subscribes it; only a tap on the switch (or
@@ -560,6 +599,7 @@ export function boot(): void {
     } catch (e) { toast("Push setup failed: " + (e.message || e)); }
     refreshPushUi();
   }
+  // data-offer="box:alerts.pushOnPhone"
   $("pushSw").onclick = async () => {
     try {
       const sub = await currentSub();
@@ -571,6 +611,7 @@ export function boot(): void {
     } catch (e) { toast("Push setup failed: " + (e.message || e)); }
     refreshPushUi();
   };
+  // data-offer="box:alerts.test"
   $("pushTestBtn").onclick = async () => {
     if (!pushOn) { toast("Turn push on first"); return; }
     const r = await api("/push/test", { method: "POST" }).catch(() => null);
@@ -613,11 +654,32 @@ export function boot(): void {
       // box:links showOnPhone: the agent switched the page, as the tabs do.
       else if (s.type === "phone.page" && (s.page === "alerts" || s.page === "notes" || s.page === "send")) setPage(s.page);
       else if (s.type === "phone.push" && typeof s.on === "boolean") void setPush(s.on);
+      // box:links setPhone: the agent changes what Carl could, through the same functions his taps run.
+      else if (s.type === "phone.set") applySet(s);
       // The phone app itself switched off (server/surfaces.ts): the box's /phone now says so; go there.
       else if (s.type === "plugin.desired" && s.plugin === "app/phone" && s.state === "stopped" && !MOCK) {
         fetch("/phone", { cache: "no-store" }).then((r) => r.text()).then((t) => { if (t.includes('data-el="surface-off"')) location.reload(); }).catch(() => {});
       }
     }
+  }
+
+  function applySet(s: any) {
+    if (s.page === "alerts" || s.page === "notes" || s.page === "send") setPage(s.page);
+    if (s.settings === true) openSettings();
+    else if (s.settings === false) closeSettings();
+    if (s.filter === "open" || s.filter === "resolved") setFilter(s.filter);
+    if (typeof s.search === "string") { setSearch(true); ($("q") as HTMLInputElement).value = s.search; q = s.search.trim().toLowerCase(); renderNotes(); report(); }
+    else if (s.search === null) setSearch(false);
+    if (s.editor === null) closeEditor();
+    else if (s.editor && typeof s.editor === "object") {
+      if (s.editor.open) openEditor(s.editor.open === "new" ? null : notes.find((n) => n.id === s.editor.open) || null);
+      if (typeof s.editor.title === "string") ($("edT") as HTMLInputElement).value = s.editor.title;
+      if (typeof s.editor.body === "string") { lines = s.editor.body.split("\n"); act = -1; rBody(); }
+      edUpd();
+    }
+    if (typeof s.to === "string") { const sel = $("sdTo") as HTMLSelectElement; if ([...sel.options].some((o) => o.value === s.to)) { sel.value = s.to; sel.dataset.touched = "1"; } }
+    if (typeof s.text === "string") { sdText.value = s.text; growText(); }
+    report();
   }
 
   // ---------- lifecycle ----------

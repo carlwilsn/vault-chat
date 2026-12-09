@@ -14,6 +14,7 @@ const uiFiles = (): string[] => [
   ...readdirSync(join(ROOT, "src")).filter((f) => f.endsWith(".tsx")).map((f) => `src/${f}`),
   ...readdirSync(join(ROOT, "src", "plugins"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => `src/plugins/${d.name}`),
   ...(existsSync(join(ROOT, "phone", "src")) ? readdirSync(join(ROOT, "phone", "src")).filter((f) => f.endsWith(".tsx")).map((f) => `phone/src/${f}`) : []),
+  ...(existsSync(join(ROOT, "phone", "src", "shell")) ? readdirSync(join(ROOT, "phone", "src", "shell")).filter((f) => f.endsWith(".tsx")).map((f) => `phone/src/shell/${f}`) : []),
 ];
 
 describe("everything on screen has a line saying how the agent reaches it", () => {

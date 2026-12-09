@@ -57,6 +57,22 @@ export function setDeviceView(client: string | null | undefined, view: Record<st
   return true;
 }
 
+const cap = (v: unknown, n: number): string => String(v ?? "").slice(0, n);
+/** What the phone says it shows (POST /api/v1/phone/view), bounded: its page, the Settings sheet, the notes' filter and
+ *  search, the note editor's text (unsaved: differs from the saved note) and the Send draft (photos picked, to, text). */
+export function phoneViewOf(b: Record<string, any>): Record<string, unknown> {
+  const n = b.notes && typeof b.notes === "object" ? b.notes : {};
+  const e = b.editor && typeof b.editor === "object" ? b.editor : null;
+  const d = b.send && typeof b.send === "object" ? b.send : {};
+  return {
+    page: b.page === "notes" || b.page === "send" ? b.page : "alerts",
+    ...(b.sheet === "settings" ? { sheet: "settings" } : {}),
+    notes: { filter: n.filter === "resolved" ? "resolved" : "open", search: typeof n.search === "string" ? cap(n.search, 200) : null },
+    ...(e ? { editor: { note: typeof e.note === "string" ? cap(e.note, 80) : null, title: cap(e.title, 300), body: cap(e.body, 4000), unsaved: e.unsaved === true } } : {}),
+    send: { photos: Math.max(0, Math.min(8, Number(d.photos) || 0)), to: cap(d.to || "main", 120), text: cap(d.text, 2000) },
+  };
+}
+
 const changeFns = new Set<() => void>();
 /** Hear any device's link state change (up, down once its grace runs out, the vault it follows, an unanswered
  *  request, Carl's chat from it): box:links' watch. */

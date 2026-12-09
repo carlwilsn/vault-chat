@@ -52,7 +52,7 @@ import ICON_PNG_INLINE from "../src-tauri/assets/icon-apple-touch.png";
 import PHONE_APP from "vc:phone-app";
 import { boxLogs } from "./boxLogs";
 import { ackShow, feedOpened } from "./show";
-import { chatSeen, linkStates, setDeviceView } from "./deviceLink";
+import { chatSeen, linkStates, phoneViewOf, setDeviceView } from "./deviceLink";
 import { hostBuildHistory, lastHostBuild, recordHostBuild } from "./hostBuild";
 import { noteAttention, pushGate } from "./pushGate";
 import { boxDiag, clientLogPost } from "./diag";
@@ -596,7 +596,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
   // What the phone shows (its page): box:links' phone view, watched.
   if (path === "/api/v1/phone/view" && method === "POST") {
     const b = await jsonBody(req);
-    setDeviceView("phone", { page: b.page === "notes" || b.page === "send" ? b.page : "alerts", ...(typeof b.sheet === "string" ? { sheet: b.sheet } : {}) });
+    setDeviceView("phone", phoneViewOf(b));
     return json(res, 200, { ok: true });
   }
   if (path === "/api/v1/attention" && method === "POST") {

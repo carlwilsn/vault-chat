@@ -379,6 +379,8 @@ type State = {
   webDownloads: WebDownload[];
   /** Web pages kept playing with no tile (src/webBackground.ts): their native views live on, hidden. */
   webBackground: BackgroundPage[];
+  /** The last "Sign out of all sites" (src/webProfile.ts): when, and by whom (Carl's Settings button or the agent). */
+  webSignedOut: { at: string; by: "carl" | "agent" } | null;
   messages: ChatMessage[];
   /** Every key, by name (src/keychain.ts): one mechanism for all of them. */
   keys: Keys;
@@ -704,6 +706,7 @@ export const useStore = create<State>((set) => ({
   webPages: {},
   webDownloads: [],
   webBackground: [],
+  webSignedOut: null,
   messages: [],
   keys: {}, // populated async via hydrateKeychain
   serviceKeys: {}, // populated async via hydrateKeychain

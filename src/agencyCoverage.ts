@@ -1,5 +1,5 @@
 // The agent's map of what Carl can see (Native agency: "nothing you see exists only on screen"). Every UI file of the
-// laptop app (src/*.tsx, each src/plugins/<part>) and of the phone app (phone/src/*.tsx) has one line here: the state
+// laptop app (src/*.tsx, each src/plugins/<part>) and of the phone app (phone/src/*.tsx, phone/src/shell/*.tsx) has one line here: the state
 // the agent reads, changes and watches it through (a plugin's offers: PluginRead / PluginAct {plugin}, a vault page's
 // records, the box's own state box:*), or why it is still screen-only (a gap, said plainly), or that it draws nothing
 // of its own. server/test/agencyCoverage.test.ts fails when a UI file has no line, or a line names state nobody
@@ -100,6 +100,14 @@ export const COVERAGE: Record<string, Coverage> = {
   // ---------------------------------------------------------------- phone
   "phone/src/App.tsx": { state: ["box:notes", "box:alerts", "box:links", "box:chats"] },
   "phone/src/main.tsx": { none: "the entry point" },
+  // The phone shell's parts (boot.ts drives them by id): what each shows is box:links' devices.phone.view (watched),
+  // changed with box:links setPhone; the notes, alerts and photos sent are their own nouns.
+  "phone/src/shell/Header.tsx": { state: ["box:links"] },
+  "phone/src/shell/Pages.tsx": { state: ["box:links", "box:notes", "box:alerts", "box:chats"] },
+  "phone/src/shell/Editor.tsx": { state: ["box:links", "box:notes"] },
+  "phone/src/shell/Settings.tsx": { state: ["box:links", "box:alerts"] },
+  "phone/src/shell/Tabs.tsx": { state: ["box:links", "box:alerts"] },
+  "phone/src/shell/icons.tsx": { none: "icons: draws nothing of its own" },
 };
 
 /** State ids that are not app plugins: the change lines, vault pages' records, the box's own offers. */
