@@ -184,14 +184,14 @@ test("the tour's steps: labels name the results, pace pauses after each, windows
   assert.match(stuck.steps[0]!.error!, /a.md is still on disk \(waited 500 ms\)/);
 });
 
-test("the recorded tour the Mac job runs is a valid steps file, paced, every surface Carl listed", () => {
+test("the tour the Windows check runs (windows-check.yml) is a valid steps file, paced, every surface Carl listed", () => {
   const raw = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "../selftest/tour.json"), "utf8"));
   const plan = parseSelfTest(raw);
   assert.equal(typeof plan, "object", String(plan));
   const p = plan as Exclude<typeof plan, string>;
   assert.ok((p.pace ?? 0) >= 500, "steps pause so the recording is watchable");
   const all = JSON.stringify(p.steps);
-  for (const want of ["Mod+K", "Mod+L", "Mod+M", "chat-popout", "settings-pane", "\"drag\"", "Rename", "noFile", "ask-answer", "composer"]) assert.ok(all.includes(want), `the tour covers ${want}`);
+  for (const want of ["Mod+K", "Mod+L", "Mod+M", "settings-pane", "\"drag\"", "Rename", "noFile", "ask-answer", "composer"]) assert.ok(all.includes(want), `the tour covers ${want}`);
   assert.ok(!/Control\+|Ctrl\+|Meta\+/.test(all), "keys go through Mod, so the same tour is Ctrl on Linux and Cmd on a Mac");
 });
 

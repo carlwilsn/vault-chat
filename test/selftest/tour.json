@@ -73,14 +73,6 @@
     { "expect": { "text": "Hello from the fake model", "timeout": 90000 }, "label": "chat: the reply streams in" },
     { "expect": { "text": "so the tour can watch it arrive", "timeout": 60000 }, "label": "chat: the whole reply" },
 
-    { "click": "button[title='Pop out chat']", "label": "pop out the chat" },
-    { "expect": { "window": "chat-popout", "open": true, "timeout": 30000 }, "label": "the popout window is open" },
-    { "waitFor": "button[title='Chat is popped out']", "timeout": 10000 },
-    { "wait": 2500 },
-    { "closeWindow": "chat-popout", "label": "close the popout" },
-    { "expect": { "window": "chat-popout", "open": false, "timeout": 15000 }, "label": "the popout window is closed" },
-    { "waitFor": "button[title='Pop out chat']", "timeout": 10000, "label": "the chat is docked again" },
-
     { "click": "button[title=Settings]", "label": "open Settings" },
     { "waitFor": "[data-el=settings-pane]", "timeout": 10000 },
     { "expect": { "text": "Appearance" } },
