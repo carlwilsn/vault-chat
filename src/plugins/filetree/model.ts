@@ -469,6 +469,9 @@ export async function hideEntries(paths: string[]): Promise<string[]> {
     }
   }
   await refreshFiles();
+  // The hide list itself, before the act's read-back (report 35: hidden.paths lagged the rows; the listing's own
+  // reload of it was not awaited).
+  await loadHidden(vault);
   useTree.setState({ selected: new Set(), anchor: null });
   if (hidden.length) tell("hidden", { lines: hidden });
   return hidden;

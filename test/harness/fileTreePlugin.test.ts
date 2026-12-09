@@ -49,7 +49,9 @@ const IGNORE = path.join(vault, ".vaultchatignore");
 const lines = () => (fs.existsSync(IGNORE) ? fs.readFileSync(IGNORE, "utf8").split("\n").map((l) => l.trim()).filter(Boolean) : []);
 const writeLines = (ls: string[]) => fs.writeFileSync(IGNORE, ls.length ? ls.join("\n") + "\n" : "");
 for (const c of ["list_markdown_files", "read_text_file", "write_text_file", "delete_file"]) fake.setHandler(c, (a: any) => (fsCommands as any)[c](a));
-fake.setHandler("read_ignore_lines", () => lines());
+// The real app reads the hide list over IPC, which takes a while: as slow here, so a read-back that races it shows.
+let ignoreDelay = 0;
+fake.setHandler("read_ignore_lines", async () => (ignoreDelay && (await new Promise((r) => setTimeout(r, ignoreDelay))), lines()));
 fake.setHandler("add_to_ignore", ({ relativePath }: any) => (lines().includes(relativePath) ? null : writeLines([...lines(), relativePath])));
 fake.setHandler("remove_from_ignore", ({ relativePaths }: any) => writeLines(lines().filter((l) => !relativePaths.includes(l))));
 fake.setHandler("rename_in_ignore", () => null);
@@ -191,7 +193,12 @@ test("filter and hide by name: the tree on screen follows, and the hide list hol
   assert.deepEqual(lines(), []);
   assert.ok(rowPaths(host).includes("Real/assets"), "back");
   // A path hides with what is under it (the listing marks it).
-  await ok("hide", { paths: ["Real"] });
+  // The act's own read-back (no tick between): report 35, hidden.paths lagged a beat behind the rows.
+  ignoreDelay = 400;
+  const hid = await actOffers("file tree", "hide", { paths: ["Real"] });
+  ignoreDelay = 0;
+  assert.deepEqual((hid.state as any).hidden, { paths: ["Real"], patterns: [] });
+  await tick();
   assert.deepEqual(lines(), ["Real"]);
   assert.ok(!rowPaths(host).some((p) => p.startsWith("Real")));
   await ok("unhide", { lines: ["Real"] });
