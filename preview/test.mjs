@@ -6,7 +6,7 @@
 // 2×) and asserts the narration reached its last caption.
 //   node preview/test.mjs [--side before|after|both] [--only id,id] [--shots dir] [--narrated]
 // Needs `npm run preview` running (or set PREVIEW_BEFORE / PREVIEW_AFTER).
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { launch } from "./tools/browser.mjs";
 
@@ -22,6 +22,10 @@ const shots = opt("shots", null);
 if (shots) mkdirSync(shots, { recursive: true });
 const base = opt("base", "synthetic");
 const narrated = argv.includes("--narrated");
+// --json <file>: every result as JSON too (windows-check.yml compares Windows with Linux by it).
+const jsonOut = opt("json", null);
+// How long a desktop scenario's steps may take (CI shortens it: a scenario that hangs costs this much).
+const STEPS_MS = Number(process.env.PREVIEW_STEPS_MS ?? 60000);
 
 // Console noise that is the app's own expected logging, not a failure.
 const ALLOWED_ERRORS = [/Download the React DevTools/];
@@ -63,7 +67,7 @@ for (const side of targets) {
           for (const r of pst.refused) problems.push(`refused: ${r}`);
           if (pst.stepError) problems.push(`phone step: ${pst.stepError}`);
         } else {
-          await page.waitForFunction(() => window.__preview?.stepsDone, null, { timeout: narrated ? 300000 : 60000 }).catch(() => problems.push(`steps did not finish in ${narrated ? "5 min" : "60 s"}`));
+          await page.waitForFunction(() => window.__preview?.stepsDone, null, { timeout: narrated ? 300000 : STEPS_MS }).catch(() => problems.push(`steps did not finish in ${narrated ? "5 min" : `${STEPS_MS / 1000} s`}`));
           await page.waitForTimeout(1500);
         }
         if (narrated) {
@@ -102,5 +106,6 @@ for (const side of targets) {
   }
 }
 const failed = results.filter((r) => !r.ok);
+if (jsonOut) writeFileSync(jsonOut, JSON.stringify(results, null, 2));
 console.log(`\n${results.length - failed.length}/${results.length} passed`);
 process.exit(failed.length ? 1 : 0);

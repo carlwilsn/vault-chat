@@ -93,21 +93,13 @@ jobs:
         shell: bash
         run: node preview/tools/windows-app.mjs --exe src-tauri/target/debug/vault-chat.exe --out "$PROOF/app"
 
+      # Judged against the same scenarios on Linux (the verdict job): a scenario failing only here is a Windows bug.
       - name: Every harness scenario in Edge
         id: scenarios
         if: ${{ !cancelled() }}
         timeout-minutes: 60
         shell: bash
-        run: |
-          mkdir -p "$PROOF/scenarios"
-          node preview/serve.mjs --port 1500 > "$PROOF/scenarios/serve.log" 2>&1 &
-          for i in $(seq 1 90); do curl -sf http://127.0.0.1:1500/before/__preview/info > /dev/null && break; sleep 2; done
-          set -o pipefail
-          PREVIEW_BEFORE=http://127.0.0.1:1500/before node preview/test.mjs --side before --shots "$PROOF/scenarios" | tee "$PROOF/scenarios/result.txt"
-          rc=$?
-          { echo "## Harness scenarios in Edge"; echo; echo '```'; grep -E '^(FAIL|ok)|^      |passed$' "$PROOF/scenarios/result.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          kill %1 2>/dev/null || true
-          exit $rc
+        run: bash preview/tools/scenarios-ci.sh "$PROOF/scenarios"
 
       - name: Keep the proof
         if: ${{ !cancelled() }}
@@ -116,3 +108,48 @@ jobs:
           name: windows-proof
           path: win-proof
           retention-days: 14
+
+  # The same scenarios in Chromium on Linux, the baseline the verdict compares Windows with.
+  linux_scenarios:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    concurrency:
+      group: windows-check-linux-${{ inputs.sha || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'push' && !inputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci && npm ci --prefix preview
+        timeout-minutes: 15
+      - name: Every harness scenario in Chromium (Linux)
+        timeout-minutes: 60
+        run: PREVIEW_BROWSER=/usr/bin/google-chrome bash preview/tools/scenarios-ci.sh "$GITHUB_WORKSPACE/linux-proof/scenarios"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-scenarios
+          path: linux-proof
+          retention-days: 14
+
+  # Red when a scenario fails on Windows but passes on Linux (a Windows bug); a scenario failing on both is the
+  # harness's own rot, listed in the summary but not blocking (Linux checks catch it, or nothing does).
+  verdict:
+    needs: [windows, linux_scenarios]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          sparse-checkout: preview/tools
+      - uses: actions/download-artifact@v4
+        with:
+          path: proofs
+      - name: Windows against Linux
+        run: node preview/tools/compare-scenarios.mjs proofs/windows-proof/scenarios/results.json proofs/linux-scenarios/scenarios/results.json
