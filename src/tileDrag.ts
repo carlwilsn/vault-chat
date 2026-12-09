@@ -3,8 +3,9 @@
 // to draw its drop preview, and takes the drop. A plain click stays a click (the drag starts after a few pixels).
 /** newChat: "+ New chat", a project's "+" or a project row dragged out: a new chat in `place` ("main" or a project's
  *  slug) where it is dropped. */
-/** page: a vault page live in a chat (src/InlineHtmlFrame.tsx), by its header bar; `path`: the viewer's path for it. */
-export type TileDragWhat = { kind: "chat"; chatId: string; title: string } | { kind: "tile"; tileId: string; title: string } | { kind: "newChat"; place: string; title: string } | { kind: "page"; path: string; title: string };
+/** web: a link's "Open in vault-chat" (src/LinkChoice.tsx), a web page where it is dropped.
+ *  page: a vault page live in a chat (src/InlineHtmlFrame.tsx), by its header bar; `path`: the viewer's path for it. */
+export type TileDragWhat = { kind: "chat"; chatId: string; title: string } | { kind: "tile"; tileId: string; title: string } | { kind: "newChat"; place: string; title: string } | { kind: "page"; path: string; title: string } | { kind: "web"; url: string; title: string };
 export type TileDragPoint = { what: TileDragWhat; x: number; y: number };
 
 let now: TileDragPoint | null = null;
@@ -37,6 +38,7 @@ const ICONS: Record<string, string> = {
   file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
   chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   notes: '<path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/>',
+  web: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>',
 };
 /** Where the cursor holds the pill when nothing says better (it is centred on the cursor then, once measured). */
@@ -96,7 +98,7 @@ function makePill(title: string, kind: string): { el: HTMLDivElement; ox: number
 export function pressToDrag(e: { clientX: number; clientY: number; pointerId: number; button: number }, what: TileDragWhat, from?: Element | null): void {
   if (e.button !== 0) return;
   const start = { x: e.clientX, y: e.clientY };
-  const kind = what.kind === "tile" ? ((from as HTMLElement | null | undefined)?.dataset?.tileKind ?? "file") : what.kind === "page" ? "file" : "chat";
+  const kind = what.kind === "tile" ? ((from as HTMLElement | null | undefined)?.dataset?.tileKind ?? "file") : what.kind === "page" ? "file" : what.kind === "web" ? "web" : "chat";
   let dragging = false;
   let shield: HTMLDivElement | null = null;
   let ghost: ReturnType<typeof makePill> | null = null;

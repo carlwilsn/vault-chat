@@ -329,6 +329,23 @@ export const visualScenarios: Scenario[] = [
     surfaces: ["desktop"],
   },
   {
+    id: "link-choice",
+    title: "A web link in a chat — Open in browser, or drag Open in vault-chat into a tile",
+    group: "Chat",
+    notes: "Clicking a web link asks where it goes (src/LinkChoice.tsx): Open in browser (box:workspace webPage {do: browser, url}), or Open in vault-chat, dragged onto a spot like + New chat; the drop is box:workspace openInPane {url, spot}. Esc or a click away closes it.",
+    build: (ctx: BuildCtx) => {
+      ctx.write("notes.md", "# Notes\n\nA file in a tile.\n");
+      ctx.conversations([{
+        id: "c-link-choice", title: "Reading", source: "manual", status: "idle", unread: false,
+        createdAt: ctx.now - 5 * MIN, lastActivityAt: ctx.now - MIN,
+        messages: [{ role: "user", content: "where's that post?" }, { role: "assistant", content: "Here: [Malleable software](https://www.geoffreylitt.com/2023/03/25/llm-end-user-programming.html)." }],
+      }]);
+    },
+    activeConversation: "c-link-choice",
+    open: [{ file: "notes.md" }, { chat: true }, { conversation: "c-link-choice" }, { sleep: 800 }],
+    surfaces: ["desktop"],
+  },
+  {
     id: "web-pane-link",
     title: "Web page in a viewer pane — an address no view may show (a LAN host): the pane says why and links to it",
     group: "Viewer",

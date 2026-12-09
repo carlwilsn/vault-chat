@@ -21,8 +21,8 @@ export type LayoutOp =
   // beside (a tile id): next to that tile, never in its place (alone: the other half; else an empty spot, else the
   // tile looked at least recently), as a link clicked in a note.
   | { op: "openInPane"; path?: string; chat?: string; pane?: PaneSide; tile?: string; spot?: TileSpot; beside?: string; url?: undefined }
-  /** A web page (url: pane left out puts it in place of the active pane's). */
-  | { op: "openInPane"; url: string; pane?: PaneSide; tile?: string }
+  /** A web page (url: pane left out puts it in place of the active pane's; spot: in that spot, as a drop there). */
+  | { op: "openInPane"; url: string; pane?: PaneSide; tile?: string; spot?: TileSpot }
   /** The web page in a pane (left out: the active one): Back, Forward, Reload, Open in browser (url: another address);
    *  read it again, click / type into / scroll to an element (ref from its read, or text), select one (Select: with ref
    *  it goes to the composer as a chip; without, Carl picks it on the page). */

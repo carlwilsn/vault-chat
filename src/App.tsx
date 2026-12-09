@@ -40,6 +40,7 @@ import type { NoteAnchor } from "./notes";
 import { useStore } from "./store";
 import { gitInitIfNeeded } from "./git";
 import { useGlobalAnchorClickHandler } from "./linkNav";
+import { LinkChoice } from "./LinkChoice";
 import { toggleVoice, toggleVoiceMute } from "./voiceCall";
 import { applyHljsTheme } from "./hljsTheme";
 import {
@@ -697,6 +698,8 @@ export default function App() {
       <PlaceMount place="overlay" />
       {/* The chat list's overlay, as before tiles: a plugin (src/plugins/chats), with a built-in fallback (src/ChatsPanel.tsx). */}
       <ChatsPanel />
+      {/* A web link's choice: the browser or a tile (src/LinkChoice.tsx). */}
+      <LinkChoice />
       <PlaceMount place="offers" />
       {/* Voice: a plugin (src/plugins/voice): its text box here, its controls in the title bar and the composer. */}
       {/* Voice, the update notices and the change keeper are the main window's (one call, one card). */}

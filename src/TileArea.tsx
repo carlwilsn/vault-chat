@@ -8,7 +8,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { readForPane } from "./boxFiles";
-import { dropPage, resizeColumns } from "./layoutOps";
+import { dropPage, dropWeb, resizeColumns } from "./layoutOps";
 import { chatsListShown } from "./chatDock";
 import { useStore } from "./store";
 import { MarkdownView } from "./MarkdownView";
@@ -114,7 +114,7 @@ function targetAt(area: HTMLElement, x: number, y: number, dragged: string | nul
 }
 
 /** A drag of something not on screen yet: a chat with no tile, "+ New chat" or a project row (a tile: no). */
-const freshDrag = (w: TileDragWhat) => w.kind === "newChat" || (w.kind === "chat" && !onScreen({ chat: w.chatId })) || (w.kind === "page" && !onScreen({ file: w.path }));
+const freshDrag = (w: TileDragWhat) => w.kind === "newChat" || (w.kind === "chat" && !onScreen({ chat: w.chatId })) || (w.kind === "page" && !onScreen({ file: w.path })) || (w.kind === "web" && !onScreen({ file: w.url }));
 
 /** Dev only: where a drop landed, for the preview's interaction recorder (preview/runtime/record.ts). */
 const devDrop = (detail: Record<string, unknown>) => {
@@ -192,11 +192,16 @@ export function TileArea() {
       zone = null;
       setTarget(null);
       if (!t) return false;
-      devDrop({ kind: d.what.kind, ...(d.what.kind === "chat" ? { chat: d.what.chatId } : d.what.kind === "tile" ? { moved: d.what.tileId } : d.what.kind === "page" ? { path: d.what.path.split("/").slice(-2).join("/") } : { place: d.what.place }), title: d.what.title, spot: spotName(t.spot) });
+      devDrop({ kind: d.what.kind, ...(d.what.kind === "chat" ? { chat: d.what.chatId } : d.what.kind === "tile" ? { moved: d.what.tileId } : d.what.kind === "page" ? { path: d.what.path.split("/").slice(-2).join("/") } : d.what.kind === "web" ? { url: d.what.url } : { place: d.what.place }), title: d.what.title, spot: spotName(t.spot) });
       if (d.what.kind === "page") {
         // A page from a chat: the agent's own openInPane at that spot (one path; it reads the box's copy of a page
         // this laptop does not have: not synced yet, or machine-local).
         void dropPage(d.what.path, t.spot, !!t.fill).then((r) => r.ok || console.error("[tiles] page drop failed:", r.results));
+        return true;
+      }
+      if (d.what.kind === "web") {
+        // A link from its popover (src/LinkChoice.tsx): the agent's own openInPane {url, spot}.
+        void dropWeb(d.what.url, t.spot, !!t.fill).then((r) => r.ok || console.error("[tiles] link drop failed:", r.results));
         return true;
       }
       if (d.what.kind === "newChat") {

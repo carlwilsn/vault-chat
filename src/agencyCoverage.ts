@@ -55,6 +55,7 @@ export const COVERAGE: Record<string, Coverage> = {
   "src/HtmlView.tsx": { state: ["app/viewer", "page"] },
   "src/ImageView.tsx": { state: ["app/viewer"] },
   "src/InlineEditPrompt.tsx": { state: ["app/ask"] },
+  "src/LinkChoice.tsx": { state: ["box:workspace"] },
   "src/InlineHtmlFrame.tsx": { state: ["page", "app/chat-rows"] },
   "src/InlineWebPage.tsx": { state: ["app/chat-rows"] },
   "src/laptopReleaseHealth.tsx": { none: "draws nothing (the release probe returns null; LaptopBuild reads the build)" },

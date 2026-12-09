@@ -338,6 +338,13 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
           navigateWebPane(c.paneId, op.url.trim());
           return done();
         }
+        if (op.spot) {
+          // In a spot, as a drop there (a link dragged from its popover: src/LinkChoice.tsx).
+          if (op.spot !== "full" && !(op.spot in SPOTS)) return no(`spot is one of full, ${Object.keys(SPOTS).join(", ")}`);
+          const what = { file: op.url.trim(), text: "" };
+          if (op.spot === "full") return openFilling(what), done();
+          return openAt(what, SPOTS[op.spot]) ? done() : no("it can't go there");
+        }
         return done(openWebInPane(op.url.trim(), op.pane).landed);
       }
       if (op.chat || op.tile || op.spot || op.beside || (!op.pane && op.path)) {
@@ -506,6 +513,15 @@ export function pageDropOp(path: string, spot: Rect, fill = false): LayoutOp {
 }
 export function dropPage(path: string, spot: Rect, fill = false): Promise<LayoutResult> {
   return applyLayoutOps([pageDropOp(path, spot, fill)], { openInPane: async () => no("a drop names a spot, not a pane") });
+}
+
+/** Carl dropping a link on a spot (its popover's "Open in vault-chat" dragged: src/LinkChoice.tsx): the agent's own
+ *  openInPane {url, spot}. `fill`: the center box, the whole viewer. */
+export function webDropOp(url: string, spot: Rect, fill = false): LayoutOp {
+  return { op: "openInPane", url, spot: fill ? "full" : spotName(spot) };
+}
+export function dropWeb(url: string, spot: Rect, fill = false): Promise<LayoutResult> {
+  return applyLayoutOps([webDropOp(url, spot, fill)], { openInPane: async () => no("a drop names a spot, not a pane") });
 }
 
 /** A line for the agent / a log: what the layout is. */

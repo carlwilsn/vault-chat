@@ -49,9 +49,10 @@ function parseOps(a: Record<string, unknown>): Op[] | string {
     if ((action === "closePane" || action === "openInPane") && tileArgs) {
       for (const k of ["tile", "spot", "chat", "beside"]) if (o[k] !== undefined) op[k] = o[k];
       if (typeof o.path === "string" && o.path.trim()) op.path = o.path.trim();
-      // A web tile (tile) to an address (url), as its address bar's Enter.
-      if (action === "openInPane" && typeof o.tile === "string" && o.url !== undefined) {
+      // A web tile (tile) to an address (url), as its address bar's Enter; or a page in a spot, as a link dropped there.
+      if (action === "openInPane" && (typeof o.tile === "string" || typeof o.spot === "string") && o.url !== undefined) {
         if (!httpUrl(o.url)) return "openInPane's url is an http(s) address.";
+        if (o.path !== undefined || o.chat !== undefined) return "openInPane takes path, chat or url, not two.";
         op.url = String(o.url).trim();
       }
       if (action === "closePane" && typeof o.tile !== "string") return "closePane needs tile (an id from layout.tiles) or pane.";

@@ -1,0 +1,216 @@
+// A web link clicked in the app asks where it goes (Carl 12-09): "Open in browser" (the agent's webPage {do: browser,
+// url}) or "Open in vault-chat", dragged onto a spot as "+ New chat" is; the drop is the agent's own openInPane
+// {url, spot}. Esc or a click away closes the choice and opens nothing.
+//  1. The box's real Layout tool: openInPane {url, spot}.
+//  2. The real anchor path (src/linkNav.ts tryOpenLink), popover (src/LinkChoice.tsx), drag and tile area's drop.
+//  2. The drag: the real header listener (src/tileDrag.ts startPageDrag) and the real tile area's drop (src/TileArea.tsx).
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import React, { createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { parseHTML } from "linkedom";
+import { installFakeTauri, makeTempVault } from "./fakes.ts";
+import { FakeBox } from "./fakeBox.ts";
+
+const vault = makeTempVault("vc-pagedrag-");
+const fake = installFakeTauri(vault);
+const box = new FakeBox();
+box.showVault = vault;
+
+// A DOM for the drag (linkedom), with a window that really dispatches pointer events.
+(globalThis as any).React = React;
+const G = globalThis as any;
+const { window: lw, document } = parseHTML("<!doctype html><html><head></head><body><div id=app></div></body></html>");
+const et = new EventTarget();
+G.window = G;
+G.addEventListener = et.addEventListener.bind(et);
+G.removeEventListener = et.removeEventListener.bind(et);
+G.dispatchEvent = et.dispatchEvent.bind(et);
+G.innerWidth = 1400;
+G.innerHeight = 900;
+G.CustomEvent ??= class extends Event { detail: unknown; constructor(t: string, o?: { detail?: unknown }) { super(t); this.detail = o?.detail; } };
+// A pointer event on the window (a native Event) and one on an element (linkedom's own Event, which it dispatches).
+const pointerOf = (Base: typeof Event) => class extends Base {
+  clientX: number; clientY: number; pointerId: number; button: number; buttons: number; pointerType: string;
+  constructor(t: string, o: any = {}) {
+    super(t, { bubbles: true, cancelable: true });
+    this.clientX = o.clientX ?? 0; this.clientY = o.clientY ?? 0; this.pointerId = o.pointerId ?? 1; this.button = o.button ?? 0; this.buttons = o.buttons ?? 0; this.pointerType = o.pointerType ?? "mouse";
+  }
+};
+G.PointerEvent = pointerOf(Event);
+const ElementPointerEvent = pointerOf((lw as any).Event);
+G.document = document;
+(document as any).defaultView ??= lw;
+G.getComputedStyle ??= () => ({ getPropertyValue: () => "" });
+G.MutationObserver ??= class { observe() {} disconnect() {} };
+G.ResizeObserver ??= class { observe() {} disconnect() {} };
+G.IntersectionObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+G.requestAnimationFrame = (f: () => void) => setTimeout(f, 0);
+G.cancelAnimationFrame = (t: any) => clearTimeout(t);
+G.CSS ??= { escape: (s: string) => s };
+G.NodeFilter ??= (lw as any).NodeFilter ?? { SHOW_TEXT: 4 };
+// The tile area fills a 1000 x 800 viewer at the origin.
+(lw as any).Element.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800, x: 0, y: 0 });
+
+async function fetchVia(url: string, init: RequestInit, timeoutMs: number) {
+  try {
+    const r = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    return { status: r.status, body: await r.text() };
+  } catch (e) {
+    throw String((e as Error)?.message ?? e);
+  }
+}
+fake.setHandler("vault_box_config", () => ({ box: box.url, vault: "v" }));
+fake.setHandler("box_get_json", ({ url, timeoutMs }) => fetchVia(url, { method: "GET" }, timeoutMs ?? 20000));
+fake.setHandler("box_post_json", ({ url, body }) => fetchVia(url, { method: "POST", body, headers: { "content-type": "application/json" } }, 20000));
+fake.setHandler("path_exists", ({ path }) => fs.existsSync(path));
+fake.setHandler("read_binary_file", ({ path }) => [...fs.readFileSync(path)]);
+fake.setHandler("conversations_write_all", () => null);
+fs.writeFileSync(`${vault}/a.md`, "# A\n");
+
+fake.setHandler("plugin:opener|open_url", () => null);
+
+const { useStore } = await import("../../src/store.ts");
+const tiles = await import("../../src/tiles.ts");
+const bc = await import("../../src/boxChat.ts");
+const { layoutTool } = await import("../../server/layoutTool.ts");
+const { resetPresence } = await import("../../server/show.ts");
+const { webDropOp } = await import("../../src/layoutOps.ts");
+const { TileArea } = await import("../../src/TileArea.tsx");
+const { LinkChoice, linkChoiceNow } = await import("../../src/LinkChoice.tsx");
+const { tryOpenLink } = await import("../../src/linkNav.ts");
+const S = () => useStore.getState();
+
+async function waitFor(what: string, fn: () => boolean, ms = 8000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!fn()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for: ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+const emit = (ev: Record<string, unknown>) => void box.emit(null, { type: "signal", signal: ev } as any);
+const Layout = (args: Record<string, unknown>, ackMs = 5000) => layoutTool({ vault, emit, ackMs }, args);
+const layoutOf = (text: string) => JSON.parse(text.split("\n").at(-1)!);
+const spots = (l: any) => (l.tiles as any[]).map((t) => `${t.spot}=${t.empty ? "-" : t.url ?? t.file ?? t.chat}`).join(" | ");
+const tilesNow = () => tiles.tilesForLayout((p: string) => (p.startsWith(vault) ? p.slice(vault.length + 1) : p)) as any[];
+const browserOpens = () => fake.calls.filter((c) => c.cmd === "plugin:opener|open_url").map((c) => c.args.url);
+const tick = () => new Promise((r) => setTimeout(r, 30));
+
+before(async () => {
+  resetPresence();
+  await box.start();
+  useStore.setState({ vaultPath: vault, leftCollapsed: false, rightCollapsed: false, chatFullscreen: false, popoutOpen: false, keysLoaded: true });
+  await S().loadConversations();
+  await waitFor("box chat online", () => S().boxChat?.on === true && S().boxChat?.reachable === true);
+  await waitFor("the laptop polls the feed", () => box.seen.some((x) => x.route === "GET /poll"));
+});
+after(async () => {
+  bc.stopBoxChat();
+  await box.close();
+  fs.rmSync(vault, { recursive: true, force: true });
+});
+
+test("the agent's openInPane {url, spot}: the page in that spot", async () => {
+  let r = await Layout({ action: "openInPane", path: "a.md", spot: "full" });
+  assert.equal(r.ok, true, r.text);
+  r = await Layout({ action: "openInPane", url: "https://example.com/spot", spot: "left" });
+  assert.equal(r.ok, true, r.text);
+  assert.match(spots(layoutOf(r.text)), /left=https:\/\/example\.com\/spot/);
+  assert.match(spots(layoutOf(r.text)), /right=a\.md/);
+  assert.match((await Layout({ action: "openInPane", url: "https://x.com", spot: "left", chat: "main" })).text, /not two/);
+});
+
+test("a link: Esc closes its choice; a click away too; nothing opens", async () => {
+  await Layout({ action: "openInPane", path: "a.md", spot: "full" });
+  const root = createRoot(document.getElementById("app")!);
+  root.render(createElement(LinkChoice));
+  await tick();
+  const a = document.createElement("a");
+  a.setAttribute("href", "https://example.com/esc");
+  document.body.appendChild(a);
+  const before = browserOpens().length;
+  try {
+    assert.equal(await tryOpenLink("https://example.com/esc", a), true);
+    await tick();
+    assert.equal(linkChoiceNow()?.url, "https://example.com/esc");
+    assert.ok(document.querySelector('[data-el="link-choice"]'), "the popover is drawn");
+    const esc = new Event("keydown", { cancelable: true }) as any;
+    esc.key = "Escape";
+    G.dispatchEvent(esc);
+    await tick();
+    assert.equal(linkChoiceNow(), null);
+    assert.equal(document.querySelector('[data-el="link-choice"]'), null);
+    // Again, and a press away from it.
+    await tryOpenLink("https://example.com/esc", a);
+    await tick();
+    const away = new G.PointerEvent("pointerdown", { clientX: 500, clientY: 500 });
+    Object.defineProperty(away, "target", { value: document.body });
+    G.dispatchEvent(away);
+    await tick();
+    assert.equal(linkChoiceNow(), null);
+    assert.equal(browserOpens().length, before, "nothing went to the browser");
+    assert.equal(spots({ tiles: tilesNow() }), "full=a.md", "nothing opened in a tile");
+  } finally {
+    a.remove();
+    root.unmount();
+  }
+});
+
+test("a link: Open in browser is the agent's webPage {do: browser, url}", async () => {
+  const root = createRoot(document.getElementById("app")!);
+  root.render(createElement(LinkChoice));
+  await tick();
+  const a = document.createElement("a");
+  document.body.appendChild(a);
+  try {
+    await tryOpenLink("https://example.com/out", a);
+    await tick();
+    (document.querySelector('[data-el="link-browser"]') as any).click();
+    await waitFor("the browser opens it", () => browserOpens().includes("https://example.com/out"));
+    assert.equal(linkChoiceNow(), null);
+  } finally {
+    a.remove();
+    root.unmount();
+  }
+});
+
+test("a link: Open in vault-chat dragged onto the right half opens it there (the agent's openInPane {url, spot})", async () => {
+  assert.deepEqual(webDropOp("https://example.com/d", tiles.SPOTS.right), { op: "openInPane", url: "https://example.com/d", spot: "right" });
+  assert.deepEqual(webDropOp("https://example.com/d", tiles.SPOTS.right, true), { op: "openInPane", url: "https://example.com/d", spot: "full" });
+  await Layout({ action: "openInPane", path: "a.md", spot: "full" });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(document.getElementById("app")!);
+  root.render(createElement(TileArea));
+  const root2 = createRoot(host);
+  root2.render(createElement(LinkChoice));
+  await new Promise((r) => setTimeout(r, 300));
+  const a = document.createElement("a");
+  document.body.appendChild(a);
+  const before = browserOpens().length;
+  try {
+    await tryOpenLink("https://example.com/drag", a);
+    await tick();
+    const btn = document.querySelector('[data-el="link-vault-chat"]')!;
+    assert.ok(btn, "the draggable button");
+    // A click alone opens nothing.
+    (btn as any).click();
+    await tick();
+    assert.equal(spots({ tiles: tilesNow() }), "full=a.md");
+    btn.dispatchEvent(new ElementPointerEvent("pointerdown", { clientX: 10, clientY: 10, buttons: 1 }));
+    for (const [x, y] of [[40, 40], [600, 400], [990, 400]]) G.dispatchEvent(new G.PointerEvent("pointermove", { clientX: x, clientY: y, buttons: 1 }));
+    await tick();
+    assert.equal(linkChoiceNow(), null, "the popover goes when the drag starts");
+    G.dispatchEvent(new G.PointerEvent("pointerup", { clientX: 990, clientY: 400 }));
+    await waitFor("the page in the right half", () => tilesNow().some((t) => t.spot === "right" && (t.url ?? t.file) === "https://example.com/drag"));
+    const r = await Layout({ action: "get" });
+    assert.match(spots(layoutOf(r.text)), /left=a\.md \| right=https:\/\/example\.com\/drag/);
+    assert.equal(browserOpens().length, before, "not the browser");
+  } finally {
+    a.remove();
+    host.remove();
+    root.unmount();
+    root2.unmount();
+  }
+});

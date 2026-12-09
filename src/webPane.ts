@@ -160,6 +160,12 @@ export async function webPageAct(what: WebPageDo | WebDriveDo, side?: PaneSide, 
     return { ok: true };
   }
   const at = paneAt(side);
+  // An address of its own and no page named or shown (a link Carl clicked: src/LinkChoice.tsx): to the browser.
+  if (what === "browser" && url !== undefined && side === undefined && ("error" in at || !isWebAddress(at.file))) {
+    if (!isWebAddress(url)) return { ok: false, error: "url must be an http(s) address" };
+    await (await import("./opener")).openUrl(url);
+    return { ok: true, note: `opened ${url} in the browser` };
+  }
   if ("error" in at) return { ok: false, error: at.error };
   if (!isWebAddress(at.file)) return { ok: false, error: `${side ? `the ${side} pane` : "the viewer"} shows ${at.file ? "a file" : "nothing"}, not a web page` };
   const h = webPaneHandle(at.key);

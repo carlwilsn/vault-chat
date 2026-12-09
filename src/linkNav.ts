@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useStore } from "./store";
 import { isUnreadableAsText } from "./fileKind";
 import { openUrl, isExternalHref } from "./opener";
+import { askLinkChoice } from "./LinkChoice";
 import { localPathFromUrl } from "./mdPipeline";
 import { holdForSwap, releaseSwapHold, swapHeld } from "./swapHold";
 
@@ -29,6 +30,9 @@ export async function tryOpenLink(href: string | null | undefined, from?: Elemen
   if (href.startsWith("#")) return false;
 
   if (isExternalHref(href)) {
+    // A web link: Carl picks the browser or a tile (src/LinkChoice.tsx), below the link.
+    const r = /^https?:/i.test(href) ? from?.getBoundingClientRect?.() : undefined;
+    if (r && askLinkChoice(href, r.left, r.bottom)) return true;
     try {
       await openUrl(href);
     } catch (err) {
