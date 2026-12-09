@@ -37,6 +37,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // The app's own data, so every launch starts as a fresh install (WebView2's localStorage keeps the last vault).
 // WebView2's processes outlive the app for a moment and hold their files: they are ended first, then it is retried.
 async function freshAppData() {
+  // A WebView2 browser process left from the last launch would be reused by the next (same data folder), with its
+  // old arguments: none may outlive a run.
+  try {
+    execFileSync("taskkill", ["/IM", "msedgewebview2.exe", "/F", "/T"], { stdio: "ignore" });
+  } catch {
+    /* none running */
+  }
+  await sleep(1000);
   for (const base of [process.env.LOCALAPPDATA, process.env.APPDATA]) {
     if (!base) continue;
     const dir = join(base, "com.vault-chat.app");
@@ -88,7 +96,24 @@ function kill(pid) {
 }
 
 // ── 1. Self-tests ────────────────────────────────────────────────────────────
-async function selftest(name, stepsFile, vault) {
+// The model for the tour's chat, Ctrl+L ask and Ctrl+K edit: test/selftest/fake-anthropic.mjs behind the real Claude
+// Code CLI the app runs (no account, no key, no spend), as the Mac check did.
+const CLI = join(ROOT, "node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/claude.exe");
+let fake = null;
+function fakeModel() {
+  if (fake) return 18765;
+  fake = spawn(process.execPath, [join(ROOT, "test/selftest/fake-anthropic.mjs"), "18765", join(OUT, "fake-api.log")], { stdio: "ignore" });
+  return 18765;
+}
+const MODEL_ENV = () => ({
+  ANTHROPIC_BASE_URL: `http://127.0.0.1:${fakeModel()}`,
+  ANTHROPIC_API_KEY: "sk-ant-not-a-real-key",
+  ...(existsSync(CLI) ? { VC_CLAUDE_BIN: CLI } : {}),
+  VC_TITLE_MODEL: "off",
+  VC_AUTO_TITLE: "off",
+});
+
+async function selftest(name, stepsFile, vault, env = {}) {
   if (only?.length && !only.includes(name)) return;
   await freshAppData();
   const steps = JSON.parse(readFileSync(join(ROOT, "test/selftest", stepsFile), "utf8"));
@@ -99,7 +124,7 @@ async function selftest(name, stepsFile, vault) {
   const resPath = join(OUT, `${name}.result.json`);
   writeFileSync(stepsPath, JSON.stringify(plan, null, 2));
   const t0 = Date.now();
-  const { done } = launch({ VC_SELFTEST: stepsPath, VC_SELFTEST_OUT: resPath, VC_SELFTEST_TIMEOUT: "420" }, name, 480_000);
+  const { done } = launch({ VC_SELFTEST: stepsPath, VC_SELFTEST_OUT: resPath, VC_SELFTEST_TIMEOUT: "420", ...env }, name, 480_000);
   const code = await done;
   const took = `${Math.round((Date.now() - t0) / 1000)} s`;
   if (!existsSync(resPath)) return row("selftest", name, false, `no results file (exit ${code}, ${took}); see ${name}.app.log`);
@@ -171,7 +196,16 @@ async function windowChecks() {
       browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 5000 }).catch(() => null);
       if (!browser) await sleep(1000);
     }
-    if (!browser) return row("window", "opens", false, "WebView2 never answered CDP (remote debugging)");
+    if (!browser) {
+      let procs = "";
+      try {
+        procs = execFileSync("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"name='msedgewebview2.exe'\" | Select-Object -First 1 -ExpandProperty CommandLine"], { encoding: "utf8", timeout: 30000 }).trim();
+      } catch {
+        /* nothing to say */
+      }
+      writeFileSync(join(OUT, "webview2-processes.txt"), procs);
+      return row("window", "opens", false, `WebView2 never answered CDP on ${port} (its browser process: ${procs.slice(0, 200) || "none"})`);
+    }
     const pages = browser.contexts().flatMap((c) => c.pages());
     const page = pages.find((p) => /tauri\.localhost|^tauri:/.test(p.url())) ?? pages[0];
     if (!page) return row("window", "opens", false, `no page among ${pages.length} targets`);
@@ -253,9 +287,10 @@ const guard = async (part, name, fn) => {
 await guard("selftest", "smoke", () => selftest("smoke", "smoke.json"));
 await guard("selftest", "smoke-unicode-path", () => selftest("smoke-unicode-path", "smoke.json", unicode));
 await guard("selftest", "status", () => selftest("status", "status.json"));
-await guard("selftest", "tour", () => selftest("tour", "tour.json", tourVault));
+await guard("selftest", "tour", () => selftest("tour", "tour.json", tourVault, MODEL_ENV()));
 await guard("window", "checks", windowChecks);
 
+fake?.kill();
 const failed = rows.filter((r) => !r.ok);
 const md = [
   `## Windows: the real app (${failed.length ? `${failed.length} FAILED` : "all passed"})`,
