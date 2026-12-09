@@ -43,7 +43,7 @@ describe("box:perf", () => {
 
     const r = await readBoxOffer({ vault: root, stateDir: root }, "box:perf");
     expect(r.ok).toBe(true);
-    expect(Object.keys(r.state!)).toEqual(["builds", "launch"]);
+    expect(Object.keys(r.state!)).toEqual(["builds", "launch", "numbers"]);
     const act = await actBoxOffer({ vault: root, stateDir: root }, "box:perf", "compare", { from: "aaaa", to: "bbbb", marginMs: 10 });
     expect(act.text).toMatch(/chat-panel-open/);
   });
