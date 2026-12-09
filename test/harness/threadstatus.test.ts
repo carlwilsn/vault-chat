@@ -28,7 +28,9 @@ for (const type of ["project"] as const) {
         }));
         assert.match(html, /relative flex items-center gap-1 group pr-0\.5/);
         assert.doesNotMatch(html, /group pr-7/);
-        assert.match(html, /truncate flex-1/);
+        // The dot is right after the name, not pushed out to the "+" (Carl 11-24).
+        assert.doesNotMatch(html, /truncate flex-1 text-\[12\.5px\]/);
+        if (state === "unread") assert.match(html, /must still ellipsize<\/span><span class="shrink-0 h-1\.5 w-1\.5 rounded-full/);
         assert.equal(html.includes('data-el="working"'), state === "running");
         assert.equal(html.includes('title="Done — unseen" role="img"'), state === "unread");
         assert.equal(html.includes("animate-ping"), false);

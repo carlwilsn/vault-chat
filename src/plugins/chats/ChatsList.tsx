@@ -415,7 +415,9 @@ export function ThreadRow({
         )}
         <span
           className={cn(
-            "truncate flex-1 text-[12.5px]",
+            // Not flex-1: the unseen dot sits right after the name, never out by the "+" (Carl 11-24: "I don't like the
+            // placement of this noti icon", the dot at the far right read as part of the "+").
+            "truncate min-w-0 text-[12.5px]",
             selected ? "font-medium" : running || unread ? "text-foreground" : "text-foreground/80",
           )}
         >
