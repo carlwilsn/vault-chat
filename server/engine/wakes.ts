@@ -14,7 +14,11 @@ import type { CutWork } from "./backend";
  *  tried again by itself at this time; `tries` counts the retries, which stop at engine.ts AUTO_RETRIES. */
 /** `cut`: background work a restart of the server (or of the chat's runtime) ended: the chat resumes its workers and
  *  is told in one line (`reason`); engine.ts saveCutWork / recordCutWork. */
-export type Wake = { conv: string; at: number; reason: string; id: string; byCarl?: boolean; limit?: { tries: number }; retry?: { tries: number }; cut?: CutWork };
+/** `ship`: the box's own wait for a ship result (engine.ts shipWake): it fires when `result` is written after `since`
+ *  (or at `at`, the give-up time), and wakes the chat that submitted it; `agent`: the worker that did, which the
+ *  chat resumes with it. */
+export type ShipWait = { name: string; result: string; since: number; thread: string; agent?: { id: string; title: string } };
+export type Wake = { conv: string; at: number; reason: string; id: string; byCarl?: boolean; limit?: { tries: number }; retry?: { tries: number }; cut?: CutWork; ship?: ShipWait };
 
 export function wakesPath(vault: string): string {
   return join(vault, ".vault-chat", "local", "wakes.json");

@@ -43,7 +43,7 @@ import { patchMeta, readConv, allConvs, createConv, newMessageId, emitTo, pictur
 import { workerWorktree } from "../workerWorktree";
 import type { JobsCtl } from "../model/jobs";
 import { MAIN_ID, projectOfThread, projectThreadId, threadKindOf } from "../../src/threads";
-import { addWake, readWakes, removeWakes, nextWakeFor, parseDelay, type Wake } from "./wakes";
+import { addWake, readWakes, removeWakes, nextWakeFor, parseDelay, type ShipWait, type Wake } from "./wakes";
 import { pdfPagesAnswer, pdfPagesSpec, pdfRead, webFetch, webFetchSpec } from "./extraTools";
 import { show, SHOW_DESCRIPTION, SHOW_SCHEMA } from "../show";
 import { pluginOfferTool, pluginOfferToolSpecs } from "../pluginOffersTool";
@@ -244,6 +244,32 @@ export function cutText(w: CutWork): string {
 }
 
 const RESUME_WORKER = "The box restarted under you (an update): the command you were running may have been killed. Re-check its effect, then continue your task where you stopped.";
+
+/** How long the box waits for a ship result before it wakes the chat to look (the gate takes minutes; a queue, longer). */
+export const SHIP_WAIT_MS = 6 * 3_600_000;
+
+/** A ship result is in: written after the request was queued (an older run's file of the same name is not it). */
+export function shipLanded(s: ShipWait): boolean {
+  try {
+    return statSync(s.result).mtimeMs >= s.since - 2_000;
+  } catch {
+    return false;
+  }
+}
+
+/** What the chat is told when a ship result it (or its worker) waits for is in, or the wait gave up. */
+export function shipText(s: ShipWait, body: string | null): string {
+  const first = (body ?? "").split("\n").find((l) => l.trim())?.trim().slice(0, 200) ?? "";
+  const head = body === null ? `No ship result for ${s.name} after ${Math.round(SHIP_WAIT_MS / 3_600_000)} h (${s.result} is not there). Check the ship queue and its log.` : `Ship result for ${s.name} is in (${s.result}):\n${body.slice(0, 1500)}`;
+  if (!s.agent) return `${head}\nYou submitted it: handle it now (on a failure read its .log, fix and submit again; on acceptance finish the change and tell Carl in one line).`;
+  const msg = `Your ship result for ${s.name} is in: ${first || "(empty)"}. Read ${s.result} (on a failure its .log too), then go on: on a failure fix and submit again; on acceptance finish and report.`;
+  return `${head}\nYour worker "${s.agent.title.slice(0, 80)}" submitted it and is not waiting for it. Resume it now: SendMessage {to: "${s.agent.id}", message: ${JSON.stringify(msg)}} (load SendMessage with ToolSearch {query: "select:SendMessage"} if you do not have it). Its report arrives as usual: do not wait for it. Then end your turn with at most one short line.`;
+}
+
+/** What the chat is told when one of its workers stopped, was refused or went quiet (claude/workers.ts stallOf). */
+export function stalledText(w: { id: string; title: string }, why: string): string {
+  return `Your worker "${w.title.slice(0, 80)}" (${w.id}) ${why}. Check it (box:jobs status {id: "${w.id}"}) and resume it now: SendMessage {to: "${w.id}", message: "You stopped before finishing: re-check where you are (and what you were waiting on) and continue your task."}; if it cannot go on (a real block only Carl can lift), tell Carl in one line instead.`;
+}
 
 const INTERRUPTED_TEXT = "⚠️ Interrupted by a restart — the command it was running was killed and may not have finished.";
 
@@ -2778,6 +2804,28 @@ export class Engine {
   }
 
   private onEvent(e: BackendEvent): void {
+    if (e.kind === "workerStalled" || e.kind === "shipSubmitted") {
+      const convId = this.byThread.get(e.threadId);
+      if (!convId) {
+        this.log(`${e.kind} for thread ${e.threadId}, which no chat holds: dropped`);
+        return;
+      }
+      try {
+        if (e.kind === "workerStalled") {
+          // Durable and at once: a turn in the chat that resumes the worker (the line itself is the backend's).
+          addWake(this.d.vault, { conv: convId, at: Date.now(), reason: stalledText(e.worker, e.why) });
+        } else {
+          // The box's own wait for the result: one per result file, fired when it lands (tickWakes).
+          removeWakes(this.d.vault, (w) => w.ship?.result === e.result);
+          const ship: ShipWait = { name: e.name, result: e.result, since: e.since, thread: e.threadId, ...(e.agentId ? { agent: { id: e.agentId, title: e.title || e.agentId } } : {}) };
+          addWake(this.d.vault, { conv: convId, at: e.since + SHIP_WAIT_MS, reason: `ship ${e.name}`, ship });
+          this.log(`waiting for ship result ${e.result} for ${convId}${e.agentId ? ` (worker ${e.agentId})` : ""}`);
+        }
+      } catch (err) {
+        this.log(`could not save the ${e.kind} wake of ${convId}: ${(err as Error).message}`);
+      }
+      return;
+    }
     if (e.kind === "workCut") {
       // A thread's runtime died with background work running (a crash, a kill): taken up again in a moment, by
       // this server, or by the next one when this one is going down (the wake is durable).
@@ -3505,8 +3553,9 @@ export class Engine {
       return;
     }
     const now = Date.now();
-    const due = readWakes(this.d.vault).filter((w) => w.at <= now && !this.firing.has(w.id));
+    const due = readWakes(this.d.vault).filter((w) => (w.at <= now || (w.ship && shipLanded(w.ship))) && !this.firing.has(w.id));
     for (const w of due) {
+      if (w.ship && w.at > now && w.ship.agent && !this.shipReady(w)) continue;
       const l = this.live.get(w.conv);
       if (l?.ask) continue; // waiting on Carl: the wake waits too
       // Held for the limit, and a turn is running (Carl wrote after the reset): that turn has it all.
@@ -3516,6 +3565,30 @@ export class Engine {
       removeWakes(this.d.vault, (x) => x.id === w.id);
       void this.fireWake(w).finally(() => this.firing.delete(w.id));
     }
+  }
+
+  /** When the next look at a landed ship result's worker is due (it was mid-run), by wake id. */
+  private shipLooks = new Map<string, number>();
+
+  /**
+   * A landed ship result for a worker: true when its chat should resume it now. While the worker is mid-run it is
+   * asked again every 15 s (it may read the result itself); one that already read it needs no wake (dropped here).
+   */
+  private shipReady(w: Wake): boolean {
+    const s = w.ship!;
+    if ((this.shipLooks.get(w.id) ?? 0) > Date.now()) return false;
+    const seen = this.d.backend.shipWaiter?.(s.thread, s.agent!.id, `${s.name}.result`, statSync(s.result).mtimeMs) ?? null;
+    if (seen === "busy") {
+      this.shipLooks.set(w.id, Date.now() + 15_000);
+      return false;
+    }
+    this.shipLooks.delete(w.id);
+    if (seen === "saw") {
+      removeWakes(this.d.vault, (x) => x.id === w.id);
+      this.log(`ship result ${s.name}: worker ${s.agent!.id} already read it; no wake`);
+      return false;
+    }
+    return true;
   }
 
   private async fireWake(w: Wake): Promise<void> {
@@ -3530,6 +3603,18 @@ export class Engine {
     if (w.cut) {
       // The chat that ran them takes its cut workers up itself, in its own Claude Code session.
       await this.run(w.conv, cutText(w.cut), "resume", { byCarl: !!w.byCarl, shown: w.reason, ownTurn: true }).catch((e) => this.log(`taking up cut work failed: ${e}`));
+      return;
+    }
+    if (w.ship) {
+      let body: string | null = null;
+      if (shipLanded(w.ship)) {
+        try {
+          body = readFileSync(w.ship.result, "utf8").trim();
+        } catch {
+          body = "";
+        }
+      }
+      await this.run(w.conv, shipText(w.ship, body), "wake", { byCarl: !!w.byCarl, shown: `Ship result for ${w.ship.name}${body === null ? ": none after the wait" : " is in"}`, ownTurn: true }).catch((e) => this.log(`ship wake failed: ${e}`));
       return;
     }
     if (w.retry) {

@@ -69,6 +69,8 @@ export type SessionOptions = {
    * the edit, server/checksBeside.ts).
    */
   onWrote?: (w: { tool: string; file?: string; cwd?: string; agentId?: string }) => Promise<string | void>;
+  /** After a Bash call (the chat's or a worker's, `agentId`): text to hand back to the caller (additionalContext), or null. */
+  onToolDone?: (tool: string, input: Record<string, unknown>, response: unknown, agentId?: string) => string | null;
   settingSources?: Options["settingSources"];
   /**
    * Claude Code summarised the session: what the host wants put back into it.
@@ -134,7 +136,7 @@ export class ClaudeSession {
       disallowedTools: [...(this.o.disallowedTools ?? CLAUDE_BUILTINS_OFF)],
       settingSources: this.o.settingSources ?? [],
       settings: JSON.stringify({ autoMemoryEnabled: false }),
-      ...(this.o.onCompacted || this.o.onPrompt || this.o.onToolUse || this.o.onWrote ? { hooks: this.hooks() } : {}),
+      ...(this.o.onCompacted || this.o.onPrompt || this.o.onToolUse || this.o.onWrote || this.o.onToolDone ? { hooks: this.hooks() } : {}),
       ...this.spawner(),
     };
   }
@@ -266,7 +268,7 @@ export class ClaudeSession {
       settings: JSON.stringify({ autoMemoryEnabled: false }),
       // Two hooks, both for context the session would otherwise miss: what a
       // summary dropped, and memory that changed after the session read it.
-      ...(this.o.onCompacted || this.o.onPrompt || this.o.onToolUse || this.o.onWrote ? { hooks: this.hooks() } : {}),
+      ...(this.o.onCompacted || this.o.onPrompt || this.o.onToolUse || this.o.onWrote || this.o.onToolDone ? { hooks: this.hooks() } : {}),
       ...this.spawner(),
     };
     const q = (this.q = query({ prompt: this.input(), options }));
@@ -328,15 +330,22 @@ export class ClaudeSession {
         },
       ];
     }
-    if (this.o.onWrote) {
+    if (this.o.onWrote || this.o.onToolDone) {
       out.PostToolUse = [
         {
           matcher: "Bash|Write|Edit|MultiEdit|NotebookEdit",
           hooks: [
             async (input) => {
-              const { tool_name: tool, tool_input: args, cwd, agent_id: agentId } = input as { tool_name?: string; tool_input?: { file_path?: unknown }; cwd?: string; agent_id?: string };
+              const { tool_name: tool, tool_input: args, tool_response: response, cwd, agent_id: agentId } = input as { tool_name?: string; tool_input?: Record<string, unknown>; tool_response?: unknown; cwd?: string; agent_id?: string };
               const file = typeof args?.file_path === "string" ? args.file_path : undefined;
-              const additionalContext = (await this.o.onWrote?.({ tool: String(tool ?? ""), ...(file ? { file } : {}), ...(cwd ? { cwd } : {}), ...(agentId ? { agentId } : {}) }).catch(() => undefined)) || "";
+              const wrote = (await this.o.onWrote?.({ tool: String(tool ?? ""), ...(file ? { file } : {}), ...(cwd ? { cwd } : {}), ...(agentId ? { agentId } : {}) }).catch(() => undefined)) || "";
+              let done: string | null = null;
+              try {
+                done = this.o.onToolDone?.(String(tool ?? ""), args ?? {}, response, agentId) ?? null;
+              } catch (e) {
+                this.o.log?.(`after ${tool}: ${(e as Error).message}`);
+              }
+              const additionalContext = [wrote, done].filter(Boolean).join("\n\n");
               return additionalContext ? { hookSpecificOutput: { hookEventName: "PostToolUse" as const, additionalContext } } : {};
             },
           ],

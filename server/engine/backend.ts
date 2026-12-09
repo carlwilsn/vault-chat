@@ -47,6 +47,12 @@ export type BackendEvent =
   /** A thread's runtime ended (a crash, a kill) while background work of its own ran: that work is gone with it.
    * The engine has the conversation take it up again (engine.ts recordCutWork). */
   | { kind: "workCut"; threadId: string; work: CutWork }
+  /** A worker of this thread stopped, was refused or went quiet and its chat does not know (claude/workers.ts stallOf):
+   *  the engine wakes the conversation so it resumes it. */
+  | { kind: "workerStalled"; threadId: string; worker: { id: string; title: string }; why: string }
+  /** This thread (or its worker `agentId`) queued a ship request: the engine waits for `result` (a durable ship wake)
+   *  and wakes the conversation when it lands, so no one sits in a wait loop. */
+  | { kind: "shipSubmitted"; threadId: string; name: string; result: string; since: number; agentId?: string; title?: string }
   /**
    * The API refused this box's sign-in. Raised the moment it is known — which is
    * on the runtime's first RETRY, because a runtime retries a 401 (measured: 8
@@ -254,6 +260,9 @@ export type EngineBackend = {
   endSessions?(): void;
   /** Threads whose sessions this server took over from the last one (the engine maps them to their chats). */
   attachedThreads?(): string[];
+  /** A ship result landed for this worker: "busy" (mid-run: ask later), "saw" (it already has it) or null (stopped
+   *  without it: its chat resumes it). */
+  shipWaiter?(threadId: string, agentId: string, needle: string, since: number): "busy" | "saw" | null;
 
   // -- threads
   /** Open a session for a conversation and return the engine's handle on it (`ref`: where its transcript lives).

@@ -27,6 +27,8 @@ export type TranscriptFacts = {
   lastSaid: string;
   /** Its last message is a finished reply: the model stopped (end_turn) with no tool call open. */
   endedClean: boolean;
+  /** A model call is in flight: its newest entry is the request (an api-request line), with no answer after it. */
+  inferring: boolean;
   /** What it was asked: its first message, clipped (a restart's fresh session starts from it). */
   task: string;
 };
@@ -44,7 +46,7 @@ function brief(name: string, input: any): string {
 
 /** Facts from a transcript's text. Never throws: a torn last line (the file is being written) is skipped. */
 export function transcriptFacts(raw: string, mtimeMs: number): TranscriptFacts {
-  const f: TranscriptFacts = { startedAt: 0, lastAt: 0, toolCalls: 0, lastTool: null, pending: null, files: [], lastSaid: "", endedClean: false, task: "" };
+  const f: TranscriptFacts = { startedAt: 0, lastAt: 0, toolCalls: 0, lastTool: null, pending: null, files: [], lastSaid: "", endedClean: false, inferring: false, task: "" };
   const open = new Map<string, { name: string; at: number; brief: string }>();
   let last: "model" | "tool" | "other" = "other";
   for (const line of raw.split("\n")) {
@@ -61,6 +63,8 @@ export function transcriptFacts(raw: string, mtimeMs: number): TranscriptFacts {
       if (at > f.lastAt) f.lastAt = at;
     }
     const content = Array.isArray(e?.message?.content) ? e.message.content : [];
+    if (e?.type === "api-request") f.inferring = true;
+    else if (e?.type === "assistant" || e?.type === "user") f.inferring = false;
     if (e?.type === "assistant") {
       let called = false;
       for (const b of content) {
@@ -111,6 +115,47 @@ export function deriveState(f: TranscriptFacts, task: TaskView, now: number, idl
   if (!task) return quiet >= ORPHAN_MS ? "interrupted" : "running";
   if (quiet >= idleMs) return "idle";
   return f.pending ? "waiting-tool" : "running";
+}
+
+/** A worker that stopped, was refused or went quiet is said to its chat after this long (report 37, lever 4). */
+export const STALL_MS = 60_000;
+/** A foreground tool call runs at most 10 min (Bash's own cap): one open past this is stuck. */
+export const STUCK_TOOL_MS = 11 * 60_000;
+/** One model call open this long (5 of 3,925 calls passed 60 s, report 37) is hung. */
+export const STUCK_CALL_MS = 5 * 60_000;
+
+/**
+ * Why a worker is dead while its chat thinks it is at work, or null. From what this process saw of it (its latest
+ * notice, how many of its own background tasks are live, a call vault-chat refused it) and its transcript:
+ *  - it stopped to wait on its own background work (an interim notice), that work has ended, and it did not go on;
+ *  - it stopped after vault-chat refused one of its calls (11-26, tilecomposer: blocked by the live-call hook, it
+ *    stopped with "I didn't finish this" and sat 82 min);
+ *  - it is at work, but nothing has moved: no tool call and no model call open for a minute, a tool call open past
+ *    Bash's own 10-minute cap, or one model call open for 5 minutes.
+ */
+export function stallOf(
+  w: { view: NonNullable<TaskView>; children: number; refused?: { at: number; why: string } | null },
+  f: TranscriptFacts,
+  now: number,
+): string | null {
+  const quiet = now - f.lastAt;
+  if (quiet < STALL_MS) return null;
+  const busy = !!f.pending || f.inferring;
+  const st = w.view.status;
+  if (st === "failed" || st === "stopped") return null;
+  if (st === "completed") {
+    // Its final report went to the chat; only a stop right after a refusal is a block the chat may not see as one.
+    if (!w.refused || w.refused.at < f.lastAt - 5 * 60_000 || busy) return null;
+    return `stopped after vault-chat refused one of its calls (${w.refused.why.replace(/\s+/g, " ").slice(0, 200)}), so it is likely blocked, not done`;
+  }
+  if (st === "interim" && !busy) {
+    if (w.children > 0) return null;
+    return `stopped to wait on its own background work, and that work has ended without it going on (a wait or monitor that died?)`;
+  }
+  if (f.pending) return quiet >= STUCK_TOOL_MS ? `has been stuck on one tool call (${f.pending.name} ${f.pending.brief}) for ${Math.round(quiet / 60_000)} min` : null;
+  if (f.inferring) return quiet >= STUCK_CALL_MS ? `has been stuck on one model call for ${Math.round(quiet / 60_000)} min` : null;
+  if (f.endedClean) return null; // its report is on the way (the notice follows the stop)
+  return `has done nothing for ${Math.round(quiet / 60_000)} min: no tool call or model call open, and no report`;
 }
 
 export type WorkerRow = { id: string; title: string; state: WorkerState; facts: TranscriptFacts; note?: string };

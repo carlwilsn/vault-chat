@@ -4,7 +4,7 @@ import { describe, expect, it, afterAll } from "vitest";
 import { mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deriveState, formatWorker, formatWorkers, readWorkers, transcriptFacts, type TaskView } from "../engine/claude/workers";
+import { deriveState, formatWorker, formatWorkers, readWorkers, stallOf, STALL_MS, transcriptFacts, type TaskView } from "../engine/claude/workers";
 import { ClaudeTranslator, noticeKind, workerNoticeText } from "../engine/claude/translate";
 
 const T0 = Date.parse("2026-11-14T10:00:00Z");
@@ -124,5 +124,57 @@ describe("notification kinds", () => {
     expect(t.taskView("w1")?.status).toBe("completed");
     expect(t.openWorkers()).toEqual([]);
     expect(t.taskView("never")).toBeNull();
+  });
+});
+
+// No silent dead worker (report 37, lever 4): what the box's 15 s watch (backend.ts watchWorkers) calls dead.
+describe("stallOf", () => {
+  const apiReq = (s: number) => JSON.stringify({ type: "api-request", timestamp: iso(s) });
+  const interim = finished; // it ended its turn ("waiting on its own work"); the notice said interim
+  const v = (status: NonNullable<TaskView>["status"]) => ({ status, at: T0 });
+  it("an interim worker whose own background work ended and that did not go on is dead after a minute", () => {
+    const f = facts(interim);
+    expect(stallOf({ view: v("interim"), children: 1 }, f, at(30) + 10 * 60_000)).toBeNull();
+    expect(stallOf({ view: v("interim"), children: 0 }, f, at(30) + STALL_MS - 1000)).toBeNull();
+    expect(stallOf({ view: v("interim"), children: 0 }, f, at(30) + STALL_MS)).toMatch(/background work.*ended/);
+    // Resumed by its child's end and mid-call: at work, not dead.
+    expect(stallOf({ view: v("interim"), children: 0 }, facts(pendingTool), at(20) + 2 * 60_000)).toBeNull();
+  });
+  it("a worker that stopped right after vault-chat refused its call is blocked; a plain finished one is not", () => {
+    const f = facts(finished);
+    expect(stallOf({ view: v("completed"), children: 0 }, f, at(30) + 5 * 60_000)).toBeNull();
+    expect(stallOf({ view: v("completed"), children: 0, refused: { at: at(25), why: "Not on a live call" } }, f, at(30) + 30_000)).toBeNull();
+    expect(stallOf({ view: v("completed"), children: 0, refused: { at: at(25), why: "Not on a live call" } }, f, at(30) + STALL_MS)).toMatch(/refused.*Not on a live call/);
+    // A refusal long before its end is not why it stopped.
+    expect(stallOf({ view: v("completed"), children: 0, refused: { at: at(25) - 20 * 60_000, why: "x" } }, f, at(30) + STALL_MS)).toBeNull();
+  });
+  it("a running worker: a long tool call is fine up to Bash's own cap, a model call up to 5 min, nothing open is idle at a minute", () => {
+    expect(stallOf({ view: v("running"), children: 0 }, facts(pendingTool), at(20) + 9 * 60_000)).toBeNull();
+    expect(stallOf({ view: v("running"), children: 0 }, facts(pendingTool), at(20) + 12 * 60_000)).toMatch(/stuck on one tool call \(Bash npm test\)/);
+    const thinking = facts(working + apiReq(12) + "\n");
+    expect(thinking.inferring).toBe(true);
+    expect(stallOf({ view: v("running"), children: 0 }, thinking, at(12) + 3 * 60_000)).toBeNull();
+    expect(stallOf({ view: v("running"), children: 0 }, thinking, at(12) + 6 * 60_000)).toMatch(/model call/);
+    expect(facts(working).inferring).toBe(false);
+    expect(stallOf({ view: v("running"), children: 0 }, facts(working), at(10) + STALL_MS)).toMatch(/done nothing/);
+    // Its report is on the way.
+    expect(stallOf({ view: v("running"), children: 0 }, facts(finished), at(30) + STALL_MS)).toBeNull();
+  });
+});
+
+describe("the translator's view of a worker's own background work", () => {
+  const sys = (m: Record<string, unknown>) => ({ type: "system", session_id: "s", uuid: "u", ...m });
+  it("counts a worker's live children, and a restart takes an interim worker up for resuming", () => {
+    const t = new ClaudeTranslator();
+    t.step(sys({ subtype: "task_started", task_id: "w1", description: "Ship the fix", task_type: "local_agent" }) as any);
+    t.step(sys({ subtype: "task_started", task_id: "m1", description: "gates finish", task_type: "monitor", parent_task_id: "w1" }) as any);
+    t.step(sys({ subtype: "background_tasks_changed", tasks: [{ task_id: "m1", task_type: "monitor", description: "gates finish", parent_task_id: "w1" }] }) as any);
+    t.step(sys({ subtype: "task_notification", task_id: "w1", status: "completed", summary: 'Agent "Ship the fix" is waiting on its own background work', output_file: "/tmp/w1" }) as any);
+    expect(t.workerViews()).toEqual([{ id: "w1", title: "Ship the fix", view: expect.objectContaining({ status: "interim" }), children: 1 }]);
+    // Its monitor dies with the process: the cut names the worker to resume, not only the command.
+    const cut = t.takeRunning();
+    expect(cut.workers).toEqual([{ id: "w1", title: "Ship the fix" }]);
+    expect(cut.commands).toEqual([{ id: "m1", title: "gates finish" }]);
+    expect(t.takeRunning().workers).toEqual([]);
   });
 });

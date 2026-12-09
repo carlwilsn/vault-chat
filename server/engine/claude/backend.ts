@@ -26,9 +26,9 @@
 // handed in rather than copied.
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { readWorkers, recentRows, sessionDirs, type WorkerRow } from "./workers";
+import { readWorkers, recentRows, sessionDirs, stallOf, subagentDirs, transcriptFacts, type WorkerRow } from "./workers";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   ThreadUnknownError,
@@ -287,6 +287,9 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
   private h: Handlers | null = null;
   private started = false;
   private reaper: NodeJS.Timeout | null = null;
+  private watcher: NodeJS.Timeout | null = null;
+  /** The last call vault-chat's policy refused each worker (by agent id): a worker that stops right after is blocked. */
+  private refused = new Map<string, { at: number; why: string }>();
   /** Compacting a thread: waiting for the end of Claude Code's /compact, and what it said on the way. */
   private compactWaits = new Map<string, { end: () => void; landed: boolean; error: string | null }>();
   /** The last rate limit Claude Code reported (the host backs wakes off until it resets). */
@@ -339,6 +342,15 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     mkdirSync(dirname(this.o.paths.threadsFile), { recursive: true });
     this.reaper = setInterval(() => this.reapIdle(), 60_000);
     this.reaper.unref?.();
+    // A worker that stops, is refused or goes quiet is noticed within about a minute (watchWorkers).
+    this.watcher = setInterval(() => {
+      try {
+        this.watchWorkers();
+      } catch (e) {
+        this.log(`worker watch: ${(e as Error).message}`);
+      }
+    }, Number(process.env.VC_WORKER_WATCH_MS) || 15_000);
+    this.watcher.unref?.();
     this.log(`Claude Code ${this.version} at ${this.o.install.cli} (${this.o.install.source})`);
     // Sessions the last server handed over (their CLIs kept running under their relays): taken up once the engine has
     // mapped their threads (attachedThreads), right after this.
@@ -509,6 +521,8 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     this.spare = null;
     if (this.reaper) clearInterval(this.reaper);
     this.reaper = null;
+    if (this.watcher) clearInterval(this.watcher);
+    this.watcher = null;
     for (const id of [...this.live.keys()]) this.closeLive(id);
   }
 
@@ -1159,7 +1173,10 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
             onToolUse: async (tool: string, input: Record<string, unknown>, from: { agentId?: string }) => {
               const w = this.o.walls?.() ?? { denyRead: [], denyWrite: [] };
               const why = ruleOnToolUse(tool, input, { cwd: t.cwd, home: process.env.HOME ?? "/", ...w });
-              if (why) return why;
+              if (why) {
+                if (from.agentId) this.refused.set(from.agentId, { at: Date.now(), why });
+                return why;
+              }
               // A live call: the talker's own foreground shell step is held to a few seconds (the voice never goes
               // quiet behind it); writing and background work run as always (filePolicy.ts onCallStep).
               const capped = onCallStep(tool, input, from.agentId);
@@ -1177,6 +1194,8 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         // The typecheck of the tree it edits runs beside it: what it has not seen yet comes back with this call.
         return checkedBeside({ who: `${threadId}/${w.agentId ?? ""}`, cwd: w.cwd ?? t.cwd, ...(w.file ? { file: w.file } : {}) }).catch(() => "");
       },
+      // A ship request queued by this chat or one of its workers: the box waits for its result (engine.ts ship wakes).
+      onToolDone: (tool, input, response, agentId) => this.shipSubmitted(threadId, tool, input, response, agentId),
       onPrompt: async () => {
         const live = this.live.get(threadId);
         if (!live) return "";
@@ -1502,32 +1521,89 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     return sessionDirs(this.o.paths.configDir, sessionId).map((d) => (existsSync(join(d, "subagents")) ? join(d, "subagents") : d));
   }
 
-  /** A worker quiet for 10 min is said once in its chat (a quiet line; the agent decides: JobStatus, resume, stop). */
-  private flagIdleWorkers(): void {
-    const now = Date.now();
+  /** One worker's transcript, read from its own file (null: no transcript yet). */
+  private workerFile(sessionId: string, id: string): { raw: string; mtimeMs: number } | null {
+    for (const dir of subagentDirs(this.o.paths.configDir, sessionId)) {
+      const file = join(dir, `agent-${id}.jsonl`);
+      try {
+        if (existsSync(file)) return { raw: readFileSync(file, "utf8"), mtimeMs: statSync(file).mtimeMs };
+      } catch {
+        /* torn or gone: next tick */
+      }
+    }
+    return null;
+  }
+
+  /**
+   * No silent dead worker (report 37, lever 4): every 15 s, each worker this process knows of is weighed (workers.ts
+   * stallOf); one that stopped waiting on background work that ended, stopped right after a refusal, or went quiet
+   * is said once in its chat (a quiet line) and wakes it (the engine's durable wake), so the chat resumes it within
+   * about a minute instead of whenever someone looks.
+   */
+  watchWorkers(now = Date.now()): void {
     for (const [threadId, live] of this.live) {
       const t = this.threads[threadId];
       if (!t?.sessionId) continue;
-      const open = live.translator.openWorkers();
-      if (!open.length) continue;
-      const mine = new Set(open.map((w) => w.id));
-      for (const r of readWorkers(this.o.paths.configDir, t.sessionId, (id) => live.translator.taskView(id), now)) {
-        const key = `${t.sessionId}:${r.id}:${r.facts.lastAt}`;
-        if (r.state !== "idle" || !mine.has(r.id) || this.flagged.has(key)) continue;
+      for (const w of live.translator.workerViews()) {
+        if (w.view.status === "failed" || w.view.status === "stopped") continue;
+        const refused = this.refused.get(w.id) ?? null;
+        if (w.view.status === "completed" && !refused) continue;
+        const file = this.workerFile(t.sessionId, w.id);
+        if (!file) continue;
+        const f = transcriptFacts(file.raw, file.mtimeMs);
+        const why = stallOf({ ...w, refused }, f, now);
+        const key = `${t.sessionId}:${w.id}:${f.lastAt}`;
+        if (!why || this.flagged.has(key)) continue;
         this.flagged.add(key);
-        this.writeUserEntry(t, `Worker idle for ${Math.round((now - r.facts.lastAt) / 60_000)} min, not finished (check box:jobs status {id: "${r.id}"}): ${r.title}`.slice(0, 300), { v: 1, clientId: `worker-${randomUUID()}`, via: "wake" }, []);
+        this.refused.delete(w.id);
+        this.log(`worker ${w.id} of ${threadId} ${why}: waking its chat`);
+        this.writeUserEntry(t, `Worker ${why} (box:jobs status {id: "${w.id}"}): ${w.title}`.slice(0, 300), { v: 1, clientId: `worker-${randomUUID()}`, via: "wake" }, []);
+        this.ev({ kind: "workerStalled", threadId, worker: { id: w.id, title: w.title }, why });
       }
     }
+  }
+
+  /**
+   * After a Bash call: a ship request it queued (~/agent-work/<project>/bin/submit says "submitted <...>/ship-requests/
+   * <name>.req") becomes the box's own wait for <...>/ship-results/<name>.result (engine.ts, a durable ship wake): the
+   * submitter is told not to wait, so no worker sits in a wait loop that a restart kills.
+   */
+  private shipSubmitted(threadId: string, tool: string, input: Record<string, unknown>, response: unknown, agentId?: string): string | null {
+    if (tool !== "Bash" || !/\bsubmit\b/.test(String(input?.command ?? ""))) return null;
+    const out = typeof response === "string" ? response : JSON.stringify(response ?? "");
+    const m = /submitted (\/[^\s"\\]+\/ship-requests\/([\w.-]+)\.req)/.exec(out);
+    if (!m) return null;
+    const name = m[2]!;
+    const result = join(dirname(dirname(m[1]!)), "ship-results", `${name}.result`);
+    const title = agentId ? (this.live.get(threadId)?.translator.workerViews().find((w) => w.id === agentId)?.title ?? agentId) : "";
+    this.ev({ kind: "shipSubmitted", threadId, name, result, since: Date.now(), ...(agentId ? { agentId, title } : {}) });
+    return (
+      `vault-chat: the box now waits for ${result} and wakes ${agentId ? "your chat, which resumes you with it," : "you"} the moment it lands. ` +
+      `Do not wait for it yourself (no wait loop, Monitor or StartJob): finish what else this change needs, then end your turn with one line saying it is submitted.`
+    );
+  }
+
+  /**
+   * A ship result landed for a worker: whether its chat should resume it now. "busy": it is mid-run (a tool or model
+   * call open), so ask again later; "saw": its transcript names the result since it landed (it read it, or its own
+   * wait reported it); null: it is stopped and has not seen it.
+   */
+  shipWaiter(threadId: string, agentId: string, needle: string, since: number): "busy" | "saw" | null {
+    const sessionId = this.threads[threadId]?.sessionId;
+    const file = sessionId ? this.workerFile(sessionId, agentId) : null;
+    if (!file) return null;
+    for (const line of file.raw.split("\n")) {
+      if (!line.includes(needle)) continue;
+      const at = Date.parse(/"timestamp":"([^"]+)"/.exec(line)?.[1] ?? "") || 0;
+      if (at >= since) return "saw";
+    }
+    const f = transcriptFacts(file.raw, file.mtimeMs);
+    return (f.pending || f.inferring) && Date.now() - f.lastAt < 15 * 60_000 ? "busy" : null;
   }
 
   private reapIdle(): void {
     const idle = this.o.idleMs ?? 10 * 60_000;
     const now = Date.now();
-    try {
-      this.flagIdleWorkers();
-    } catch (e) {
-      this.log(`idle worker check: ${(e as Error).message}`);
-    }
     // A session with a wakeup or cron job of its own pending stays warm: closing it would drop the wakeup.
     for (const live of [...this.live.values()]) if (!live.turnId && !live.translator.workers() && live.translator.scheduledUntil(now) <= now && now - live.lastUsed > idle) this.closeLive(live.id);
   }

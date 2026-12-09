@@ -210,6 +210,8 @@ export class ClaudeTranslator {
   private level = false;
   /** What this process saw of each background task: its latest notice (the evidence workers.ts weighs against the transcript). */
   private views = new Map<string, NonNullable<TaskView>>();
+  /** Which worker launched a background task (Claude Code's parent_task_id): a worker's own shells and monitors. */
+  private parents = new Map<string, string>();
   /** The host asked for this turn to end (see expectInterrupt). */
   private stopping = false;
   /**
@@ -545,6 +547,7 @@ export class ClaudeTranslator {
       silent: [...this.silent],
       noticed: [...this.noticed].slice(-200),
       views: [...this.views],
+      parents: [...this.parents],
       schedules: this.schedules,
     };
   }
@@ -558,6 +561,7 @@ export class ClaudeTranslator {
     this.silent = new Set(s.silent ?? []);
     this.noticed = new Set(s.noticed ?? []);
     this.views = new Map(s.views ?? []);
+    this.parents = new Map(s.parents ?? []);
     this.schedules = (s.schedules ?? []).filter((x) => x && typeof x.until === "number");
   }
 
@@ -583,9 +587,36 @@ export class ClaudeTranslator {
    */
   takeRunning(): { workers: { id: string; title: string }[]; commands: { id: string; title: string }[] } {
     const out = { workers: [] as { id: string; title: string }[], commands: [] as { id: string; title: string }[] };
+    this.workerViews(); // marks a worker that reported with its own work still running as interim
     for (const id of this.running) (this.silent.has(id) ? out.commands : out.workers).push({ id, title: this.tasks.get(id) || id });
+    // A worker that stopped to wait on its own background work (an interim notice) is not in Claude Code's live list,
+    // but the work it waits on dies here with this process, and nothing would wake it again (12-02, chat-move: its
+    // Monitor on the gates died with an update and it sat 1.7 h): it is resumed with the rest.
+    for (const [id, v] of this.views) {
+      if (v.status !== "interim" || this.running.has(id) || this.silent.has(id)) continue;
+      out.workers.push({ id, title: this.tasks.get(id) || id });
+      this.views.set(id, { status: "stopped", at: Date.now(), reason: "worker_restart" });
+    }
     this.running.clear();
     return out;
+  }
+
+  /**
+   * The workers this process knows of, for the box's watch (backend.ts watchWorkers): each with its latest notice
+   * and how many of its own background tasks (shells, monitors, agents it launched) are live now.
+   */
+  workerViews(): { id: string; title: string; view: NonNullable<TaskView>; children: number }[] {
+    const kids = new Map<string, number>();
+    for (const id of this.running) {
+      const p = this.parents.get(id);
+      if (p) kids.set(p, (kids.get(p) ?? 0) + 1);
+    }
+    // A worker that reported while its own background work runs is waiting on it, whatever its summary says (the
+    // CLI's wording for that has changed between versions): kept as interim until a later notice for it.
+    for (const [id, v] of this.views) if (v.status === "completed" && (kids.get(id) ?? 0) > 0) this.views.set(id, { ...v, status: "interim" });
+    return [...this.views]
+      .filter(([id]) => !this.silent.has(id))
+      .map(([id, view]) => ({ id, title: this.tasks.get(id) || id, view, children: kids.get(id) ?? 0 }));
   }
 
   private workerNotice(m: any): Emit[] {
@@ -597,6 +628,7 @@ export class ClaudeTranslator {
     if (finalNotice(status, summary)) this.running.delete(taskId);
     const kind = noticeKind(status, summary, m.reason);
     if (taskId && kind) this.views.set(taskId, { status: kind === "interim" ? "interim" : kind === "finished" ? "completed" : kind === "failed" ? "failed" : "stopped", at: Date.now(), ...(m.reason ? { reason: String(m.reason) } : {}) });
+    if (kind === "finished") this.workerViews(); // its own background work still running: interim, not done
     if (m.ambient || m.skip_transcript || this.silent.has(taskId)) return [];
     const text = workerNoticeText(this.tasks.get(taskId) ?? "", status, summary, m.reason);
     const key = `${taskId}\n${text}`;
@@ -610,6 +642,7 @@ export class ClaudeTranslator {
       // The live set, whole (REPLACE semantics): what is not in it is not running, whatever notice was missed.
       this.level = true;
       this.running = new Set(m.tasks.filter((x: any) => x?.task_id && !x.ambient).map((x: any) => String(x.task_id)));
+      for (const x of m.tasks) if (x?.task_id && x.parent_task_id) this.parents.set(String(x.task_id), String(x.parent_task_id));
       return [];
     }
     if (m.subtype === "task_updated") {
@@ -623,6 +656,7 @@ export class ClaudeTranslator {
       // Remember what the worker was asked to do: the notice names it by that, not by its report.
       if (m.task_id && !m.ambient && !m.skip_transcript) {
         this.tasks.set(String(m.task_id), String(m.description ?? "").trim());
+        if (m.parent_task_id) this.parents.set(String(m.task_id), String(m.parent_task_id));
         // With Claude Code's own list, a task is live when that list says so (it joins it before this start).
         if (!this.level) this.running.add(String(m.task_id));
         this.views.set(String(m.task_id), { status: "running", at: Date.now() });
@@ -792,6 +826,8 @@ export type TranslatorSnapshot = {
   silent: string[];
   noticed: string[];
   views: [string, NonNullable<TaskView>][];
+  /** Which worker launched each background task (Claude Code's parent_task_id). */
+  parents?: [string, string][];
   schedules: { kind: "wakeup" | "cron"; until: number }[];
 };
 
