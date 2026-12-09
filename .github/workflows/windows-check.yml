@@ -10,7 +10,8 @@ name: windows-check
 #
 # When: the shell's ship calls it (ship.yml windows_check) and the release is published only when it passes; on its
 # own on a push to main that changes the interface (src/, phone/, preview/), nightly, by hand, and for a pushed tag
-# win-lab-<anything> (checks that commit, unshipped, before it is submitted).
+# win-lab-<anything> (checks that commit, unshipped, before it is submitted; a tag with "app-only" in it runs only
+# the real-app part).
 # Cost: the repo is public, so GitHub-hosted runner minutes are free (checked 12-09); a newer push cancels an older
 # interface run.
 # Read results on the box: gh run list -R carlwilsn/vault-chat -w windows-check; gh run view <id> --log-failed
@@ -96,7 +97,7 @@ jobs:
       # Judged against the same scenarios on Linux (the verdict job): a scenario failing only here is a Windows bug.
       - name: Every harness scenario in Edge
         id: scenarios
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !contains(github.ref_name, 'app-only') }}
         timeout-minutes: 60
         shell: bash
         run: bash preview/tools/scenarios-ci.sh "$PROOF/scenarios"
@@ -111,6 +112,7 @@ jobs:
 
   # The same scenarios in Chromium on Linux, the baseline the verdict compares Windows with.
   linux_scenarios:
+    if: ${{ !contains(github.ref_name, 'app-only') }}
     runs-on: ubuntu-latest
     timeout-minutes: 70
     concurrency:
@@ -140,7 +142,7 @@ jobs:
   # harness's own rot, listed in the summary but not blocking (Linux checks catch it, or nothing does).
   verdict:
     needs: [windows, linux_scenarios]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !contains(github.ref_name, 'app-only') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

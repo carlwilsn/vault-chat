@@ -35,9 +35,28 @@ const row = (part, name, ok, detail) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // The app's own data, so every launch starts as a fresh install (WebView2's localStorage keeps the last vault).
-function freshAppData() {
+// WebView2's processes outlive the app for a moment and hold their files: they are ended first, then it is retried.
+async function freshAppData() {
   for (const base of [process.env.LOCALAPPDATA, process.env.APPDATA]) {
-    if (base) rmSync(join(base, "com.vault-chat.app"), { recursive: true, force: true });
+    if (!base) continue;
+    const dir = join(base, "com.vault-chat.app");
+    for (let i = 0; ; i++) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+        break;
+      } catch (e) {
+        if (i >= 10) {
+          console.log(`(could not clear ${dir}: ${e.code ?? e}; the next launch keeps its data)`);
+          break;
+        }
+        try {
+          execFileSync("taskkill", ["/IM", "msedgewebview2.exe", "/F"], { stdio: "ignore" });
+        } catch {
+          /* none left */
+        }
+        await sleep(1000);
+      }
+    }
   }
 }
 
@@ -71,7 +90,7 @@ function kill(pid) {
 // ── 1. Self-tests ────────────────────────────────────────────────────────────
 async function selftest(name, stepsFile, vault) {
   if (only?.length && !only.includes(name)) return;
-  freshAppData();
+  await freshAppData();
   const steps = JSON.parse(readFileSync(join(ROOT, "test/selftest", stepsFile), "utf8"));
   const plan = Array.isArray(steps) ? { steps } : steps;
   if (vault) plan.vault = vault;
@@ -129,7 +148,7 @@ const place = (h, r) => ps(`[W]::ShowWindow([IntPtr]${h}, ${SW.RESTORE}) | Out-N
 
 async function windowChecks() {
   if (only?.length && !only.includes("window")) return;
-  freshAppData();
+  await freshAppData();
   const port = 9333;
   const stepsPath = join(OUT, "window.steps.json");
   // Held open: the window paints, its server answers, then a long wait while the checks below move it.
@@ -223,11 +242,19 @@ const unicode = join(tmpdir(), "My Vault ü日本", "Notes Ä é");
 const tourVault = join(tmpdir(), "Tour Vault");
 rmSync(tourVault, { recursive: true, force: true });
 cpSync(join(ROOT, "test/selftest/tour-vault"), tourVault, { recursive: true });
-await selftest("smoke", "smoke.json");
-await selftest("smoke-unicode-path", "smoke.json", unicode);
-await selftest("status", "status.json");
-await selftest("tour", "tour.json", tourVault);
-await windowChecks();
+// One check's own crash is its failure, never the end of the others.
+const guard = async (part, name, fn) => {
+  try {
+    await fn();
+  } catch (e) {
+    row(part, name, false, `crashed: ${String(e?.message ?? e).split("\n")[0]}`);
+  }
+};
+await guard("selftest", "smoke", () => selftest("smoke", "smoke.json"));
+await guard("selftest", "smoke-unicode-path", () => selftest("smoke-unicode-path", "smoke.json", unicode));
+await guard("selftest", "status", () => selftest("status", "status.json"));
+await guard("selftest", "tour", () => selftest("tour", "tour.json", tourVault));
+await guard("window", "checks", windowChecks);
 
 const failed = rows.filter((r) => !r.ok);
 const md = [
