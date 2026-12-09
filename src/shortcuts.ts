@@ -81,6 +81,7 @@ export const SHORTCUTS = [
     where: "popovers, panels, dialogs, a capture, the open background-tasks list, a web page shown full window",
     files: [
       "src/fileChip.tsx",
+      "src/LinkChoice.tsx",
       "src/App.tsx",
       "src/InlineWebPage.tsx",
       "src/ChatsPanel.tsx",
