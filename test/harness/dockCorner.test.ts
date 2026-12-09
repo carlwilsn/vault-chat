@@ -51,7 +51,14 @@ const lo = await import("../../src/layoutOps.ts");
 const { TileArea } = await import("../../src/TileArea.tsx");
 const sizes: number[][] = [];
 lo.registerOuterResize((s) => void sizes.push(s));
-const tick = () => new Promise((r) => setTimeout(r, 30));
+// React flushes effects on its own schedule (later on a loaded machine): wait for what the screen shows, not a fixed time.
+async function waitFor(what: string, fn: () => boolean, ms = 8000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!fn()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for: ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
 after(() => fs.rmSync(vault, { recursive: true, force: true }));
 
 test("a top and a bottom half beside the docked chat: their line's crossing with the chat's edge drags both", async () => {
@@ -59,7 +66,7 @@ test("a top and a bottom half beside the docked chat: their line's crossing with
   useTiles.setState({ slots: [{ id: "a", rect: { x: 0, y: 0, w: 2, h: 1 }, content: null }, { id: "b", rect: { x: 0, y: 1, w: 2, h: 1 }, content: null }], split: { ...HALF_SPLIT } });
   const root = createRoot(document.getElementById("app")!);
   root.render(createElement(TileArea));
-  await tick();
+  await waitFor("a corner on the chat's edge", () => !!document.querySelector("[data-dock]"));
   try {
     const j = document.querySelector('[data-dock]') as any;
     assert.ok(j, "a corner on the chat's edge");
@@ -76,8 +83,7 @@ test("a top and a bottom half beside the docked chat: their line's crossing with
     assert.equal(sizes.at(-1)![2], 500, "the chat's edge follows the pointer: 1400 - 900");
     // The chat closed: no corner on its edge.
     useStore.setState({ rightCollapsed: true });
-    await tick();
-    assert.equal(document.querySelector('[data-dock]'), null);
+    await waitFor("the corner gone with the chat closed", () => !document.querySelector("[data-dock]"));
   } finally {
     root.unmount();
   }
