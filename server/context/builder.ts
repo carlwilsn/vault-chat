@@ -9,7 +9,9 @@ import { MEMORY_REL, loadedMemory, projectMemoryNote } from "./memory";
 import { threadKindOf } from "../../src/threads";
 import type { ContextConv, RolloverInfo } from "./types";
 import { agentKeyEnvNames } from "../keys";
-import { ENGINE_ROLE_PROMPT, PRACTICE_PROMPT } from "../engine/prompt";
+import { ENGINE_ROLE_PROMPT } from "../engine/prompt";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, dirname } from "node:path";
 
 /** Memory: what to save, where, and what wins (reports/Project memory SOTA research.md, section 8). */
 export const MEMORY_RULE = `# Memory
@@ -68,7 +70,34 @@ export function rulesPrefixForTurn(conv?: ContextConv): string {
 }
 
 /** One part of what goes in front of a turn: ENGINE sends a section again only when its text changed (or after a compaction). */
-export type TurnSection = { key: "rules" | "memory" | "project" | "projects" | "folder"; text: string };
+export type TurnSection = { key: "rules" | "memory" | "project" | "projects" | "folder" | "constitution"; text: string };
+
+/** The vault-chat vault on this box: the registered vault named vault-chat, else the main vault's sibling. */
+function vaultChatVault(): string {
+  const c = ctxConfig();
+  const roots = c.vaults?.() ?? [];
+  return roots.find((r) => basename(r) === "vault-chat") ?? join(dirname(c.vault), "vault-chat");
+}
+
+/**
+ * vault-chat's constitution (Carl's Principles.md, then Practice.md: how it works now), read from the vault-chat
+ * vault's Constitution/ each turn, so his edits land without a ship. Only vault-chat's own project thread gets it;
+ * a missing file is skipped with a log line, never a failed turn.
+ */
+export function constitutionSection(): string {
+  const dir = join(vaultChatVault(), "Constitution");
+  const parts: string[] = [];
+  for (const f of ["Principles.md", "Practice.md"]) {
+    const path = join(dir, f);
+    try {
+      if (existsSync(path)) parts.push(readFileSync(path, "utf8").trim());
+      else console.warn(`[context] constitution: ${path} is missing; skipped`);
+    } catch (e) {
+      console.warn(`[context] constitution: ${path} unreadable (${(e as Error).message}); skipped`);
+    }
+  }
+  return parts.length ? `<constitution dir="${dir}">\nvault-chat's constitution: every change to vault-chat serves Principles.md (Carl's, frozen); Practice.md is how it works now, open to change.\n\n${parts.join("\n\n---\n\n")}\n</constitution>` : "";
+}
 
 /**
  * What a thread is given with its turns, each part re-sent only when it changed: the rules, the
@@ -87,6 +116,10 @@ export function turnSections(conv: ContextConv, o: { folder?: { rel: string; out
       : `<memory file="${MEMORY_REL}">(empty)</memory>`,
   });
   const p = conv.project ? readProject(conv.project) : null;
+  if (p?.slug === "vault-chat") {
+    const c = constitutionSection();
+    if (c) out.push({ key: "constitution", text: c });
+  }
   if (p) {
     const rel = join(p.dir, PROJECT_NOTES_FILE).split("\\").join("/");
     const notes = p.notes.trim() ? cap(p.notes, caps.project, `the rest is in ${rel}`) : "(empty)";
@@ -149,8 +182,6 @@ export function buildDeveloperInstructions(conv: ContextConv, opts: BuildOptions
   const kind = threadKindOf(conv as { id: string; kind?: unknown });
   if (p) {
     out.push(`# This thread: project ${p.name}\n\nThis is the thread of Carl's project "${p.name}", the folder ${p.folder}. Its AGENTS.md (his instructions) is loaded; its memory (${PROJECT_DIR}/${PROJECT_NOTES_FILE}) comes with your turns, sent again whenever it changes. Other projects' memory is not yours here. ${PROJECTS_RULE}`);
-    // How vault-chat works now (Constitution/Practice.md): only its own project thread builds vault-chat.
-    if (p.slug === "vault-chat") out.push(PRACTICE_PROMPT);
   } else if (kind === "main") {
     out.push(`# This thread: Main\n\nThis is Main, Carl's one main conversation: his laptop and voice calls continue it, whatever folder he has open, and it does not end (compaction keeps it bounded; Carl's Clear gives him a fresh view). When a result lands while he is on another subject, name the topic it belongs to. Carl's projects (each one's folder) come with your turns; no project's memory is loaded here. ${PROJECTS_RULE}`);
   } else {

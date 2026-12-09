@@ -5,7 +5,7 @@
 // (server/context/projects.ts): a new one never makes agent-projects/, and `projects migrate` moves the old ones.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmp, cleanup } from "./helpers";
 import { realpathSync } from "node:fs";
@@ -73,22 +73,32 @@ describe("what the agent is told", () => {
     expect(buildDeveloperInstructions({ id: "project-coconut", project: "coconut" })).toContain(`This is the thread of Carl's project "Coconut", the folder ${realpathSync(join(v, "Coconut"))}.`);
   });
 
-  it("how vault-chat works now (Practice.md) goes only to vault-chat's own project thread; every thread gets the principles", async () => {
-    const { buildDeveloperInstructions } = await import("../context");
-    const { PRACTICE_PROMPT } = await import("../engine/prompt");
+  it("vault-chat's constitution is read from the vault-chat vault, only for its own project thread", async () => {
+    const { buildDeveloperInstructions, turnSections } = await import("../context");
     const v = join(root, "v2");
+    const vc = join(root, "vault-chat");
     mkdirSync(join(v, ".vault-chat"), { recursive: true });
-    configureContext({ vault: v });
+    mkdirSync(join(vc, "Constitution"), { recursive: true });
+    writeFileSync(join(vc, "Constitution", "Principles.md"), "# vault-chat\n\n1. Code is fluid. P-TEXT");
+    writeFileSync(join(vc, "Constitution", "Practice.md"), "# How it works now\n\nQ-TEXT");
+    configureContext({ vault: v, vaults: () => [v, vc] });
     createProject("vault-chat");
     createProject("Coconut");
-    const vc = buildDeveloperInstructions({ id: "project-vault-chat", project: "vault-chat" });
-    expect(vc).toContain(PRACTICE_PROMPT);
-    expect(vc).toContain("# vault-chat's principles");
+    const sec = (conv: any) => turnSections(conv).find((x) => x.key === "constitution")?.text ?? "";
+    const own = sec({ id: "project-vault-chat", project: "vault-chat" });
+    expect(own).toContain("P-TEXT");
+    expect(own).toContain("Q-TEXT");
     for (const conv of [{ id: "project-coconut", project: "coconut" }, { id: "main" }]) {
+      expect(sec(conv)).toBe("");
       const t = buildDeveloperInstructions(conv as any);
-      expect(t).toContain("1. Code is fluid.");
-      expect(t).not.toContain("# How vault-chat works now");
+      expect(t).not.toContain("1. Code is fluid.");
+      expect(t).toContain("Constitution/");
     }
+    // An edit lands on the next turn; a missing file is skipped, never a failed turn.
+    writeFileSync(join(vc, "Constitution", "Practice.md"), "Q2-TEXT");
+    expect(sec({ id: "project-vault-chat", project: "vault-chat" })).toContain("Q2-TEXT");
+    rmSync(join(vc, "Constitution"), { recursive: true, force: true });
+    expect(sec({ id: "project-vault-chat", project: "vault-chat" })).toBe("");
   });
 });
 

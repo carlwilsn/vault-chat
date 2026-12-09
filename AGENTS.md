@@ -1,12 +1,12 @@
 # vault-chat
 
-Claude Code with a window around it: the box server, the Tauri laptop app, the phone app (alerts, notes) and voice. Its two principles are in your system prompt (server/engine/prompt.ts). How it works now, with the checklist to run before a change, is the vault-chat vault's Constitution/Practice.md (/home/carlwilsn/vc/vaults/vault-chat/Constitution/Practice.md): read it before changing code. This file is a code map; read the code for how things work.
+Claude Code with a window around it: the box server, the Tauri laptop app, the phone app (alerts, notes) and voice. Read its constitution before changing code: /home/carlwilsn/vc/vaults/vault-chat/Constitution/Principles.md (Carl's two principles, frozen), then Practice.md beside it (how it works now, with the checklist to run before a change). This file is a code map; read the code for how things work.
 
 ## Map
 
 - server/: the box. main.ts (boot), http.ts (routes).
   - model/: the shared nouns (settings, notes, alerts, pages, workspace, history, jobs, chats); boxOffers.ts turns each into the box:<noun> offer PluginRead/PluginAct reach.
-  - engine/: engine.ts (threads and turns), prompt.ts (role prompt + principles, PRACTICE_PROMPT), claude/ (the only code that drives Claude Code: session, backend, side threads, workers).
+  - engine/: engine.ts (threads and turns), prompt.ts (role prompt), claude/ (the only code that drives Claude Code: session, backend, side threads, workers).
   - mcp/: the MCP transport; tools are defined in engine/ and server/*Tool.ts (e.g. pluginOffersTool.ts = PluginRead/PluginAct).
   - context/: builder.ts (thread instructions and the per-turn prefix), projects.ts.
   - convlog/: the conversation event log. test/: vitest, context-audit snapshots in test/__snapshots__/.
