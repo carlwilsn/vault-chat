@@ -15,6 +15,7 @@
 //
 // A record at or below the picture's `seq` is skipped: replaying an overlap (a
 // reconnect, a checkpoint plus its tail) never applies anything twice.
+import { boxInputOf } from "./boxInputs";
 import { isCommentary } from "./commentary";
 import type { ConvMeta, ConvRow, ItemImage, LogRecord, PendingInput, PiBlock, PiEntry, PiMessage, StoredRecord, StoredSubagentsRecord, SubagentRec, Todo } from "./protocol";
 import { VC_NOTE, VC_VOICE } from "./protocol";
@@ -224,6 +225,9 @@ function onEntry(d: Draft, r: Extract<LogRecord, { type: "entry" }>): void {
   if (e.type === "message" && e.message) {
     const m = e.message;
     if (m.role === "user") {
+      // An entry with no kind on it that is one of the box's own inputs (a chat from before they carried one).
+      const box = r.via || r.shown !== undefined ? null : boxInputOf(textOf(m.content));
+      if (box) r = { ...r, ...box };
       const text = r.shown ?? textOf(m.content);
       const fromContent: ItemImage[] = Array.isArray(m.content)
         ? m.content.filter((b) => b.type === "image" && b.data).map((b) => ({ path: "", dataUrl: `data:${b.mimeType ?? "image/png"};base64,${b.data}` }))
@@ -702,7 +706,7 @@ export function reduceRow(row: RowState, r: LogRecord): RowState {
     if (r.at > n.lastActivityAt) n.lastActivityAt = r.at;
     if (role === "user" && n.title === NEW_CHAT) {
       const text = line ? String(r.shown ?? data.text ?? "") : (r.shown ?? textOf(r.entry.message!.content));
-      if (text.trim() && (line || !["wake", "nudge", "resume", "job"].includes(r.via ?? ""))) n.title = titleFrom(text);
+      if (text.trim() && (line || (!["wake", "nudge", "resume", "job", "delegate"].includes(r.via ?? "") && (r.via || !boxInputOf(text))))) n.title = titleFrom(text);
     }
     return n;
   }

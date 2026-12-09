@@ -65,6 +65,32 @@ const gaveUp: Step[] = [
   { sleep: 600 },
 ];
 
+/** The box restarted under a running worker and sent the agent its resume instruction (src/convlog/boxInputs.ts):
+ *  one from a chat before the kind rode on the entry (recognized by its text), one with it. Neither is Carl's. */
+const CUT = [
+  "The box's server restarted (an update) while background work of this chat was running; those processes ended.",
+  "Resume each of these Agent-tool workers NOW, in this turn, one SendMessage call each (a send resumes it from its transcript, with its whole context; load SendMessage first with ToolSearch {query: \"select:SendMessage\"} if you do not have it):",
+  '- SendMessage {to: "a20ec9c1f194ccb4c", message: "The box restarted under you (an update): the command you were running may have been killed. Re-check its effect, then continue your task where you stopped."}  (Deep design: landing = inference)',
+  "If one says it cannot be found or already finished, check box:jobs (PluginAct list) and go on. Their reports arrive as usual: do not wait for them.",
+  "Then end your turn with at most one short line; nothing else needs saying.",
+].join("\n");
+const resumed: Step[] = [
+  ...asked,
+  onBox((box, conv) => {
+    box.say(conv, "Started a worker on it; I'll report when it's done.");
+    box.endTurn(conv);
+    box.startTurn(conv, "resume");
+    box.entry(conv, { type: "message", message: { role: "user", content: [{ type: "text", text: CUT }], timestamp: box.stamp() } });
+    box.say(conv, "Resumed the worker.");
+    box.endTurn(conv);
+    box.startTurn(conv, "resume");
+    box.entry(conv, { type: "message", message: { role: "user", content: [{ type: "text", text: CUT }], timestamp: box.stamp() } }, { clientId: "box-2", via: "resume", shown: 'The box restarted (an update) while background work ran: resuming 1 background worker ("Deep design: landing = inference")' });
+    box.say(conv, "Resumed the worker again.");
+    box.endTurn(conv);
+  }),
+  { sleep: 600 },
+];
+
 const base = {
   group: "Chat · a failed request",
   clock: "2026-10-26T10:00:00",
@@ -74,6 +100,14 @@ const base = {
 };
 
 export const retryScenarios: Scenario[] = [
+  {
+    ...base,
+    group: "Chat · the box's own turns",
+    id: "box-resume-quiet",
+    title: "The box restarted and resumed a worker — a quiet line, not Carl's message",
+    notes: "The restart's resume instruction to the agent shows as one grey ↻ line (an old chat's, known by its text; a new one's, by the kind on its entry), never as Carl's bubble.",
+    open: resumed,
+  },
   {
     ...base,
     id: "retry-running",

@@ -98,14 +98,14 @@ export function chatListText(convs: ContextConv[] | undefined, self: string, lim
   return rows.length ? rows.map((c) => chatLine(c, at(c), vaults.size > 1)).join("\n") : "(no other chats)";
 }
 
-/** Another chat's recent messages (Carl's and the agent's). */
+/** Another chat's recent messages (Carl's and the agent's; [box]: a line the box wrote or a turn it sent the agent, e.g. a restart's resume). */
 export function readChatText(convs: ContextConv[] | undefined, self: string, id: string, lastN?: number): { ok: boolean; text: string } {
   const all = ((convs as any[] | undefined) ?? readConversationObjects(ctxConfig().vault)).filter((c: any) => typeof c?.id === "string" && c.id !== self);
   const c = all.find((x) => x.id === id);
   if (!c) return { ok: false, text: `No other chat with id "${id}". box:chats list lists them.` };
   const n = Math.min(Math.max(Number(lastN) || 12, 1), 50);
   const msgs = (Array.isArray(c.messages) ? c.messages : []).filter((m: any) => !m.hidden && (m.role === "user" || m.role === "assistant") && String(m.content ?? "").trim()).slice(-n);
-  const body = msgs.map((m: any) => `[${m.role === "user" ? "Carl" : "agent"}] ${cap(String(m.content), 1500, "the rest is in that chat")}`).join("\n\n");
+  const body = msgs.map((m: any) => `[${m.system ? "box" : m.role === "user" ? "Carl" : "agent"}] ${cap(String(m.content), 1500, "the rest is in that chat")}`).join("\n\n");
   return { ok: true, text: `"${String(c.title ?? "").trim() || "(untitled)"}" (${c.id})\n\n${body || "(no messages)"}` };
 }
 

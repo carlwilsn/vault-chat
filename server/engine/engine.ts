@@ -81,6 +81,7 @@ import { lookupAll } from "./lookup";
 import { attachmentAt, attachmentsNote } from "../attachments";
 import { readEntries } from "../convlog/piSession";
 import { PiFeed, type Expected, type UserRequest } from "./piFeed";
+import { AUTO_RETRY_SHOWN, AUTO_RETRY_TEXT, CUT_HEAD, LIMIT_SHOWN, LIMIT_TEXT, RESUME_SHOWN, RESUME_TEXT, SEND_NOW_SHOWN, SEND_NOW_TEXT } from "../../src/convlog/boxInputs";
 import { READ_ONLY_TOOLS, type ModelChoice, type SideLog, type SideState } from "./backend";
 import { TurnRecorder, type TurnLine } from "./turnLog";
 import { SERVER_VERSION } from "../config";
@@ -189,17 +190,12 @@ type Live = {
 
 type TurnOpts = { completion?: import("./backend").NativeCompletion; /** Send now replays the existing feed directly into Pi before its replacement prompt can settle. */ replay?: Expected[]; /** Existing host-owned job/wake identity, never a push arm. */ pushWorkId?: string; images?: string[]; context?: string; hostContext?: string; itemImages?: ItemImage[]; clientId?: string; /** What the chat shows (Carl's answer to a question asked before a restart). */ shown?: string; device?: "laptop" | "phone" | null; via?: string; /** Which client sent it (the turn log's `via`: laptop, phone, voice …). */ origin?: string; /** A wake, job or resume of something Carl started. */ byCarl?: boolean; /** An engine input that runs as its own turn once the running one ends, never folded into it (a background report: pi may settle the turn before a follow-up is taken, and a turn parked on a question takes none). */ ownTurn?: boolean; /** The backend already started this turn by itself (a queued message it took, a background task that finished): open the turn around it instead of sending a prompt. */ adopt?: boolean; /** The retry of work held for the usage limit (its hold's count): failing on the limit again waits for the next reset, longer. */ limitTries?: number; /** Carl's message held (shown waiting) while the conversation was being summarized: not run if he took it back meanwhile. */ held?: boolean; /** The host's own retry of a turn that failed on something passing (its wake's count, retryLater). */ retryTries?: number };
 
-const RESUME_TEXT =
-  "The box restarted (or the engine stopped) while your last turn was running, so any command it was running was killed and may not have finished. Re-check reality (files, processes, logs), then continue from where you were.";
 const LEGACY_SOURCES = new Set(["mission", "worker", "ask"]);
 /**
  * Carl's usage limit: what failed on it (his messages, a wake, a job's report)
  * is already in the thread's history, so it is held as ONE turn per
  * conversation that runs after the reset and takes all of it up together.
  */
-const LIMIT_TEXT =
-  "Carl's usage limit has reset. The messages above that got no reply (his, or a wake or job report) were sent while it was reached: take them up now, in order, in one reply.";
-const LIMIT_SHOWN = "Usage limit reset: picking up where it stopped";
 /** After the reset the SDK named: its clock and ours are not the same clock. */
 const LIMIT_MARGIN_MS = 60_000;
 /** No reset named: wait this long, doubling on each failed retry, up to the cap. */
@@ -217,9 +213,6 @@ const LIMIT_BACKOFF_CAP_MS = 60 * 60_000;
 const AUTO_RETRIES = 3;
 const RETRY_BASE_MS = 60_000;
 const RETRY_CAP_MS = 15 * 60_000;
-const AUTO_RETRY_TEXT =
-  "Your last reply failed before it finished (the API was overloaded or erroring, or the connection dropped), and the host is trying again by itself. Continue from where you were; re-check anything a command may have left half done.";
-const AUTO_RETRY_SHOWN = "Trying again by itself: the last reply failed before it finished";
 const ARCHIVED = "This is an archived mission thread (the old missions system): readable, never run. Start a new chat.";
 /** A runtime that died by itself: its chat takes up the cut work this long after (a shutdown's is the next server's). */
 const CUT_WAKE_DELAY_MS = 5_000;
@@ -237,7 +230,7 @@ export function cutShown(w: CutWork): string {
 
 /** What the chat's model is told to do about it: resume every worker now, say what could not be resumed. */
 export function cutText(w: CutWork): string {
-  const lines = ["The box's server restarted (an update) while background work of this chat was running; those processes ended."];
+  const lines = [CUT_HEAD];
   if (w.workers.length) {
     lines.push(
       "Resume each of these Agent-tool workers NOW, in this turn, one SendMessage call each (a send resumes it from its transcript, with its whole context; load SendMessage first with ToolSearch {query: \"select:SendMessage\"} if you do not have it):",
@@ -897,7 +890,7 @@ export class Engine {
     }
     const q = [...this.resumeQueue];
     this.resumeQueue.clear();
-    for (const id of q) void this.run(id, RESUME_TEXT, "resume").catch((e) => this.log(`resume ${id} failed: ${e}`));
+    for (const id of q) void this.run(id, RESUME_TEXT, "resume", { shown: RESUME_SHOWN }).catch((e) => this.log(`resume ${id} failed: ${e}`));
   }
 
   // ---------------------------------------------------------------- inbound
@@ -1248,7 +1241,7 @@ export class Engine {
         ...(e.via && e.via !== "steer" && e.via !== "queue" ? { via: e.via } : {}),
       }).catch((err) => this.log(`send now on ${convId}: ${err}`));
     if (undelivered.includes(first)) void again(first);
-    else void this.run(convId, "Continue from Carl's latest delivered message after Send now interrupted the foreground step. Check unfinished work; do not repeat already delivered inputs.", "resume", { byCarl: l.byCarl, replay: rest }).catch(err => this.log(`send now continuation on ${convId}: ${err}`));
+    else void this.run(convId, SEND_NOW_TEXT, "resume", { byCarl: l.byCarl, replay: rest, shown: SEND_NOW_SHOWN }).catch(err => this.log(`send now continuation on ${convId}: ${err}`));
     return { ok: true, convId, now: id };
   }
 
@@ -2313,6 +2306,12 @@ export class Engine {
     return { via, shown: kind === "wake" ? input.replace(/^Wake:\s*/, "") : input };
   }
 
+  /** An engine input's kind on its own transcript entry (never Carl's words): the chat draws it as a quiet line
+   *  from the entry itself, whichever feed points to it (src/convlog/boxInputs.ts). `shown` only when it differs. */
+  private boxRequest(input: string, s: { via: string; shown: string }): UserRequest {
+    return { v: 1, clientId: `box-${newMessageId()}`, via: s.via, ...(s.shown !== input ? { shown: s.shown } : {}) };
+  }
+
   /** Start a turn (or, if one is running, hand the input to it). */
   run(convId: string, input: string, kind: TurnKind, opts: TurnOpts = {}): Promise<void> {
     // Busy from here (health's busy.runs), not only once the turn has started: the wait for
@@ -2361,8 +2360,9 @@ export class Engine {
             return;
           }
           // An engine input while a turn runs: shown where pi delivers it.
-          existing.feed.expect({ kind: "silent", text: input, ...this.engineInput(input, kind) });
-          await b.followUp(existing.threadId, { texts: [input], completion: opts.completion, images: [] }).catch(() => undefined);
+          const shown = { ...this.engineInput(input, kind), ...(opts.shown ? { shown: opts.shown } : {}) };
+          existing.feed.expect({ kind: "silent", text: input, ...shown });
+          await b.followUp(existing.threadId, { texts: [input], completion: opts.completion, request: this.boxRequest(input, shown), images: [] }).catch(() => undefined);
         }
         return;
       }
@@ -2508,7 +2508,7 @@ export class Engine {
         // An adopted turn is already running in the backend: it gets no prompt,
         // and what it was started for (a queued message it took, a background
         // task that finished) is already in the transcript.
-        if (!opts.adopt) await this.d.backend.startTurn(threadId, { texts, completion: kind === "user" ? undefined : opts.completion, context: [rules, ...context].filter(Boolean).join("\n\n"), ...(kind === "user" ? { request: { v: 1 as const, clientId, via: shownInput.via, ...(opts.device ?? validDevice(opts.origin) ? { device: opts.device ?? opts.origin } : {}), ...(opts.itemImages?.length ? { images: opts.itemImages.map(({ path }) => ({ path })) } : {}) } } : {}), images: opts.images ?? [], model, turnId, ...(talker?.thinking ? { thinking: talker.thinking } : this.spokenNow(convId) ? { thinking: "off" } : {}) });
+        if (!opts.adopt) await this.d.backend.startTurn(threadId, { texts, completion: kind === "user" ? undefined : opts.completion, context: [rules, ...context].filter(Boolean).join("\n\n"), request: kind === "user" ? { v: 1 as const, clientId, via: shownInput.via, ...(opts.device ?? validDevice(opts.origin) ? { device: opts.device ?? opts.origin } : {}), ...(opts.itemImages?.length ? { images: opts.itemImages.map(({ path }) => ({ path })) } : {}) } : this.boxRequest(texts.join("\n\n"), shownInput), images: opts.images ?? [], model, turnId, ...(talker?.thinking ? { thinking: talker.thinking } : this.spokenNow(convId) ? { thinking: "off" } : {}) });
         live.started = true;
         // Stop may arrive before the prompt itself reached pi (model/context
         // setup). Honor it at native acceptance too, without a fresh prompt.
@@ -2903,7 +2903,7 @@ export class Engine {
         .catch((err) => this.log(`give up on ${l.convId}: ${err}`));
       return;
     }
-    void this.finishTurn(l, "interrupted", null).then(() => this.run(l.convId, RESUME_TEXT, "resume", { byCarl: l.byCarl })).catch((err) => this.log(`resume ${l.convId} failed: ${err}`));
+    void this.finishTurn(l, "interrupted", null).then(() => this.run(l.convId, RESUME_TEXT, "resume", { byCarl: l.byCarl, shown: RESUME_SHOWN })).catch((err) => this.log(`resume ${l.convId} failed: ${err}`));
   }
 
   /**

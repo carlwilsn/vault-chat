@@ -26,7 +26,10 @@ import { replyTextOf } from "../../src/convlog/commentary";
 
 /** Display identity on the native user message, not solely on a fallible feed pointer.
  * No user text is copied here; pi owns the content and chronology. */
-export type UserRequest = { v: 1; clientId: string; via: string; device?: string; images?: ItemImage[] };
+export type UserRequest = { v: 1; clientId: string; via: string; device?: string; images?: ItemImage[];
+  /** A turn the box sent the agent itself (via resume, wake, job, delegate): the quiet line the chat shows for it
+   *  instead of the text (src/convlog/boxInputs.ts). Absent: the text is shown. */
+  shown?: string };
 
 export type Expected = {
   /** prompt: the turn's own input (the first user message of the turn); silent: an engine input given mid-turn. */
@@ -175,10 +178,12 @@ export class PiFeed {
     // envelopes from the human's text (which may itself quote a device header).
     const request = e.message?.vcRequest as UserRequest | undefined;
     if (request?.v === 1 && typeof request.clientId === "string" && typeof request.via === "string") {
-      const i = this.expected.findIndex((x) => x.clientId === request.clientId);
+      let i = this.expected.findIndex((x) => x.clientId === request.clientId);
+      // The box's own input (no client id on its expectation): matched by its text, only to drop it.
+      if (i < 0 && request.clientId.startsWith("box-")) i = this.expected.findIndex((x) => !x.clientId && x.text === text);
       const x = i < 0 ? undefined : this.expected.splice(i, 1)[0];
       this.o.emit({ type: "entry", file: this.o.file, entry: e, clientId: request.clientId,
-        shown: text, via: request.via, ...(request.device ? { device: request.device } : {}),
+        shown: typeof request.shown === "string" ? request.shown : text, via: request.via, ...(request.device ? { device: request.device } : {}),
         ...(request.images?.length ? { images: request.images } : {}) });
       if (x?.clientId) this.o.delivered?.(request.clientId, request.via === "voice" ? "voice" : request.device);
       return;
