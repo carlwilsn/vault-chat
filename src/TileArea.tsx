@@ -8,7 +8,8 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { readForPane } from "./boxFiles";
-import { dropPage } from "./layoutOps";
+import { dropPage, resizeColumns } from "./layoutOps";
+import { chatsListShown } from "./chatDock";
 import { useStore } from "./store";
 import { MarkdownView } from "./MarkdownView";
 import { SettingsPane } from "./SettingsPane";
@@ -391,9 +392,27 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
   const [dragging, setDragging] = useState<string | null>(null);
   // A junction hovered: its lines light up.
   const [hotJoint, setHotJoint] = useState<string | null>(null);
+  // The docked chat (Ctrl+Shift+B) beside the tiles: its edge is the area's right edge (Carl 12-09: its crossings with
+  // the tiles' lines are corners too). Drawn over the layout (its sash would take the press), so kept to the area's box.
+  const docked = useStore((s) => !s.rightCollapsed && !s.popoutOpen && !chatsListShown(s));
+  const [box, setBox] = useState<DOMRect | null>(null);
+  useEffect(() => {
+    const el = areaRef.current;
+    if (!docked || !el || typeof ResizeObserver === "undefined") return setBox(null);
+    const read = () => setBox(el.getBoundingClientRect());
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    window.addEventListener("resize", read);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", read);
+    };
+  }, [docked, areaRef]);
   if (slots.length < 2) return null;
   // One drag moves one divider, or (a junction: where a vertical and a horizontal one meet) several at once.
-  const start = (e: React.PointerEvent, ds: Divider[]) => {
+  // dock: a corner on the docked chat's edge: the chat's width follows the pointer too (resize {chat}, as its sash).
+  const start = (e: React.PointerEvent, ds: Divider[], dock = false) => {
     const area = areaRef.current;
     if (e.button !== 0 || !area || !ds.length) return;
     e.preventDefault();
@@ -406,8 +425,11 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
       return { d, size, min: (d.axis === "x" ? MIN_W : MIN_H) / size, aEmpty: d.a.every((s) => !s.content), bEmpty: d.b.every((s) => !s.content), f: d.at, lo: d.lo ?? 0, hi: d.hi ?? 1 };
     });
     setDragging(ds.map((d) => d.line).join(","));
-    document.body.style.cursor = ds.length > 1 ? "move" : ds[0]!.axis === "x" ? "col-resize" : "row-resize";
+    document.body.style.cursor = ds.length > 1 || dock ? "move" : ds[0]!.axis === "x" ? "col-resize" : "row-resize";
+    // The chat's right edge stays put; the tiles keep at least 340 px (resizeColumns' own floor, so they never collapse).
+    const chatRight = dock ? (document.querySelector('[data-el="chat-dock"]')?.getBoundingClientRect().right ?? 0) : 0;
     const move = (ev: PointerEvent) => {
+      if (dock && chatRight) resizeColumns({ chat: Math.max(300, chatRight - Math.max(r.left + 340, ev.clientX)) });
       const next: Partial<Split> = {};
       for (const o of each) {
         const raw = o.d.axis === "x" ? (ev.clientX - r.left) / r.width : (ev.clientY - r.top) / r.height;
@@ -459,8 +481,29 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
   const joints: { x: number; y: number; ds: Divider[] }[] = [];
   const ns = normSplit(slots, split);
   if (four(slots) && ns.x === ns.xb && ns.left === ns.right && ds.length === 4) joints.push({ x: ns.x, y: ns.left, ds });
+  // Where a horizontal line reaches the docked chat's edge: the same 14 px corner, moving that line and the chat's width.
+  const dockJoints = box ? ds.filter((d) => d.axis === "y" && d.to === 1) : [];
   return (
     <>
+      {box &&
+        dockJoints.length > 0 &&
+        createPortal(
+          dockJoints.map((d) => (
+            <div
+              key={`dj${d.line}`}
+              data-el="tile-divider-joint"
+              data-dock="1"
+              data-offer="box:workspace.resize"
+              data-lines={d.lines.join(",")}
+              onPointerDown={(e) => start(e, [d], true)}
+              onPointerEnter={() => setHotJoint(d.line)}
+              onPointerLeave={() => setHotJoint(null)}
+              className="fixed z-[29] w-3.5 h-3.5 -ml-[7px] -mt-[7px] cursor-move"
+              style={{ left: box.right, top: box.top + d.at * box.height }}
+            />
+          )),
+          document.body,
+        )}
       {joints.map((j) => (
         <div
           key={`j${j.ds.map((d) => d.line).join("")}`}
