@@ -798,6 +798,8 @@ input[type="number"]::-webkit-outer-spin-button {
   color: hsl(var(--muted-foreground)) !important;
   font-size: 11px !important;
 }
+/* Carl 12-09: a chat tile's title row has no line under it */
+[data-tile] [data-tile-head][data-el="chat-header"] { border-bottom: 0 !important; }
 [data-tile] [data-tile-head] :is(span, div, time, input) { font-size: 11px !important; }
 [data-tile] [data-tile-head] :is(span, div):not([class*="text-destructive"]):not([class*="text-primary"]) { color: inherit; }
 [data-tile][data-focused] [data-tile-head] { color: hsl(var(--foreground)) !important; }
