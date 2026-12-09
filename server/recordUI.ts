@@ -38,11 +38,11 @@ export type RecordOut =
 
 export const RECORD_DESCRIPTION =
   "Use a web page with real mouse and keyboard in a muted headless browser on the box, and record it as a short video (MP4): to test a web UI you are building " +
-  "(the dev server you started with StartJob, http://localhost:5173; vault-chat's own frontend in its preview harness, http://localhost:1500/after/?scenario=…; an HTML file in your working folder) and to prove to Carl that it works. " +
+  "(the dev server you started with StartJob, http://localhost:5173; vault-chat's own frontend: the box's standing preview serves any worktree warm at http://localhost:1499/w-<key>/?scenario=… (the edit hook gives the address; never start preview/serve.mjs yourself); an HTML file in your working folder) and to prove to Carl that it works. " +
   "steps run in order, each followed by a short pause so the video shows its effect: " +
   '{"click": "css selector"} or {"click": {"text": "Save"}} or {"click": {"x": 200, "y": 120}}, {"hover": …the same}, {"type": "hello", "into": "#name"}, {"press": "Enter"} (or "Control+K", "Shift+Tab", "a"), {"scroll": 600}, ' +
   '{"wait": 1000}, {"waitFor": "css selector"} or {"waitFor": {"text": "Done"}} (an assertion: it fails the run when it never appears), {"goto": "url"}, {"shot": "name"} (a screenshot you can read), {"run": "shell command"} (in your sandbox, in your working folder: e.g. an edit, to film hot reload). ' +
-  "Elements inside same-origin iframes are found too. mobile: true for a phone-sized touch view (390×844). seconds: the least length of the video (default 4, at most 90). " +
+  "Elements inside same-origin iframes are found too. mobile: true for a phone-sized touch view (390×844). seconds: the least length of the video (default 3, at most 90). Filming starts after the page loaded and its leading waitFor / wait steps: a proof is one action and its effect, a few seconds. " +
   "Returns: each step's outcome (the first failing step stops the run), errors the page threw or logged, its visible text at the end, screenshots (read them to see the result), and the video's path. " +
   "Put the video in your reply as ![what it shows](path): it plays inline in the chat on his laptop and phone. Say what it shows in a line; claim only what the steps, text and screenshots show.";
 
@@ -51,7 +51,7 @@ export const RECORD_SCHEMA = {
   properties: {
     url: { type: "string", description: "http(s) address to open, e.g. http://localhost:5173 (a vault .html file: its path)." },
     steps: { type: "array", items: { type: "object" }, description: "What to do on the page, in order (see the tool's description)." },
-    seconds: { type: "number", description: "Least length in seconds (default 4, max 90)." },
+    seconds: { type: "number", description: "Least length in seconds (default 3, max 90)." },
     out: { type: "string", description: "Where to write the video, relative to the vault (default .vault-chat/visuals/recording-<time>.mp4; .webm on a browser without H.264); the chat shows a video in the vault." },
     mobile: { type: "boolean", description: "A phone-sized touch view (390×844, unless width/height say otherwise)." },
     width: { type: "number", description: "Viewport width in px (default 1280)." },
@@ -104,7 +104,7 @@ export async function record(cwd: string, a: RecordArgs, vault = cwd, browserOnl
   const mobile = a.mobile === true;
   const w = clampInt(a.width, mobile ? 390 : 1280, 320, 1920) & ~1;
   const h = clampInt(a.height, mobile ? 844 : 800, 320, 1600) & ~1;
-  const least = Math.min(MAX_SECONDS, Math.max(1, Number(a.seconds) || 4));
+  const least = Math.min(MAX_SECONDS, Math.max(1, Number(a.seconds) || 3));
   // The video goes in the vault (the chat shows a vault file), whatever folder the steps run in.
   const out = outPath(vault, a.out);
   if (typeof out !== "string") return { ok: false, error: out.error };
@@ -150,11 +150,24 @@ export async function record(cwd: string, a: RecordArgs, vault = cwd, browserOnl
       frames.push({ data: p.data, t: Number(p.metadata?.timestamp) * 1000 || Date.now() });
       page.call("Page.screencastFrameAck", { sessionId: p.sessionId }).catch(() => {});
     });
+    // A clean video: filming starts once the page has loaded and its leading waitFor / wait steps (setup, not the
+    // action) have run, so it shows the action and its effect, not a blank page and a cold load.
+    await navigate(page, target, log);
+    let lead = 0;
+    while (lead < steps.length && ("waitFor" in steps[lead]! || "wait" in steps[lead]!)) lead++;
+    for (const [i, s] of steps.slice(0, lead).entries()) {
+      try {
+        await step(page, s, cwd, log, async () => "");
+      } catch (e) {
+        failed = true;
+        log.push(`step ${i + 1} ${JSON.stringify(s).slice(0, 120)} failed: ${(e as Error).message}`);
+        break;
+      }
+    }
     await page.call("Page.startScreencast", { format: "jpeg", quality: 85, maxWidth: w, maxHeight: h, everyNthFrame: 1 });
     const t0 = Date.now();
-    await navigate(page, target, log);
-    await sleep(STEP_PAUSE_MS);
-    for (const [i, s] of steps.entries()) {
+    await sleep(failed ? 300 : STEP_PAUSE_MS);
+    for (const [i, s] of (failed ? [] : steps.slice(lead)).map((s, i) => [i + lead, s] as const)) {
       try {
         await step(page, s, cwd, log, async (name) => {
           const f = join(shotsDir, `${String(shots.length + 1).padStart(2, "0")}-${String(name).replace(/[^\w.-]+/g, "-").slice(0, 40) || "shot"}.png`);
@@ -174,6 +187,11 @@ export async function record(cwd: string, a: RecordArgs, vault = cwd, browserOnl
     await sleep(Math.max(800, left));
     await page.call("Page.stopScreencast").catch(() => {});
     await sleep(150);
+    // A page that did not change once filming started may send no frame: its picture now is the video.
+    if (!frames.length) {
+      const still = await page.call("Page.captureScreenshot", { format: "jpeg", quality: 85 }).catch(() => null);
+      if (still?.data) frames.push({ data: still.data, t: t0 });
+    }
     if (!frames.length) return { ok: false, error: "the page never painted (no frames came)", log };
     const end = Date.now();
     const finalPng = (await page.call("Page.captureScreenshot", { format: "png" }).catch(() => null))?.data as string | undefined;

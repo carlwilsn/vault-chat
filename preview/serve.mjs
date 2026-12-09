@@ -1,6 +1,10 @@
 // `npm run preview` → http://localhost:1500
 //
-//   node preview/serve.mjs [--before <dir|git-ref>] [--after <dir|git-ref>] [--port 1500]
+//   node preview/serve.mjs [--before <dir|git-ref>] [--after <dir|git-ref>] [--port 1500] [--standing]
+//
+// --standing (the box's kept-warm preview, vc-preview-warm.service on :1499): besides before/after it serves any
+// worktree of this repository on demand under /w-<key>/ (GET /api/open?tree=<dir> starts or reuses its Vite and
+// answers {url}), so a worker proving a UI change reuses a warm server instead of starting its own (report 37, lever 6).
 //
 // Before defaults to this tree. After is optional: a directory (another
 // worktree/checkout of vault-chat) or a git ref of this repo, which is
@@ -13,8 +17,9 @@
 // desktop app's browser pane answers 502 for those).
 import { spawn, execFileSync } from "node:child_process";
 import { createServer, request as httpRequest } from "node:http";
+import { createHash } from "node:crypto";
 import { connect } from "node:net";
-import { existsSync, readFileSync, mkdirSync, symlinkSync, statSync, appendFileSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync, symlinkSync, statSync, appendFileSync, realpathSync } from "node:fs";
 import { join, resolve, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,6 +32,7 @@ const opt = (k, d) => {
 };
 const PORT = Number(opt("port", process.env.PREVIEW_PORT ?? 1500));
 const PORTS = { before: Number(opt("before-port", 1520)), after: Number(opt("after-port", 1521)) };
+const STANDING = argv.includes("--standing");
 
 function sh(cmd, args, cwd) {
   return execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -88,17 +94,81 @@ const afterSpec = opt("after", null);
 if (afterSpec) sides.after = materialize(afterSpec, "after");
 
 const children = [];
-for (const [side, t] of Object.entries(sides)) {
+/** One Vite dev server for one tree, served under /<side>/ on PORTS[side]. `env`: extra environment for it. */
+function startSide(side, t, env = {}) {
   const child = spawn(process.execPath, [join(HERE, "vite-child.mjs"), "--tree", t.dir, "--port", String(PORTS[side]), "--side", side, "--label", t.label, "--base", `/${side}/`], {
     cwd: t.dir,
     stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, ...env },
   });
   const pre = (s) => s.toString().split(/\r?\n/).filter(Boolean).map((l) => `[${side}] ${l}`).join("\n");
   child.stdout.on("data", (d) => console.log(pre(d)));
   child.stderr.on("data", (d) => console.error(pre(d)));
   child.on("exit", (code) => console.error(`[preview] ${side} dev server exited (${code})`));
   children.push(child);
+  return child;
 }
+for (const [side, t] of Object.entries(sides)) startSide(side, t);
+
+// ---- standing mode: any worktree of this repository, on demand (LRU, stopped when idle)
+const TREES_MAX = Number(process.env.VC_PREVIEW_TREES ?? 3);
+const TREE_IDLE_MS = 30 * 60_000;
+/** side -> { dir, child, used, ready } */
+const trees = new Map();
+const commonDir = (dir) => resolve(dir, sh("git", ["rev-parse", "--git-common-dir"], dir));
+const keyOf = (dir) => "w-" + createHash("sha1").update(dir).digest("hex").slice(0, 8);
+const answers = (port) => new Promise((ok) => { const r = httpRequest({ host: "127.0.0.1", port, path: "/", method: "HEAD" }, (x) => (x.resume(), ok(true))); r.on("error", () => ok(false)); r.end(); });
+function stopTree(side) {
+  const t = trees.get(side);
+  if (!t) return;
+  trees.delete(side);
+  delete sides[side];
+  delete PORTS[side];
+  t.child.kill();
+}
+/** A worktree of this repository, served under /w-<key>/: started once, then reused. */
+function openTree(spec) {
+  const dir = realpathSync(resolve(spec));
+  if (!existsSync(join(dir, "package.json")) || !existsSync(join(dir, "src", "main.tsx"))) throw new Error(`${dir} is not a vault-chat tree`);
+  if (commonDir(dir) !== commonDir(ROOT)) throw new Error(`${dir} is not a worktree of ${ROOT}`);
+  if (dir === realpathSync(ROOT)) return { side: "before", ready: Promise.resolve() };
+  const side = keyOf(dir);
+  const had = trees.get(side);
+  if (had && had.child.exitCode === null) return (had.used = Date.now()), had;
+  if (trees.size >= TREES_MAX) stopTree([...trees.entries()].sort((a, b) => a[1].used - b[1].used)[0][0]);
+  const used = new Set(Object.values(PORTS));
+  let port = PORT + 30;
+  while (used.has(port)) port++;
+  PORTS[side] = port;
+  ensureDeps(dir);
+  // Its own optimized-deps cache (Vite's dep hash includes the root, so another tree's cannot be reused: the first
+  // start optimizes for ~8 s, which is why the box opens a tree at the worker's first edit, long before its proof).
+  const cache = join(process.env.XDG_CACHE_HOME ?? join(process.env.HOME ?? "/tmp", ".cache"), "vc-preview", side);
+  let rev = "";
+  try {
+    rev = ` @ ${sh("git", ["rev-parse", "--abbrev-ref", "HEAD"], dir)} ${sh("git", ["rev-parse", "--short", "HEAD"], dir)}`;
+  } catch {
+    /* detached or gone */
+  }
+  sides[side] = { dir, label: `${dir}${rev}` };
+  const child = startSide(side, sides[side], { VC_PREVIEW_CACHE_DIR: cache });
+  const t = { dir, child, used: Date.now(), side, ready: null };
+  t.ready = (async () => {
+    for (let i = 0; i < 600 && child.exitCode === null; i++) {
+      if (await answers(port)) return;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error(`the dev server for ${dir} did not start`);
+  })();
+  t.ready.catch(() => {});
+  child.on("exit", () => trees.get(side) === t && (trees.delete(side), delete sides[side], delete PORTS[side]));
+  trees.set(side, t);
+  return t;
+}
+if (STANDING)
+  setInterval(() => {
+    for (const [side, t] of trees) if (Date.now() - t.used > TREE_IDLE_MS) stopTree(side);
+  }, 60_000).unref();
 const stop = () => {
   for (const c of children) c.kill();
   process.exit(0);
@@ -114,7 +184,8 @@ const config = () => ({
 
 /** /before/… or /after/… → that side's dev server (path unchanged: it serves under the prefix). */
 function sideOf(pathname) {
-  const m = /^\/(before|after)(\/|$)/.exec(pathname);
+  const m = /^\/(before|after|w-[0-9a-f]{8})(\/|$)/.exec(pathname);
+  if (m && trees.has(m[1])) trees.get(m[1]).used = Date.now();
   return m && sides[m[1]] ? m[1] : null;
 }
 
@@ -163,6 +234,20 @@ const server = createServer(async (req, res) => {
       appendFileSync(out, line + "\n");
       res.setHeader("content-type", "application/json");
       return void res.end('{"ok":true}');
+    }
+    if (url.pathname === "/api/open" && STANDING) {
+      // ?tree=<dir>: that worktree's warm preview; &wait=1 answers once its dev server is up.
+      res.setHeader("content-type", "application/json");
+      let t;
+      try {
+        t = openTree(url.searchParams.get("tree") ?? "");
+      } catch (e) {
+        res.statusCode = 400;
+        return void res.end(JSON.stringify({ error: String(e?.message ?? e) }));
+      }
+      const t0 = Date.now();
+      if (url.searchParams.get("wait")) await t.ready;
+      return void res.end(JSON.stringify({ url: `http://localhost:${PORT}/${t.side}/`, side: t.side, waitedMs: Date.now() - t0 }));
     }
     if (url.pathname === "/api/config") {
       res.setHeader("content-type", "application/json");

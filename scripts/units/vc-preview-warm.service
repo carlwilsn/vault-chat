@@ -1,0 +1,16 @@
+# The box's standing preview (report 37, lever 6): the canonical checkout's preview harness kept up on :1499, serving
+# main under /before/ and any worktree of the repository on demand under /w-<key>/ (server/previewBeside.ts opens a
+# worker's tree at its first frontend edit). Installed in ~/.config/systemd/user/.
+[Unit]
+Description=vault-chat standing preview (kept warm for proof runs)
+[Service]
+Nice=10
+MemoryHigh=3G
+MemoryMax=4G
+Environment=PATH=/run/current-system/sw/bin:/etc/profiles/per-user/carlwilsn/bin
+WorkingDirectory=%h/vc/projects/vault-chat
+ExecStart=/bin/sh -c 'exec "$(readlink -f "$(command -v node)")" preview/serve.mjs --standing --port 1499 --before-port 1497 --after-port 1498'
+Restart=always
+RestartSec=20
+[Install]
+WantedBy=default.target
