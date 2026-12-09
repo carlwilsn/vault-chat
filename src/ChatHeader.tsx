@@ -50,7 +50,7 @@ export function ChatHeaderFallback({ info, bar = false }: { info: PluginFallback
   return (
     <div data-el="chat-header-fallback" className="shrink-0 h-8 px-3 flex items-center">
       <div className="max-w-[820px] mx-auto w-full min-w-0 flex items-center gap-2">
-        <div className="flex-1 min-w-0">
+        <div className="flex-1 min-w-0 flex justify-center">
           <ChatTitle />
         </div>
         {why}

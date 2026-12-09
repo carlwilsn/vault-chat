@@ -92,7 +92,7 @@ export function ChatMenu({ align = "right" }: { align?: "left" | "right" }) {
   );
 }
 
-/** The docked pane's header: a slim row, the chat's name on the left, the cost and ⋯ on the right. in
+/** The docked pane's header: a slim row, the chat's name centred in the messages' column, the cost and ⋯ on the right. in
  *  a chat tile it is the tile's handle (src/TileTitle.tsx): the ⋯ and the cost at the left, the name centred, zoom and
  *  close at the right end on hover only. */
 export function DockHeader() {
@@ -101,7 +101,7 @@ export function DockHeader() {
   const ref = useRef<HTMLDivElement>(null);
   const inTile = !!useTileAround(ref);
   const name = (
-    <div className={`flex-1 min-w-0 flex items-baseline gap-1.5 text-[12px] ${inTile ? "justify-center select-none" : ""}`} data-el="chat-header-title">
+    <div className={`flex-1 min-w-0 flex items-baseline gap-1.5 text-[12px] justify-center ${inTile ? "select-none" : ""}`} data-el="chat-header-title">
       <span className="text-foreground/80 truncate">{title}</span>
       {project && <span className="text-muted-foreground truncate">· {project}</span>}
     </div>
