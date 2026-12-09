@@ -324,14 +324,14 @@ describe("the model's jobs noun", () => {
   it("is box:jobs: listed, a status reads nothing back, stop and steer reach the engine; a side thread only reads", async () => {
     calls.length = 0;
     const d = { ...deps, jobs: ctl(true) };
-    expect((await readBoxOffer(d, "box:jobs")).state).toEqual({ list: "- job-1: running" });
+    expect((await readBoxOffer(d, "box:jobs")).state).toEqual({ list: "- job-1: running", ships: "Ships are not followed on this server (only the box follows them)." });
     expect((await actBoxOffer(d, "box:jobs", "list", { all: true })).text).toBe("- job-1: running (all)");
     const st = await actBoxOffer(d, "box:jobs", "status", { id: "abc123" });
     expect(st.text).toBe("abc123: running, 3 tool calls");
     expect(st.state).toBeUndefined();
     const stop = await actBoxOffer(d, "box:jobs", "stop", { id: "job-1" });
     expect(stop.ok).toBe(true);
-    expect(stop.state).toEqual({ list: "- job-1: running" });
+    expect(stop.state).toEqual({ list: "- job-1: running", ships: "Ships are not followed on this server (only the box follows them)." });
     await actBoxOffer(d, "box:jobs", "steer", { id: "w1", message: "make it shorter" });
     expect(calls).toEqual(["stop:job-1", "steer:w1:make it shorter"]);
     expect((await actBoxOffer(d, "box:jobs", "steer", { id: "w1" })).text).toMatch(/needs message\. Nothing was run/);

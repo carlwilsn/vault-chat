@@ -494,6 +494,15 @@ async function main(): Promise<void> {
   // Behind the front: every request comes here from now on.
   if (cfg.backend) promote(cfg.stateDir, cfg.port);
 
+  // Landing (server/landing.ts): an accepted ship is landed once every part it changed runs it; <name>.landed then.
+  const landing = (await import("./landing")).startLanding({
+    workDir: join(process.env.HOME ?? "", "agent-work", "vault-chat"),
+    stateDir: cfg.stateDir,
+    repo: (await import("./coreBundles")).coreRepo(),
+    serverRev: (await import("./config")).SERVER_REV,
+  });
+  if (landing) setTimeout(landing.tick, 5_000).unref();
+
   // Ship results are not delivered to project-vault-chat one by one (every lane's result woke that long chat:
   // ~650k tokens each). The session that submitted waits for its own result in the background (Claude Code wakes it
   // when the wait ends). VC_KEEP_GOING=1 brings the old delivery back.

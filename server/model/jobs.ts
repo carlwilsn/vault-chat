@@ -7,6 +7,7 @@
 // Watched on the events its sources give (ctl.watch): no re-reading on a timer.
 // Was the JobList, JobStatus, JobStop and JobSteer tools and the list-only box:jobs offer.
 import type { Noun } from "./index";
+import { landingConfig, onLanded, shipsText } from "../landing";
 
 /** What the engine gives the noun for one conversation. `turn`: the asker owns a turn (a side thread or an external
  *  client reads, never stops or steers). */
@@ -34,6 +35,14 @@ export function jobsNoun(ctl: JobsCtl): Noun {
       list: {
         description: "this conversation's background work: Agent-tool workers (id, task, state from their transcripts: running / waiting on tool X / IDLE / finished / interrupted by a restart, last tool, tool calls, age; an interrupted or idle one shows its SendMessage resume), background workers and StartJob shell jobs (id, state, age, command)",
         read: () => ctl.list(false),
+      },
+      ships: {
+        description:
+          "the box's recent accepted ships and whether each LANDED: every part it changed runs it where Carl uses it (laptop core: his OK on the Ready card; box server; laptop app: the installer). Not landed: what it still waits on. Say shipped/landed only for a LANDED one (<name>.landed beside its .result); the watch fires when one lands",
+        read: () => {
+          const c = landingConfig();
+          return c ? shipsText({ ...c, now: Date.now() }) : "Ships are not followed on this server (only the box follows them).";
+        },
       },
     },
     actions: {
@@ -83,6 +92,9 @@ export function jobsNoun(ctl: JobsCtl): Noun {
           }
         : {}),
     },
-    watch: (fn) => ctl.watch(fn),
+    watch: (fn) => {
+      const a = ctl.watch(fn), b = onLanded(fn);
+      return () => (a(), b());
+    },
   };
 }
