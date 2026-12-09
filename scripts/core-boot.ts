@@ -132,8 +132,11 @@ async function runSide(cdp: any, url: string): Promise<Side> {
 /** A kept boot bench: the preview harness (serving the bundle in `files`, read on every request, beside this
  *  checkout's source) and a browser, started once. check() boots both sides and judges them; the standing gate keeps
  *  one bench up and swaps the bundle in `files` between checks, so a check costs the two page loads only
- *  (`together`: both sides load at the same time). */
-export async function bootBench(o: { files: string; port?: number }): Promise<{ check(c: { version: string; runs?: number; together?: boolean }): Promise<Verdict>; close(): Promise<void> }> {
+ *  (`together`: both sides load at the same time). source() loads the source side alone, now: the standing gate starts
+ *  it as soon as the commit is checked out, while the bundle still builds, and hands it to check() (`live`), which
+ *  then loads only the bundle's side (at once, whatever `together` says). */
+export type Bench = { check(c: { version: string; runs?: number; together?: boolean; live?: Promise<Side> }): Promise<Verdict>; source(): Promise<Side>; close(): Promise<void> };
+export async function bootBench(o: { files: string; port?: number }): Promise<Bench> {
   const plugin = "app/core";
   const scratch = mkdtempSync(join(tmpdir(), "vc-core-boot-"));
   let serve: ChildProcess | null = null;
@@ -169,12 +172,14 @@ export async function bootBench(o: { files: string; port?: number }): Promise<{ 
     browser = b;
     // The scenario's steps drive the source's store, not the bundle's: both sides start without them (steps=0).
     const url = (base: string, ns: string, extra = "") => `http://127.0.0.1:${port}/before/?scenario=conv-a&base=${base}&narrate=0&ns=${ns}&steps=0${extra}`;
-    const check = async (c: { version: string; runs?: number; together?: boolean }): Promise<Verdict> => {
+    const source = () => runSide(b.cdp, url("gate-live", "gate-a"));
+    const check = async (c: { version: string; runs?: number; together?: boolean; live?: Promise<Side> }): Promise<Verdict> => {
       const runs = Math.max(1, c.runs ?? 1);
       const sides: { live: Side[]; draft: Side[] } = { live: [], draft: [] };
       for (let r = 0; r < runs; r++) {
-        const live = runSide(b.cdp, url("gate-live", "gate-a"));
-        if (!c.together) await live.catch(() => {});
+        const early = r === 0 ? c.live : undefined;
+        const live = early ?? source();
+        if (!c.together && !early) await live.catch(() => {});
         const draft = runSide(b.cdp, url("gate-draft", "gate-b", "&core=1"));
         sides.live.push(await live);
         sides.draft.push(await draft);
@@ -184,7 +189,7 @@ export async function bootBench(o: { files: string; port?: number }): Promise<{ 
       v.data = "the synthetic vault";
       return v;
     };
-    return { check, close };
+    return { check, source, close };
   } catch (e) {
     await close();
     throw e;
