@@ -95,11 +95,11 @@ describe("projects: only Carl decides what is a project", () => {
 });
 
 describe("direct action, sized to the ask, read back", () => {
-  it("every thread is told: the constitution, small asks in place (git is the undo), long work in the background, read back before claiming", async () => {
+  it("every thread is told: the principles, small asks in place (git is the undo), long work in the background, read back before claiming", async () => {
     const s = await rig.start("Make the section 7 figure clearer in course-notes.html.");
     const instr = String(rig.backend.threads.at(-1).instructions);
-    expect(instr).toContain("# vault-chat's constitution");
-    expect(instr).toContain("Workers are the biggest token lever: one worker per change, no fan-out unless Carl asks.");
+    expect(instr).toContain("# vault-chat's principles");
+    expect(instr).toContain("One worker per change; a worker starts no workers of its own.");
     expect(instr).toContain("A small vault ask (an edit, a fix, a note, a quick question) is done now, directly, in the real file, in place: no copy of the file, no sandbox, no plan or progress files, no test suite, browser checks or hashes");
     expect(instr).toContain("the vault autosaves to git, so git is the undo.");
     expect(instr).toContain("Long work runs in the background, never inside your turn");

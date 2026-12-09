@@ -84,7 +84,7 @@ are server/notesTools.ts, the same code for pi and voice.
 ### How ENGINE wires it
 
 1. **New conversation / new thread:** `developerInstructions = buildDeveloperInstructions(conv)` (it starts with
-   `ENGINE_ROLE_PROMPT`, server/engine/prompt.ts, with Carl's constitution; ENGINE passes it as `rolePrompt` with a note).
+   `ENGINE_ROLE_PROMPT`, server/engine/prompt.ts, with Carl's principles (Constitution/Principles.md; vault-chat's own project thread also gets PRACTICE_PROMPT, Constitution/Practice.md); ENGINE passes it as `rolePrompt` with a note).
 2. **Every turn:** `text = rulesPrefixForTurn(conv) + userText`.
 3. **Tools:** none here; box:chats (Engine.chatsCtl) calls the readers above.
 4. **Cost{project}:** `projectCost(project, convsInMemory?)`.

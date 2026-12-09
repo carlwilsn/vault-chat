@@ -72,6 +72,24 @@ describe("what the agent is told", () => {
     createProject("Coconut");
     expect(buildDeveloperInstructions({ id: "project-coconut", project: "coconut" })).toContain(`This is the thread of Carl's project "Coconut", the folder ${realpathSync(join(v, "Coconut"))}.`);
   });
+
+  it("how vault-chat works now (Practice.md) goes only to vault-chat's own project thread; every thread gets the principles", async () => {
+    const { buildDeveloperInstructions } = await import("../context");
+    const { PRACTICE_PROMPT } = await import("../engine/prompt");
+    const v = join(root, "v2");
+    mkdirSync(join(v, ".vault-chat"), { recursive: true });
+    configureContext({ vault: v });
+    createProject("vault-chat");
+    createProject("Coconut");
+    const vc = buildDeveloperInstructions({ id: "project-vault-chat", project: "vault-chat" });
+    expect(vc).toContain(PRACTICE_PROMPT);
+    expect(vc).toContain("# vault-chat's principles");
+    for (const conv of [{ id: "project-coconut", project: "coconut" }, { id: "main" }]) {
+      const t = buildDeveloperInstructions(conv as any);
+      expect(t).toContain("1. Code is fluid.");
+      expect(t).not.toContain("# How vault-chat works now");
+    }
+  });
 });
 
 describe("moving projects out of .vault-chat/", () => {
