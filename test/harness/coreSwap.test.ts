@@ -125,13 +125,20 @@ test("reveal: the restored screen is shown under the picture first, then the pic
   document.body.appendChild(shot);
   mem.set(S.SWAP_SHOT_KEY, "data:image/png;base64,AAAA");
   document.documentElement.classList.add("vc-swapping");
-  G.requestAnimationFrame = (f: () => void) => setTimeout(f, 0);
+  // Frames run only when the test says so (no wall-clock timing: deterministic under load).
+  const frames: (() => void)[] = [];
+  const was = G.requestAnimationFrame;
+  G.requestAnimationFrame = (f: () => void) => frames.push(f);
+  const frame = () => frames.splice(0).forEach((f) => f());
   const gone = S.revealAfterSwap();
   // At once: the new screen is visible (under the picture), the picture still fully there.
   assert.equal(document.documentElement.classList.contains("vc-swapping"), false);
   assert.ok(document.getElementById(S.SWAP_SHOT_ID), "the picture covers the screen while it is drawn under it");
   assert.equal(mem.has(S.SWAP_SHOT_KEY), false);
-  await new Promise((r) => setTimeout(r, 10));
+  frame();
+  assert.equal(shot.getAttribute("style") ?? "", "", "the new screen's first frame is drawn under the full picture");
+  frame();
+  G.requestAnimationFrame = was;
   // After the new screen's frame: a short fade, not a cut and not a long one.
   assert.match(shot.getAttribute("style") ?? "", new RegExp(`opacity ${S.SWAP_FADE_MS}ms`));
   assert.ok(S.SWAP_FADE_MS > 0 && S.SWAP_FADE_MS <= 200);
