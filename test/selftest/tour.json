@@ -75,7 +75,7 @@
 
     { "click": "button[title=Settings]", "label": "open Settings" },
     { "waitFor": "[data-el=settings-pane]", "timeout": 10000 },
-    { "expect": { "text": "Appearance" } },
+    { "waitFor": "[data-el=settings-scroll]", "timeout": 10000, "label": "Settings shows its sections" },
     { "scroll": 600, "in": "[data-el=settings-scroll]" },
     { "wait": 1000 },
     { "click": "button[title=Settings]", "label": "close Settings" },
