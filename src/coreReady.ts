@@ -25,12 +25,15 @@ export type ReadySummary = {
    *  updated: the swap landed, the thin "Updated" line shows for a moment. */
   phase?: "ready" | "switching" | "failed" | "updated";
   error?: string;
+  /** The changes it brings whose slow checks failed after they were accepted (their titles): main has them, a fix
+   *  follows. The card says so in one line. */
+  flagged?: string[];
 };
 
 // ---------------------------------------------------------------- the card as state (as src/landed.ts)
 
 const KEY = "__vcReadyState";
-type Slot = { now: ReadySummary; fns: Set<(s: ReadySummary) => void>; later: Set<string> };
+type Slot = { now: ReadySummary; fns: Set<(s: ReadySummary) => void>; later: Set<string>; flags?: () => Promise<string[] | null> };
 const slot = (): Slot => ((globalThis as Record<string, unknown>)[KEY] as Slot | undefined) ?? (((globalThis as Record<string, unknown>)[KEY] = { now: { shown: false }, fns: new Set(), later: new Set() }) as Slot);
 
 export function publishReady(s: ReadySummary): void {
@@ -113,6 +116,8 @@ export type ReadyDeps = {
   running: () => Promise<string | null>;
   /** Main's commit subjects in from..to, or null (no box, an older box, a commit it doesn't have). */
   subjects: (from: string, to: string) => Promise<string[] | null>;
+  /** The titles of those commits whose slow checks failed after acceptance (the box's flags), or null. */
+  flagged?: (from: string, to: string) => Promise<string[] | null>;
 };
 
 /** After each look at the box's offer: show the card for a new bundle, keep it for the same one, take it down when the
@@ -137,12 +142,28 @@ export async function offerReady(step: CoreStep | { kind: "none"; why: string },
     // (A switch back to the installed app's own core may be older on purpose: that one is still offered.)
     if (step.kind === "install" && subjects && !subjects.length) return takeDown();
     const what = subjects && subjects.length ? landedLines(subjects) : step.kind === "baked" ? ["Back to the installed app's own interface."] : [LANDED_FALLBACK.replace("is live", "is ready")];
-    publishReady({ shown: true, version, commit: commit ?? null, what, phase: "ready" });
+    const ask = running && commit && d.flagged ? () => d.flagged!(running, commit) : null;
+    slot().flags = ask ?? undefined;
+    const flagged = ask ? await ask().catch(() => null) : null;
+    publishReady({ shown: true, version, commit: commit ?? null, what, phase: "ready", ...(flagged?.length ? { flagged } : {}) });
     // OK's picture of the screen is drawn at once then: what it needs (the fonts) is fetched now, while the card waits.
     void import("./coreSwap").then((m) => m.warmSwapPicture()).catch(() => {});
   } catch (e) {
     console.warn("[ready] could not check:", e);
   }
+  return readyNow();
+}
+
+/** The box flagged a change (core.flag): the card up asks again which of its changes are flagged. Never throws. */
+export async function refreshReadyFlags(): Promise<ReadySummary> {
+  const ask = slot().flags;
+  const r = readyNow();
+  if (!ask || !r.shown || r.phase === "updated") return r;
+  const flagged = await ask().catch(() => null);
+  const now = readyNow();
+  if (!flagged || now.version !== r.version || !now.shown) return now;
+  const { flagged: _old, ...rest } = now;
+  publishReady(flagged.length ? { ...rest, flagged } : rest);
   return readyNow();
 }
 

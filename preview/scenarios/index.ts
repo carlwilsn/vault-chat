@@ -278,6 +278,25 @@ function boxConnectScenarios(): Scenario[] {
       open: [{ sleep: 2500 }],
     })),
     {
+      id: "core-ready-flagged",
+      theme: "graphite",
+      title: "Ready — one change failed a slow check behind the card",
+      group: "Settings",
+      notes:
+        "A UI-only change is accepted on its fast checks; its slow checks finish behind the card. When they fail, the ship flags the commit (core-bundles/flags), the box signals core.flag, and the card says it in one line under what it brings.",
+      build: (c: BuildCtx) => world(c),
+      host: {
+        sync: { box: { box: THINKBOX, vault: "summer-demo", name: "thinkbox" }, boxes: { [THINKBOX]: { ...thinkbox, vaults: ["summer-demo"] } } },
+        core: {
+          bundles: [{ version: "cccc1111", commitTime: 300, what: "OK gate" }],
+          kept: "cccc1111",
+          landed: ["Title bar: the terminal button is gone.", "Composer keeps pasted images across a swap."],
+          flagged: ["Title bar: the terminal button is gone"],
+        },
+      },
+      open: [{ sleep: 2500 }],
+    },
+    {
       id: "box-connected",
       title: "Settings → Box — connected, disconnect",
       group: "Settings",

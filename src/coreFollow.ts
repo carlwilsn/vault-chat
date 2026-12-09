@@ -213,6 +213,13 @@ export function readyDeps(deps: CoreDeps, s: CoreStatus | null | undefined): imp
       const r = await deps.get(link, `/api/v2/core/landed/${from}/${to}`);
       return Array.isArray(r?.subjects) ? r.subjects.map(String) : null;
     },
+    // The same route's flagged commits (an older box: none).
+    flagged: async (from, to) => {
+      const link = await deps.link();
+      if (!link) return null;
+      const r = await deps.get(link, `/api/v2/core/landed/${from}/${to}`);
+      return Array.isArray(r?.flagged) ? r.flagged.map((f: { title?: unknown }) => String(f?.title ?? "")).filter(Boolean) : null;
+    },
   };
 }
 
@@ -341,4 +348,6 @@ export function startCoreFollow(): void {
   window.addEventListener("vc-core-changed", look);
   window.addEventListener("vc-box-back", look);
   window.addEventListener("online", look);
+  // The ship's slow checks failed behind an accepted change (the box's core.flag): a card up says so.
+  window.addEventListener("vc-core-flag", () => void import("./coreReady").then((m) => m.refreshReadyFlags()).catch(() => {}));
 }

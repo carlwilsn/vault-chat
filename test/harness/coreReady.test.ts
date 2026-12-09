@@ -35,6 +35,25 @@ test("a fetched bundle shows the card with what it brings (running..offer); the 
   assert.deepEqual((await R.offerReady(install(), null, deps(null).d)).what, ["A new version of the interface is ready"]);
 });
 
+test("a change whose slow checks failed after acceptance is named on the card; the box's core.flag updates a card already up", async () => {
+  R._resetReady();
+  let flagged: string[] | null = [];
+  const asked: string[][] = [];
+  const d = { ...deps().d, flagged: async (f: string, t: string) => (asked.push([f, t]), flagged) };
+  const s = await R.offerReady(install(), null, d);
+  assert.equal(s.flagged, undefined);
+  assert.deepEqual(asked, [[A, C]]);
+  flagged = ["Title bar: a probe"];
+  assert.deepEqual((await R.refreshReadyFlags()).flagged, ["Title bar: a probe"]);
+  // No answer from the box: the card stays as it was.
+  flagged = null;
+  assert.deepEqual((await R.refreshReadyFlags()).flagged, ["Title bar: a probe"]);
+  // An older box (no flagged dependency): no line, no question.
+  R._resetReady();
+  assert.equal((await R.offerReady(install(), null, deps().d)).flagged, undefined);
+  assert.equal((await R.refreshReadyFlags()).flagged, undefined);
+});
+
 test("Later hides it until another version, or the next app start", async () => {
   R._resetReady();
   await R.offerReady(install(), null, deps().d);

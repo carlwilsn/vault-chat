@@ -257,6 +257,11 @@ function ReadyCard() {
             <li key={i}>{w}</li>
           ))}
         </ul>
+        {s.flagged?.length ? (
+          <div data-el="ready-flag" className="text-[11px] leading-snug text-muted-foreground">
+            <span className="text-foreground/90">Later checks failed</span> · {s.flagged.join("; ")}. A fix follows.
+          </div>
+        ) : null}
         {s.phase === "failed" && <div className="text-[11px] text-destructive">Couldn't switch: {s.error}</div>}
         <div className="flex gap-2">
           <Button data-offer="app/titlebar.acceptReady" size="sm" disabled={busy} onClick={() => void pressReadyOk()} className="bg-primary text-primary-foreground hover:bg-primary/90 flex-1">

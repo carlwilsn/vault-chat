@@ -152,6 +152,8 @@ async function main(): Promise<void> {
       on: () => readSetting("corePublish") === true,
       changes: () => supervisorOf(cfg.vault).changes(CORE_PART),
       land: () => landCore(),
+      // The ship's slow checks failed behind an accepted change: a Ready card that brings it says so (src/coreReady.ts).
+      flagged: (f) => void signal(cfg.vault, { type: "core.flag", commit: f.commit, title: f.title }),
     });
   }
   // The box server's own handovers (server/deploy/vault-chat-update.sh notes each one): box.server.switch records.

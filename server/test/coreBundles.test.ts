@@ -401,6 +401,34 @@ describe("a box-built core says which version it is", () => {
   });
 });
 
+describe("slow checks that failed behind an accepted change flag its card", () => {
+  it("the ship's flags are read newest first; the ones a card brings (from..to on main) are named", async () => {
+    const { coreFlags, coreFlagged } = await import("../coreBundles");
+    const dir = mkdtempSync(join(tmpdir(), "vc-core-flags-"));
+    const repo = join(dir, "repo");
+    try {
+      execFileSync("git", ["init", "-q", "-b", "main", repo]);
+      const commit = (m: string) => (execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", m]), execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim());
+      const [one, two, three] = [commit("one"), commit("two"), commit("three")];
+      const state = join(dir, "state");
+      expect(coreFlags(state)).toEqual([]);
+      mkdirSync(join(state, "core-bundles", "flags"), { recursive: true });
+      // As simple-ship writes it after its slow checks failed (main has the change).
+      const flag = (c: string, title: string, at: number) => writeFileSync(join(state, "core-bundles", "flags", `${c}.json`), JSON.stringify({ commit: c, title, why: "test:server failed", at, logs: "/runs/x" }) + "\n");
+      flag(two, "Two: a UI change", 200);
+      flag(one, "One", 100);
+      writeFileSync(join(state, "core-bundles", "flags", `${"f".repeat(40)}.json`), "{not json");
+      expect(coreFlags(state).map((f) => f.title)).toEqual(["Two: a UI change", "One"]);
+      expect(coreFlags(state)[0]).toEqual({ commit: two, title: "Two: a UI change", why: "test:server failed", at: 200 });
+      expect(coreFlagged(state, repo, one, three)?.map((f) => f.commit)).toEqual([two]);
+      expect(coreFlagged(state, repo, two, three)).toEqual([]);
+      expect(coreFlagged(state, repo, "nope", three)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("the core lands on an event", () => {
   it("main moving is seen at once (a watch on its ref), not on the next timed look", async () => {
     const { watchMain } = await import("../coreBundles");

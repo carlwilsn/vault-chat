@@ -851,6 +851,10 @@ class BoxChatSession {
         if (e.deleted && typeof e.convId === "string") this.leaveDeleted(e.convId);
         return;
       }
+      case "core.flag":
+        // The ship's slow checks failed behind an accepted change (server/coreBundles.ts flags): the Ready card says so.
+        if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") window.dispatchEvent(new CustomEvent("vc-core-flag"));
+        return;
       case "plugin.change":
         // The box landed or switched the app's core bundle (src/coreFollow.ts looks at its offer now).
         if (e.plugin === "app/core" && typeof window !== "undefined" && typeof window.dispatchEvent === "function") window.dispatchEvent(new CustomEvent("vc-core-changed"));

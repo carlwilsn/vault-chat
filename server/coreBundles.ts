@@ -20,7 +20,11 @@
 //             does not boot, which switches the record back), a fail a discard. Switch back returns to what it replaced.
 //   routes    GET /api/v2/core: the offer (the version in effect, its sha256, needs), this box's API, recent builds.
 //             GET /api/v2/core/<version>/manifest.json, GET /api/v2/core/<version>/files/<path>: the bundle's bytes.
-//             GET /api/v2/core/landed/<from>/<to>: main's commit subjects between two commits (the laptop's Landed card).
+//             GET /api/v2/core/landed/<from>/<to>: main's commit subjects between two commits (the laptop's Landed card),
+//             and which of them are flagged.
+//   flags     a UI-only change is accepted on its fast checks and its slow checks finish behind the card; when they fail,
+//             the ship writes core-bundles/flags/<commit>.json ({commit, title, why, at}: main has the change, a fix
+//             follows). The publisher's look sees a new one and signals core.flag; the Ready card says so in one line.
 //             A switch (the laptop's loader fell back, or the agent's word) is a plugin.change through /api/v2/supervisor.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -145,6 +149,41 @@ export function coreCommits(repo: string, commit: string, n = 40, exec: Exec = r
   }
   if (out.length) commitsCache.set(commit, out);
   return out;
+}
+
+export type CoreFlag = { commit: string; title: string; why: string; at: number };
+/** The ship's flags (slow checks failed after a commit was accepted), newest first. */
+export function coreFlags(stateDir: string): CoreFlag[] {
+  const dir = join(coreRoot(stateDir), "flags");
+  const out: CoreFlag[] = [];
+  let names: string[] = [];
+  try {
+    names = readdirSync(dir).filter((n) => /^[0-9a-f]{40}\.json$/.test(n));
+  } catch {
+    return out;
+  }
+  for (const n of names) {
+    try {
+      const j = JSON.parse(readFileSync(join(dir, n), "utf8"));
+      if (j?.commit !== n.slice(0, 40)) continue;
+      out.push({ commit: j.commit, title: String(j.title ?? "").slice(0, 400), why: String(j.why ?? "").slice(0, 600), at: Number(j.at) || 0 });
+    } catch {
+      /* half written: the next look reads it */
+    }
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+
+/** The flags on main's first-parent commits in from..to (the changes a Ready card brings); null when the repo can't
+ *  say. */
+export function coreFlagged(stateDir: string, repo: string, from: string, to: string, exec: Exec = realExec): CoreFlag[] | null {
+  const flags = coreFlags(stateDir);
+  if (!flags.length) return [];
+  if (![from, to].every((c) => /^[0-9a-f]{7,40}$/.test(c))) return null;
+  const r = exec("git", ["-C", repo, "log", "--first-parent", "-n200", "--format=%H", `${from}..${to}`]);
+  if (r.status !== 0) return null;
+  const range = new Set(r.stdout.split("\n").map((x) => x.trim()));
+  return flags.filter((f) => range.has(f.commit));
 }
 
 /** Main's first-parent commit subjects in from..to (newest first, at most `n`), for the laptop's Landed card
@@ -288,6 +327,8 @@ export type PublisherDeps = {
   probe?: typeof probeJob;
   /** After each look: land the newest built bundle through the gate (server/gate.ts landCore); a line when it did. */
   land?: () => string | null;
+  /** A flag the ship wrote since the publisher started (coreFlags): the box signals it (core.flag). */
+  flagged?: (f: CoreFlag) => void;
 };
 
 const MAX_TRIES = 2;
@@ -447,6 +488,8 @@ export function startCorePublisher(d: Omit<PublisherDeps, "repo"> & { repo?: str
   let lastLine = "";
   let timer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
+  // Flags already there at start were signalled by the box before (or are old): only new ones are.
+  const seenFlags = new Set(coreFlags(d.stateDir).map((f) => f.commit));
   const look = () => {
     if (stopped) return;
     if (timer) clearTimeout(timer);
@@ -459,6 +502,12 @@ export function startCorePublisher(d: Omit<PublisherDeps, "repo"> & { repo?: str
       if (d.on()) {
         const landed = d.land?.();
         if (landed) console.log(`[core] ${landed}`);
+      }
+      for (const f of coreFlags(d.stateDir)) {
+        if (seenFlags.has(f.commit)) continue;
+        seenFlags.add(f.commit);
+        console.log(`[core] slow checks failed behind ${f.commit.slice(0, 12)} (${f.title})`);
+        d.flagged?.(f);
       }
     } catch (e) {
       console.error(`[core] ${(e as Error).message}`);
@@ -484,12 +533,13 @@ export function startCorePublisher(d: Omit<PublisherDeps, "repo"> & { repo?: str
 export function coreRoute(stateDir: string, changes: readonly ChangeRecord[], sub: string, on = true): { status: number; json?: unknown; bytes?: Buffer; type?: string } {
   if (sub === "" || sub === "/") {
     const st = readPublisher(stateDir);
-    return { status: 200, json: { part: CORE_PART, boxApi: CORE_BOX_API, publish: on, offer: coreOffer(stateDir, changes, on), builds: st.attempts.slice(-5).map(({ job: _j, ...a }) => a) } };
+    return { status: 200, json: { part: CORE_PART, boxApi: CORE_BOX_API, publish: on, offer: coreOffer(stateDir, changes, on), builds: st.attempts.slice(-5).map(({ job: _j, ...a }) => a), flags: coreFlags(stateDir).slice(0, 5) } };
   }
   const l = /^\/landed\/([0-9a-f]{7,40})\/([0-9a-f]{7,40})$/.exec(sub);
   if (l) {
     const subjects = coreLanded(coreRepo(), l[1]!, l[2]!);
-    return subjects ? { status: 200, json: { from: l[1], to: l[2], subjects } } : { status: 404, json: { error: "the box's repo can't list those commits" } };
+    const flagged = subjects ? (coreFlagged(stateDir, coreRepo(), l[1]!, l[2]!) ?? []) : [];
+    return subjects ? { status: 200, json: { from: l[1], to: l[2], subjects, flagged } } : { status: 404, json: { error: "the box's repo can't list those commits" } };
   }
   const m = /^\/([0-9a-f]{8})\/(manifest\.json|files\/(.+))$/.exec(sub);
   if (!m) return { status: 404, json: { error: "no such route" } };
