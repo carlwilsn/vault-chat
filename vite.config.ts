@@ -32,7 +32,10 @@ export default defineConfig(async () => ({
   // the laptop's loader (src-tauri/src/core_loader.rs install: files by sha256) fetches only those (report 37: a one-file
   // edit refetched 32 files / 7.9 MB with hashed names, 2 files / 4.0 MB without). Nothing caches by name: the loader
   // serves each bundle at the app's origin with no cache headers, the box's routes carry the version in the path.
-  build: { rollupOptions: { output: { entryFileNames: "assets/[name].js", chunkFileNames: "assets/[name].js", assetFileNames: "assets/[name][extname]" } } },
+  // Workers keep a content hash: two pdfjs-dist copies each bring a pdf.worker.min.mjs, and which became "pdf2" depended
+  // on build order (the standing gate's watch build and a one-shot build named them the other way round), so the
+  // laptop refetched both (2.5 MB) for nothing. A hash names each by its own bytes.
+  build: { rollupOptions: { output: { entryFileNames: "assets/[name].js", chunkFileNames: "assets/[name].js", assetFileNames: (a) => (/worker/.test(a.names?.[0] ?? "") ? "assets/[name]-[hash][extname]" : "assets/[name][extname]") } } },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
