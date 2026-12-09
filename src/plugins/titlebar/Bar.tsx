@@ -72,7 +72,6 @@ export function Bar() {
     <div
       data-tauri-drag-region
       data-el="titlebar"
-      data-fastpath-probe=""
       className="h-9 flex items-center bg-titlebar border-b border-titlebar-border select-none shrink-0 relative"
     >
       <VoiceCockpit />
