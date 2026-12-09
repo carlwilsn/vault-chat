@@ -141,13 +141,52 @@ def make_stt(call: dict):
     raise ValueError(f"unknown STT {stt}")
 
 
+class AudioClock:
+    """Where an ElevenLabs reply's audio is: the seconds of audio received before each chunk. Its alignment's times are
+    relative to its own chunk, so a word starts at (audio before the chunk) + (its first character's time). Pipecat
+    sums the chunks' last-character ends instead, which leaves out each chunk's trailing silence: measured on the live
+    websocket path (Flash v2.5, 2026-12-09) its word times ran up to 115 ms early by a reply's end, and a caption early
+    is a caption ahead of the voice."""
+
+    def __init__(self):
+        self.at = 0.0
+
+    def chunk(self, n_bytes: int, rate: int, channels: int = 1) -> float:
+        start = self.at
+        self.at += n_bytes / 2 / max(1, rate) / max(1, channels)
+        return start
+
+    def reset(self) -> None:
+        self.at = 0.0
+
+
 def make_tts(call: dict):
     _, tts = providers(call)
     if tts == "elevenlabs":
+        from pipecat.frames.frames import TTSAudioRawFrame
         from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
         from pipecat.services.tts_service import TextAggregationMode
 
-        return ElevenLabsTTSService(
+        class AudioClockedElevenLabs(ElevenLabsTTSService):
+            """Word frames on the audio's own clock (AudioClock): each chunk's alignment is placed at the audio before
+            it, so a word's frame leaves the transport as its sound starts (the captions, the cues)."""
+
+            def __init__(self, *a, **k):
+                self._vc_clock = AudioClock()
+                super().__init__(*a, **k)
+
+            def _reset_word_clock(self):
+                super()._reset_word_clock()
+                self._vc_clock.reset()
+
+            async def append_to_audio_context(self, context_id, frame):
+                if isinstance(frame, TTSAudioRawFrame):
+                    # The alignment of this message is read right after its audio is appended (pipecat
+                    # ElevenLabsTTSService._receive_messages): it starts where this chunk's audio starts.
+                    self._cumulative_time = self._vc_clock.chunk(len(frame.audio), frame.sample_rate, frame.num_channels)
+                await super().append_to_audio_context(context_id, frame)
+
+        return AudioClockedElevenLabs(
             api_key=call["elKey"],
             voice_id=call.get("voiceId") or "nPczCjzI2devNBz1zQrb",
             # A slower pace: at its own speed the voice ran 187-201 words a minute (the live-agency bench, 2026-12-01);

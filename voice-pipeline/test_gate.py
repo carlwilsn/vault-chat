@@ -20,7 +20,7 @@ from pipecat.frames.frames import (  # noqa: E402
     VADUserStoppedSpeakingFrame,
 )
 
-from bot import CallStats, CueTrack, HoldClock, HoldRule, FreshWordsStartStrategy, Gate, ResultFlow, SttWatch, clean_noise, listener_sound, spoken_words, turn_settled  # noqa: E402
+from bot import AudioClock, CallStats, CueTrack, HoldClock, HoldRule, FreshWordsStartStrategy, Gate, ResultFlow, SttWatch, clean_noise, listener_sound, spoken_words, turn_settled  # noqa: E402
 
 Q = Gate.QUIET_SECS
 
@@ -368,6 +368,17 @@ def test_captions_are_told_only_once_his_device_plays_the_word_and_a_cut_drops_a
         assert t.said_now()["said"] == 1
 
     asyncio.run(run())
+
+
+def test_word_times_sit_on_the_audio_clock_not_the_sum_of_alignment_ends():
+    # Two chunks of 24 kHz s16 audio, 1.0 s and 0.5 s: the second chunk's words start 1.0 s in, whatever its alignment's
+    # last character said (the trailing silence counts).
+    c = AudioClock()
+    assert c.chunk(48000, 24000) == 0.0
+    assert c.chunk(24000, 24000) == 1.0
+    assert c.chunk(100, 24000) == 1.5
+    c.reset()
+    assert c.chunk(10, 24000) == 0.0
 
 
 if __name__ == "__main__":
