@@ -185,7 +185,8 @@ export function Transcript() {
       // smooth flow because tokens land in quick succession.
       el.scrollTop = el.scrollHeight;
     }
-  }, [messages, streamingText, liveTools]);
+    // A call's captions grow word by word with no new message: the thread follows them too.
+  }, [messages, streamingText, liveTools, caption]);
 
   // The thread's box shrinks when something appears above the composer (the
   // pinned plan, the subagent strip): stay at the bottom if we were there.

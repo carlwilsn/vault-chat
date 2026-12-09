@@ -72,6 +72,7 @@ import { projectFolderOf, reviveFolder } from "../projectFolders";
 import { deleteFolder, folderOpsWalls } from "../folderOps";
 import { answerReview, cloneDirOf, ensureClone, isGatedProject, pendingReview } from "../projectChanges";
 import { WRITE_TOOLS, writtenPath } from "../liveEdits";
+import { layoutTool } from "../layoutTool";
 import { appendActivity, contextImage, youLayer } from "../activity";
 import { CAPTURE_FRESH_MS, chatPointerEntry } from "../../src/activityCore";
 import type { EventBody, ItemImage, PendingInput } from "../../src/convlog/protocol";
@@ -2114,15 +2115,21 @@ export class Engine {
   }
 
   /** A call's voice reached a link to a vault file in the reply (server/voiceBrain.ts captionSpan): it opens on his
-   *  laptop as the voice says it (Show, as the Show tool opens it). On the phone nothing opens. */
+   *  laptop as the voice says it. Beside the chats, never over one: with two tiles side by side it takes the right
+   *  third (the layout's openInPane spot); otherwise where Show opens it. Then Show scrolls it to its page (a file on
+   *  screen is only scrolled). On the phone nothing opens. */
   open(convId: string, target: string, device: "laptop" | "phone"): void {
     if (device !== "laptop") return;
-    const [path, frag = ""] = target.split("#");
+    const [ref, frag = ""] = target.split("#");
     const page = Number(/(?:^|&)page=(\d+)/.exec(frag)?.[1]);
+    const path = decodeURIComponent(ref!);
     const vault = this.d.vault;
-    void show({ vault, device, emit: (ev) => this.d.broadcast?.(ev), vaults: this.d.vaultList }, { path: decodeURIComponent(path!), where: "laptop", ...(page > 0 ? { page } : {}) })
-      .then((r) => this.log(`voice open on ${convId}: ${target}: ${r.ok ? "opened" : r.text}`))
-      .catch((e) => this.log(`voice open on ${convId}: ${(e as Error).message}`));
+    const emit = (ev: Record<string, unknown>) => this.d.broadcast?.(ev);
+    void (async () => {
+      const beside = await layoutTool({ vault, emit, brief: true, ackMs: 10_000 }, { ops: [{ op: "openInPane", path, spot: "right-third" }] }).catch(() => null);
+      const r = await show({ vault, device, emit, vaults: this.d.vaultList }, { path, where: "laptop", ...(page > 0 ? { page } : {}) });
+      this.log(`voice open on ${convId}: ${target}: ${beside?.ok ? "beside the chats; " : ""}${r.ok ? "shown" : r.text}`);
+    })().catch((e) => this.log(`voice open on ${convId}: ${(e as Error).message}`));
   }
 
   /** The reply a voice is saying now, per chat (said()). */
