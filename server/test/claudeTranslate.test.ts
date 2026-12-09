@@ -152,18 +152,15 @@ describe("a Claude Code turn said in pi's words", () => {
     expect(usage.map((u) => u.usage.modelContextWindow)).toEqual([null, null, 1_000_000]);
   });
 
-  it("a 30 s heartbeat on a long tool call shows as that call's progress, not a row of its own", () => {
+  it("a 30 s heartbeat on a long tool call shows nothing: no row of its own and no 'still running (30s)' output box", () => {
     // The heartbeat shape the spike recorded on this box: its own tool_use_id is
     // per-heartbeat and the call it is about is parent_tool_use_id.
     const upTo = messages.slice(0, messages.findIndex((m) => m.type === "user"));
     const beat = (n: number) => ({ type: "tool_progress", tool_use_id: `toolu_rec1-heartbeat-${n}`, tool_name: "mcp__vault_chat__echo", parent_tool_use_id: "toolu_rec1", elapsed_time_seconds: 30 * (n + 1), heartbeat: true, session_id: "s", uuid: `u${n}` });
     const { picture, emits } = replay([...upTo, beat(0), beat(1), ...messages.slice(messages.findIndex((m) => m.type === "user"))]);
     const updates = emits.filter((e) => e.kind === "live" && (e as any).ev.type === "tool_execution_update").map((e) => (e as any).ev);
-    expect(updates.map((u) => [u.toolCallId, u.partialResult.content[0].text])).toEqual([
-      ["toolu_rec1", "still running (30s)"],
-      ["toolu_rec1", "still running (60s)"],
-    ]);
-    // One tool row, and the result replaces the progress line.
+    expect(updates).toEqual([]);
+    // One tool row, its result, never a progress text.
     const tools = picture.items.filter((i: any) => i.kind === "tool");
     expect(tools.map((t: any) => [t.id, t.status, t.result, t.partial])).toEqual([["toolu_rec1", "done", "echo: the note", undefined]]);
   });

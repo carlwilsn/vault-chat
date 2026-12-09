@@ -105,11 +105,6 @@ function LiveToolTicker({ tools }: { tools: LiveTool[] }) {
       )}
       {running ? <span className="opacity-40 shrink-0">…</span> : <span className="text-emerald-500 shrink-0">✓</span>}
     </div>
-    {running && latest.partial && (
-      <pre data-el="live-tool-output" className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded border border-border/40 bg-muted/30 p-2 text-[10.5px] font-mono text-muted-foreground">
-        {latest.partial}
-      </pre>
-    )}
     </div>
   );
 }

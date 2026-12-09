@@ -70,7 +70,8 @@ test("the tail's kinds are drawn by the app's own renderers, as the chat pane dr
   const tool = renderToStaticMarkup(tail({ tools: [bash] }));
   assert.match(tool, /data-el="live-tool"/);
   assert.match(tool, /pytest -q/);
-  assert.match(tool, /data-el="live-tool-output"[^>]*>\.\.F\./);
+  // A running call's progress text is never a box of its own in the transcript (Carl 12-09: "still running (30s)").
+  assert.ok(!tool.includes("live-tool-output") && !tool.includes("..F."), "no progress box under the ticker");
   assert.ok(!tool.includes("data-silent"), "a tool shows: no Thinking word");
   const reasoning = renderToStaticMarkup(tail({ reasoning: "Weighing the seeds." }));
   assert.match(reasoning, /Thinking…/);

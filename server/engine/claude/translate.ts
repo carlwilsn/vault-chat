@@ -30,8 +30,8 @@
 //   that order — a fast tool's result can arrive while the stream's tail is
 //   still being delivered — so we hold a result until the message that called
 //   it is closed, then emit pi's sequence: the entry, message_end,
-//   tool_execution_start for each call, then each result. tool_execution_update
-//   comes from the CLI's 30 s tool_progress heartbeats.
+//   tool_execution_start for each call, then each result. The CLI's 30 s
+//   tool_progress heartbeats carry no output and are dropped.
 import type { PiBlock, PiEntry, PiMessage } from "../../../src/convlog/protocol";
 import { authRefused, SIGN_IN_AGAIN } from "./auth";
 
@@ -255,8 +255,10 @@ export class ClaudeTranslator {
         return m.parent_tool_use_id ? [] : [...this.notificationText(m), ...this.toolResult(m)];
       case "system":
         return this.system(m);
+      // The CLI's 30 s heartbeat on a long tool call carries no output: the clients draw the call's own elapsed time,
+      // so it is no "still running (30s)" box in the transcript (Carl 12-09).
       case "tool_progress":
-        return this.toolProgress(m);
+        return [];
       case "result":
         return this.result(m);
       case "rate_limit_event": {
@@ -490,21 +492,6 @@ export class ClaudeTranslator {
       return [];
     }
     return out;
-  }
-
-  /**
-   * The CLI's 30 s heartbeat on a long tool call. Its own `tool_use_id` is
-   * per-heartbeat (`<call>-heartbeat-0`, `-1`, …) and the call it is about is
-   * `parent_tool_use_id`, so the row is found by trying both against the calls
-   * this message actually made.
-   */
-  private toolProgress(m: any): Emit[] {
-    const raw = String(m.tool_use_id ?? "");
-    const candidates = [String(m.parent_tool_use_id ?? ""), raw.replace(/-heartbeat-\d+$/, ""), raw];
-    const id = candidates.find((c) => c && this.toolNames.has(c)) ?? candidates.find(Boolean) ?? "";
-    const secs = Number(m.elapsed_time_seconds);
-    if (!id || !(secs > 0)) return [];
-    return [{ kind: "live", ev: { type: "tool_execution_update", toolCallId: id, partialResult: { content: [{ type: "text", text: `still running (${secs}s)` }] } } }];
   }
 
   /** A user message that carries the model-facing <task-notification> block (replays only; the system message is the normal path). */
