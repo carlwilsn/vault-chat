@@ -251,7 +251,31 @@ export async function ensureLfsFilter(repo: string): Promise<void> {
     const r = await runGit(repo, ["config", "--local", "--get", k]);
     if (r.stdout.replace(/\r?\n$/, "") !== v) await git(repo, ["config", "--local", k, v]);
   }
+  removeGitLfsHooks(gitDir);
   lfsConfigured.set(lockKey(repo), key);
+}
+
+/** A hook body that is Git LFS's own (`git lfs pre-push "$@"` …), as src-tauri box_sync.rs is_lfs_hook. */
+export function isGitLfsHook(body: string): boolean {
+  const ls = body.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+  return ls.length > 0 && ls.every((l) => l.startsWith("command -v git-lfs") || l.startsWith("git lfs ") || l.startsWith("git-lfs "));
+}
+
+/** The box never runs git-lfs (its own filter keeps the bytes, server/lfs.ts serves them). A git-lfs that once took a
+ * file here (a system or global `git lfs install`, before filter.lfs.process was the box's) left its hooks, and its
+ * pre-push fails every push to the local hub ("does not support the Git LFS locking API"): sync stops. Remove them. */
+function removeGitLfsHooks(gitDir: string): void {
+  for (const h of ["pre-push", "post-checkout", "post-commit", "post-merge"]) {
+    const p = join(gitDir, "hooks", h);
+    try {
+      if (isGitLfsHook(readFileSync(p, "utf8"))) {
+        rmSync(p, { force: true });
+        console.warn(`[sync] removed git-lfs's ${h} hook from ${gitDir} (the box's own LFS filter handles big files)`);
+      }
+    } catch {
+      /* no hook */
+    }
+  }
 }
 
 /** The conversation event log (server/convlog). */

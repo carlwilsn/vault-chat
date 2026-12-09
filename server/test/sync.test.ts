@@ -133,6 +133,40 @@ describe("box sync loop", () => {
     expect(git(box, "status", "--porcelain").trim()).toBe("");
   });
 
+  it("a git-lfs installed system- or global-wide neither takes the big file nor blocks the push (its old hooks go)", async () => {
+    // A foreign filter.lfs.process outranks the repo's clean/smudge unless the box sets its own process.
+    const gcfg = join(root, "global.gitconfig");
+    writeFileSync(gcfg, `[filter "lfs"]\n\tprocess = sh -c 'exit 3'\n\tclean = sh -c 'exit 3'\n\tsmudge = sh -c 'exit 3'\n\trequired = true\n`);
+    // What a git-lfs that once ran here left behind: its pre-push fails every push to the local hub.
+    const hook = join(box, ".git", "hooks", "pre-push");
+    mkdirSync(join(box, ".git", "hooks"), { recursive: true });
+    writeFileSync(hook, `#!/bin/sh\ncommand -v git-lfs >/dev/null 2>&1 || { echo >&2 "no git-lfs"; exit 2; }\ngit lfs pre-push "$@"\n`, { mode: 0o755 });
+    const custom = join(box, ".git", "hooks", "post-commit");
+    writeFileSync(custom, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const prev = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = gcfg;
+    try {
+      const big = join(box, "data", "huge.bin");
+      mkdirSync(join(box, "data"), { recursive: true });
+      const fd = openSync(big, "w");
+      ftruncateSync(fd, 50 * 1024 * 1024 + 1);
+      closeSync(fd);
+      await sync.runOnce();
+      expect(sync.status.ok, sync.status.lastError ?? "").toBe(true);
+      expect(existsSync(hook)).toBe(false);
+      expect(existsSync(custom)).toBe(true); // not git-lfs's: left alone
+      expect(sh(bare, "git", ["show", "box:data/huge.bin"])).toMatch(/^version https:\/\/git-lfs\.github\.com\/spec\/v1\noid sha256:[0-9a-f]{64}\nsize 52428801\n$/);
+      // The box's own filter hands the bytes back on checkout.
+      sh(root, "rm", ["-f", big]);
+      git(box, "checkout", "--", "data/huge.bin");
+      expect(readFileSync(big).length).toBe(50 * 1024 * 1024 + 1);
+      expect(git(box, "status", "--porcelain").trim()).toBe("");
+    } finally {
+      if (prev === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = prev;
+    }
+  });
+
   it("never commits a new archive: excluded for good, reported, one alert naming the work area", async () => {
     // What filled the backup on 2026-10-22: a job wrote a .tar.gz of a board every 10 s into the vault.
     const dir = join(box, "Whiteboard Backups", "checkpoints-1");
