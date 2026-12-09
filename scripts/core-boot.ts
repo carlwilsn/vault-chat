@@ -129,13 +129,26 @@ async function runSide(cdp: any, url: string): Promise<Side> {
   }
 }
 
-/** Boot the stored bundle in `files` (its version `version`) beside the source in this checkout, on the synthetic
- *  vault (`vault`: where the source's own files are, for the scratch folder only). */
-export async function coreBoot(o: { vault: string; files: string; version: string; runs?: number; port?: number }): Promise<Verdict> {
+/** A kept boot bench: the preview harness (serving the bundle in `files`, read on every request, beside this
+ *  checkout's source) and a browser, started once. check() boots both sides and judges them; the standing gate keeps
+ *  one bench up and swaps the bundle in `files` between checks, so a check costs the two page loads only
+ *  (`together`: both sides load at the same time). */
+export async function bootBench(o: { files: string; port?: number }): Promise<{ check(c: { version: string; runs?: number; together?: boolean }): Promise<Verdict>; close(): Promise<void> }> {
   const plugin = "app/core";
   const scratch = mkdtempSync(join(tmpdir(), "vc-core-boot-"));
   let serve: ChildProcess | null = null;
   let browser: { close(): Promise<void> } | null = null;
+  const close = async () => {
+    await browser?.close().catch(() => {});
+    if (serve?.pid) {
+      try {
+        process.kill(-serve.pid);
+      } catch {
+        serve.kill();
+      }
+    }
+    rmSync(scratch, { recursive: true, force: true });
+  };
   try {
     const empty = join(scratch, "side");
     mkdirSync(empty, { recursive: true });
@@ -156,25 +169,35 @@ export async function coreBoot(o: { vault: string; files: string; version: strin
     browser = b;
     // The scenario's steps drive the source's store, not the bundle's: both sides start without them (steps=0).
     const url = (base: string, ns: string, extra = "") => `http://127.0.0.1:${port}/before/?scenario=conv-a&base=${base}&narrate=0&ns=${ns}&steps=0${extra}`;
-    const runs = Math.max(1, o.runs ?? 1);
-    const sides: { live: Side[]; draft: Side[] } = { live: [], draft: [] };
-    for (let r = 0; r < runs; r++) {
-      sides.live.push(await runSide(b.cdp, url("gate-live", "gate-a")));
-      sides.draft.push(await runSide(b.cdp, url("gate-draft", "gate-b", "&core=1")));
-    }
-    const merge = (l: Side[]): Side => ({ errors: l.flatMap((s) => s.errors), text: l[l.length - 1]!.text, ran: l.every((s) => s.ran), typingMs: [] });
-    const v = judge(plugin, o.version, merge(sides.live), merge(sides.draft));
-    v.data = "the synthetic vault";
-    return v;
-  } finally {
-    await browser?.close().catch(() => {});
-    if (serve?.pid) {
-      try {
-        process.kill(-serve.pid);
-      } catch {
-        serve.kill();
+    const check = async (c: { version: string; runs?: number; together?: boolean }): Promise<Verdict> => {
+      const runs = Math.max(1, c.runs ?? 1);
+      const sides: { live: Side[]; draft: Side[] } = { live: [], draft: [] };
+      for (let r = 0; r < runs; r++) {
+        const live = runSide(b.cdp, url("gate-live", "gate-a"));
+        if (!c.together) await live.catch(() => {});
+        const draft = runSide(b.cdp, url("gate-draft", "gate-b", "&core=1"));
+        sides.live.push(await live);
+        sides.draft.push(await draft);
       }
-    }
-    rmSync(scratch, { recursive: true, force: true });
+      const merge = (l: Side[]): Side => ({ errors: l.flatMap((s) => s.errors), text: l[l.length - 1]!.text, ran: l.every((s) => s.ran), typingMs: [] });
+      const v = judge(plugin, c.version, merge(sides.live), merge(sides.draft));
+      v.data = "the synthetic vault";
+      return v;
+    };
+    return { check, close };
+  } catch (e) {
+    await close();
+    throw e;
+  }
+}
+
+/** Boot the stored bundle in `files` (its version `version`) beside the source in this checkout, on the synthetic
+ *  vault (`vault`: where the source's own files are, for the scratch folder only). */
+export async function coreBoot(o: { vault: string; files: string; version: string; runs?: number; port?: number }): Promise<Verdict> {
+  const bench = await bootBench(o);
+  try {
+    return await bench.check(o);
+  } finally {
+    await bench.close();
   }
 }
