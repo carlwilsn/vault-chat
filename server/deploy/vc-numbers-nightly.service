@@ -1,0 +1,7 @@
+[Unit]
+Description=vault-chat nightly numbers: blue share, tokens per ask, limit hours, failed ships, and the agent bench (scripts/numbers/nightly.sh)
+[Service]
+Type=oneshot
+Nice=10
+Environment=PATH=/run/current-system/sw/bin:/etc/profiles/per-user/carlwilsn/bin
+ExecStart=/home/carlwilsn/vc/projects/vault-chat/scripts/numbers/nightly.sh

@@ -9,7 +9,7 @@
 //
 // Secrets are never state: settings hold none (the key store is not reachable here), and log lines pass through
 // `redact` before they leave this file.
-import { readFileSync, existsSync, mkdirSync, watch as fsWatch } from "node:fs";
+import { readFileSync, readdirSync, existsSync, mkdirSync, watch as fsWatch } from "node:fs";
 import { join } from "node:path";
 import type { OffersDescription } from "../src/pluginOffers";
 import { linkStates, onLinkChanged } from "./deviceLink";
@@ -152,6 +152,11 @@ export function boxOffers(d: BoxOfferDeps): BoxOffer[] {
       state: {
         builds: { description: "the laptop app's speed per build from Carl's own use (the app's perf probe), newest first: median/p95 ms per metric/method (composer-key, ctrl-k-key, fullscreen-transition, chat-panel-open, launch-interactive, file-open, long tasks; docs/perf-baseline.md)", read: async () => (await import("./perfLog")).perfBuilds(sd) },
         launch: { description: "the last launch-to-interactive the laptop app reported", read: async () => (await import("./perfLog")).perfLaunch(sd) },
+        numbers: {
+          description:
+            "the nightly numbers (scripts/numbers/nightly.sh, 04:40 on the box): over the last 7 days the blue share of ask -> landed and -> accepted (model inference time over the whole wait), tokens per ask, rate-limited hours, failed ships, and the agent bench's last run; each night's line, newest first, so a number that got worse shows",
+          read: () => nightlyNumbers(),
+        },
       },
       actions: {
         compare: {
@@ -289,4 +294,14 @@ export async function actBoxOffer(d: BoxOfferDeps, word: string, action: string,
   if (a.readOnly) return r;
   const back = await readBoxOffer(d, o.id);
   return { ...r, ...(back.state ? { state: back.state } : {}) };
+}
+
+/** box:perf numbers: the newest nightly numbers in full and the lines of the nights before (scripts/numbers/nightly.sh). */
+export function nightlyNumbers(dir = join(process.env.HOME ?? "", "agent-work", "vault-chat", "numbers")): unknown {
+  if (!existsSync(join(dir, "latest.json"))) return "No nightly numbers yet (scripts/numbers/nightly.sh runs at 04:40).";
+  const latest = JSON.parse(readFileSync(join(dir, "latest.json"), "utf8")) as { blue?: Record<string, unknown> } & Record<string, unknown>;
+  // Per ship rows stay in the file (<date>.json): the state carries the totals.
+  const { per_ship: _rows, ...blue } = latest.blue ?? {};
+  const nights = readdirSync(dir).filter((f) => /^\d{4}-\d{2}-\d{2}\.result$/.test(f)).sort().reverse().slice(0, 14).map((f) => `${f.slice(0, 10)}: ${readFileSync(join(dir, f), "utf8").trim().replace(/\n/g, " | ")}`);
+  return { latest: { ...latest, blue }, nights };
 }

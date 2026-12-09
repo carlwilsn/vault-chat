@@ -1,0 +1,7 @@
+[Unit]
+Description=vault-chat nightly numbers (04:40, after the nightly ship run)
+[Timer]
+OnCalendar=*-*-* 04:40:00
+Persistent=true
+[Install]
+WantedBy=timers.target
