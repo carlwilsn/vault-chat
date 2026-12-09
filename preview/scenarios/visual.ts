@@ -278,6 +278,57 @@ export const visualScenarios: Scenario[] = [
     surfaces: ["desktop"],
   },
   {
+    id: "web-tile-nav",
+    title: "Web tile in a three-tile layout — Enter in its address bar loads the page in that same tile; the other tiles stay",
+    group: "Viewer",
+    notes:
+      "Carl 12-09: a file at the left, a web page top-right, a chat bottom-right. Typing in the web tile's address bar goes there in that tile (src/webPane.ts openTyped -> navigateWebPane, as openInPane {tile, url}); it used to go through openInPane {url, pane}, which could rebuild the layout.",
+    build: (ctx: BuildCtx) => {
+      ctx.write("notes.md", "# Notes\n\nThe left tile: it stays.\n");
+      ctx.conversations([{
+        id: "c-web-tile", title: "Voice mockups", source: "manual", status: "idle", unread: false,
+        createdAt: ctx.now - 5 * MIN, lastActivityAt: ctx.now - MIN,
+        messages: [{ role: "user", content: "open the localhost in the upper tile" }, { role: "assistant", content: "It is in the top-right tile." }],
+      }]);
+    },
+    activeConversation: "c-web-tile",
+    open: [
+      { file: "notes.md" },
+      { run: async () => {
+        const { applyLayoutOps } = await import(/* @vite-ignore */ "/src/layoutOps.ts");
+        const io = { openInPane: async () => ({ ok: false, error: "files are not opened here" }) };
+        await applyLayoutOps([{ op: "openInPane", url: "https://thinkbox.tail1234.ts.net:1560/after/?scenario=compact", pane: "right" }, { op: "openInPane", chat: "c-web-tile", spot: "bottom-right" }], io);
+      } },
+      { wait: '[data-el="web-pane-address"]' },
+      { sleep: 800 },
+    ],
+    surfaces: ["desktop"],
+  },
+  {
+    id: "web-tile-nav-chat",
+    title: "Web tile above a chat tile — Enter in its address bar keeps both tiles (it used to fill the viewer and close the chat)",
+    group: "Viewer",
+    notes: "Carl 12-09: the web page is the only file tile, a chat below it. The address bar navigates that tile (navigateWebPane); before, it opened the page as a new thing, which filled the viewer.",
+    build: (ctx: BuildCtx) => {
+      ctx.conversations([{
+        id: "c-web-tile2", title: "Voice mockups", source: "manual", status: "idle", unread: false,
+        createdAt: ctx.now - 5 * MIN, lastActivityAt: ctx.now - MIN,
+        messages: [{ role: "user", content: "open the localhost in the upper tile" }, { role: "assistant", content: "It is in the top tile." }],
+      }]);
+    },
+    activeConversation: "c-web-tile2",
+    open: [
+      { run: async () => {
+        const { applyLayoutOps } = await import(/* @vite-ignore */ "/src/layoutOps.ts");
+        const io = { openInPane: async () => ({ ok: false, error: "files are not opened here" }) };
+        await applyLayoutOps([{ op: "openInPane", url: "https://thinkbox.tail1234.ts.net:1560/after/?scenario=compact" }, { op: "openInPane", chat: "c-web-tile2", spot: "bottom" }], io);
+      } },
+      { wait: '[data-el="web-pane-address"]' },
+      { sleep: 800 },
+    ],
+    surfaces: ["desktop"],
+  },
+  {
     id: "web-pane-link",
     title: "Web page in a viewer pane — an address no view may show (a LAN host): the pane says why and links to it",
     group: "Viewer",

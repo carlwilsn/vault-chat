@@ -357,7 +357,7 @@ test("a dev-server pane (an iframe) keeps its own history from where the page sa
   assert.equal(frameStep(h, 1), null);
 });
 
-test("a web pane's address bar: what was typed opens through the agent's own openInPane, in that pane", async () => {
+test("a web pane's address bar: what was typed opens in that pane's own tile", async () => {
   const { addressFor, openTyped } = await import("../../src/webPane.ts");
   // An address as it is; a host gets https://; other words are a search; nothing typed opens nothing.
   assert.equal(addressFor("https://en.wikipedia.org/wiki/Cat"), "https://en.wikipedia.org/wiki/Cat");
@@ -373,17 +373,62 @@ test("a web pane's address bar: what was typed opens through the agent's own ope
   useStore.setState({ currentFile: null, currentContent: "", panes: [], activePaneId: null, splitDirection: null });
   // The one viewer: the page goes in its place, as openInPane {url} with no pane does.
   await Layout({ action: "openInPane", url: "https://en.wikipedia.org/wiki/Cat" });
-  assert.match(openTyped("en.wikipedia.org/wiki/Dog")!, /opened https:\/\/en\.wikipedia\.org\/wiki\/Dog/);
+  assert.match(openTyped("en.wikipedia.org/wiki/Dog")!, /opened https:\/\/en\.wikipedia\.org\/wiki\/Dog in its tile/);
   assert.equal(S().currentFile, "https://en.wikipedia.org/wiki/Dog");
   // A split: typed in the right pane's bar, the right pane goes there (openInPane {url, pane: "right"}).
   await Layout({ ops: [{ action: "openInPane", path: "a.md", pane: "left" }, { action: "openInPane", url: "https://en.wikipedia.org/wiki/Cat", pane: "right" }, { action: "focus", target: "left" }] });
   const right = S().panes[1]!.id;
-  assert.match(openTyped("green tree frog", right)!, /in the right pane/);
+  assert.match(openTyped("green tree frog", right)!, /in its tile/);
   assert.equal(S().panes[0]!.file, `${vault}/a.md`);
   assert.equal(S().panes[1]!.file, "https://duckduckgo.com/?q=green%20tree%20frog");
   // The agent reads the new address back.
   const l = layoutOf((await Layout({ action: "get" })).text);
   assert.deepEqual(l.panes.map((p: any) => p.file ?? p.url), ["a.md", "https://duckduckgo.com/?q=green%20tree%20frog"]);
+});
+
+test("a web tile's address bar in a three-tile layout navigates in place (Carl 12-09: it rebuilt the layout)", async () => {
+  W("ok.md", "# OK\n");
+  const { openTyped } = await import("../../src/webPane.ts");
+  const fx = { add: (_n: string, f: () => void) => f } as any;
+  const api = createHostApi(appHostBackend, fx, () => true, (f) => f);
+  const tilesOf = (l: any) => (l.tiles as any[]).map((t) => `${t.tile}@${t.spot}=${t.empty ? "-" : /^https?:/.test(t.file ?? "") ? t.file : (t.file ?? t.chat).split("/").pop()}`);
+  await api.layout.apply({ op: "openInPane", path: "ok.md", spot: "full" });
+  await api.layout.apply({ op: "openInPane", url: "https://example.com/start", pane: "right" });
+  // The third tile a chat, as on Carl's screen (two file tiles, so the web tile was "the right pane").
+  const chat = S().activeConversationId;
+  assert.ok(chat, "a chat to put in a tile");
+  let r = await api.layout.apply({ op: "openInPane", chat, spot: "bottom-right" });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const before = tilesOf(r.layout);
+  assert.deepEqual(before.map((x: string) => x.split("@")[1]), ["left=ok.md", "top-right=https://example.com/start", `bottom-right=${chat}`], before.join(" "));
+  const web = S().panes.find((p) => p.file === "https://example.com/start")!;
+  assert.ok(web, "the web tile's pane");
+  // Typed in its bar: the same tile goes there; every tile keeps its id and spot.
+  openTyped("youtube", web.id);
+  const after = tilesOf(layoutOf((await Layout({ action: "get" })).text));
+  assert.deepEqual(after, before.map((x: string) => x.replace("https://example.com/start", "https://duckduckgo.com/?q=youtube")));
+  // Again, as a host, with the web tile not the active one.
+  await Layout({ action: "focus", target: "left" });
+  openTyped("en.wikipedia.org/wiki/Cat", web.id);
+  const again = tilesOf(layoutOf((await Layout({ action: "get" })).text));
+  assert.deepEqual(again, before.map((x: string) => x.replace("https://example.com/start", "https://en.wikipedia.org/wiki/Cat")));
+});
+
+test("a web tile beside a chat (its only file tile): Enter in its bar keeps both tiles (Carl 12-09: the chat tile closed)", async () => {
+  const { openTyped } = await import("../../src/webPane.ts");
+  const fx = { add: (_n: string, f: () => void) => f } as any;
+  const api = createHostApi(appHostBackend, fx, () => true, (f) => f);
+  const tilesOf = (l: any) => (l.tiles as any[]).map((t) => `${t.tile}@${t.spot}=${t.empty ? "-" : /^https?:/.test(t.file ?? "") ? t.file : (t.file ?? t.chat).split("/").pop()}`);
+  await api.layout.apply({ op: "openInPane", path: "ok.md", spot: "full" });
+  await api.layout.apply({ op: "openInPane", url: "https://example.com/start" });
+  const chat = S().activeConversationId!;
+  const r = await api.layout.apply({ op: "openInPane", chat, spot: "bottom" });
+  const before = tilesOf(r.layout);
+  assert.deepEqual(before.map((x: string) => x.split("@")[1]), ["top=https://example.com/start", `bottom=${chat}`], before.join(" "));
+  assert.equal(S().panes.length, 0, "one file tile: the store's single viewer");
+  openTyped("youtube");
+  const after = tilesOf(layoutOf((await Layout({ action: "get" })).text));
+  assert.deepEqual(after, before.map((x: string) => x.replace("https://example.com/start", "https://duckduckgo.com/?q=youtube")));
 });
 
 test("openInPane beside (Carl 12-03, a link clicked in a note): the note stays; alone it splits, else the tile looked at least recently goes", async () => {

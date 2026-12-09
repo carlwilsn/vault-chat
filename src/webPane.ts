@@ -114,8 +114,6 @@ export function paneSideOf(paneId: string | null | undefined): PaneSide | undefi
   return sideOfPane(paneId) ?? undefined;
 }
 
-/** Put a web page in the viewer: in the `pane` side (turning the split on when one other thing is open, as a file
- *  does), or in place of what the active pane shows. A page already there only becomes the active pane. */
 /** a web tile goes to another address (its address bar's Enter; the workspace's openInPane {tile,
  *  url}): the store's pane (or the single page) changes, so the page, the noun and Files follow. */
 export function navigateWebPane(paneId: string | null | undefined, to: string): void {
@@ -124,6 +122,8 @@ export function navigateWebPane(paneId: string | null | undefined, to: string): 
   else useStore.setState({ currentFile: to, currentContent: "" });
 }
 
+/** Put a web page in the viewer: in the `pane` side (turning the split on when one other thing is open, as a file
+ *  does), or in place of what the active pane shows. A page already there only becomes the active pane. */
 export function openWebInPane(url: string, pane?: PaneSide): { landed: string } {
   const st = useStore.getState();
   // The viewer must be on screen: the full-screen chat has none.
@@ -230,12 +230,15 @@ export function addressFor(typed: string): string | null {
   return `https://duckduckgo.com/?q=${encodeURIComponent(t)}`;
 }
 
-/** A pane's address bar: Enter goes to what was typed, through the agent's own openInPane {url, pane} (the side the
- *  pane is on in a split; with none, the one viewer). Returns where it landed, or null when nothing was typed. */
+/** A pane's address bar: Enter goes to what was typed IN THAT TILE (navigateWebPane, as the agent's openInPane {tile,
+ *  url} and the page's own links): the same tile, its spot and every other tile kept. Never through openInPane {url,
+ *  pane} (Carl 12-09): with no side for the tile (its only file tile beside a chat, or a third file tile) that opened
+ *  the page as a new thing (setCurrentFile -> src/tiles.ts placeTile), which filled the viewer and closed the other
+ *  tiles. Returns where it landed, or null when nothing was typed (or the pane is gone). */
 export function openTyped(typed: string, paneId?: string | null): string | null {
   const to = addressFor(typed);
   if (!to) return null;
-  const s = useStore.getState();
-  const idx = paneId && s.panes.length >= 2 ? s.panes.findIndex((p) => p.id === paneId) : -1;
-  return openWebInPane(to, idx === 0 ? "left" : idx === 1 ? "right" : undefined).landed;
+  if (paneId && !useStore.getState().panes.some((p) => p.id === paneId)) return null;
+  navigateWebPane(paneId ?? null, to);
+  return `opened ${to} in its tile`;
 }

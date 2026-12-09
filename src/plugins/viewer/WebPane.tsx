@@ -24,7 +24,7 @@ import { takeAdoption } from "../../webBackground";
 import { displayHost, WEB_EMBED_EVENT, type ViewPlacer, type WebEmbedEvent } from "../../inlineWeb";
 import type { WebPageSeen } from "../../layoutTypes";
 import { pageInputOf } from "../../pageInput";
-import { boxDevUrl, embedKind, frameArrived, frameHistory, frameStep, openTyped, paneKey, paneSideOf, registerWebPane, setPickingPane, webPageAct, type WebPageDo } from "../../webPane";
+import { boxDevUrl, embedKind, frameArrived, frameHistory, frameStep, navigateWebPane, openTyped, paneKey, paneSideOf, registerWebPane, setPickingPane, webPageAct, type WebPageDo } from "../../webPane";
 import { answerOf, answerText, driveScript, inputInstallScript, inputPollScript, pickOf, seenOf, type DriveOp } from "../../webDrive";
 import { TileHeadActions, useFileTile } from "../../TileTitle";
 import { useTiles } from "../../tiles";
@@ -44,19 +44,14 @@ export function WebPane({ paneId, url }: { paneId?: string; url: string }) {
   return boxDevUrl(url) ? <FrameWebPane paneId={paneId} url={url} /> : <NativeWebPane paneId={paneId} url={url} />;
 }
 
-/** The one viewer's page goes to `to` in its own tile (setCurrentFile would open it as a new file, where new things
- *  go: src/tiles.ts startTiles). */
-const inPlace = (to: string) => useStore.setState({ currentFile: to, currentContent: "" });
-
-/** The pane's address becomes `to` (the page's own navigation, or Back / Forward): the store, so the noun follows. */
+/** The pane's address becomes `to` (the page's own navigation, or Back / Forward): its own tile goes there, as the
+ *  address bar and the agent's openInPane {tile, url} (src/webPane.ts navigateWebPane), so the noun follows. */
 function useSetAddress(paneId: string | undefined, viewUrl: { current: string }) {
   return useCallback(
     (to: string) => {
       viewUrl.current = to;
       const s = useStore.getState();
-      if (paneId) {
-        if (s.panes.find((p) => p.id === paneId)?.file !== to) s.setPaneFile(paneId, to, "");
-      } else if (s.currentFile !== to) inPlace(to);
+      if ((paneId ? s.panes.find((p) => p.id === paneId)?.file : s.currentFile) !== to) navigateWebPane(paneId, to);
     },
     [paneId, viewUrl],
   );
@@ -520,7 +515,7 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
   );
 }
 
-/** The pane's address, editable: Enter goes there (src/webPane.ts openTyped: the agent's openInPane {url, pane}; a
+/** The pane's address, editable: Enter goes there in this tile (src/webPane.ts openTyped: the agent's openInPane {tile, url}; a
  *  host gets https://, other words a web search), Esc puts it back. The pane's address is the store's, so the page,
  *  the workspace noun and Files follow. */
 function AddressBar({ paneId, url }: { paneId?: string; url: string }) {
