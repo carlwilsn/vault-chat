@@ -10,9 +10,10 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ArrowLeft, ArrowRight, ExternalLink, Maximize2, Minimize2, RotateCw, X } from "lucide-react";
 import { openUrl } from "./opener";
+import { useStore } from "./store";
 import { defaultFrameHeight, parseFrameHint, frameHeight, HTML_MAX_H, HTML_MIN_FRAME_H } from "./inlineHtml";
 import { downloadNote, startWebProfile } from "./webProfile";
-import { displayHost, inOrder, nativeBounds, pickToRest, probePoints, publicWebUrl, trackView, viewPlacer, viewsToClose, visibleBox, WEB_EMBED_EVENT, type Bounds, type Box, type ViewPlacer, type WebEmbedEvent } from "./inlineWeb";
+import { displayHost, inOrder, nativeBounds, pickToRest, probePoints, publicWebUrl, setSwapViews, swapViews, takeSwapView, trackView, viewPlacer, viewsToClose, visibleBox, WEB_EMBED_EVENT, type Bounds, type Box, type ViewPlacer, type WebEmbedEvent } from "./inlineWeb";
 
 export { inOrder, type Bounds };
 
@@ -31,11 +32,49 @@ async function closeEarlierViews(): Promise<void> {
 export function ready(): Promise<unknown> {
   if (!startOver) {
     startOver = native() ? closeEarlierViews() : Promise.resolve();
+    // Views a swap kept that no pane or chat page of this run took within a while: closed.
+    if (native() && swapViews().length) setTimeout(() => void closeUnclaimed(), SWAP_CLAIM_MS);
     // The views' downloads go to the vault open (src/webProfile.ts).
     startWebProfile();
   }
   return startOver;
 }
+
+/** How long a view kept across a core swap waits for this run's pane or chat page to take it. */
+const SWAP_CLAIM_MS = 10_000;
+async function closeUnclaimed(): Promise<void> {
+  const left = swapViews();
+  setSwapViews([]);
+  for (const v of left) {
+    await inOrder(v.id, () => invoke("web_embed_close", { id: v.id })).catch(() => undefined);
+    trackView(v.id, false);
+  }
+}
+/** The address each live view was opened at (its pane's or chat page's own), for a swap to find it again by. */
+const openedAt = new Map<string, () => string>();
+
+/** Just before a core swap's load (src/coreSwap.ts saveSwapState): this window's views on screen are kept for the new
+ *  run to adopt (src/inlineWeb.ts SWAP_VIEWS_KEY), by the address they were opened at and the one they show now. */
+export async function keepViewsForSwap(): Promise<number> {
+  if (!native()) return 0;
+  const kept: { id: string; urls: string[] }[] = [];
+  // Pages in the background live on by their own list (src/webBackground.ts restoreBackground).
+  const bg = new Set(useStore.getState().webBackground.map((p) => p.id));
+  for (const [id, url] of openedAt) {
+    if (bg.has(id)) continue;
+    const now = await Promise.race([invoke<string>("web_embed_url", { id }).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 300))]);
+    const urls = [...new Set([url(), now].filter((u): u is string => typeof u === "string" && !!u))];
+    if (urls.length) kept.push({ id, urls });
+  }
+  setSwapViews(kept);
+  return kept.length;
+}
+/** The swap did not start: nothing is kept for another run. */
+export function dropSwapViews(): void {
+  setSwapViews([]);
+}
+/** A view kept across a swap showing `url` (src/inlineWeb.ts takeSwapView): its id, taken once; null when none. */
+export const adoptSwapView = (url: string): string | null => (native() ? takeSwapView(url) : null);
 
 /** The live views, for the cap (src/inlineWeb.ts MAX_LIVE_VIEWS): seen longest ago rests first. */
 const live = new Map<string, { lastSeen: number; visible: boolean; rest: () => void }>();
@@ -47,9 +86,9 @@ export const newId = () => `w${Date.now().toString(36)}${(seq++).toString(36)}${
  *  dev variant) at the address `url()` holds when the call runs. `onMoving`: hidden for a drag / resize, and back. */
 export function nativeView(id: string, url: () => string, open = "web_embed_open", onMoving?: (moving: boolean) => void): ViewPlacer {
   return viewPlacer(id, {
-    open: (b) => invoke(open, { id, url: url(), ...b }).then((r) => (trackView(id, true), r)),
+    open: (b) => invoke(open, { id, url: url(), ...b }).then((r) => (trackView(id, true), openedAt.set(id, url), r)),
     place: (b) => invoke("web_embed_place", { id, ...b }),
-    close: () => (trackView(id, false), invoke("web_embed_close", { id })),
+    close: () => (trackView(id, false), openedAt.delete(id), invoke("web_embed_close", { id })),
   }, ready, { onMoving });
 }
 
@@ -178,7 +217,14 @@ function PlainLink({ src, label, note }: { src: string; label: string; note?: st
 const iconBtn = "inline-flex items-center gap-1 hover:text-foreground disabled:opacity-40";
 
 function LiveWebPage({ src, label, sizeHint, onFail, onClose }: { src: string; label: string; sizeHint?: string; onFail: (why: string) => void; onClose: () => void }) {
-  const idRef = useRef<string>(newId());
+  // A view kept across a core swap showing this page is taken as it is (nothing reloads).
+  const idRef = useRef<string | null>(null);
+  const adopted = useRef(false);
+  if (idRef.current === null) {
+    const took = adoptSwapView(src);
+    adopted.current = !!took;
+    idRef.current = took ?? newId();
+  }
   const id = idRef.current;
   const body = useRef<HTMLSpanElement | null>(null);
   const [big, setBig] = useState(false);
@@ -186,7 +232,7 @@ function LiveWebPage({ src, label, sizeHint, onFail, onClose }: { src: string; l
   const [width, setWidth] = useState(0);
   const [title, setTitle] = useState<string | null>(null);
   const [url, setUrl] = useState(src);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!adopted.current);
   const [note, setNote] = useState<{ text: string; url?: string } | null>(null);
   const [resting, setResting] = useState(false);
   const urlRef = useRef(src);

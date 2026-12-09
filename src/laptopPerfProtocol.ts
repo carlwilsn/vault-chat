@@ -1,5 +1,5 @@
 /** Content-free v1 measurements. Methods deliberately distinguish presentation from estimates. */
-export const PERF_METRICS = ["composer-key", "ctrl-k-key", "fullscreen-transition", "chat-panel-open", "launch-interactive", "main-thread-long-task", "file-open"] as const;
+export const PERF_METRICS = ["composer-key", "ctrl-k-key", "fullscreen-transition", "chat-panel-open", "launch-interactive", "main-thread-long-task", "file-open", "core-swap"] as const;
 export const PERF_METHODS = ["event-timing", "double-raf-estimate", "native-entry-ready-ipc-upper-bound", "navigation-ready-estimate", "raf-timeout-observation", "long-task"] as const;
 export type PerfSample = {
   at: string; metric: typeof PERF_METRICS[number]; method: typeof PERF_METHODS[number]; durationMs: number;

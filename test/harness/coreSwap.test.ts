@@ -58,7 +58,7 @@ test("the screen is kept before a swap and put back after it: chat, scroll, draf
   const reads: string[] = [];
   const done = await S.restoreSwapState(st, { read: async (p) => (reads.push(p), "from disk"), chatsLoaded: async () => {}, setDraft: (d) => void (setDraft = d), frame: async () => {} });
   // A window whose tiles were never drawn keeps its panes: they come back as tiles (two files and the chat column).
-  assert.deepEqual(done, ["tiles (from the split)", "draft", "chat", "scroll"]);
+  assert.deepEqual(done, ["tiles (from the split)", "chat", "draft", "scroll"]);
   const s = useStore.getState();
   assert.equal(s.activeConversationId, "c2");
   assert.deepEqual(s.panes.map((p) => [p.file, p.content, p.mode]), [[`${vault}/a.md`, "A (unsaved edit)", "edit"], [`${vault}/b.md`, "B", "view"]]);
@@ -119,23 +119,99 @@ test("index.html paints a swap's first frame in its theme and with the picture o
   assert.ok(html.indexOf("vc.coreSwapShot") < html.indexOf('<div id="root">'));
 });
 
-test("reveal drops the picture in one step, with no fade, and forgets it", async () => {
+test("reveal: the restored screen is shown under the picture first, then the picture fades out over it (no blank frame)", async () => {
   const shot = document.createElement("img");
   shot.id = S.SWAP_SHOT_ID;
   document.body.appendChild(shot);
   mem.set(S.SWAP_SHOT_KEY, "data:image/png;base64,AAAA");
+  document.documentElement.classList.add("vc-swapping");
   G.requestAnimationFrame = (f: () => void) => setTimeout(f, 0);
-  S.revealAfterSwap();
+  const gone = S.revealAfterSwap();
+  // At once: the new screen is visible (under the picture), the picture still fully there.
+  assert.equal(document.documentElement.classList.contains("vc-swapping"), false);
+  assert.ok(document.getElementById(S.SWAP_SHOT_ID), "the picture covers the screen while it is drawn under it");
   assert.equal(mem.has(S.SWAP_SHOT_KEY), false);
-  assert.equal(shot.getAttribute("style") ?? "", "", "no opacity, no transition: the picture never fades");
-  await new Promise((r) => setTimeout(r, 30));
+  await new Promise((r) => setTimeout(r, 10));
+  // After the new screen's frame: a short fade, not a cut and not a long one.
+  assert.match(shot.getAttribute("style") ?? "", new RegExp(`opacity ${S.SWAP_FADE_MS}ms`));
+  assert.ok(S.SWAP_FADE_MS > 0 && S.SWAP_FADE_MS <= 200);
+  assert.ok(document.getElementById(S.SWAP_SHOT_ID), "still there while it fades");
+  await gone;
   assert.equal(document.getElementById(S.SWAP_SHOT_ID), null);
-  // index.html paints the picture as an image decoded with its frame (no blank frame before it), with no transition.
+  // index.html paints the picture as an image decoded with its frame (no blank frame before it), before #root.
   const { readFileSync } = await import("node:fs");
   const html = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
   assert.match(html, /createElement\("img"\)[\s\S]*decoding = "sync"/);
-  const css = html.slice(html.indexOf("#vc-swap-shot {"), html.indexOf("}", html.indexOf("#vc-swap-shot {")));
-  assert.doesNotMatch(css, /transition|opacity/);
+});
+
+test("the rest of the screen survives the swap: scrolled boxes, the focused field and its caret, the open folders", async () => {
+  const D = await import("../../src/domPlace.ts");
+  const { document: doc } = parseHTML(`<!doctype html><html><body><div id="root"><div data-el="file-tree"><ul><li>a</li></ul></div><div data-el="markdown-area"><div><div class="scroller"></div></div></div><div data-el="composer"><div><textarea></textarea></div></div></div></body></html>`);
+  const box = doc.querySelector(".scroller") as any;
+  const vals = new Map<any, { top: number; left: number }>();
+  for (const el of doc.querySelectorAll("*")) {
+    vals.set(el, { top: 0, left: 0 });
+    Object.defineProperty(el, "scrollTop", { get: () => vals.get(el)!.top, set: (v: number) => void (vals.get(el)!.top = v), configurable: true });
+    Object.defineProperty(el, "scrollLeft", { get: () => vals.get(el)!.left, set: (v: number) => void (vals.get(el)!.left = v), configurable: true });
+    Object.defineProperty(el, "scrollHeight", { get: () => (el === box ? 3000 : 0), configurable: true });
+    Object.defineProperty(el, "clientHeight", { get: () => (el === box ? 600 : 0), configurable: true });
+    Object.defineProperty(el, "scrollWidth", { get: () => 0, configurable: true });
+    Object.defineProperty(el, "clientWidth", { get: () => 0, configurable: true });
+  }
+  box.scrollTop = 900;
+  const kept = D.scrollsNow(doc as any);
+  assert.deepEqual(kept, [{ at: { el: "markdown-area", n: 0, path: [0, 0] }, top: 900, left: 0 }], "by its named box, not by its place in the whole page");
+  box.scrollTop = 0;
+  // The new page put something before it (a card gone, a banner added): the named place still finds it.
+  doc.getElementById("root")!.insertBefore(doc.createElement("div"), doc.getElementById("root")!.firstChild);
+  assert.equal(await D.setScrolls(kept, { doc: doc as any, frame: async () => {}, ms: 50 }), 1);
+  assert.equal(box.scrollTop, 900);
+  // A place that is gone is left alone (the update changed it).
+  assert.equal(await D.setScrolls([{ at: { el: "gone", n: 0, path: [0] }, top: 5, left: 0 }], { doc: doc as any, frame: async () => {}, ms: 20 }), 0);
+
+  // The folders open in the tree come back.
+  const st = { ...S.swapStateNow(null), expanded: [`${vault}/notes`], scrolls: [] };
+  let opened: string[] = [];
+  await S.restoreSwapState(st, { read: async () => "", chatsLoaded: async () => {}, setDraft: () => {}, frame: async () => {}, setExpanded: (p) => void (opened = p) });
+  assert.deepEqual(opened, [`${vault}/notes`]);
+});
+
+test("OK's own button never stands for the focus: the field focused before it is what comes back", async () => {
+  const D = await import("../../src/domPlace.ts");
+  const ta = document.createElement("textarea");
+  const wrap = document.createElement("div");
+  wrap.setAttribute("data-el", "composer");
+  wrap.appendChild(ta);
+  const card = document.createElement("div");
+  card.setAttribute("data-el", "ready-card");
+  const ok = document.createElement("button");
+  card.appendChild(ok);
+  document.body.append(wrap, card);
+  let active: any = ta;
+  Object.defineProperty(document, "activeElement", { get: () => active, configurable: true });
+  ta.dispatchEvent(new (G.FocusEvent ?? document.defaultView!.Event)("focusin", { bubbles: true }) as any);
+  active = ok;
+  ok.dispatchEvent(new (G.FocusEvent ?? document.defaultView!.Event)("focusin", { bubbles: true }) as any);
+  assert.deepEqual(D.focusNow(document as any)?.at, { el: "composer", n: 0, path: [0] });
+  // The pressed button is disabled ("Switching…") and lets go of the focus: still the field before it.
+  active = document.body;
+  assert.deepEqual(D.focusNow(document as any)?.at, { el: "composer", n: 0, path: [0] });
+  wrap.remove();
+  card.remove();
+});
+
+test("a draft is put back after the chat is picked (picking a chat loads that chat's own draft)", async () => {
+  useStore.setState({ vaultPath: vault, conversations: [conv("c1"), conv("c2")], activeConversationId: "c1" } as any);
+  const order: string[] = [];
+  const st = { ...S.swapStateNow({ input: "typed", mentions: [], images: [], files: [] }), conv: "c2", tiles: undefined, panes: [], currentFile: null };
+  const sel = useStore.getState().selectConversation;
+  useStore.setState({ selectConversation: (id: string) => (order.push(`chat ${id}`), sel(id)) } as any);
+  try {
+    await S.restoreSwapState(st as any, { read: async () => "", chatsLoaded: async () => {}, setDraft: () => void order.push("draft"), frame: async () => {} });
+  } finally {
+    useStore.setState({ selectConversation: sel } as any);
+  }
+  assert.deepEqual(order, ["chat c2", "draft"]);
 });
 
 /** The app's outer split (file tree, viewer, chat) and the viewer's own split, as Allotment draws them, with widths. */

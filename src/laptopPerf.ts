@@ -33,6 +33,13 @@ export function perfTarget(target: EventTarget | null): "composer-key" | "ctrl-k
 }
 
 /** Observational only: no React state, input values, key values, paths or conversation IDs. */
+let noteSample: ((metric: PerfSample["metric"], ms: number) => void) | null = null;
+/** A span measured by its own code, from Carl's press to the screen it led to shown (core-swap: OK on the Ready card
+ *  to the restored screen, across the window's load, src/coreSwap.ts). Nothing when the probe is not installed. */
+export function notePerf(metric: "core-swap", ms: number): void {
+  noteSample?.(metric, ms);
+}
+
 export function installLaptopPerf({ popout = false }: { popout?: boolean } = {}): void {
   if (installed) return;
   installed = true;
@@ -83,6 +90,7 @@ export function installLaptopPerf({ popout = false }: { popout?: boolean } = {})
       ...(Number.isFinite(fileOpenedAt) && began + durationMs >= fileOpenedAt && began - fileOpenedAt <= 60_000 ? { fileOpenAgeMs: began - fileOpenedAt } : {}),
     }, new Date(performance.timeOrigin + began).toISOString());
   };
+  noteSample = (metric, ms) => add(metric, "double-raf-estimate", ms, "event", performance.now() - ms);
   // Bounded, content-free evidence of main-thread blocking; not a count of ALL long tasks.
   // At most one task per second avoids flooding the 32-sample delivery queue.
   try {

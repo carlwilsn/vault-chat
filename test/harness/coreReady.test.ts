@@ -226,3 +226,43 @@ test("agent parity: app/titlebar showReady is the Settings control's action and 
   assert.ok(o.actions.showReady);
   assert.ok(/Never presses OK/.test(o.actions.showReady.description));
 });
+
+test("after OK lands: the card's place says \"Updated · what it brought\" for a moment (state and event), only when the loader runs it", async () => {
+  const G = globalThis as any;
+  const mem = new Map<string, string>();
+  const was = G.sessionStorage;
+  G.sessionStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, String(v)), removeItem: (k: string) => void mem.delete(k) };
+  try {
+    R._resetReady();
+    await R.offerReady(install(), null, deps(["Smooth OK: the screen stays as it was.", "Second"]).d);
+    await R.acceptReady(async () => ({ did: "swapped" }));
+    assert.ok(R.okPressedAt(), "OK's time is kept (OK to the restored screen is measured from it)");
+    // ...the window loads the new core (a fresh card state), then the screen is back:
+    R._resetReady();
+    const seen: string[] = [];
+    const off = R.onReadyChanged((s) => seen.push(`${s.shown}:${s.phase ?? ""}`));
+    assert.equal(await R.showUpdated(async () => "cccc0000", 40), true);
+    assert.deepEqual(R.readyNow(), { shown: true, phase: "updated", version: "cccc0000", commit: C, what: ["Smooth OK: the screen stays as it was. (+1 more)"] });
+    // OK can't be pressed on it.
+    assert.equal((await R.acceptReady(async () => ({ did: "swapped" }))).phase, "updated");
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(R.readyNow().shown, false, "it goes by itself");
+    assert.deepEqual(seen, ["true:updated", "false:"]);
+    off();
+    assert.equal(await R.showUpdated(async () => "cccc0000", 40), false, "once");
+    // The loader fell back (another core runs): nothing claims an update.
+    R._resetReady();
+    await R.offerReady(install(), null, deps().d);
+    await R.acceptReady(async () => ({ did: "swapped" }));
+    R._resetReady();
+    assert.equal(await R.showUpdated(async () => "bbbb0000", 40), false);
+    // A swap that did not start leaves nothing to say after a later load.
+    await R.offerReady(install(), null, deps().d);
+    await R.acceptReady(async () => ({ did: "failed", error: "x" }));
+    R._resetReady();
+    assert.equal(await R.showUpdated(async () => "cccc0000", 40), false);
+    assert.equal(R.UPDATED_MS, 2_000 + 2 * R.UPDATED_FADE_MS);
+  } finally {
+    G.sessionStorage = was;
+  }
+});

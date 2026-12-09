@@ -4,7 +4,7 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { Sparkles, X, RefreshCcw, Check } from "lucide-react";
 import { dismissLanded, landedNow, onLandedChanged } from "./landed";
-import { laterReady, onReadyChanged, pressReadyOk, readyNow } from "./coreReady";
+import { laterReady, onReadyChanged, pressReadyOk, readyNow, UPDATED_FADE_MS, UPDATED_MS } from "./coreReady";
 import { Button } from "./ui";
 import { isRunInBackground } from "./background";
 import { activeRuns } from "./runRegistry";
@@ -247,6 +247,7 @@ function LandedCard() {
 function ReadyCard() {
   const s = useSyncExternalStore(onReadyChanged, readyNow);
   if (!s.shown) return null;
+  if (s.phase === "updated") return <UpdatedLine what={s.what?.[0]} />;
   const busy = s.phase === "switching";
   return (
     <NoticeCard title="Ready" offer="ready-card">
@@ -268,6 +269,28 @@ function ReadyCard() {
         </div>
       </div>
     </NoticeCard>
+  );
+}
+
+/** After OK landed (src/coreReady.ts showUpdated): a thin toast where the card was, "Updated · what it brought", in the
+ *  card's own style (no icon, no glow): fades in, stays ~2 s, fades out (Carl's pick A, 12-09). */
+function UpdatedLine({ what }: { what?: string }) {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const on = requestAnimationFrame(() => setShown(true));
+    const off = setTimeout(() => setShown(false), UPDATED_MS - UPDATED_FADE_MS);
+    return () => (cancelAnimationFrame(on), clearTimeout(off));
+  }, []);
+  return (
+    <div
+      data-el="updated-line"
+      role="status"
+      style={{ transition: `opacity ${UPDATED_FADE_MS}ms ease` }}
+      className={`self-end max-w-full truncate rounded-md border border-border bg-card px-2.5 py-1 text-[11px] leading-snug text-muted-foreground ${shown ? "opacity-100" : "opacity-0"}`}
+    >
+      <span className="text-foreground/90">Updated</span>
+      {what ? ` · ${what}` : ""}
+    </div>
   );
 }
 

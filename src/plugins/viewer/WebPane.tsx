@@ -18,7 +18,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ArrowLeft, ArrowRight, ExternalLink, Globe, RotateCw, SquareMousePointer, X } from "lucide-react";
 import { useStore } from "../../store";
 import { openUrl } from "../../opener";
-import { followPlaceholder, inOrder, measure, native, nativeView, newId, useZoom } from "../../InlineWebPage";
+import { adoptSwapView, followPlaceholder, inOrder, measure, native, nativeView, newId, useZoom } from "../../InlineWebPage";
 import { downloadNote } from "../../webProfile";
 import { takeAdoption } from "../../webBackground";
 import { displayHost, WEB_EMBED_EVENT, type ViewPlacer, type WebEmbedEvent } from "../../inlineWeb";
@@ -266,7 +266,8 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
   const idRef = useRef<string | null>(null);
   const adopted = useRef(false);
   if (idRef.current === null) {
-    const took = noViewWhy(url) ? null : takeAdoption(url);
+    // From the background, or a view a core swap kept on screen (src/InlineWebPage.tsx adoptSwapView): nothing reloads.
+    const took = noViewWhy(url) ? null : (takeAdoption(url) ?? adoptSwapView(url));
     adopted.current = !!took;
     idRef.current = took ?? newId();
   }

@@ -310,11 +310,43 @@ export function trackView(id: string, on: boolean): void {
     /* full: the next start closes them all */
   }
 }
-/** What a new run closes before its first view: null, every view in the window (nothing in the background, or a run
- *  from before views were tracked); else the earlier run's views that are not in the background. */
+/** What a new run closes before its first view: null, every view in the window (nothing in the background or kept by
+ *  a swap, or a run from before views were tracked); else the earlier run's views that are neither in the background
+ *  nor kept for the new run to adopt (SWAP_VIEWS_KEY). */
 export function viewsToClose(): string[] | null {
-  const keep = readIds(BACKGROUND_KEY);
-  if (!keep?.length) return null;
+  const keep = [...(readIds(BACKGROUND_KEY) ?? []), ...swapViews().map((v) => v.id)];
+  if (!keep.length) return null;
   const tracked = readIds(VIEWS_KEY) ?? [];
   return tracked.filter((id) => !keep.includes(id));
+}
+
+/** A core swap's load (src/coreSwap.ts): the views on screen (a pane's page, a chat's page) are not closed, and the new
+ *  run's pane or chat page showing the same address takes its view as it is (nothing reloads: a video keeps playing).
+ *  Each with the addresses it may be found by (where it was opened, where it is now). */
+export const SWAP_VIEWS_KEY = "vc.swapViews";
+export type SwapView = { id: string; urls: string[] };
+export function swapViews(): SwapView[] {
+  try {
+    const v = JSON.parse(session()?.getItem(SWAP_VIEWS_KEY) ?? "[]") as unknown;
+    return Array.isArray(v) ? v.filter((x): x is SwapView => !!x && typeof x.id === "string" && Array.isArray(x.urls)) : [];
+  } catch {
+    return [];
+  }
+}
+export function setSwapViews(list: readonly SwapView[]): void {
+  try {
+    if (list.length) session()?.setItem(SWAP_VIEWS_KEY, JSON.stringify(list));
+    else session()?.removeItem(SWAP_VIEWS_KEY);
+  } catch {
+    /* no storage: the new run closes them and opens its own */
+  }
+}
+/** The kept view showing `url`, taken (once): its id, or null. */
+export function takeSwapView(url: string): string | null {
+  const list = swapViews();
+  const i = list.findIndex((v) => v.urls.includes(url));
+  if (i < 0) return null;
+  const [v] = list.splice(i, 1);
+  setSwapViews(list);
+  return v!.id;
 }

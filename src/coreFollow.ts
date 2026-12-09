@@ -219,7 +219,7 @@ const LOOK_MS = 5 * 60_000;
 export async function defaultDeps(): Promise<CoreDeps> {
   const { saveSwapState, cancelSwap } = await import("./coreSwap");
   return {
-    beforeSwap: () => saveSwapState(),
+    beforeSwap: async () => saveSwapState((await import("./coreReady")).okPressedAt() ?? undefined),
     swapFailed: () => cancelSwap(),
     expect: (e) => expectSwap(e),
     native: invoke,

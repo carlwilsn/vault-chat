@@ -10,13 +10,20 @@
 // later launch: a fresh start).
 // The old frame is not held that long on Carl's laptop (WebView2 drops it on the reload: a ~1.4 s blank, dark on his
 // light theme), so the swap also keeps a picture of the screen (src/screenCapture.ts, at the window's own pixels) in
-// sessionStorage: index.html paints it as the very first frame, and the restored screen replaces it in one frame once it
-// is drawn under it (no fade: Carl wants the swap still). The theme rides along (src/firstTheme.ts): the first frame is
+// sessionStorage: index.html paints it as the very first frame, and once the restored screen is drawn under it the
+// picture fades out over it in SWAP_FADE_MS (12-09: Carl asked for a smoother transition; where nothing changed the two
+// are the same and nothing is seen to move). The theme rides along (src/firstTheme.ts): the first frame is
 // never the wrong colour.
 // The layout comes back exactly: the tiles (src/tiles.ts snapshotTiles: each spot's file, web page or chat, the lines
 // between them, which is focused; an older core's split and chat column become tiles), the side panels, and the
 // columns' widths (file tree, viewer, Chats: src/layoutOps.ts resizeColumns, what dragging the sashes does). The new window's first file listing refits the file tree; the kept widths win over it
 // (keepColumns). Nothing asks "Reload site?" on the swap's load (src/swapHold.ts).
+// What else Carl was looking at comes back as it was (12-09, "only what the update changed should change"): every
+// scrolled box at its offset (the viewer's file, the file tree, the chat: keyed by its place in the page, src/domPlace.ts),
+// the open folders of the file tree, the focused field and its caret, and the native web views (a YouTube video in a
+// pane or a chat) are never closed: the new page adopts them as they are (src/inlineWeb.ts swap views), so nothing
+// reloads. The picture is drawn cheaply (the fonts it inlines are fetched while the Ready card is up: warmSwapPicture)
+// and fades into the restored screen in 150 ms; then the card's place says "Updated" for 2 s (src/coreReady.ts).
 import { useStore, type Pane, type SplitDirection } from "./store";
 import { isTheme, type Theme } from "./firstTheme";
 import { holdForSwap, releaseSwapHold } from "./swapHold";
@@ -24,6 +31,7 @@ import { isWebAddress } from "./webPane";
 import { domMeasure, keepColumns, resizeColumns } from "./layoutOps";
 import { restoreChatDock } from "./chatDock";
 import { restoreTiles, snapshotTiles, tilesFromLegacy, type SavedTiles } from "./tiles";
+import { focusNow, scrollsNow, setFocus, setScrolls, type FocusAt, type ScrollAt } from "./domPlace";
 
 /** index.html reads this key by name before any script loads: keep the two in step. */
 export const SWAP_KEY = "vc.coreSwap";
@@ -66,6 +74,14 @@ export type SwapState = {
   /** The tiles (src/tiles.ts snapshotTiles, absolute paths). A record without them is an older core's: its split and
    *  chat column become tiles (tilesFromLegacy). */
   tiles?: SavedTiles;
+  /** Every scrolled box in the page, by its place (src/domPlace.ts). */
+  scrolls?: ScrollAt[];
+  /** The focused field and its caret. */
+  focus?: FocusAt | null;
+  /** The file tree's open folders (absolute paths). */
+  expanded?: string[];
+  /** When OK was pressed (ms since the epoch): OK to the restored screen is measured from it. */
+  okAt?: number;
 };
 
 const ss = (): Storage | null => {
@@ -102,11 +118,19 @@ export function swapStateNow(draft: SwapState["draft"], now = Date.now()): SwapS
     chatDock: !s.rightCollapsed && !s.popoutOpen,
     chatFullscreen: s.chatFullscreen,
     tiles: snapshotTiles((p) => p),
+    scrolls: scrollsNow(),
+    focus: focusNow(),
+    expanded: treeOpen(),
   };
 }
 
+/** The file tree's open folders (its model is loaded with the tree; none when it is not). */
+let treeModel: typeof import("./plugins/filetree/model") | null = null;
+const treeOpen = (): string[] => (treeModel ? [...treeModel.useTree.getState().expanded] : []);
+void import("./plugins/filetree/model").then((m) => (treeModel = m)).catch(() => {});
+
 /** Before the loader swaps the bundle (main window): keep the screen's state. Never throws. */
-export async function saveSwapState(): Promise<SwapState | null> {
+export async function saveSwapState(okAt?: number): Promise<SwapState | null> {
   const store = ss();
   if (!store) return null;
   let draft: SwapState["draft"] = null;
@@ -117,7 +141,14 @@ export async function saveSwapState(): Promise<SwapState | null> {
   } catch {
     /* no composer here */
   }
-  const st = swapStateNow(draft);
+  const st = { ...swapStateNow(draft), ...(okAt ? { okAt } : {}) };
+  // The native web views on screen live on through the load and the new page adopts them (nothing reloads).
+  try {
+    const { keepViewsForSwap } = await import("./InlineWebPage");
+    await keepViewsForSwap();
+  } catch {
+    /* no views: nothing to keep */
+  }
   // The picture first, while the screen is still exactly as Carl sees it (no more than ~2 s; without it the swap still runs).
   const shot = await screenPicture();
   // The load that follows is on purpose: the window's leave guard (src/linkNav.ts) stands aside for it, and the frames
@@ -151,6 +182,7 @@ export async function saveSwapState(): Promise<SwapState | null> {
 /** The swap did not start (the loader refused): the frames and the leave guard come back, in every window. */
 export async function cancelSwap(): Promise<void> {
   releaseSwapHold();
+  void import("./InlineWebPage").then((m) => m.dropSwapViews()).catch(() => {});
   try {
     ss()?.removeItem(SWAP_KEY);
     ss()?.removeItem(SWAP_SHOT_KEY);
@@ -163,6 +195,14 @@ export async function cancelSwap(): Promise<void> {
   } catch {
     /* no other windows */
   }
+}
+
+/** While the Ready card waits: fetch what OK's picture inlines (the fonts), when the window is idle. Never throws. */
+export function warmSwapPicture(): void {
+  if (typeof window === "undefined") return;
+  const go = () => void import("./screenCapture").then((m) => m.warmCapture()).catch(() => {});
+  if ("requestIdleCallback" in window) (window as Window & { requestIdleCallback: (f: () => void, o?: { timeout: number }) => number }).requestIdleCallback(go, { timeout: 5000 });
+  else setTimeout(go, 500);
 }
 
 /** The window as Carl sees it, at its own pixels, as a data: URL; null when it can't be drawn in time. Never throws. */
@@ -194,19 +234,52 @@ export function takeSwapState(now = Date.now()): SwapState | null {
   return st && typeof st.at === "number" && Math.abs(now - st.at) <= SWAP_MAX_MS ? st : null;
 }
 
-/** Show the new screen (index.html kept it hidden on a swap's load). */
-export function revealAfterSwap(): void {
-  if (typeof document === "undefined") return;
+/** How long the picture of the old screen takes to fade into the restored one (Carl: "a smoother transition"). Where
+ *  the update changed nothing on screen the two are the same and nothing is seen to move. */
+export const SWAP_FADE_MS = 150;
+
+/** Show the new screen (index.html kept it hidden on a swap's load): it is drawn under the picture in the next frame,
+ *  then the picture fades out over it. Resolves once the picture is gone. */
+export function revealAfterSwap(): Promise<void> {
+  if (typeof document === "undefined") return Promise.resolve();
   document.documentElement.classList.remove("vc-swapping");
   try {
     ss()?.removeItem(SWAP_SHOT_KEY);
   } catch {
     /* gone already */
   }
-  const shot = document.getElementById(SWAP_SHOT_ID);
-  if (!shot) return;
-  // The restored screen is drawn under it in the next frame: the picture goes after that frame, at once (no fade).
-  requestAnimationFrame(() => requestAnimationFrame(() => shot.remove()));
+  const shot = document.getElementById(SWAP_SHOT_ID) as HTMLElement | null;
+  if (!shot) return Promise.resolve();
+  return new Promise((done) => {
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        shot.style.transition = `opacity ${SWAP_FADE_MS}ms ease-out`;
+        shot.style.opacity = "0";
+        setTimeout(() => (shot.remove(), done()), SWAP_FADE_MS + 20);
+      }),
+    );
+  });
+}
+
+/** The longest the screen stays behind the picture for its scrolled boxes (a long PDF laying out its pages). */
+export const SCROLL_WAIT_MS = 1000;
+/** A box not laid out by then (a file still loading) still goes back when it is, up to this long after the load,
+ *  unless Carl scrolls, clicks or types first. */
+export const SCROLL_TRY_MS = 8000;
+/** Then the page is let settle (the pages at that place drawn: no change in the page for SETTLE_QUIET_MS), at most
+ *  SETTLE_MAX_MS, so the picture fades into the same screen, not into blank pages that fill in after. */
+export const SETTLE_QUIET_MS = 100;
+export const SETTLE_MAX_MS = 600;
+export function settled(el: Element | null, quietMs = SETTLE_QUIET_MS, maxMs = SETTLE_MAX_MS): Promise<void> {
+  if (!el || typeof MutationObserver === "undefined") return Promise.resolve();
+  return new Promise((done) => {
+    let quiet: ReturnType<typeof setTimeout>;
+    const finish = () => (obs.disconnect(), clearTimeout(quiet), clearTimeout(cap), done());
+    const obs = new MutationObserver(() => (clearTimeout(quiet), (quiet = setTimeout(finish, quietMs))));
+    obs.observe(el, { childList: true, subtree: true, attributes: true, characterData: true });
+    quiet = setTimeout(finish, quietMs);
+    const cap = setTimeout(finish, maxMs);
+  });
 }
 
 export type RestoreDeps = {
@@ -219,6 +292,10 @@ export type RestoreDeps = {
   frame: () => Promise<void>;
   /** Wait (bounded) until the vault's file listing is in: it refits the file tree, so the widths go back after it. */
   filesLoaded?: () => Promise<void>;
+  /** The file tree's open folders (absolute paths). */
+  setExpanded?: (paths: string[]) => void;
+  /** How long the screen waits for the scrolled boxes before it shows (default SCROLL_WAIT_MS). */
+  scrollWaitMs?: number;
 };
 
 /** Put back what the window showed before the swap. What it can't (a file gone, a chat deleted since) is left as the
@@ -266,16 +343,23 @@ export async function restoreSwapState(st: SwapState, d: RestoreDeps): Promise<s
       done.push("sizes");
     }
   }
-  if (st.draft && (st.draft.input || st.draft.mentions.length || st.draft.images.length || st.draft.files.length)) {
-    d.setDraft(st.draft);
-    done.push("draft");
-  }
   if (st.conv) {
     await d.chatsLoaded();
     if (useStore.getState().conversations.some((c) => c.id === st.conv)) {
       if (useStore.getState().activeConversationId !== st.conv) useStore.getState().selectConversation(st.conv);
       done.push("chat");
     }
+  }
+  // The draft after the chat: picking a chat puts that chat's own draft in the composer (src/chatScope.ts).
+  if (st.draft && (st.draft.input || st.draft.mentions.length || st.draft.images.length || st.draft.files.length)) {
+    d.setDraft(st.draft);
+    done.push("draft");
+  }
+  // The file tree's open folders (the listing is in: it would close them on a new vault, not on this one).
+  if (st.expanded?.length && d.setExpanded) {
+    await d.filesLoaded?.();
+    d.setExpanded(st.expanded);
+    done.push("folders");
   }
   if (st.scroll) {
     await d.frame();
@@ -284,6 +368,14 @@ export async function restoreSwapState(st: SwapState, d: RestoreDeps): Promise<s
       el.scrollTop = st.scroll.atBottom ? el.scrollHeight : st.scroll.top;
       done.push("scroll");
     }
+  }
+  // Every other scrolled box (the file in the viewer, the tree): what is laid out within the wait goes back before
+  // the screen shows; a slower one (a long file still loading) keeps being tried for a moment after.
+  if (st.scrolls?.length) {
+    await d.frame();
+    const back = setScrolls(st.scrolls, { ms: SCROLL_TRY_MS, frame: d.frame });
+    const n = await Promise.race([back, new Promise<null>((r) => setTimeout(() => r(null), d.scrollWaitMs ?? SCROLL_WAIT_MS))]);
+    done.push(n === null ? "scrolls (still going)" : `scrolls ${n}/${st.scrolls.length}`);
   }
   return done;
 }
@@ -294,7 +386,7 @@ export async function restoreAfterSwap(): Promise<void> {
   const st = takeSwapState();
   if (!st) {
     mark("none");
-    revealAfterSwap();
+    void revealAfterSwap();
     return;
   }
   mark("restoring");
@@ -313,13 +405,41 @@ export async function restoreAfterSwap(): Promise<void> {
       setDraft: (x) => draftMod.useDraft.setState({ input: x.input, mentions: x.mentions as never, images: x.images as never, files: x.files as never }),
       frame: () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
       filesLoaded: () => until(() => useStore.getState().files.length > 0, 3000),
+      setExpanded: (paths) => {
+        const open = (m: NonNullable<typeof treeModel>) => m.setExpanded((prev) => new Set([...prev, ...paths]));
+        if (treeModel) open(treeModel);
+        else void import("./plugins/filetree/model").then(open);
+      },
     });
+    await settled(document.getElementById("root"));
     console.info(`[core] after the swap, put back: ${done.join(", ") || "nothing"}`);
     mark(done.join(",") || "nothing");
   } catch (e) {
     mark(`failed: ${String((e as Error)?.message ?? e).slice(0, 120)}`);
     console.warn("[core] could not put the screen back after the swap:", e);
   } finally {
-    revealAfterSwap();
+    const shown = revealAfterSwap();
+    // The focused field and its caret: only once the screen is shown (a hidden field takes no focus).
+    // (A field drawn a moment later, the composer coming up, is waited for; something focused meanwhile wins.)
+    if (st.focus) void (async () => {
+      const end = Date.now() + 1500;
+      for (;;) {
+        const a = document.activeElement;
+        if (a && a !== document.body && a !== document.documentElement) break;
+        if (setFocus(st.focus)) return document.documentElement.setAttribute("data-vc-core-swap-focus", "1");
+        if (Date.now() > end) break;
+        await new Promise((r) => requestAnimationFrame(() => r(null)));
+      }
+    })();
+    await shown;
+    // OK to the restored screen shown (the picture gone): the swap's own number (box:perf core-swap).
+    if (st.okAt) {
+      const ms = Math.round((await import("./coreReady")).wallNow() - st.okAt);
+      document.documentElement.setAttribute("data-vc-core-swap-ms", String(ms));
+      console.info(`[core] OK to the restored screen: ${ms} ms`);
+      void import("./laptopPerf").then((m) => m.notePerf("core-swap", ms)).catch(() => {});
+    }
+    // The card's place says "Updated" for a moment (src/coreReady.ts showUpdated).
+    void import("./coreReady").then((m) => m.showUpdated()).catch(() => {});
   }
 }

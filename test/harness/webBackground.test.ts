@@ -296,6 +296,31 @@ test("a core swap's new run closes the earlier views but the background's", () =
   assert.deepEqual(iw.viewsToClose(), ["pane1"]);
 });
 
+test("a core swap keeps the views on screen for the new run: never closed, adopted by address, the rest closed", async () => {
+  mem.clear();
+  const IW = await import("../../src/InlineWebPage.tsx");
+  const VIDEO = "https://www.youtube.com/watch?v=swap";
+  const pv = IW.nativeView("paneV", () => VIDEO);
+  pv.to({ x: 10, y: 10, width: 400, height: 300, visible: true });
+  for (let i = 0; i < 20 && !views.has("paneV"); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(views.has("paneV"));
+  await IW.keepViewsForSwap();
+  const kept = iw.swapViews();
+  assert.deepEqual(kept.find((v) => v.id === "paneV")?.urls, [VIDEO]);
+  // The new run's first view closes the earlier run's views, but not the kept ones.
+  iw.trackView("stale", true);
+  assert.deepEqual(iw.viewsToClose(), ["stale"]);
+  // Its pane showing the same address takes the very view (once).
+  assert.equal(IW.adoptSwapView(VIDEO), "paneV");
+  assert.equal(IW.adoptSwapView(VIDEO), null);
+  assert.equal(iw.swapViews().some((v) => v.id === "paneV"), false, "taken: no longer kept");
+  // A swap that did not start keeps nothing for later.
+  await IW.keepViewsForSwap();
+  IW.dropSwapViews();
+  assert.deepEqual(iw.swapViews(), []);
+  await pv.close?.();
+});
+
 test("the pure parts: which page an action means, and a read", () => {
   const a = { id: "a", url: PAGE, playing: true, since: "" };
   const b = { id: "b", url: "https://example.com/", playing: false, since: "" };

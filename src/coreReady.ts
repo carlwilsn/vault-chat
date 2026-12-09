@@ -7,6 +7,9 @@
 // shows beside a pending Ready card: what landed joins the Ready card's list and is acknowledged (absorbLanded).
 // The loader's safe-boot fallback is untouched. As state: app/titlebar's `ready`, acceptReady, laterReady,
 // readyChanged, showReady (Later undone and the box asked now).
+// After OK the window reloads into the new core with the screen as it was (src/coreSwap.ts); once it shows, the card's
+// place says "Updated · what it brought" in a thin toast for UPDATED_MS (phase "updated", the same state and event),
+// then goes (showUpdated).
 import { BUILT_IN } from "./pluginDrafts";
 import type { CoreStep } from "./coreBundle";
 import { LANDED_ACK_KEY, LANDED_FALLBACK, dismissLanded, landedLines, landedNow, saveLandedAck, setLandedAbsorber } from "./landed";
@@ -18,8 +21,9 @@ export type ReadySummary = {
   /** Its main commit (what OK acknowledges), or null when unknown. */
   commit?: string | null;
   what?: string[];
-  /** ready: waiting for OK; switching: OK pressed, the loader is swapping; failed: the swap did not start (error). */
-  phase?: "ready" | "switching" | "failed";
+  /** ready: waiting for OK; switching: OK pressed, the loader is swapping; failed: the swap did not start (error);
+   *  updated: the swap landed, the thin "Updated" line shows for a moment. */
+  phase?: "ready" | "switching" | "failed" | "updated";
   error?: string;
 };
 
@@ -97,10 +101,10 @@ export function sameCommit(a: string, b: string): boolean {
   return x === y || (Math.min(x.length, y.length) >= 7 && (x.startsWith(y) || y.startsWith(x)));
 }
 
-/** The card goes (unless OK is swapping right now). */
+/** The card goes (unless OK is swapping right now; the "Updated" line goes by itself). */
 function takeDown(): ReadySummary {
   const now = readyNow();
-  if (now.shown && now.phase !== "switching") publishReady({ shown: false });
+  if (now.shown && now.phase !== "switching" && now.phase !== "updated") publishReady({ shown: false });
   return readyNow();
 }
 
@@ -134,6 +138,8 @@ export async function offerReady(step: CoreStep | { kind: "none"; why: string },
     if (step.kind === "install" && subjects && !subjects.length) return takeDown();
     const what = subjects && subjects.length ? landedLines(subjects) : step.kind === "baked" ? ["Back to the installed app's own interface."] : [LANDED_FALLBACK.replace("is live", "is ready")];
     publishReady({ shown: true, version, commit: commit ?? null, what, phase: "ready" });
+    // OK's picture of the screen is drawn at once then: what it needs (the fonts) is fetched now, while the card waits.
+    void import("./coreSwap").then((m) => m.warmSwapPicture()).catch(() => {});
   } catch (e) {
     console.warn("[ready] could not check:", e);
   }
@@ -158,7 +164,9 @@ export const SWITCH_TIMEOUT_MS = 30_000;
  *  leaves "Switching…" for "failed" with the reason. */
 export async function acceptReady(swap: () => Promise<{ did: string; error?: string }>, timeoutMs = SWITCH_TIMEOUT_MS): Promise<ReadySummary> {
   const r = readyNow();
-  if (!r.shown || r.phase === "switching") return r;
+  if (!r.shown || r.phase === "switching" || r.phase === "updated") return r;
+  okAt = wallNow();
+  saveUpdated({ version: r.version ?? null, commit: r.commit ?? null, line: oneLine(r.what ?? []), at: Date.now() });
   publishReady({ ...r, phase: "switching", error: undefined });
   let prevAck: string | null = null;
   try {
@@ -182,6 +190,8 @@ export async function acceptReady(swap: () => Promise<{ did: string; error?: str
     if (timer) clearTimeout(timer);
   }
   if (res.did === "swapped") return readyNow();
+  saveUpdated(null);
+  okAt = null;
   saveLandedAck(prevAck);
   // Nothing to swap to any more (the box switched back meanwhile): the card goes.
   if (res.did === "nothing") publishReady({ shown: false });
@@ -194,3 +204,69 @@ export const pressReadyOk = () => acceptReady(async () => (await import("./coreF
 
 /** "Show update card" (app/titlebar showReady, Settings' Check for update): Later undone, the box asked now. */
 export const pressShowReady = () => showReady(async () => (await import("./coreFollow")).lookForCore());
+
+// ---------------------------------------------------------------- after OK: "Updated", for a moment
+
+/** How long the "Updated" toast is up: it fades in and out over UPDATED_FADE_MS and is fully shown ~2 s between. */
+export const UPDATED_FADE_MS = 250;
+export const UPDATED_MS = 2_000 + 2 * UPDATED_FADE_MS;
+/** The main window's sessionStorage (it survives the swap's load): what OK was pressed for. */
+export const UPDATED_KEY = "vc.coreUpdated";
+type UpdatedNote = { version: string | null; commit: string | null; line: string; at: number };
+
+let okAt: number | null = null;
+/** The wall clock from the page's own timer (not Date.now, which a test clock may move): OK and the restored screen are
+ *  in two pages, so the span between them is measured on it. */
+export const wallNow = (): number => (typeof performance !== "undefined" && performance.timeOrigin ? performance.timeOrigin + performance.now() : Date.now());
+/** When OK was last pressed in this page (OK to the restored screen is measured from it), or null. */
+export const okPressedAt = (): number | null => okAt;
+
+/** The card's list as one line: its first entry, and how many more. */
+export function oneLine(what: readonly string[]): string {
+  const real = what.filter((x) => !FALLBACKS.has(x));
+  if (!real.length) return "";
+  return real.length > 1 ? `${real[0]} (+${real.length - 1} more)` : real[0]!;
+}
+
+function saveUpdated(n: UpdatedNote | null): void {
+  try {
+    const s = globalThis.sessionStorage;
+    if (n) s?.setItem(UPDATED_KEY, JSON.stringify(n));
+    else s?.removeItem(UPDATED_KEY);
+  } catch {
+    /* no storage: no "Updated" line after the load */
+  }
+}
+function takeUpdated(now: number): UpdatedNote | null {
+  let n: UpdatedNote | null = null;
+  try {
+    const raw = globalThis.sessionStorage?.getItem(UPDATED_KEY) ?? null;
+    n = raw ? (JSON.parse(raw) as UpdatedNote) : null;
+  } catch {
+    n = null;
+  }
+  saveUpdated(null);
+  return n && typeof n.at === "number" && Math.abs(now - n.at) <= 3 * 60_000 ? n : null;
+}
+
+/** After the swap's load (src/coreSwap.ts restoreAfterSwap, once the screen shows): when the loader runs what OK was
+ *  pressed for, the card's place says "Updated" and what it brought, for UPDATED_MS. `running`: the loader's version
+ *  now (null: it can't say, and nothing is claimed). Returns whether it showed. */
+export async function showUpdated(running: () => Promise<string | null> = loaderRuns, ms = UPDATED_MS, now = Date.now()): Promise<boolean> {
+  const n = takeUpdated(now);
+  if (!n || !n.version) return false;
+  const v = await running().catch(() => null);
+  if (v !== n.version) return false;
+  // A newer offer's card that came up meanwhile stays: it is what needs him.
+  if (readyNow().shown) return false;
+  const shown: ReadySummary = { shown: true, phase: "updated", version: n.version, commit: n.commit, what: n.line ? [n.line] : [] };
+  publishReady(shown);
+  setTimeout(() => {
+    if (readyNow().phase === "updated") publishReady({ shown: false });
+  }, ms);
+  return true;
+}
+const loaderRuns = async (): Promise<string | null> => {
+  const s = await (await import("./coreFollow")).coreStatus();
+  return s ? s.active : null;
+};

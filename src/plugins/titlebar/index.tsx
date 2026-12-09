@@ -76,7 +76,7 @@ export function titlebarOffers(_api: Pick<PluginApi, "host">, sync: () => BoxSyn
         read: () => landedNow(),
       },
       ready: {
-        description: "The Ready card (src/coreReady.ts): the box has a newer core (interface) than the window runs, fetched and checked, waiting for Carl's OK. shown, version, commit, what (the lines it lists), phase ready | switching | failed (error). Nothing swaps without OK.",
+        description: "The Ready card (src/coreReady.ts): the box has a newer core (interface) than the window runs, fetched and checked, waiting for Carl's OK. shown, version, commit, what (the lines it lists), phase ready | switching | failed (error) | updated (OK landed: a thin \"Updated · <what>\" toast in its place for ~2 s, then it goes). Nothing swaps without OK.",
         read: () => readyNow(),
       },
       items: {

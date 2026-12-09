@@ -98,7 +98,7 @@ async function imageDataUrl(img: HTMLImageElement): Promise<string | null> {
   return fetchDataUrl(src);
 }
 
-const fontCache = new Map<string, string | null>();
+const fontCache = new Map<string, Promise<string | null>>();
 /** The app's stylesheets as one text, with @font-face files inlined (an SVG image loads nothing from outside). */
 async function collectCss(): Promise<string> {
   const parts: string[] = [];
@@ -121,8 +121,9 @@ async function collectCss(): Promise<string> {
           } catch {
             continue;
           }
-          if (!fontCache.has(abs)) fontCache.set(abs, await fetchDataUrl(abs));
-          const d = fontCache.get(abs);
+          // One fetch per font file, shared with a drawing (or warmCapture) already fetching it.
+          if (!fontCache.has(abs)) fontCache.set(abs, fetchDataUrl(abs));
+          const d = await fontCache.get(abs);
           if (d) text = text.split(u).join(d);
         }
       }
@@ -130,6 +131,12 @@ async function collectCss(): Promise<string> {
     }
   }
   return parts.join("\n");
+}
+
+/** Fetch what a drawing inlines (the stylesheets' font files) ahead of time, so the next one is drawn at once (a core
+ *  swap's picture, src/coreSwap.ts: the first drawing of a session spent seconds on the fonts). */
+export async function warmCapture(): Promise<void> {
+  await collectCss();
 }
 
 type Ctx = { vw: number; vh: number; jobs: Promise<void>[]; frames: number; blankFrames?: boolean };
