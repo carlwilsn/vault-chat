@@ -7,10 +7,16 @@ import { dispatchChatAction } from "./sync";
 
 export type CaptureFor = "chat" | "voice" | "note" | "ask";
 
-/** Start a capture whose picture goes to `to`: the chat's composer, the voice text panel, the note composer (it hides
- *  while Carl drags, src/noteComposer.ts captureForNote), or a Ctrl+K box at the region (Ctrl+M). */
-export function startCapture(to: CaptureFor): void {
+let chatTarget: string | null = null;
+/** Whose composer a chat capture goes to: a chat tile's (its chat id), or null: the chat panel's. */
+export const chatCaptureTarget = (): string | null => chatTarget;
+
+/** Start a capture whose picture goes to `to`: the chat's composer (`chat`: a chat tile's; left out: the panel's), the
+ *  voice text panel, the note composer (it hides while Carl drags, src/noteComposer.ts captureForNote), or a Ctrl+K box
+ *  at the region (Ctrl+M). */
+export function startCapture(to: CaptureFor, chat: string | null = null): void {
   const s = useStore.getState();
+  if (to === "chat") chatTarget = chat;
   if (to === "note") {
     void import("./noteComposer").then((m) => m.captureForNote());
     return;

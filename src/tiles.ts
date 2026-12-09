@@ -420,6 +420,15 @@ export function newChatAt(start: () => string, at: ChatPlacement): string {
   return id;
 }
 
+/** In a chat tile, open another chat in the same tile (a worker from its reply, Back to the parent), as the docked
+ *  panel opens it in itself. False: no tile shows `from`. */
+export function openChatInTileOf(from: string, chatId: string): boolean {
+  const have = leaves(slots()).find((l) => l.content.type === "chat" && l.content.chatId === from);
+  if (!have) return false;
+  placeChat(chatId, { tile: have.id });
+  return true;
+}
+
 /** A chat on screen: its tile focused, or opened where new things go. */
 export function ensureChatTile(chatId: string): void {
   // A new chat started for a place on screen (newChatAt): it goes there.

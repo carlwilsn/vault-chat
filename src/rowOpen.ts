@@ -2,11 +2,18 @@
 // summary divider): state, not the DOM's <details> (report 28: the rows' toggle wrote the DOM only). The rows draw it
 // (src/plugins/chat-rows/rows.tsx OpenRow) and Carl's click sets it; app/chat-rows reads it in `rows` and its toolRows
 // action sets the same state.
+// Keyed by chat too: a chat tile's rows open on their own, never the docked panel's or another tile's row at the same
+// index. The transcript says whose rows these are (RowChat); no store here (the rows render without the app's store).
 import { create } from "zustand";
-import { createElement, type ReactNode } from "react";
+import { createContext, createElement, useContext, type ReactNode } from "react";
 
-/** A row part's key: the message's index in the chat and which part ("tools", "thought", "voice-ask", "job", "divider"). */
-export const rowKey = (index: number | undefined, part: string): string | null => (typeof index === "number" ? `${index}:${part}` : null);
+/** The chat whose rows are drawn below (src/plugins/chat/Transcript.tsx: the panel's chat, or a chat tile's own). */
+export const RowChat = createContext<string>("");
+
+/** A row part's key: its chat, the message's index in it and which part ("tools", "thought", "voice-ask", "job",
+ *  "divider"). */
+export const rowKey = (index: number | undefined, part: string, chat: string | null): string | null =>
+  typeof index === "number" ? `${chat ?? ""}|${index}:${part}` : null;
 
 export const useRowOpen = create<{ open: Record<string, boolean> }>(() => ({ open: {} }));
 
@@ -15,15 +22,16 @@ export function setRowOpen(key: string, open: boolean): void {
   useRowOpen.setState((s) => ({ open: { ...s.open, [key]: open } }));
 }
 
-/** The parts of the row at `index` that are open now. */
-export function rowOpenParts(index: number): string[] {
+/** The parts of the row at `index` of `chat` that are open now. */
+export function rowOpenParts(index: number, chat: string | null): string[] {
   const o = useRowOpen.getState().open;
-  return Object.keys(o).filter((k) => o[k] && k.startsWith(`${index}:`)).map((k) => k.slice(String(index).length + 1));
+  const pre = `${chat ?? ""}|${index}:`;
+  return Object.keys(o).filter((k) => o[k] && k.startsWith(pre)).map((k) => k.slice(pre.length));
 }
 
 /** A collapsible row part: a <details> whose open is this state (a click sets it; the state opens it). */
 export function OpenRow({ index, part, className, attrs, children }: { index?: number; part: string; className?: string; attrs?: Record<string, unknown>; children: ReactNode }) {
-  const key = rowKey(index, part);
+  const key = rowKey(index, part, useContext(RowChat));
   const open = useRowOpen((s) => (key ? !!s.open[key] : false));
   return createElement(
     "details",

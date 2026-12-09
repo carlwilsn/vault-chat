@@ -2,9 +2,9 @@
 // ⋯ menu: the entries in-process pages put there (api.host.chat.menuItem, src/chatMenuItems.ts), drawn only when there
 // is one (Carl 11-23: its Memory and ElevenLabs voice entries went). Docked, it is a slim row at the top
 // of the pane (DockHeader); in fullscreen chat and the popout it sits in the window's own top bar (BarTitle).
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MoreHorizontal } from "lucide-react";
-import { useScopedStore } from "../../chatScope";
+import { useChatScope, useScopedStore } from "../../chatScope";
 import { TileHeadActions, useTileAround } from "../../TileTitle";
 import { useProjects } from "../../ProjectChip";
 import { projectName } from "../../projects";
@@ -33,16 +33,21 @@ function useTotalCost(): string | undefined {
 
 /** The ⋯ button and its menu. `align`: which edge of the button the menu lines up with. */
 export function ChatMenu({ align = "right" }: { align?: "left" | "right" }) {
-  const open = useChatMenu((s) => s.open);
+  // A chat tile's ⋯ is its own (the panel's is app/chat's menu state): opening one never opens the others.
+  const inTile = !!useChatScope();
+  const panelOpen = useChatMenu((s) => s.open);
+  const [tileOpen, setTileOpen] = useState(false);
+  const open = inTile ? tileOpen : panelOpen;
+  const setOpen = inTile ? setTileOpen : setMenuOpen;
   const items = useSyncExternalStore(subscribeChatMenuItems, chatMenuItems, chatMenuItems);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setMenuOpen(false);
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenuOpen(false);
+      if (e.key === "Escape") setOpen(false);
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -50,7 +55,7 @@ export function ChatMenu({ align = "right" }: { align?: "left" | "right" }) {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [open, inTile]);
   // Nothing to offer: no ⋯ at all.
   if (!items.length && !open) return null;
   const row = "flex items-center gap-2 w-full text-left px-3 py-1.5 text-[12px] hover:bg-accent transition-colors";
@@ -61,7 +66,7 @@ export function ChatMenu({ align = "right" }: { align?: "left" | "right" }) {
         data-el="chat-menu-button"
         aria-label="Chat menu"
         aria-expanded={open}
-        onClick={() => setMenuOpen(!open)}
+        onClick={() => setOpen(!open)}
         className={`h-6 w-6 flex items-center justify-center rounded hover:bg-accent/60 ${open ? "text-foreground" : "text-muted-foreground hover:text-foreground"}`}
         title="More"
       >
@@ -78,7 +83,7 @@ export function ChatMenu({ align = "right" }: { align?: "left" | "right" }) {
               className={row}
               title={i.title}
               onClick={() => {
-                setMenuOpen(false);
+                setOpen(false);
                 i.onClick();
                 emitChatEvent("itemClicked", { key: i.key, by: i.by });
               }}

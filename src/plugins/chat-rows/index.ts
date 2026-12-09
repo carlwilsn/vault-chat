@@ -146,7 +146,7 @@ export function chatRowsOffers(doc: Document = document) {
         read: () => {
           const v = visibleRows(60);
           return { ...v, rows: v.rows.map((r) => {
-            const open = rowOpenParts(Number(r.index));
+            const open = rowOpenParts(Number(r.index), useStore.getState().activeConversationId);
             return open.length ? { ...r, open } : r;
           }) };
         },
@@ -275,7 +275,7 @@ export function chatRowsOffers(doc: Document = document) {
           if (!want.length) throw new Error(a.index === undefined ? "no chat rows on screen" : `row ${a.index} is not drawn`);
           let n = 0;
           for (const r of want) for (const part of collapsible(r)) if (a.part === undefined || a.part === part) {
-            setRowOpen(rowKey(Number(r.index), part)!, a.open === true);
+            setRowOpen(rowKey(Number(r.index), part, useStore.getState().activeConversationId)!, a.open === true);
             n++;
           }
           return { rows: n, open: a.open === true };

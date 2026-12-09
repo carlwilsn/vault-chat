@@ -33,6 +33,8 @@ import { isPopout } from "../../windowKind";
 import { emitChatEvent, paneScrolled, setPaneScroll } from "./model";
 import { scopedState, useChatScope, useScopedStore } from "../../chatScope";
 import { Composer } from "../composer/Composer";
+import { openChatInTileOf } from "../../tiles";
+import { RowChat } from "../../rowOpen";
 import { captionAt, captionReply, gateReply, useDrawn, type Saying } from "../../voiceGate";
 
 /** The captions as they are now: the piece playing goes word by word with its sound. */
@@ -121,7 +123,11 @@ export function Transcript() {
   // think I care to see them"): the agent's reply carries the result; a failed one is one quiet line in the thread.
   const subagents = activeConv?.subagents ?? NO_SUBAGENTS;
   const parentConv = conversations.find((c) => c.subagents?.some((s) => s.kind !== "job" && s.threadId === activeConversationId));
-  const openSubagent = useCallback((id: string) => useStore.getState().selectConversation(id), []);
+  // A worker (or Back to the parent) opens where this view is: the docked panel switches to it, a chat tile shows it.
+  const openSubagent = useCallback((id: string) => {
+    if (scopeRef.current && openChatInTileOf(scopeRef.current, id)) return;
+    useStore.getState().selectConversation(id);
+  }, []);
   // Worker progress must not invalidate historical bubbles with no worker links.
   // Keep live worker rows current; share the existing empty-list sentinel elsewhere.
   const messageSubagents = useMemo(() => messages.map((m) => {
@@ -359,6 +365,7 @@ export function Transcript() {
   windowStartRef.current = windowStart;
 
   return (
+    <RowChat.Provider value={activeConversationId ?? ""}>
     <div className={`h-full flex flex-col bg-card relative ${scope ? "" : "border-l border-border"}`} data-el="chat-transcript">
       {/* The pane's header (the chat's name, the cost, the ⋯ menu): this plugin's header part, with a
           built-in fallback (src/ChatHeader.tsx). Fullscreen chat and the popout draw it in their top bar instead. */}
@@ -442,6 +449,7 @@ export function Transcript() {
         </div>
       </div>
     </div>
+    </RowChat.Provider>
   );
 }
 

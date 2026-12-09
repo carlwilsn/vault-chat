@@ -48,7 +48,9 @@ export const ChatImage = memo(function ChatImage({
 }: ComponentPropsWithoutRef<"img">) {
   const vaultPath = useStore((s) => s.vaultPath);
   const files = useStore((s) => s.files);
-  const convId = useStore((s) => s.activeConversationId);
+  // The chat this row is in (a chat tile's own, else the open one): the box resolves the picture against its files.
+  const scope = useChatScope();
+  const convId = useStore((s) => scope ?? s.activeConversationId);
   const mediaKey = JSON.stringify([src, vaultPath, convId]);
   const [media, setMedia] = useState<{ key: string; url: string } | null>(null);
   const url = media?.key === mediaKey ? media.url : null;

@@ -173,9 +173,10 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
   const wrapRef = useRef<HTMLSpanElement | null>(null);
   const vaultPath = useStore((s) => s.vaultPath);
   const files = useStore((s) => s.files);
-  const convId = useStore((s) => s.activeConversationId);
-  // The chat this copy is shown in (a chat tile's own, else the open one): the page's vc.chat follows it.
-  const chatOf = useChatScope() ?? convId;
+  // The chat this copy is shown in (a chat tile's own, else the open one): the page's vc.chat follows it, and the box
+  // reads the page from that chat's files.
+  const scope = useChatScope();
+  const convId = useStore((s) => scope ?? s.activeConversationId);
   // Collapse only while chat and the viewer showing this file are on screen together (inlineHtmlCollapses).
   const inViewer = useStore((s) => {
     if (!foldInViewer) return false;
@@ -351,7 +352,7 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
         // A page that declares an in-process mount runs in the app itself (src/mountHost.ts), not in a frame.
         <PluginMount html={live.html ?? ""} path={pagePath ?? localPathFromUrl(src)} className="block bg-background" />
       ) : (
-        <Frame doc={doc} title={title} live={pagePath ?? undefined} conv={chatOf} hint={hint} fallback={fallback} big={big} drag={drag} />
+        <Frame doc={doc} title={title} live={pagePath ?? undefined} conv={convId} hint={hint} fallback={fallback} big={big} drag={drag} />
       )}
       {!big && !inProcess && (
         <span className="block h-1.5 cursor-ns-resize bg-muted/40 hover:bg-muted border-t border-border/40 touch-none" data-el="chat-html-resize" title="Drag to resize" onPointerDown={startDrag} onDoubleClick={() => setDrag(null)} />

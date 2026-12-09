@@ -25,7 +25,7 @@ import { ClaudeSignInPrompt } from "../../ClaudeCodeSignIn";
 import { useFittedPlaceholder } from "../../fitPlaceholder";
 import { useChatGate } from "../../chatGate";
 import { ChatFooterTools } from "../../ChatFooter";
-import { startCapture } from "../../capture";
+import { chatCaptureTarget, startCapture } from "../../capture";
 import { shortcutHint } from "../../shortcuts";
 import { draftFor, pickName, escapeRegExp, focusHandoff, noteRecentFile, recentFiles, scrollHold, type MentionHit } from "./draft";
 import { scopedState } from "../../chatScope";
@@ -70,8 +70,8 @@ const ChipBackdrop = forwardRef<HTMLDivElement, { text: string; chips: ChipRange
 
 /** The one composer of every chat surface: the chat panel's (no `chatId`: the active chat and its draft, mounted by the
  *  composer plugin) and each chat tile's (`chatId`: that chat, with the tile's own draft, src/plugins/composer/draft.ts
- *  draftFor). The same box, menus, + menu, Send / Stop and footer either way; only the panel's takes the app-wide
- *  events (a capture for the chat, a waiting message's Edit, focus the composer). */
+ *  draftFor). The same box, menus, + menu, Send / Stop and footer either way; a capture, a waiting message's Edit and
+ *  focus go to the composer they were asked from (the app-wide ones, with no chat named, to the panel's). */
 export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
   const {
     addAttached, addCapture, addReference, attachImages, detachItem, attachPaths, sendDraft, setAttachError, setInputOnly, setMentions, stopAgent, useDraft,
@@ -118,9 +118,9 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
 
-  // A capture taken for the chat (the marquee over the viewer): into the draft.
+  // A capture taken for the chat (the marquee over the viewer): into the draft of the composer that asked (a tile's own).
   useEffect(() => {
-    if (!chatPaneLastCapture || chatId) return;
+    if (!chatPaneLastCapture || chatCaptureTarget() !== chatId) return;
     useStore.getState().setChatPaneLastCapture(null);
     addCapture(chatPaneLastCapture);
   }, [chatPaneLastCapture, chatId, addCapture]);
@@ -413,7 +413,7 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
     setPlusOpen(false);
     if (!capturable) return;
     // The one capture start (src/capture.ts), as app/viewer's capture action.
-    startCapture("chat");
+    startCapture("chat", chatId);
   };
   const mentionVaultFile = () => {
     setPlusOpen(false);
