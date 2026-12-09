@@ -38,7 +38,8 @@ export function ComposerFallback({ info }: { info: PluginFallbackInfo }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const hasDraft = !!input.trim() || attached > 0;
   useEffect(() => {
-    const onFocus = () => ref.current?.focus();
+    // Only the panel's (a chat tile's composer is named by its chat id in the detail).
+    const onFocus = (e: Event) => void ((e as CustomEvent).detail || ref.current?.focus());
     window.addEventListener("vc-focus-composer", onFocus);
     return () => window.removeEventListener("vc-focus-composer", onFocus);
   }, []);

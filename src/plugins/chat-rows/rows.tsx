@@ -19,6 +19,7 @@ import { planDone } from "../../planPlace";
 import { splitFilesLine } from "../../filesLine";
 import { FileChip, relInVault, resolveVaultFile } from "../../fileChip";
 import { sendQueuedNow, unqueue } from "../composer/draft";
+import { useChatScope } from "../../chatScope";
 import { OpenRow } from "../../rowOpen";
 import { COMPACTION_DIVIDER_TEXT, isCompactionDivider, dividerSummary } from "../../chatContext";
 import { useStore, type ChatMessage, type TodoItem } from "../../store";
@@ -260,20 +261,22 @@ function stripAttachedFooter(src: string): string {
  * current step; it answers this next), Edit (back into the composer) and Cancel.
  */
 function WaitingActions({ message }: { message: ChatMessage }) {
-  const convId = useStore((s) => s.activeConversationId);
+  // A chat tile's rows act on the tile's chat (and its Edit goes to the tile's composer), not on the panel's chat.
+  const scope = useChatScope();
+  const convId = useStore((s) => scope ?? s.activeConversationId);
   if (!convId || !message.mid) return null;
   const id = message.mid;
   const btn = "h-5 px-1.5 rounded text-[10.5px] text-muted-foreground hover:text-foreground hover:bg-accent/60";
   // The composer's own queued-message actions (app/composer sendQueuedNow / editQueued / cancelQueued): one path.
   return (
     <div className="flex items-center gap-0.5 opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity" data-el="waiting-actions">
-      <button data-offer="app/composer.sendQueuedNow" className={btn} onClick={() => sendQueuedNow(id)} title="Interrupt the agent's current step and send this now" data-el="send-now">
+      <button data-offer="app/composer.sendQueuedNow" className={btn} onClick={() => sendQueuedNow(id, scope)} title="Interrupt the agent's current step and send this now" data-el="send-now">
         Send now
       </button>
-      <button data-offer="app/composer.editQueued" className={btn} onClick={() => unqueue(id, true)} title="Take it back into the composer" data-el="waiting-edit">
+      <button data-offer="app/composer.editQueued" className={btn} onClick={() => unqueue(id, true, scope)} title="Take it back into the composer" data-el="waiting-edit">
         Edit
       </button>
-      <button data-offer="app/composer.cancelQueued" className={btn} onClick={() => unqueue(id)} title="Take it back (not sent)" data-el="waiting-cancel">
+      <button data-offer="app/composer.cancelQueued" className={btn} onClick={() => unqueue(id, false, scope)} title="Take it back (not sent)" data-el="waiting-cancel">
         Cancel
       </button>
     </div>

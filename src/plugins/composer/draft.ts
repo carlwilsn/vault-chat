@@ -433,22 +433,30 @@ export function watchTileDrafts(fn: () => void): () => void {
   };
 }
 
-/** A message sent while the agent works, not read yet (its row's Send now / Edit / Cancel). */
-export function queuedMessages(): { id: string; text: string }[] {
-  return useStore.getState().messages.filter((m) => m.waiting && m.mid).map((m) => ({ id: m.mid!, text: m.content.replace(/\n*\[attached:[^\]]*\]\s*$/, "") }));
+/** A chat's messages sent while the agent works, not read yet (its rows' Send now / Edit / Cancel). `chat`: a chat
+ *  tile's chat (its rows act on it, not on the chat the panel shows); left out: the active chat. */
+export function queuedMessages(chat?: string | null): { id: string; text: string }[] {
+  return scopedState(useStore.getState(), chat ?? null)
+    .messages.filter((m) => m.waiting && m.mid)
+    .map((m) => ({ id: m.mid!, text: m.content.replace(/\n*\[attached:[^\]]*\]\s*$/, "") }));
 }
 /** Its row's Send now: cut the agent's current step, it answers this next. */
-export function sendQueuedNow(id: string): void {
-  const convId = useStore.getState().activeConversationId;
+export function sendQueuedNow(id: string, chat?: string | null): void {
+  const convId = chat || useStore.getState().activeConversationId;
   if (convId) dispatchChatAction({ kind: "sendNow", convId, id });
 }
-/** Its row's Cancel (taken back, not sent), or Edit (`edit`: taken back into the composer's text). */
-export function unqueue(id: string, edit = false): void {
-  const convId = useStore.getState().activeConversationId;
+/** Its row's Cancel (taken back, not sent), or Edit (`edit`: taken back into the text of the composer it was sent
+ *  from: a chat tile's (`chat`) or the panel's). */
+export function unqueue(id: string, edit = false, chat?: string | null): void {
+  const convId = chat || useStore.getState().activeConversationId;
   if (!convId) return;
-  const m = queuedMessages().find((q) => q.id === id);
+  const m = queuedMessages(chat).find((q) => q.id === id);
   dispatchChatAction({ kind: "unqueue", convId, id });
-  if (edit && m) window.dispatchEvent(new CustomEvent("vc-composer-insert", { detail: splitFilesLine(m.text).text }));
+  if (!edit || !m) return;
+  const t = splitFilesLine(m.text).text;
+  const { useDraft: d } = draftFor(chat);
+  d.setState((x) => ({ input: x.input.trim() ? `${t}\n${x.input}` : t }));
+  window.dispatchEvent(new CustomEvent("vc-focus-composer", { detail: chat || null }));
 }
 
 /** Tests: an empty draft. */

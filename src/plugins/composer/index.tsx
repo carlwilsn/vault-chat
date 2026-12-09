@@ -85,15 +85,18 @@ const sendState = () => {
 };
 
 /** A chat tile's draft by its chat id (the `chat` arg); left out: the chat panel's. */
-const draftArg = (a: Record<string, unknown>): DraftApi => {
+const draftArg = (a: Record<string, unknown>): DraftApi => draftFor(chatArg(a));
+
+/** The `chat` arg: a chat tile's chat; left out: the active chat's. */
+const chatArg = (a: Record<string, unknown>): string | null => {
   const id = typeof a.chat === "string" && a.chat ? a.chat : null;
   if (id && !S().conversations.some((c) => c.id === id)) throw new Error(`no chat "${id}"`);
-  return draftFor(id);
+  return id;
 };
 
-const queuedId = (w: unknown) => {
+const queuedId = (w: unknown, chat: string | null = null) => {
   const id = String(w ?? "");
-  const q = queuedMessages();
+  const q = queuedMessages(chat);
   if (!q.some((m) => m.id === id)) throw new Error(`no queued message "${id}"${q.length ? ` (queued: ${q.map((m) => m.id).join(", ")})` : " (none is queued)"}`);
   return id;
 };
@@ -107,8 +110,8 @@ export function composerOffers() {
         read: () => draftState(),
       },
       tiles: {
-        description: "The chat tiles' composers (each tile has its own draft, the same composer as the panel's): by chat id, the draft (as draft) and sending. setDraft / send with chat: that id reach one.",
-        read: () => Object.fromEntries(tileDraftList().map(([id, api]) => [id, { ...draftState(api), sending: api.useDraft.getState().sending > 0 }])),
+        description: "The chat tiles' composers (each tile has its own draft, the same composer as the panel's): by chat id, the draft (as draft), sending and queued (that chat's messages not read yet: id, text). setDraft / send with chat: that id reach one.",
+        read: () => Object.fromEntries(tileDraftList().map(([id, api]) => [id, { ...draftState(api), sending: api.useDraft.getState().sending > 0, queued: queuedMessages(id) }])),
       },
       model: {
         description: "The model and effort every chat runs on (the labels under the composer): model id, name, effort (low | medium | high | max | null = the model decides), effortLabel, and models (the list: id, name, efforts).",
@@ -191,29 +194,32 @@ export function composerOffers() {
         },
       },
       sendQueuedNow: {
-        description: "A queued message's Send now (send.queued: its id): cut the agent's current step; it answers this next.",
-        args: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false },
+        description: "A queued message's Send now (send.queued: its id): cut the agent's current step; it answers this next. chat: a chat tile's queued message (that chat's id).",
+        args: { type: "object", properties: { id: { type: "string" }, chat: { type: "string" } }, required: ["id"], additionalProperties: false },
         run: (a: Record<string, unknown>) => {
-          const id = queuedId(a.id);
-          sendQueuedNow(id);
+          const chat = chatArg(a);
+          const id = queuedId(a.id, chat);
+          sendQueuedNow(id, chat);
           return { sentNow: id };
         },
       },
       editQueued: {
-        description: "A queued message's Edit: taken back (not sent) into the composer's text.",
-        args: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false },
+        description: "A queued message's Edit: taken back (not sent) into the composer's text (chat: a chat tile's, into that tile's composer).",
+        args: { type: "object", properties: { id: { type: "string" }, chat: { type: "string" } }, required: ["id"], additionalProperties: false },
         run: (a: Record<string, unknown>) => {
-          const id = queuedId(a.id);
-          unqueue(id, true);
+          const chat = chatArg(a);
+          const id = queuedId(a.id, chat);
+          unqueue(id, true, chat);
           return { editing: id };
         },
       },
       cancelQueued: {
-        description: "A queued message's Cancel: taken back, not sent.",
-        args: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false },
+        description: "A queued message's Cancel: taken back, not sent (chat: a chat tile's).",
+        args: { type: "object", properties: { id: { type: "string" }, chat: { type: "string" } }, required: ["id"], additionalProperties: false },
         run: (a: Record<string, unknown>) => {
-          const id = queuedId(a.id);
-          unqueue(id);
+          const chat = chatArg(a);
+          const id = queuedId(a.id, chat);
+          unqueue(id, false, chat);
           return { cancelled: id };
         },
       },

@@ -125,23 +125,15 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
     addCapture(chatPaneLastCapture);
   }, [chatPaneLastCapture, chatId, addCapture]);
 
-  // A waiting message's Edit: its text back into the composer, ahead of anything typed since.
+  // Focus the composer: the panel's (no detail), or a chat tile's (detail: its chat id; a waiting message's Edit there).
   useEffect(() => {
-    if (chatId) return;
-    const onInsert = (e: Event) => {
-      const t = String((e as CustomEvent).detail ?? "");
-      if (!t) return;
-      useDraft.setState((d) => ({ input: d.input.trim() ? `${t}\n${d.input}` : t }));
-      requestAnimationFrame(() => inputRef.current?.focus());
+    const onFocus = (e: Event) => {
+      if (((e as CustomEvent).detail ?? null) !== chatId) return;
+      inputRef.current?.focus();
     };
-    const onFocus = () => inputRef.current?.focus();
-    window.addEventListener("vc-composer-insert", onInsert);
     window.addEventListener("vc-focus-composer", onFocus);
-    return () => {
-      window.removeEventListener("vc-composer-insert", onInsert);
-      window.removeEventListener("vc-focus-composer", onFocus);
-    };
-  }, [chatId, useDraft]);
+    return () => window.removeEventListener("vc-focus-composer", onFocus);
+  }, [chatId]);
 
   // Focus across a swap: the old text box had it, so the new one takes it (caret at the end).
   useLayoutEffect(() => {
