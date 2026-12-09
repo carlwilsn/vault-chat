@@ -122,6 +122,20 @@ describe("plan usage", () => {
     expect(urls.filter((u) => u.endsWith("/api/oauth/usage")).length).toBe(1);
   });
 
+  it("headers without 5h figures keep the 5-hour window a turn reported (12-09: it read 'not started' all day)", async () => {
+    const reset = Date.now() + 2 * 3600_000;
+    notePlanLimit({ rateLimitType: "five_hour", utilization: 0.41, resetsAt: Math.floor(reset / 1000) });
+    const f = async (url: string) =>
+      url.endsWith("/api/oauth/usage") ? new Response("{}", { status: 403 }) : new Response("{}", { status: 200, headers: { "anthropic-ratelimit-unified-7d-utilization": "0.1" } });
+    const u = await planUsage(TOKEN, f, { fresh: true });
+    await refreshPlanUsage(0, TOKEN, f);
+    const again = await planUsage(TOKEN, f, { fresh: true });
+    for (const x of [u, again]) {
+      expect(x.fiveHour).toEqual({ percent: 41, resetsAt: Math.floor(reset / 1000) * 1000 });
+    }
+    expect(again.weekly?.percent).toBe(10);
+  });
+
   it("a token the usage endpoint refuses (no profile scope) goes straight to the headers next time", async () => {
     const urls: string[] = [];
     const f = async (url: string) => {

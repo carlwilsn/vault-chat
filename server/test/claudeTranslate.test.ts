@@ -450,6 +450,12 @@ describe("Carl's usage limit", () => {
     expect(picture.items.find((x) => x.kind === "notice")).toMatchObject({ level: "error" });
   });
 
+  it("carries every window's figure (unifiedWindows), not only the event's own", () => {
+    const t = new ClaudeTranslator();
+    const e = t.step({ type: "rate_limit_event", rate_limit_info: { status: "allowed", rateLimitType: "seven_day", utilization: 0.1, resetsAt: 1_794_600_000, unifiedWindows: { five_hour: { utilization: 0.41, resetsAt: 1_794_195_000 }, seven_day: { utilization: 0.1, resetsAt: 1_794_600_000 } } } })[0];
+    expect(e).toMatchObject({ kindOfLimit: "seven_day", windows: { five_hour: { utilization: 0.41, resetsAt: 1_794_195_000_000 }, seven_day: { utilization: 0.1, resetsAt: 1_794_600_000_000 } } });
+  });
+
   it("a rejection that paid overage carries is not a limit", () => {
     const t = new ClaudeTranslator();
     expect(t.step({ type: "rate_limit_event", rate_limit_info: { status: "rejected", overageStatus: "allowed", resetsAt: 1_794_195_000 } })[0]).toMatchObject({ status: "allowed_warning" });

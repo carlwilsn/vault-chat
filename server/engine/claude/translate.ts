@@ -68,7 +68,7 @@ export type Emit =
    */
   | { kind: "done"; status: "completed" | "interrupted" | "failed"; error: string | null; refused?: boolean; limited?: boolean; transient?: boolean }
   /** Claude Code's own rate limit: the host backs wakes and schedules off until `resetsAt`. */
-  | { kind: "rateLimit"; status: string; resetsAt: number | null; kindOfLimit: string | null; utilization: number | null }
+  | { kind: "rateLimit"; status: string; resetsAt: number | null; kindOfLimit: string | null; utilization: number | null; windows?: Record<string, { utilization: number; resetsAt: number | null }> }
   /** The API refused the sign-in (claude/auth.ts). The host stops the turn: the
    *  runtime itself retries this, for ever, on a credential that cannot work. */
   | { kind: "authRefused"; error: string | null };
@@ -281,6 +281,9 @@ export class ClaudeTranslator {
           kindOfLimit: info.rateLimitType ?? null,
           // 0-1 of that window used (the plan usage the context ring shows: server/planUsage.ts notePlanLimit).
           utilization: Number.isFinite(Number(info.utilization)) && info.utilization != null ? Number(info.utilization) : null,
+          // Every window's figure (unifiedWindows: five_hour, seven_day, … each utilization 0-1 and resetsAt), not
+          // only the one this event is about: the 5-hour row's only source when the event names the weekly limit.
+          ...(windowsOf(info.unifiedWindows) ?? {}),
         }];
       }
       default:
@@ -791,3 +794,16 @@ export type TranslatorSnapshot = {
   views: [string, NonNullable<TaskView>][];
   schedules: { kind: "wakeup" | "cron"; until: number }[];
 };
+
+/** A rate_limit_event's unifiedWindows ({five_hour: {utilization, resetsAt}, …}) as `windows`, or null when it has none. */
+function windowsOf(u: unknown): { windows: Record<string, { utilization: number; resetsAt: number | null }> } | null {
+  if (!u || typeof u !== "object") return null;
+  const windows: Record<string, { utilization: number; resetsAt: number | null }> = {};
+  for (const [k, w] of Object.entries(u as Record<string, any>)) {
+    const n = Number(w?.utilization);
+    if (w?.utilization == null || !Number.isFinite(n)) continue;
+    const at = Number(w.resetsAt ?? w.resets_at) || 0;
+    windows[k] = { utilization: n, resetsAt: at ? (at < 1e12 ? at * 1000 : at) : null };
+  }
+  return Object.keys(windows).length ? { windows } : null;
+}

@@ -130,7 +130,8 @@ export function fromHeaders(h: { get(name: string): string | null }): Figures | 
   const g = (k: string) => h.get(`anthropic-ratelimit-unified-${k}`);
   const five = win(g("5h-utilization"), g("5h-reset"), 100);
   const week = win(g("7d-utilization"), g("7d-reset"), 100);
-  return five || week ? { fiveHour: five ?? { percent: 0, resetsAt: null }, weekly: week } : null;
+  // No 5h headers says nothing about the 5-hour window (null), not that none is running.
+  return five || week ? { fiveHour: five, weekly: week } : null;
 }
 
 /**
@@ -219,8 +220,11 @@ async function ask(token: string, f: Fetch): Promise<PlanUsage> {
       signal: AbortSignal.timeout(15_000),
     });
     const u = fromHeaders(r.headers);
-    // The headers carry no per-model limit or extra usage: the last ones the endpoint gave stay.
-    if (u) return { ...u, ...(cached?.scoped ? { scoped: cached.scoped } : {}), ...(cached?.extra ? { extra: cached.extra } : {}), at: now, source: "headers" };
+    // The headers carry no per-model limit or extra usage: the last ones the endpoint gave stay. Without 5h headers,
+    // the 5-hour window a turn reported stays while its reset is ahead (12-09: every refresh wrote "not started"
+    // over it); none: not started.
+    const keptFive = cached?.fiveHour?.resetsAt && cached.fiveHour.resetsAt > now ? cached.fiveHour : null;
+    if (u) return { ...u, fiveHour: u.fiveHour ?? keptFive ?? { percent: 0, resetsAt: null }, ...(cached?.scoped ? { scoped: cached.scoped } : {}), ...(cached?.extra ? { extra: cached.extra } : {}), ...(cached?.turnAt ? { turnAt: cached.turnAt } : {}), at: now, source: "headers" };
     why = `${why}; messages ${r.status} without rate-limit headers`;
   } catch (e) {
     why = `${why}; messages: ${(e as Error).name}`;
