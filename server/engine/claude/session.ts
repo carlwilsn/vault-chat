@@ -64,9 +64,11 @@ export type SessionOptions = {
   /**
    * One of the runtime's own tools that can write (Bash, Write, Edit) has run:
    * awaited before the session goes on, so the host can bring what it may have
-   * changed (a vault tool the agent wrote) into the session first.
+   * changed (a vault tool the agent wrote) into the session first. What it
+   * returns is context for the model's next step (the typecheck that ran beside
+   * the edit, server/checksBeside.ts).
    */
-  onWrote?: () => Promise<void>;
+  onWrote?: (w: { tool: string; file?: string; cwd?: string; agentId?: string }) => Promise<string | void>;
   settingSources?: Options["settingSources"];
   /**
    * Claude Code summarised the session: what the host wants put back into it.
@@ -331,9 +333,11 @@ export class ClaudeSession {
         {
           matcher: "Bash|Write|Edit|MultiEdit|NotebookEdit",
           hooks: [
-            async () => {
-              await this.o.onWrote?.().catch(() => undefined);
-              return {};
+            async (input) => {
+              const { tool_name: tool, tool_input: args, cwd, agent_id: agentId } = input as { tool_name?: string; tool_input?: { file_path?: unknown }; cwd?: string; agent_id?: string };
+              const file = typeof args?.file_path === "string" ? args.file_path : undefined;
+              const additionalContext = (await this.o.onWrote?.({ tool: String(tool ?? ""), ...(file ? { file } : {}), ...(cwd ? { cwd } : {}), ...(agentId ? { agentId } : {}) }).catch(() => undefined)) || "";
+              return additionalContext ? { hookSpecificOutput: { hookEventName: "PostToolUse" as const, additionalContext } } : {};
             },
           ],
         },

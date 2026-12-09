@@ -55,6 +55,7 @@ import { ClaudeSideRuns } from "./side";
 import { memoryUpdate, writeClaudeMd, type MemoryMark } from "./memory";
 import { ClaudeTranslator, type Emit, type TranslatorSnapshot } from "./translate";
 import type { RelayHost } from "./relay";
+import { checkedBeside } from "../../checksBeside";
 import { notePlanLimit, refreshPlanUsage } from "../../planUsage";
 import { sandboxedCli, type ClaudeInstall } from "./install";
 import type { ClaudePaths } from "./paths";
@@ -1171,8 +1172,10 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       // A tool the agent wrote with the runtime's own tools (a .vault-chat/tools
       // folder) joins its tools before its next step, as one written through a
       // vault-chat tool does (mcp/tools.ts).
-      onWrote: async () => {
+      onWrote: async (w) => {
         await this.live.get(threadId)?.refreshTools?.();
+        // The typecheck of the tree it edits runs beside it: what it has not seen yet comes back with this call.
+        return checkedBeside({ who: `${threadId}/${w.agentId ?? ""}`, cwd: w.cwd ?? t.cwd, ...(w.file ? { file: w.file } : {}) }).catch(() => "");
       },
       onPrompt: async () => {
         const live = this.live.get(threadId);
