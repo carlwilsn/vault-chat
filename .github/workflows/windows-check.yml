@@ -12,8 +12,8 @@ name: windows-check
 # own on a push to main that changes the interface (src/, phone/, preview/), nightly, by hand, and for a pushed tag
 # win-lab-<anything> (checks that commit, unshipped, before it is submitted; a tag with "app-only" in it runs only
 # the real-app part).
-# Cost: the repo is public, so GitHub-hosted runner minutes are free (checked 12-09); a newer push cancels an older
-# interface run.
+# Cost: the repo is public, so GitHub-hosted runner minutes are free (checked 12-09). A run is never cancelled by a
+# newer push (on a busy day every run was, and none finished): one runs, the newest push waits for it.
 # Read results on the box: gh run list -R carlwilsn/vault-chat -w windows-check; gh run view <id> --log-failed
 # (the job summary holds the table; the proof artifact the screenshots, results JSON and app logs).
 on:
@@ -47,7 +47,7 @@ jobs:
     timeout-minutes: 120
     concurrency:
       group: windows-check-${{ inputs.sha || github.ref }}
-      cancel-in-progress: ${{ github.event_name == 'push' && !inputs.sha }}
+      cancel-in-progress: false
     env:
       NODE_OPTIONS: --max-old-space-size=4096
       PROOF: ${{ github.workspace }}/win-proof
@@ -128,7 +128,7 @@ jobs:
     timeout-minutes: 70
     concurrency:
       group: windows-check-linux-${{ inputs.sha || github.ref }}
-      cancel-in-progress: ${{ github.event_name == 'push' && !inputs.sha }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v5
         with:
