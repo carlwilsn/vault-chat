@@ -30,7 +30,7 @@ async def check():
     assert f.text == ['fresh']
     print(json.dumps(f.text))
 asyncio.run(check())
-`, join(ROOT, "voice-pipeline")], { encoding: "utf8", timeout: 10000 });
+`, join(ROOT, "voice-pipeline")], { encoding: "utf8", timeout: 60000 });  // a start-up budget, not a timing assertion: importing the pipeline under a loaded gate took over 10 s (3 ETIMEDOUT, all passed on the retry)
   expect(result.error, result.stderr).toBeUndefined();
   expect(result.status, result.stderr).toBe(0);
   expect(JSON.parse(result.stdout)).toEqual(["fresh"]);

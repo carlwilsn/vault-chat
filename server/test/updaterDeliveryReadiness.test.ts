@@ -100,7 +100,7 @@ server.serve_forever()
     const child = spawn("python3", ["bot.py"], { cwd: voice, env: { PATH: process.env.PATH, VC_VOICE_PIPELINE: "off", VC_PORT: "19047", VC_VOICE_PIPELINE_PORT: "19147" }, stdio: ["ignore", "pipe", "pipe"] });
     try {
       await new Promise<void>((accept, reject) => {
-        const timer = setTimeout(() => reject(new Error("Owned listener fixture did not start")), 5000);
+        const timer = setTimeout(() => reject(new Error("Owned listener fixture did not start")), 30_000); // python3 starting under a loaded gate missed 5 s (5 times)
         child.once("error", e => { clearTimeout(timer); reject(e); });
         child.once("exit", code => { clearTimeout(timer); reject(new Error(`Owned listener fixture exited ${code}`)); });
         child.stdout.once("data", () => { clearTimeout(timer); accept(); });

@@ -3,8 +3,17 @@ import { fileURLToPath } from "node:url";
 import { appCss } from "./appCssGen.mjs";
 import { pageLinkHostJs } from "./pageLinkHostGen.mjs";
 
+/**
+ * Timing-bound files, run only in the nightly full check (VC_FULL_CHECK=1, set by the ship's --full-check; set it to run
+ * them yourself). Each asserts on the clock itself, not on a start-up budget, so a loaded ship box fails them and the
+ * ship's retry passed every one (host-ship-runs, to 12-09): pdfTyping's keystroke-to-paint medians under 50 ms (5
+ * failures, one a 50.5 ms median), updaterHttpDeadline's deadline scripts (busy_wait and HTTP deadlines, 11). Together
+ * they were ~80 s of the serial phase of every full server test run.
+ */
+const NIGHTLY = ["server/test/updaterHttpDeadline.test.ts", "server/test/pdfTyping.test.ts"];
+const FULL = process.env.VC_FULL_CHECK === "1";
 /** Timing-sensitive files: they pass alone and race under parallel load. */
-const SERIAL = ["server/test/updaterHttpDeadline.test.ts", "server/test/pdfTyping.test.ts", "server/test/windowSnap.test.ts"];
+const SERIAL = [...(FULL ? NIGHTLY : []), "server/test/windowSnap.test.ts"];
 
 const shim = (f: string) => fileURLToPath(new URL(`./shims/${f}`, import.meta.url));
 
@@ -68,8 +77,10 @@ export default defineConfig({
     // tests each; 7 clean, 1 lost updateKeepsWork's hand-over stop (null for 143), a flake also seen at 6 workers
     // and in 8 serial gate runs since 11-20. The server tests run alone in the gate (its phase 1).
     maxWorkers: 12,
+    // A planned run that names only nightly files runs none.
+    passWithNoTests: true,
     projects: [
-      { extends: true, test: { name: "parallel", include: ["server/test/**/*.test.ts"], exclude: [...SERIAL, "**/node_modules/**"], sequence: { groupOrder: 0 } } },
+      { extends: true, test: { name: "parallel", include: ["server/test/**/*.test.ts"], exclude: [...SERIAL, ...NIGHTLY, "**/node_modules/**"], sequence: { groupOrder: 0 } } },
       { extends: true, test: { name: "serial", include: SERIAL, poolOptions: { forks: { singleFork: true } }, sequence: { groupOrder: 1 } } },
     ],
   },
