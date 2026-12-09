@@ -121,11 +121,12 @@ export function DockHeader() {
           <TileHeadActions />
         </>
       ) : (
-        <>
+        // the same centered column as the messages and composer (Transcript.tsx: max-w-[820px] mx-auto)
+        <div className="max-w-[820px] mx-auto w-full min-w-0 flex items-center gap-2" data-el="chat-header-column">
           {name}
           {costEl}
           <ChatMenu />
-        </>
+        </div>
       )}
     </div>
   );
