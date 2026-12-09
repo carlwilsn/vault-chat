@@ -137,7 +137,7 @@ export function boot(base: Base): void {
   // ?ns= lets two frames of one side keep separate storage; the chat popout
   // passes its main frame's.
   namespaceLocalStorage(q.get("ns") ?? side);
-  setOverlayHidden(q.get("overlay") === "0");
+  setOverlayHidden(q.get("overlay") !== "1"); // hidden unless ?overlay=1: Carl never wants the badges in what he sees (12-09); tests read __preview.reports
   const sc = scenarios.find((s) => s.id === id) ?? scenarios[0];
   if (sc.id !== id) report("error", `unknown scenario "${id}" — showing "${sc.id}"`);
 

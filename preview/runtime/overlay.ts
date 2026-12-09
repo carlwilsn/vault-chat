@@ -1,7 +1,7 @@
 // The preview's own toasts, drawn in a shadow root so they never touch the
 // app's styles: "not faked: <cmd>" for a backend gap, "refused" for an outbound
 // request. Each report also goes to the harness shell (postMessage) and to
-// window.__preview.reports for tests. `?overlay=0` hides them (recordings).
+// window.__preview.reports for tests. Hidden by default; `?overlay=1` shows them.
 
 export type ReportKind = "unfaked" | "refused" | "error" | "info";
 export const reports: Array<{ at: number; kind: ReportKind; text: string }> = [];
