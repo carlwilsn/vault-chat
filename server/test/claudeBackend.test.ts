@@ -218,8 +218,12 @@ afterAll(async () => {
  * request instead would escape every quote, so a check for text carrying one
  * (`changed="true"`) would pass whatever happened.
  */
-const sentText = (n = 1): string => {
-  const r = api.requests[api.requests.length - n];
+/** What the model was sent: the newest request, or (`turn`) the newest of the turn that carried that message: a
+ *  request of the session's own (tools offered) whose messages hold it. Claude Code's side requests (a title, a
+ *  check) may come after the turn's under load, so "the newest" alone is not that turn's. */
+const turnRequest = (text: string): any => [...api.requests].reverse().find((q: any) => Array.isArray(q?.tools) && q.tools.length > 0 && JSON.stringify(q?.messages ?? []).includes(text));
+const sentText = (n: number | string = 1): string => {
+  const r = typeof n === "string" ? turnRequest(n) : api.requests[api.requests.length - n];
   const sys = Array.isArray(r?.system) ? r.system.map((b: any) => String(b?.text ?? "")).join("\n") : String(r?.system ?? "");
   const msgs = (r?.messages ?? []).map((m: any) =>
     typeof m.content === "string" ? m.content : (m.content ?? []).map((b: any) => String(b?.text ?? "")).join("\n"),
@@ -280,7 +284,7 @@ describe("a conversation on Claude Code", () => {
     const threads = JSON.parse(existsSync(threadsFile) ? readFileSync(threadsFile, "utf8") : "{}");
     expect(threads[threadId]?.sessionId).toMatch(/^[0-9a-f-]{36}$/);
     // The model saw the first exchange again: the session was resumed, not restarted blank.
-    const last = api.requests[api.requests.length - 1];
+    const last = turnRequest("and again");
     expect(JSON.stringify(last.messages)).toContain("say something");
   }, 180_000);
 
@@ -292,7 +296,7 @@ describe("a conversation on Claude Code", () => {
 
     // What the MODEL was given, which is the thing that matters: vault-chat's
     // tools, not deferred behind tool search.
-    const offered: string[] = (api.requests[api.requests.length - 1].tools ?? []).map((x: any) => x.name);
+    const offered: string[] = (turnRequest("CALL mcp__vault_chat__PluginRead").tools ?? []).map((x: any) => x.name);
     for (const want of ["AskUser", "Notify", "StartJob", "PluginRead", "PluginAct"]) {
       expect(offered).toContain(`mcp__vault_chat__${want}`);
     }
@@ -369,7 +373,7 @@ describe("a conversation on Claude Code", () => {
     await engine.message({ text: "now say something", convId: r.convId });
     await answered(r.convId, "now say something");
     expect(engine.picture(r.convId)?.meta.tellAgent ?? null).toBeNull();
-    expect(JSON.stringify(api.requests[api.requests.length - 1].messages)).toContain("deleted the physics project");
+    expect(JSON.stringify(turnRequest("now say something").messages)).toContain("deleted the physics project");
   }, 180_000);
 
   it('what Carl did elsewhere reaches the model once, and only what is new', async () => {
@@ -389,7 +393,7 @@ describe("a conversation on Claude Code", () => {
 
     const r = await engine.message({ text: "first with a layer", convId: "cc-conv-you" });
     await answered(r.convId, "first with a layer");
-    expect(JSON.stringify(api.requests[api.requests.length - 1].messages)).toContain("renamed the physics note");
+    expect(JSON.stringify(turnRequest("first with a layer").messages)).toContain("renamed the physics note");
     // Carl's own row shows his words, not the layer.
     expect(await shown(r.convId)).toEqual([
       ["user", "first with a layer"],
@@ -419,7 +423,7 @@ describe("a conversation on Claude Code", () => {
     const claudeMd = readFileSync(join(claudePaths(join(root, "state")).configDir, "CLAUDE.md"), "utf8");
     expect(claudeMd).toContain(`@${memFile}`);
     // The model was given the memory (through the import), and NOT a <memory> section.
-    const first = sentText();
+    const first = sentText("first with memory");
     expect(first).toContain("MEM-CANARY-FIRST-8811");
     expect(first).not.toContain('<memory file=".vault-chat/MEMORY.md">');
 
@@ -431,7 +435,7 @@ describe("a conversation on Claude Code", () => {
     writeFileSync(memFile, "# Memory\n\n- MEM-CANARY-SECOND-9922\n");
     await engine.message({ text: "second after the edit", convId: r.convId });
     await answered(r.convId, "second after the edit");
-    const second = sentText();
+    const second = sentText("second after the edit");
     expect(second).toContain("MEM-CANARY-SECOND-9922");
     const said = (t: string) => t.split('changed="true"').length - 1;
     expect(said(second)).toBe(1);
@@ -440,7 +444,7 @@ describe("a conversation on Claude Code", () => {
     // what counts is that no new one is added, not that the old one is gone.
     await engine.message({ text: "third with no edit", convId: r.convId });
     await answered(r.convId, "third with no edit");
-    expect(said(sentText())).toBe(1);
+    expect(said(sentText("third with no edit"))).toBe(1);
   }, 180_000);
 
   it("a model the runtime starts listing appears in the picker without a restart, under its own name", async () => {
@@ -485,7 +489,7 @@ describe("a conversation on Claude Code", () => {
       expect(entries.length).toBeGreaterThan(entriesBefore);
       expect(entries.some((x) => x.message?.role === "user" && JSON.stringify(x.message.content).includes("after the restart"))).toBe(true);
       // The model was given the earlier conversation, not a blank session.
-      expect(JSON.stringify(api.requests[api.requests.length - 1].messages)).toContain("say something");
+      expect(JSON.stringify(turnRequest("after the restart").messages)).toContain("say something");
     } finally {
       restarted.stop();
     }
@@ -571,7 +575,7 @@ describe("a conversation on Claude Code", () => {
       await solo.message({ text: "and now?", convId });
       await answered(convId, "and now?");
       // What the model was actually sent carries the earlier conversation.
-      const sent = sentText();
+      const sent = sentText("and now?");
       expect(sent).toContain("<earlier_conversation>");
       expect(sent).toContain("KIWIWORD");
       // And it is a Claude Code thread now, not the pi id it had.
