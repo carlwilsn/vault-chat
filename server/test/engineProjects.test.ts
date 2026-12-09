@@ -100,7 +100,7 @@ describe("direct action, sized to the ask, read back", () => {
     const instr = String(rig.backend.threads.at(-1).instructions);
     expect(instr).toContain("Changing vault-chat's own code: read its constitution first");
     expect(instr).not.toContain("1. Code is fluid.");
-    expect(instr).toContain("One worker per change; a worker starts no workers of its own.");
+    expect(instr).toContain("One worker per change, started the moment he asks, never queued behind another change: up to 3 run at once");
     expect(instr).toContain("A small vault ask (an edit, a fix, a note, a quick question) is done now, directly, in the real file, in place: no copy of the file, no sandbox, no plan or progress files, no test suite, browser checks or hashes");
     expect(instr).toContain("the vault autosaves to git, so git is the undo.");
     expect(instr).toContain("Long work runs in the background, never inside your turn");
