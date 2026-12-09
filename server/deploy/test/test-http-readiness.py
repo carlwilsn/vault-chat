@@ -385,7 +385,7 @@ class Readiness(unittest.TestCase):
                 for call in self.calls.read_text().splitlines():
                     self.assertEqual(json.loads(call), ["--user", "--no-block", "restart", "owned-fixture.service"])
 
-    def busy_update(self, name, busy, max_s="30"):
+    def busy_update(self, name, busy, max_s="30", expect_update=True):
         # The real updater entry against a running 1.0.0 whose health answers the scripted busy
         # documents, one per poll, until `current` is swapped to the 1.0.1 release (then: healthy).
         with Fixture("busy") as fixture:
@@ -404,11 +404,16 @@ class Readiness(unittest.TestCase):
             before_calls = len(self.calls.read_text().splitlines()) if self.calls.exists() else 0
             result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, timeout=12)
             out = result.stdout.decode()
-            # However long it waited, it then updated: once, to the release, and healthy.
             self.assertEqual(result.returncode, 0, result.stderr)
+            calls = self.calls.read_text().splitlines()[before_calls:] if self.calls.exists() else []
+            if not expect_update:
+                # Busy all pass: nothing was restarted or swapped; the next pass tries again.
+                self.assertEqual((state / "current").readlink(), Path("versions/1.0.0"))
+                self.assertEqual(calls, [])
+                return out, fixture.polls
+            # However long it waited, it then updated: once, to the release, and healthy.
             self.assertEqual((state / "current").readlink(), Path("versions/1.0.1"))
-            self.assertEqual(self.calls.read_text().splitlines()[before_calls:],
-                             [json.dumps(["--user", "--no-block", "restart", "owned-fixture.service"])])
+            self.assertEqual(calls, [json.dumps(["--user", "--no-block", "restart", "owned-fixture.service"])])
             self.assertIn("actual box readiness", out)
             return out, fixture.polls
 
@@ -438,26 +443,39 @@ class Readiness(unittest.TestCase):
         self.assertNotIn("server busy", out)
         # …and what it does report still holds the update back, as before.
         out, polls = self.busy_update("old-run", [{"runs": 1, "inputs": 0}, {"runs": 0, "inputs": 1}, {"runs": 0, "inputs": 0}])
-        self.assertEqual(polls, 3)
+        # A surface in use holds nothing (the front hides the switch): the update went at the first poll with no run.
+        self.assertEqual(polls, 2)
         self.assertIn("server busy (1 runs, 0 background workers, 0 surfaces in use) — waiting for it to go idle", out)
         self.assertNotIn("updating anyway", out)
 
-    def test_busy_wait_is_bounded_then_updates_anyway(self):
-        # 2026-11-16: workers that never reach 0 (a box with agents at work around the clock, or a count that never
-        # comes down) held every update until systemd killed the pass at 3 h, from 05:58 on. The wait is bounded:
-        # past VC_UPDATE_BUSY_MAX_S it says so once and updates, well inside the unit's timeout.
+    def test_busy_wait_is_bounded_and_cuts_nothing(self):
+        # 2026-11-16: workers that never reach 0 held every update until systemd killed the pass at 3 h. The wait is
+        # bounded: past VC_UPDATE_BUSY_MAX_S it says so once and ends the pass with nothing cut (2026-12-09: updating
+        # anyway, or handing over anyway, cut a worker mid-command); the next pass tries again.
         start = time.monotonic()
         # 2 s, not 1: the script's deadline is whole seconds (date +%s), so a 1 s limit can expire after a fraction of
         # a second when its start-up crosses a second boundary, leaving a single poll (a flaky failure on main).
-        out, polls = self.busy_update("stuck", [{"runs": 0, "workers": 3, "inputs": 0}], max_s="2")
+        out, polls = self.busy_update("stuck", [{"runs": 0, "workers": 3, "inputs": 0}], max_s="2", expect_update=False)
         self.assertLess(time.monotonic() - start, 8)
         self.assertGreaterEqual(polls, 2)
         self.assertIn("server busy (0 runs, 3 background workers, 0 surfaces in use) — waiting for it to go idle (at most 2s)", out)
-        self.assertEqual(out.count("updating anyway"), 1)
-        self.assertIn("still busy after 2s (0 runs, 3 background workers, 0 surfaces in use): updating anyway", out)
+        self.assertEqual(out.count("nothing is cut"), 1)
+        self.assertIn("still busy after 2s (0 runs, 3 background workers, 0 surfaces in use): nothing is cut; the next pass tries again", out)
+        self.assertNotIn("anyway", out)
         # A run (or a voice call) is bounded the same way.
-        out, _ = self.busy_update("stuck-run", [{"runs": 1, "workers": 0, "inputs": 0}], max_s="1")
-        self.assertIn("still busy after 1s (1 runs, 0 background workers, 0 surfaces in use): updating anyway", out)
+        out, _ = self.busy_update("stuck-run", [{"runs": 1, "workers": 0, "inputs": 0}], max_s="1", expect_update=False)
+        self.assertIn("still busy after 1s (1 runs, 0 background workers, 0 surfaces in use): nothing is cut", out)
+
+    def test_busy_wait_holds_only_for_runs_on_a_server_that_keeps_its_work(self):
+        # busy.keepsWork: its sessions go to the next server still running (claude/relay.ts), so workers and a surface
+        # in use hold nothing; only a turn (or a voice call) is waited for.
+        out, polls = self.busy_update("keeps", [{"runs": 0, "workers": 5, "inputs": 2, "keepsWork": True}])
+        self.assertEqual(polls, 1)
+        self.assertNotIn("server busy", out)
+        out, polls = self.busy_update("keeps-run", [{"runs": 1, "workers": 5, "inputs": 0, "keepsWork": True},
+                                                    {"runs": 0, "workers": 5, "inputs": 0, "keepsWork": True}])
+        self.assertEqual(polls, 2)
+        self.assertIn("server busy (1 runs, 5 background workers, 0 surfaces in use) — waiting for a gap between turns", out)
 
     def test_installed_unit_timeout_outlasts_the_maximum_wait(self):
         # The bounded wait must really end the pass: the default maximum (plus downloads, stand-by and health
@@ -540,7 +558,9 @@ if a[0] == "stop":
     was = (act / a[1]).exists()
     (act / a[1]).unlink(missing_ok=True)
     sb = st / "standby"
-    if was and sb.exists(): (st / "active-backend").write_text(sb.read_text()); sb.unlink()
+    # The owner stopped: the stand-by takes over. The stand-by itself stopped: it is simply gone.
+    if was and sb.exists() and sb.read_text() != a[1].split("@")[1].split(".")[0]: (st / "active-backend").write_text(sb.read_text()); sb.unlink()
+    elif was and sb.exists(): sb.unlink()
 if a[0] == "kill":
     unit = a[-1]
     decline = Path(os.environ["T_DECLINE"])
@@ -601,64 +621,65 @@ if a[0] == "kill":
             self.assertIn(b"declined the hand-over", result.stdout)
             self.assertEqual((self.state / "active-backend").read_text(), "8852")
 
-    def test_old_server_that_keeps_declining_is_stopped_after_the_maximum_wait(self):
-        # Behind the front the old server declines the hand-over while it counts work (every version does): past
-        # the maximum wait the updater stops it with systemd's own stop, and the stand-by takes over.
-        (self.root / "decline").write_text("1000")
-        with self.front_fixture([{"runs": 0, "workers": 8, "inputs": 0}]) as fixture:
+    def test_old_server_busy_all_pass_is_never_stopped(self):
+        # Workers on a server that does not keep them hold it; past the maximum wait the pass ends with nothing cut:
+        # no stand-by started, the old server never asked or stopped (2026-12-09: the stop that cut a worker is gone).
+        with self.front_fixture([{"runs": 0, "workers": 8, "inputs": 0, "resumesWork": True}]) as fixture:
             result, calls = self.run_update(fixture, VC_UPDATE_BUSY_MAX_S="1")
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             out = result.stdout.decode()
-            self.assertEqual(out.count("updating anyway"), 1, out)
-            self.assertIn("still busy after 1s (0 runs, 8 background workers, 0 surfaces in use): updating anyway", out)
-            self.assertNotIn("declined the hand-over", out)
-            kills = [c for c in calls if c[1] == "kill"]
-            stops = [c for c in calls if c[1] == "stop"]
-            self.assertEqual([c[-1] for c in kills], ["vault-chat-server@8851.service"])
-            self.assertEqual([c[-1] for c in stops], ["vault-chat-server@8851.service"])
-            self.assertLess(kills[0][0], stops[0][0])
-            self.assertEqual((self.state / "active-backend").read_text(), "8852")
-            self.assertEqual((self.state / "current").readlink(), Path("versions/1.0.1"))
-            self.assertIn(b"actual box readiness", result.stdout)
+            self.assertEqual(result.returncode, 0, out + result.stderr.decode())
+            self.assertEqual(out.count("nothing is cut"), 1, out)
+            self.assertNotIn("anyway", out)
+            self.assertFalse([c for c in calls if c[1] in ("start", "stop", "kill", "restart")])
+            self.assertEqual((self.state / "active-backend").read_text(), "8851")
+            self.assertEqual((self.state / "current").readlink(), Path("versions/1.0.0"))
 
-    def test_workers_a_server_resumes_hold_it_minutes_not_hours_and_it_hands_over(self):
-        # 2026-11-17 22:28: six workers held an update 2 h, then systemd's stop killed them with nothing said. A server
-        # that resumes its workers on the next one (busy.resumesWork) is waited for only WORKERS_MAX_S, then asked to
-        # hand over (it accepts: it saves them) — never stopped, and no "updating anyway".
-        busy = [{"runs": 0, "workers": 6, "inputs": 0, "resumesWork": True}]
+    def test_old_server_that_keeps_declining_is_never_stopped(self):
+        # Idle between polls but declining every hand-over (a turn starts each time): past the maximum wait the
+        # stand-by is stopped, the old server keeps serving, `current` goes back to it. Nothing it runs is cut.
+        (self.root / "decline").write_text("1000")
+        with self.front_fixture([{"runs": 0, "workers": 0, "inputs": 0, "keepsWork": True}]) as fixture:
+            result, calls = self.run_update(fixture, VC_UPDATE_BUSY_MAX_S="2")
+            out = result.stdout.decode()
+            self.assertEqual(result.returncode, 0, out + result.stderr.decode())
+            self.assertIn("declined the hand-over", out)
+            self.assertIn("slot 8851 kept running work all pass: the new server (slot 8852) stops, slot 8851 keeps serving", out)
+            self.assertNotIn("anyway", out)
+            stops = [c[-1] for c in calls if c[1] == "stop"]
+            self.assertEqual(stops, ["vault-chat-server@8852.service"])
+            self.assertTrue((self.active / "vault-chat-server@8851.service").exists())
+            self.assertEqual((self.state / "active-backend").read_text(), "8851")
+            self.assertEqual((self.state / "current").readlink(), Path("versions/1.0.0"))
+
+    def test_workers_of_a_server_that_keeps_them_never_hold_it(self):
+        # busy.keepsWork: the hand-over passes running sessions, workers and shells to the next server (they keep
+        # running under their relays), so the old server is asked at once: no wait, no stop, nothing "anyway".
+        busy = [{"runs": 0, "workers": 6, "inputs": 3, "resumesWork": True, "keepsWork": True}]
         with self.front_fixture(busy) as fixture:
             start = time.monotonic()
-            result, calls = self.run_update(fixture, VC_UPDATE_WORKERS_MAX_S="2")
+            result, calls = self.run_update(fixture)
             out = result.stdout.decode()
             self.assertEqual(result.returncode, 0, out + result.stderr.decode())
             self.assertLess(time.monotonic() - start, 10)
-            self.assertIn("6 background workers still running after 2s: handing over anyway; the next server resumes them in their chats", out)
-            self.assertNotIn("updating anyway", out)
+            self.assertNotIn("server busy", out)
+            self.assertNotIn("anyway", out)
             kills = [c for c in calls if c[1] == "kill"]
             self.assertEqual([c[-1] for c in kills], ["vault-chat-server@8851.service"])
             self.assertFalse([c for c in calls if c[1] in ("stop", "restart")])
             self.assertEqual((self.state / "active-backend").read_text(), "8852")
             self.assertEqual((self.state / "current").readlink(), Path("versions/1.0.1"))
 
-    def test_workers_of_a_server_that_cannot_resume_them_still_hold_it(self):
-        # A server from before resumesWork would end its workers with nothing said: the old wait holds for it.
-        (self.root / "decline").write_text("1000")
-        with self.front_fixture([{"runs": 0, "workers": 3, "inputs": 0}]) as fixture:
-            result, calls = self.run_update(fixture, VC_UPDATE_WORKERS_MAX_S="0", VC_UPDATE_BUSY_MAX_S="2")
-            out = result.stdout.decode()
-            self.assertNotIn("handing over anyway", out)
-            self.assertIn("still busy after 2s (0 runs, 3 background workers, 0 surfaces in use): updating anyway", out)
-
-    def test_a_run_still_holds_it_on_a_server_that_resumes_workers(self):
-        # Only workers are passed over: a run (an agent turn, a voice call) is waited for as before.
-        with self.front_fixture([{"runs": 1, "workers": 2, "inputs": 0, "resumesWork": True}, {"runs": 0, "workers": 2, "inputs": 0, "resumesWork": True}]) as fixture:
-            result, calls = self.run_update(fixture, VC_UPDATE_WORKERS_MAX_S="0")
+    def test_a_run_still_holds_it_on_a_server_that_keeps_work(self):
+        # Only a gap between turns is waited for: a run (an agent turn, a voice call) holds it as before.
+        busy = [{"runs": 1, "workers": 2, "inputs": 0, "keepsWork": True}, {"runs": 0, "workers": 2, "inputs": 0, "keepsWork": True}]
+        with self.front_fixture(busy) as fixture:
+            result, calls = self.run_update(fixture)
             out = result.stdout.decode()
             self.assertEqual(result.returncode, 0, out)
-            self.assertIn("handing over anyway", out)
-            # The poll with the run was waited past: the hand-over came only on the next one.
             self.assertGreaterEqual(fixture.polls, 2)
             self.assertIn("server busy (1 runs, 2 background workers, 0 surfaces in use)", out)
+            self.assertEqual([c[-1] for c in calls if c[1] == "kill"], ["vault-chat-server@8851.service"])
+            self.assertEqual((self.state / "active-backend").read_text(), "8852")
 
     def test_new_server_that_never_stands_by_never_takes_traffic(self):
         with self.front_fixture([{"runs": 0, "workers": 0, "inputs": 0}]) as fixture:

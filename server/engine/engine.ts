@@ -683,6 +683,15 @@ export class Engine {
     // The runtime comes up once its handlers are wired — the router used to do
     // this for whichever engine it led, and with pi gone there is no one else to.
     b.start?.();
+    // Sessions the last server handed over: their threads mapped to their chats before any of their events arrive
+    // (a background task's end starts a turn the engine adopts by thread; their tool calls find their chat by thread).
+    const handed = new Set(b.attachedThreads?.() ?? []);
+    if (handed.size) {
+      for (const id of logOf(this.d.vault).ids()) {
+        const t = this.picture(id)?.meta.threadId;
+        if (typeof t === "string" && handed.has(t)) this.byThread.set(t, id);
+      }
+    }
     // Main and every project's thread exist from the start (src/threads.ts): every surface opens one.
     void this.scoped(() => this.ensureThreads()).catch((e) => this.log(`threads: ${(e as Error).message}`));
     this.timers.push(setInterval(() => this.scoped(() => void this.tickWakes()), this.d.wakeTickMs ?? 2_000));
@@ -825,6 +834,28 @@ export class Engine {
     let n = 0;
     for (const { threadId, work } of this.d.backend.takeCutWork?.() ?? []) n += this.recordCutWork(threadId, work, Date.now());
     return n;
+  }
+
+  /** A hand-over keeps this vault's sessions, with their background work, running on the next server. */
+  keepsWork(): boolean {
+    return !!this.d.backend.keepsWork?.();
+  }
+
+  /** Hand-over, phase one (server/main.ts): no turn runs here, and the sessions' output is held for the next server. */
+  async prepareHandOver(force = false): Promise<boolean> {
+    return (await this.d.backend.prepareHandOver?.(force)) ?? true;
+  }
+
+  async commitHandOver(): Promise<number> {
+    return (await this.d.backend.commitHandOver?.()) ?? 0;
+  }
+
+  cancelHandOver(): void {
+    this.d.backend.cancelHandOver?.();
+  }
+
+  endSessions(): void {
+    this.d.backend.endSessions?.();
   }
 
   /** One chat's cut work as a wake (see saveCutWork); the number of tasks it holds. */

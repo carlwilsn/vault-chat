@@ -543,6 +543,34 @@ export class ClaudeTranslator {
     return this.schedules.reduce((m, x) => Math.max(m, x.until), 0);
   }
 
+  /**
+   * What this session's process has said about its background work, for the server it is handed to (relay.ts): the
+   * live tasks, what each was asked to do, which are shell commands, the notices already given and the wakeups it keeps.
+   */
+  snapshot(): TranslatorSnapshot {
+    return {
+      running: [...this.running],
+      level: this.level,
+      tasks: [...this.tasks],
+      silent: [...this.silent],
+      noticed: [...this.noticed].slice(-200),
+      views: [...this.views],
+      schedules: this.schedules,
+    };
+  }
+
+  /** Take up a snapshot another server's translator made of the same process (see snapshot). */
+  restore(s: Partial<TranslatorSnapshot> | null | undefined): void {
+    if (!s) return;
+    this.running = new Set(s.running ?? []);
+    this.level = !!s.level;
+    this.tasks = new Map(s.tasks ?? []);
+    this.silent = new Set(s.silent ?? []);
+    this.noticed = new Set(s.noticed ?? []);
+    this.views = new Map(s.views ?? []);
+    this.schedules = (s.schedules ?? []).filter((x) => x && typeof x.until === "number");
+  }
+
   /** Background workers started in this session and not finished: live from task_started to the final notice. */
   workers(): number {
     return this.running.size;
@@ -765,3 +793,14 @@ function parseArgs(json: string): Record<string, unknown> {
     return {};
   }
 }
+
+/** ClaudeTranslator.snapshot(): a session's background work, as one server hands it to the next. */
+export type TranslatorSnapshot = {
+  running: string[];
+  level: boolean;
+  tasks: [string, string][];
+  silent: string[];
+  noticed: string[];
+  views: [string, NonNullable<TaskView>][];
+  schedules: { kind: "wakeup" | "cron"; until: number }[];
+};

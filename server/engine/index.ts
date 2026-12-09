@@ -4,7 +4,7 @@ import { globalCutover } from "../convlog/globalCutover";
 // over (/message, /answer, /kill). Everything runtime-neutral (conversations,
 // wakes, jobs, resume, tools, ledger, CONTEXT, /poll) is
 // engine.ts; pi itself is pi/backend.ts.
-import { mkdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { configureContext } from "./context";
@@ -26,6 +26,7 @@ import { wallsOf } from "./claude/filePolicy";
 import { isClaudeModel, isEffort, validModel, type Effort } from "./claude/models";
 import type { ModelChoice } from "./backend";
 import { McpRuntime } from "../mcp/runtime";
+import { RelayHost, relaysEnabled } from "./claude/relay";
 import { claudePaths, type ClaudePaths } from "./claude/paths";
 import { claudeCliEnv } from "./claude/cliEnv";
 import { findClaude, type ClaudeInstall } from "./claude/install";
@@ -69,6 +70,15 @@ export type EngineHandle = {
   /** The server is going down: every vault's chats get a durable wake that takes up their running background work
    *  on the next server (Engine.saveCutWork). The number of tasks saved. */
   saveCutWork?: () => number;
+  /** A hand-over keeps running sessions and their background work for the next server (claude/relay.ts). */
+  keepsWork?: () => boolean;
+  /**
+   * Hand the sessions to the next server (server/main.ts): every vault's engine holds its sessions' output, and when
+   * no turn runs in any (`force`: regardless) lets go of them; otherwise every session goes on here. Whether it did.
+   */
+  handOver?: (force?: boolean) => Promise<boolean>;
+  /** Going down: end the sessions that were not handed over. */
+  endSessions?: () => void;
   /** The models the box runs: the chat agent, the vision fallback, the subagent child's default. */
   roles?: () => { chat: string; vision: string; subagent: string };
   /**
@@ -413,6 +423,8 @@ export async function startEngine(b: EngineBoot): Promise<EngineHandle> {
           fastModel: process.env.VC_CLAUDE_FAST_MODEL || "haiku",
           idleMs: Number(process.env.VC_CLAUDE_IDLE_MS) || 10 * 60_000,
           maxSessions: Number(process.env.VC_CLAUDE_MAX_SESSIONS) || 4,
+          // Behind the front (server/main.ts): each CLI under a relay, so an update hands it to the next server.
+          ...(relaysEnabled() ? { relay: new RelayHost(join(st.claude.root, "r"), (m) => console.log(`[claude] ${m}`)) } : {}),
           ...(v.main ? {} : { log: (m: string) => console.log(`[claude:${v.name}] ${m}`) }),
     });
     const engine = new Engine({
@@ -469,6 +481,12 @@ export async function startEngine(b: EngineBoot): Promise<EngineHandle> {
     p.catch(() => opening.delete(v.name));
     return p;
   };
+  // Another vault's engine opens when first asked; one whose sessions the last server handed over opens now, so they
+  // are taken up before their relays give up on them.
+  for (const v of vaults()) {
+    if (v.main || engines.has(v.name)) continue;
+    if (existsSync(join(stateOf(v).claude.root, "handover.json"))) void open(v).catch(() => undefined);
+  }
   return {
     engine,
     error: null,
@@ -480,6 +498,21 @@ export async function startEngine(b: EngineBoot): Promise<EngineHandle> {
     }),
     workers: () => [...engines.values()].reduce((n, e) => n + e.workers(), 0),
     saveCutWork: () => [...engines.values()].reduce((n, e) => n + e.saveCutWork(), 0),
+    keepsWork: () => engine.keepsWork(),
+    handOver: async (force = false) => {
+      const all = [...engines.values()];
+      const ok = await Promise.all(all.map((e) => e.prepareHandOver(force)));
+      if (!ok.every(Boolean)) {
+        for (const e of all) e.cancelHandOver();
+        return false;
+      }
+      const n = (await Promise.all(all.map((e) => e.commitHandOver()))).reduce((a, b) => a + b, 0);
+      if (n) console.log(`[engine] ${n} session(s) handed to the next server, their background work running`);
+      return true;
+    },
+    endSessions: () => {
+      for (const e of engines.values()) e.endSessions();
+    },
     // A child runs on the same model as its parent unless it was given one.
     roles: () => ({ chat: engineModel(), vision: visionModel, subagent: process.env.VC_SUBAGENT_MODEL || engineModel() }),
     /** What a chat can run on, by name: the runtime's own list (GET /api/v1/models). */

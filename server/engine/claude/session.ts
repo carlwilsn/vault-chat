@@ -15,6 +15,7 @@
 import { BUILTIN_TOOL_NAMES, prewarm, query, type ModelInfo, type SpareProcess, type Options, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
 import type { Effort } from "../backend";
+import type { RelayHost, RelayProcess } from "./relay";
 
 export type SessionSend = {
   text: string;
@@ -77,6 +78,10 @@ export type SessionOptions = {
   /** The session ended (it threw, or the CLI exited). */
   onClosed: (error: Error | null) => void;
   log?: (s: string) => void;
+  /** Run the CLI under a relay (relay.ts), so it outlives this server. */
+  relay?: RelayHost;
+  /** Attach to the CLI a relay already runs (one the last server handed over): its id and the last line read. */
+  attach?: { id: string; from: number };
 };
 
 /**
@@ -128,7 +133,59 @@ export class ClaudeSession {
       settingSources: this.o.settingSources ?? [],
       settings: JSON.stringify({ autoMemoryEnabled: false }),
       ...(this.o.onCompacted || this.o.onPrompt || this.o.onToolUse || this.o.onWrote ? { hooks: this.hooks() } : {}),
+      ...this.spawner(),
     };
+  }
+
+  /** The CLI's process when it runs under a relay (relay.ts): null when it is this server's own child. */
+  proc: RelayProcess | null = null;
+
+  /** How the SDK starts the CLI: under a relay (or attached to one already running), else its own local spawn. */
+  private spawner(): Pick<Options, "spawnClaudeCodeProcess"> {
+    const relay = this.o.relay;
+    if (!relay) return {};
+    return {
+      spawnClaudeCodeProcess: (so) => {
+        const a = this.o.attach;
+        this.proc = a ? relay.attach(a.id, a.from) : relay.spawn(so);
+        return this.proc;
+      },
+    };
+  }
+
+  /**
+   * A hand-over: stop the relay sending and wait until everything it sent has been read (the session's messages up to
+   * there are handled). False: no relay, or it did not answer (the session is then left to end with this server).
+   */
+  async pause(): Promise<boolean> {
+    const p = this.proc;
+    if (!p || this.closed) return false;
+    try {
+      const n = await p.pause();
+      const deadline = Date.now() + 2000;
+      while ((p.seq < n || !p.drained()) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+      // The SDK reads its lines and hands them on asynchronously: a moment for the last of them to arrive here.
+      await new Promise((r) => setTimeout(r, 150));
+      return p.seq >= n && p.drained();
+    } catch {
+      return false;
+    }
+  }
+
+  /** The hand-over was called off: the relay sends again. */
+  unpause(): void {
+    this.proc?.resume();
+  }
+
+  /** Let go of the CLI for the next server: it keeps running under its relay. The relay's id and the last line read. */
+  async detach(): Promise<{ id: string; from: number } | null> {
+    const p = this.proc;
+    if (!p || this.closed) return null;
+    const from = await p.release();
+    this.closed = true;
+    this.ending = true;
+    this.wake?.();
+    return { id: p.id, from };
   }
 
   /**
@@ -183,6 +240,7 @@ export class ClaudeSession {
   start(): void {
     if (this.q) return;
     this.sessionId = this.o.resume ?? null;
+    const attaching = !!this.o.attach;
     const options: Options = {
       pathToClaudeCodeExecutable: this.o.cli,
       cwd: this.o.cwd,
@@ -196,7 +254,8 @@ export class ClaudeSession {
       env: this.o.env,
       // Claude Code's own prompt, then vault-chat's layer on top of it.
       ...(this.o.instructions ? { systemPrompt: { type: "preset" as const, preset: "claude_code" as const, append: this.o.instructions } } : {}),
-      ...(this.o.resume ? { resume: this.o.resume } : {}),
+      // Attached, the CLI already runs its session: nothing here starts one.
+      ...(this.o.resume && !attaching ? { resume: this.o.resume } : {}),
       ...(this.o.mcpServers ? { mcpServers: this.o.mcpServers } : {}),
       ...(this.o.allowedTools ? { allowedTools: this.o.allowedTools } : {}),
       disallowedTools: [...(this.o.disallowedTools ?? CLAUDE_BUILTINS_OFF)],
@@ -206,6 +265,7 @@ export class ClaudeSession {
       // Two hooks, both for context the session would otherwise miss: what a
       // summary dropped, and memory that changed after the session read it.
       ...(this.o.onCompacted || this.o.onPrompt || this.o.onToolUse || this.o.onWrote ? { hooks: this.hooks() } : {}),
+      ...this.spawner(),
     };
     const q = (this.q = query({ prompt: this.input(), options }));
     this.pump = this.read(q);

@@ -89,6 +89,11 @@ export async function endOwnProcesses(port: number, graceMs = 3000): Promise<num
   return n;
 }
 
+/** Whether this process is the server of its own systemd unit (vault-chat-server@<port>.service: see endOwnProcesses). */
+export function runsAsOwnUnit(port: number): boolean {
+  return ownUnitProcs(port) !== null;
+}
+
 /** Where this process's cgroup and its parent are read (tests point them at a stand-in unit). */
 const CGROUP_FS = () => process.env.VC_TEST_CGROUP_FS || "/sys/fs/cgroup";
 const SELF_CGROUP = () => process.env.VC_TEST_SELF_CGROUP || "/proc/self/cgroup";

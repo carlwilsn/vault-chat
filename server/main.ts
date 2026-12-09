@@ -17,7 +17,8 @@ import { registerCommands } from "./commands";
 import { loadKeyStore, hasKey, keyValue, saveKeys, keyNames, CLAUDE_CODE_KEY } from "./keys";
 import { hostname, userInfo } from "node:os";
 import { setLegacySource, signal, signalLog, convLog, setSharedClock, setFeedVaults, prereadConvLog } from "./convlog/log";
-import { endOwnProcesses, promote, takeOwnership } from "./owner";
+import { endOwnProcesses, promote, runsAsOwnUnit, takeOwnership } from "./owner";
+import { enableRelays } from "./engine/claude/relay";
 import type { FileLocalStorage } from "./shims/globals";
 import { legacySource } from "./convlog/importer";
 import { pluginStopped, supervisorOf } from "./supervisor";
@@ -70,6 +71,11 @@ async function main(): Promise<void> {
   if (cfg.backend) {
     for (const v of vaultsOnBox()) prereadConvLog(v.main ? cfg.vault : pathsOf(v.name).vault);
     await takeOwnership(cfg.stateDir, cfg.port);
+    // Behind the front every Claude Code session runs under a relay (engine/claude/relay.ts): a hand-over passes the
+    // sessions, their background workers and shells running, to the next server. On the box a relay is a systemd unit
+    // of its own, out of this server's cgroup, which its stop ends. VC_CLAUDE_RELAY=0: the CLIs are children again.
+    // A test's stand-in unit (VC_TEST_CGROUP_FS) is not one systemd runs: its relays are detached processes.
+    if (process.platform === "linux" && process.env.VC_CLAUDE_RELAY !== "0") enableRelays(runsAsOwnUnit(cfg.port) && !process.env.VC_TEST_CGROUP_FS ? "systemd" : "detached");
     // What the last owner wrote last.
     for (const s of [globalThis.localStorage, globalThis.sessionStorage]) (s as unknown as FileLocalStorage).reload?.();
   }
@@ -369,7 +375,9 @@ async function main(): Promise<void> {
         const input = recentInput();
         // resumesWork: this server's hand-over saves its background workers and the next server resumes them in their
         // chats (Engine.saveCutWork), so the updater waits for workers only a while (WORKERS_MAX_S), never hours.
-        return { runs: agent + voice, agent, voice, workers: engine.workers?.() ?? 0, resumesWork: !!engine.saveCutWork, inputs: Object.keys(input).length, input };
+        // keepsWork: a hand-over passes the running sessions, background workers and shells included, to the next server
+        // (engine/claude/relay.ts): the updater waits for no worker and for no surface, only for a gap between turns.
+        return { runs: agent + voice, agent, voice, workers: engine.workers?.() ?? 0, resumesWork: !!engine.saveCutWork, keepsWork: !!engine.keepsWork?.(), inputs: Object.keys(input).length, input };
       })(),
       conversations: convLog(cfg.vault).rows().length,
       // The laptop app's core bundle (server/coreBundles.ts): which one the box offers, and its newest build.
@@ -508,12 +516,16 @@ async function main(): Promise<void> {
   await startBoxSync(alert);
 
   let stopping = false;
-  const shutdown = (sig: string) => {
+  // `handedOver`: the hand-over already passed the idle sessions to the next server (SIGUSR2 below).
+  const shutdown = async (sig: string, handedOver = false) => {
     if (stopping) return;
     stopping = true;
     console.log(`[vault-chat-server] ${sig} — shutting down`);
     // pi's processes die with the server: not a crash. Their turns stay "running" for the next boot to resume once.
     engineShuttingDown();
+    // A stop too passes every idle session to whichever server comes next (a turn in flight still ends here, and is
+    // resumed there as before); a hand-over did it already.
+    if (!handedOver) await engine.handOver?.(true).catch((e) => console.error(`[vault-chat-server] could not hand the sessions over: ${(e as Error).message}`));
     // Background work (Claude Code's workers and shells) ends with this server's processes: each chat gets
     // a durable wake, so the next server resumes its workers right after it takes over and says so in the chat.
     try {
@@ -522,6 +534,8 @@ async function main(): Promise<void> {
     } catch (e) {
       console.error(`[vault-chat-server] could not save the running background work: ${(e as Error).message}`);
     }
+    // What was not handed over ends now: under relays the CLIs are no longer this server's own processes.
+    engine.endSessions?.();
     // A write in flight (a message, a note) finishes and gets its answer; long polls are cut (their clients
     // reconnect). Nothing is left half-open: whatever is still running at the grace's end is closed, so its client
     // sees an error and retries.
@@ -540,25 +554,42 @@ async function main(): Promise<void> {
       process.exit(!cfg.backend || sig === "hand-over" ? 0 : sig === "SIGINT" ? 130 : 143);
     });
   };
-  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
   // The updater's hand-over (server/deploy/vault-chat-update.sh): this server goes only when no agent turn or voice
   // call runs here. Busy: it stays and keeps serving, and the updater asks again (after its maximum wait, 2 h, the
   // updater stops this slot instead: vault-chat-update.sh handover). Background workers do not hold it (the updater
   // gives them a while to finish first): shutdown saves them and the next server resumes them (Engine.saveCutWork).
+  // With relays (engine.keepsWork) background workers and shells are not cut either: the idle sessions are held, then
+  // passed to the next server, still running (engine/claude/relay.ts). A turn that started meanwhile calls it off.
+  let handing = false;
   process.on("SIGUSR2", () => {
+    if (stopping || handing) return;
     const busy = { agent: activeRuns().length, voice: activeVoiceSessions() };
     if (busy.agent || busy.voice) {
       console.log(`[vault-chat-server] hand-over declined: still running ${JSON.stringify({ ...busy, workers: engine.workers?.() ?? 0 })}`);
       return;
     }
-    shutdown("hand-over");
+    if (!engine.handOver) return void shutdown("hand-over");
+    handing = true;
+    void engine.handOver(false).then(
+      (ok) => {
+        handing = false;
+        // Handed over, it goes (a message that came in meanwhile waits, open, for the next server to take up).
+        if (ok) return void shutdown("hand-over", true);
+        console.log(`[vault-chat-server] hand-over declined: a turn started while the sessions were being held`);
+      },
+      (e) => {
+        handing = false;
+        console.error(`[vault-chat-server] hand-over declined: ${(e as Error).message}`);
+      },
+    );
   });
   // The New voice's pipeline runs as this server's child (server/voicePipeline.ts).
   if (process.env.VC_VOICE_PIPELINE !== "off")
     void wantPipeline({ stateDir: cfg.stateDir, serverPort: cfg.publicPort, port: cfg.voicePort, log: (s) => console.log(s),
       wantsLocal: () => voiceProvider({ elevenlabsPluginOn: !pluginStopped(cfg.vault, ELEVENLABS_VOICE_PLUGIN), elKey: keyValue(ELEVENLABS_VOICE_KEY) }) === "local" }, true).catch(() => {}); // failure is retained in health/UI
   process.on("exit", () => stopPipeline());
-  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGINT", () => void shutdown("SIGINT"));
 }
 
 process.on("unhandledRejection", (e) => {

@@ -1,0 +1,12 @@
+# vault-chat-sessions.slice — where the box's Claude Code sessions run, each under a relay of its own
+# (vc-session-<id>.service, started by the server with systemd-run: server/engine/claude/relay.ts). Out of the
+# server's own unit, so an update's hand-over (or a stop) of the server never ends a running session, its
+# background workers or their shells: the next server attaches to them. The memory limits the server unit had for
+# them, now here. Installed and refreshed by vault-chat-update.sh; systemd creates the slice when the first
+# session starts.
+[Unit]
+Description=vault-chat's Claude Code sessions (they outlive server updates)
+
+[Slice]
+MemoryHigh=6G
+MemoryMax=7G

@@ -125,14 +125,13 @@ check "same version: no restart"              [ "$(restarts)" = 0 ]
 check "same version: says up to date"         grep -q "up to date (1.0.0)" "$FIX/out.log"
 
 # ── 3. busy waits, then swap + health OK ────────────────────────────────────
-# Runs (3 polls) and Carl's input on a surface (5 polls, server/presence.ts): it waits for both.
+# Runs (3 polls) hold it; Carl's input on a surface (server/presence.ts) does not: the front hides the switch.
 reset_logs; echo 3 > "$FIX/busy"; echo 5 > "$FIX/inputs"
 make_release 1.0.1
 run_update; rc=$?
 check "busy: exit 0"                          [ "$rc" = 0 ]
 check "busy: waited for the idle report"      grep -q "waiting for it to go idle" "$FIX/out.log"
 check "busy: polled health while busy (3,2,1,0)" bash -c "head -4 '$FIX/health.log' | tr '\n' ' ' | grep -q '^3 2 1 0 '"
-check "busy: waited out the input too (6+ polls)" [ "$(wc -l < "$FIX/health.log" | tr -d ' ')" -ge 6 ]
 check "busy: says surfaces in use"            grep -q "1 surfaces in use" "$FIX/out.log"
 check "busy: restarted only once"             [ "$(restarts)" = 1 ]
 check "swap: current -> 1.0.1"                [ "$(cur_target)" = versions/1.0.1 ]
@@ -167,13 +166,18 @@ check "bad sha: current unchanged"            [ "$(cur_target)" = versions/1.0.1
 check "bad sha: no restart"                   [ "$(restarts)" = 0 ]
 check "bad sha: nothing installed"            [ ! -e "$STATE/versions/1.0.3" ]
 
-# ── 6. busy for longer than the max: proceeds anyway ────────────────────────
+# ── 6. busy for longer than the max: nothing is cut, the next pass updates ─
 reset_logs; echo 100000 > "$FIX/busy"
 make_release 1.0.4 noassets
 BUSY_POLL=0.2 BUSY_MAX=1 run_update; rc=$?
-check "busy past max: proceeds (exit 0)"      [ "$rc" = 0 ]
-check "busy past max: says updating anyway"   grep -q "updating anyway" "$FIX/out.log"
-check "busy past max: current -> 1.0.4"       [ "$(cur_target)" = versions/1.0.4 ]
+check "busy past max: ends the pass (exit 0)" [ "$rc" = 0 ]
+check "busy past max: says nothing is cut"    grep -q "nothing is cut" "$FIX/out.log"
+check "busy past max: never says anyway"      bash -c "! grep -q anyway '$FIX/out.log'"
+check "busy past max: no restart"             [ "$(restarts)" = 0 ]
+check "busy past max: current stays 1.0.1"    [ "$(cur_target)" = versions/1.0.1 ]
+reset_logs
+run_update; rc=$?
+check "next pass, idle: current -> 1.0.4"     [ "$(cur_target)" = versions/1.0.4 ]
 check "no assets in release: still installs"  [ ! -e "$STATE/versions/1.0.4/assets" ]
 
 # ── 7. keeps two old versions ───────────────────────────────────────────────

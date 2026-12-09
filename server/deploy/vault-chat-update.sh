@@ -6,19 +6,16 @@
 #      (or one that already failed its health check here);
 #   2. download vault-chat-server.mjs (+ its .sha256), server-version.json and the
 #      phone assets tarball (+ .sha256) into versions/<ver>/, refusing any bad sha;
-#   3. wait until /api/v1/health reports busy.runs == 0 and busy.workers == 0 — agent runs,
-#      live voice sessions and background workers (Claude Code's subagents and shells,
-#      background workers) — and busy.inputs == 0 (a surface Carl used in the last 10 minutes), and a
-#      server that does not answer is waited for, not skipped: for at most BUSY_MAX_S (2 h)
-#      in all, one budget for the whole pass, well inside the unit's TimeoutStartSec (3 h).
-#      Then it updates anyway, with one log line: behind the front an old server that still
-#      declines the hand-over is stopped. (Waiting with no bound starved every update on
-#      2026-11-16: a box with agents at work around the clock never goes idle, and systemd
-#      killed each pass at 3 h, from 05:58 on.) Background workers alone hold it for at most
-#      WORKERS_MAX_S (10 min) when the server says it resumes them (busy.resumesWork): on its
-#      hand-over it saves them, and the next server has their chats resume them right after it
-#      takes over, saying so in one line (Engine.saveCutWork). (Waiting 2 h for them and then
-#      stopping the server killed six workers with nothing said, 2026-11-17 22:28.);
+#   3. wait until /api/v1/health reports busy.runs == 0 (agent turns and live voice calls): a server that
+#      reports busy.keepsWork hands its running sessions — Claude Code's background workers (Agent-tool
+#      subagents) and background shells included — to the next server still running (each CLI runs under
+#      a relay of its own, out of the server's cgroup: server/engine/claude/relay.ts), so neither those
+#      nor a surface Carl is using hold an update; the front holds his requests for the half second of the
+#      switch. An older server without it is waited for until busy.workers == 0 as well. A server that does
+#      not answer is waited for, not skipped. At most BUSY_MAX_S (2 h) per pass: past it the pass ends with
+#      nothing cut (the new server, if it stood by, is stopped; the old one keeps serving) and the next pass
+#      tries again. Nothing is ever stopped under running work: "updating anyway" after 2 h and "handing over
+#      anyway" after 10 min with workers running cut a worker mid-command (2026-12-09 03:39) and are gone;
 #   4. swap the `current` symlink to versions/<ver> and hand over (behind the front,
 #      vault-chat-front.service on 8848): the new version starts in the other slot
 #      (vault-chat-server@8851/8852), reads ahead and stands by; the old one is asked to
@@ -77,8 +74,8 @@ SLOT_A=8851
 SLOT_B=8852
 BUSY_MAX_S="${VC_UPDATE_BUSY_MAX_S:-7200}"
 BUSY_POLL_S="${VC_UPDATE_BUSY_POLL_S:-30}"
-# How long background workers alone hold an update when the server resumes them on the next one (busy.resumesWork).
-WORKERS_MAX_S="${VC_UPDATE_WORKERS_MAX_S:-600}"
+# How often a server that keeps its work across a hand-over is asked for a gap between turns (the poll, at most 3 s).
+GAP_POLL_S="$(awk -v p="$BUSY_POLL_S" 'BEGIN { print (p < 3 ? p : 3) }')"
 HEALTH_WAIT_S="${VC_UPDATE_HEALTH_WAIT_S:-90}"
 HEALTH_POLL_S="${VC_UPDATE_HEALTH_POLL_S:-3}"
 # How long a new server may take to read ahead and stand by beside the serving one.
@@ -109,7 +106,7 @@ META=server-version.json
 # Where install.sh put the updater and the units (overridable for the tests only).
 BIN_DIR="${VC_UPDATE_BIN_DIR:-$STATE/bin}"
 UNITS_DIR="${VC_UPDATE_UNITS_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}"
-DEPLOY_FILES="vault-chat-update.sh vault-chat-front.mjs vault-chat-front.service vault-chat-server@.service vault-chat-update.service vault-chat-update.timer"
+DEPLOY_FILES="vault-chat-update.sh vault-chat-front.mjs vault-chat-front.service vault-chat-server@.service vault-chat-update.service vault-chat-update.timer vault-chat-sessions.slice"
 
 log() { echo "vault-chat-update: $*"; }
 die() { echo "vault-chat-update: $*" >&2; exit 1; }
@@ -168,64 +165,60 @@ unit_up() { systemctl --user is-active --quiet "$1" 2>/dev/null; }
 # The unit of the server serving now.
 serving_unit() { if front_on; then slot_unit "$(active_slot)"; else echo "$UNIT"; fi; }
 
-# wait_idle: return when no agent turn, voice call or background worker runs on the serving server and no
-# surface was used in the last 10 minutes — or when this pass has waited BUSY_MAX_S in all (one deadline for every
-# wait of the pass, set by the first). Past it: one log line, BUSY_OVER=1, and the update goes ahead (handover stops
-# an old server that still declines). A server that does not answer is waited for (unless it is not running at all).
+# wait_idle: 0 when no agent turn or voice call runs on the serving server (and, on a server that does not keep its
+# sessions across a hand-over, no background worker either) — 1 when this pass has waited BUSY_MAX_S in all (one
+# deadline for every wait of the pass, set by the first): the caller then ends the pass with nothing cut. A server
+# that does not answer is waited for (unless it is not running at all).
 BUSY_DEADLINE=""
 BUSY_OVER=0
-# Background workers that ran past WORKERS_MAX_S on a server that resumes them no longer hold this pass.
-WORKERS_DEADLINE=""
-WORKERS_PASSED=0
 wait_idle() {
-  local said=0 h runs workers inputs resumes held
-  [ "$BUSY_OVER" = 1 ] && return 0
+  local said=0 h runs workers inputs keeps held poll
+  [ "$BUSY_OVER" = 1 ] && return 1
   [ -n "$BUSY_DEADLINE" ] || BUSY_DEADLINE=$(( $(date +%s) + BUSY_MAX_S ))
   while :; do
-    runs="" workers="" inputs="" resumes=""
+    runs="" workers="" inputs="" keeps="" poll="$BUSY_POLL_S"
     if h="$(health)"; then
       runs="$(printf '%s' "$h" | json_field busy.runs)"
-      # A server that predates the field does not report it: that is 0.
+      # A server that predates a field does not report it: that is 0 (false).
       workers="$(printf '%s' "$h" | json_field busy.workers)"
       inputs="$(printf '%s' "$h" | json_field busy.inputs)"
-      resumes="$(printf '%s' "$h" | json_field busy.resumesWork)"
-      if [ "${workers:-0}" != 0 ] && [ "$resumes" = "true" ] && [ "$WORKERS_PASSED" = 0 ]; then
-        [ -n "$WORKERS_DEADLINE" ] || WORKERS_DEADLINE=$(( $(date +%s) + WORKERS_MAX_S ))
-        if [ "$(date +%s)" -ge "$WORKERS_DEADLINE" ]; then
-          log "${workers} background workers still running after ${WORKERS_MAX_S}s: handing over anyway; the next server resumes them in their chats"
-          WORKERS_PASSED=1
-        fi
-      fi
+      keeps="$(printf '%s' "$h" | json_field busy.keepsWork)"
       held="${workers:-0}"
-      [ "$WORKERS_PASSED" = 1 ] && held=0
-      if [ "${runs:-0}" = 0 ] && [ "$held" = 0 ]; then
-        [ "${inputs:-0}" = 0 ] && return 0
-        [ "$(date +%s)" -ge "$BUSY_DEADLINE" ] && { log "surfaces used recently, but nothing runs: going ahead (nothing is cut)"; BUSY_OVER=1; return 0; }
-      fi
+      # Its sessions go to the next server still running: only a gap between turns is waited for, and looked for often.
+      if [ "$keeps" = "true" ]; then held=0; poll="$GAP_POLL_S"; fi
+      [ "${runs:-0}" = 0 ] && [ "$held" = 0 ] && return 0
     else
       unit_up "$(serving_unit)" || return 0
     fi
     if [ "$(date +%s)" -ge "$BUSY_DEADLINE" ]; then
       if [ -n "$h" ]; then
-        log "still busy after ${BUSY_MAX_S}s (${runs:-0} runs, ${workers:-0} background workers, ${inputs:-0} surfaces in use): updating anyway"
+        log "still busy after ${BUSY_MAX_S}s (${runs:-0} runs, ${workers:-0} background workers, ${inputs:-0} surfaces in use): nothing is cut; the next pass tries again"
       else
-        log "server not answering /api/v1/health after ${BUSY_MAX_S}s: updating anyway"
+        log "server not answering /api/v1/health after ${BUSY_MAX_S}s: nothing is cut; the next pass tries again"
       fi
       BUSY_OVER=1
-      return 0
+      return 1
     fi
     if [ -n "$h" ]; then
-      [ "$said" = 0 ] && { log "server busy (${runs:-0} runs, ${workers:-0} background workers, ${inputs:-0} surfaces in use) — waiting for it to go idle (at most ${BUSY_MAX_S}s)"; said=1; }
+      if [ "$said" = 0 ]; then
+        if [ "$keeps" = "true" ]; then
+          log "server busy (${runs:-0} runs, ${workers:-0} background workers, ${inputs:-0} surfaces in use) — waiting for a gap between turns (its background work goes on on the next server; at most ${BUSY_MAX_S}s)"
+        else
+          log "server busy (${runs:-0} runs, ${workers:-0} background workers, ${inputs:-0} surfaces in use) — waiting for it to go idle (at most ${BUSY_MAX_S}s)"
+        fi
+        said=1
+      fi
     else
       [ "$said" = 0 ] && { log "server not answering /api/v1/health — waiting (at most ${BUSY_MAX_S}s)"; said=1; }
     fi
-    sleep "$BUSY_POLL_S"
+    sleep "$poll"
   done
 }
 
 # handover <from> <to>: start slot <to> (on `current`), let it read ahead and stand by, then ask <from> to hand
 # over once it is idle (it declines while work runs: ask again). 0 when <to> serves; 1 when <to> never reached
-# standby (it is stopped again; <from> served throughout).
+# standby (it is stopped again; <from> served throughout); 2 when <from> stayed busy all pass (<to> is stopped again,
+# nothing was cut).
 handover() {
   local from="$1" to="$2" i
   # A stand-by that died earlier leaves its note: never mistake it for this one.
@@ -243,7 +236,12 @@ handover() {
     return 1
   fi
   while unit_up "$(slot_unit "$from")"; do
-    wait_idle
+    if ! wait_idle; then
+      # Busy for the whole pass: nothing is cut. The stand-by goes; the old server never noticed.
+      log "slot $from kept running work all pass: the new server (slot $to) stops, slot $from keeps serving"
+      systemctl --user stop "$(slot_unit "$to")" || true
+      return 2
+    fi
     if ! unit_up "$(slot_unit "$to")"; then
       log "the new server (slot $to) went away while standing by; slot $from keeps serving"
       return 1
@@ -251,14 +249,14 @@ handover() {
     systemctl --user kill --kill-whom=main --signal=SIGUSR2 "$(slot_unit "$from")" 2>/dev/null || true
     for i in $(seq $(( HANDOVER_WAIT_S * 10 ))); do unit_up "$(slot_unit "$from")" || break; sleep 0.1; done
     unit_up "$(slot_unit "$from")" || break
-    if [ "$BUSY_OVER" = 1 ]; then
-      # Past the maximum wait it declines while its work runs (any version): systemd's own stop ends it, and the
-      # stand-by takes over the moment its lock is free. Its stop is no restart (the unit does not bring it back).
-      systemctl --user stop "$(slot_unit "$from")" || true
-      unit_up "$(slot_unit "$from")" && { log "slot $from did not stop; slot $to stands by"; sleep "$BUSY_POLL_S"; }
-      continue
+    log "slot $from declined the hand-over (a turn started): waiting again"
+    # Declining all pass long (a turn each time it was asked) is busy all pass too: nothing is cut.
+    if [ "$(date +%s)" -ge "$BUSY_DEADLINE" ]; then
+      log "slot $from kept running work all pass: the new server (slot $to) stops, slot $from keeps serving"
+      systemctl --user stop "$(slot_unit "$to")" || true
+      return 2
     fi
-    log "slot $from declined the hand-over (work started): waiting again"
+    sleep "$GAP_POLL_S"
   done
   for i in $(seq $(( HEALTH_WAIT_S * 10 ))); do
     [ "$(cat "$STATE/active-backend" 2>/dev/null)" = "$to" ] && return 0
@@ -274,7 +272,7 @@ ensure_front() {
   [ -f "$UNITS_DIR/$FRONT_UNIT" ] || return 0
   front_on && return 0
   log "moving the server behind the front ($FRONT_UNIT)"
-  wait_idle
+  wait_idle || return 1
   [ -s "$STATE/active-backend" ] || printf '%s' "$SLOT_A" > "$STATE/active-backend"
   if [ -f "$UNITS_DIR/$UNIT" ]; then
     systemctl --user disable "$UNIT" 2>/dev/null || true
@@ -619,8 +617,8 @@ if [ -f "versions/$slot/claude-cli/claude" ]; then
   fi
 fi
 
-# ── 3. wait for the server to be idle ───────────────────────────────────────
-if [ -n "$cur" ]; then wait_idle; fi
+# ── 3. wait for a gap between turns ─────────────────────────────────────────
+if [ -n "$cur" ] && ! wait_idle; then exit 0; fi
 
 # ── 4. swap and restart ─────────────────────────────────────────────────────
 prev="$(read_current)"
@@ -633,7 +631,14 @@ READY_WHY_FILE="$tmp/ready-why"; rm -f "$READY_WHY_FILE"
 status=0
 if front_on; then
   from="$(active_slot)"
-  if ! handover "$from" "$(other_slot "$from")"; then
+  hs=0
+  handover "$from" "$(other_slot "$from")" || hs=$?
+  if [ "$hs" = 2 ]; then
+    # Running work all pass: nothing was cut, the old version still serves. The next pass tries again.
+    point_current "$prev"
+    exit 0
+  fi
+  if [ "$hs" != 0 ]; then
     # It never stood by: the old version served throughout and still does.
     point_current "$prev"
     record_failure

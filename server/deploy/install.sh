@@ -35,7 +35,7 @@ mkdir -p "$UNITS" "$STATE/bin" "$STATE/versions" "$STATE/failed"
 
 install -m 0755 "$HERE/vault-chat-update.sh" "$STATE/bin/vault-chat-update.sh"
 install -m 0644 "$HERE/vault-chat-front.mjs" "$STATE/bin/vault-chat-front.mjs"
-for u in vault-chat-front.service vault-chat-server@.service vault-chat-update.service vault-chat-update.timer; do
+for u in vault-chat-front.service vault-chat-server@.service vault-chat-update.service vault-chat-update.timer vault-chat-sessions.slice; do
   install -m 0644 "$HERE/$u" "$UNITS/$u"
 done
 echo "installed units into $UNITS and the updater into $STATE/bin"

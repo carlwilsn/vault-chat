@@ -7,6 +7,9 @@
 //
 // This runs the real thing: two real servers in the blue-green slots, the real Claude Code CLI against the scripted
 // API, a real background worker in the middle of a long command when the old server goes.
+//
+// Since 2026-12-09 a hand-over passes the sessions on still running (claude/relay.ts; updateHandsOverSessions.test.ts):
+// this is now the fallback, for a process that ends under its workers (a crash, a reboot), run with the relays off.
 import { describe, it, expect, afterAll } from "vitest";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -126,6 +129,7 @@ describe.skipIf(process.platform !== "linux")("a hand-over with a background wor
       extra: {
         VC_PORT: String(pub),
         VC_BACKEND_PORT: String(port),
+        VC_CLAUDE_RELAY: "0",
         ...(own ? { VC_TEST_CGROUP_FS: fs, VC_TEST_SELF_CGROUP: selfCgroup, VC_TEST_PARENT_COMM: "systemd" } : {}),
       },
     });

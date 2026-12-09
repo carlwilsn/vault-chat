@@ -26,7 +26,7 @@
 // handed in rather than copied.
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readWorkers, recentRows, sessionDirs, type WorkerRow } from "./workers";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -53,7 +53,8 @@ import { authRefused, SIGN_IN_AGAIN } from "./auth";
 import { ruleOnToolUse, onCallStep, externalPath as rulePath } from "./filePolicy";
 import { ClaudeSideRuns } from "./side";
 import { memoryUpdate, writeClaudeMd, type MemoryMark } from "./memory";
-import { ClaudeTranslator, type Emit } from "./translate";
+import { ClaudeTranslator, type Emit, type TranslatorSnapshot } from "./translate";
+import type { RelayHost } from "./relay";
 import { notePlanLimit, refreshPlanUsage } from "../../planUsage";
 import { sandboxedCli, type ClaudeInstall } from "./install";
 import type { ClaudePaths } from "./paths";
@@ -190,7 +191,15 @@ export type ClaudeBackendOptions = {
   /** How long a /compact is waited for before the host says it has no word (default 10 min). */
   compactWaitMs?: number;
   log?: (s: string) => void;
+  /**
+   * Run each conversation's CLI under a relay (relay.ts), so a server update hands its sessions, with their background
+   * workers and shells, to the next server instead of ending them (handOver, and the next server's start).
+   */
+  relay?: RelayHost;
 };
+
+/** One session handed to the next server (handOver): its relay, the last line read, and its background work. */
+type HandedOver = { threadId: string; relay: string; from: number; translator: TranslatorSnapshot };
 
 /** What survives a restart for one thread. */
 type ThreadState = {
@@ -330,6 +339,13 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     this.reaper = setInterval(() => this.reapIdle(), 60_000);
     this.reaper.unref?.();
     this.log(`Claude Code ${this.version} at ${this.o.install.cli} (${this.o.install.source})`);
+    // Sessions the last server handed over (their CLIs kept running under their relays): taken up once the engine has
+    // mapped their threads (attachedThreads), right after this.
+    const handed = this.takeHandedOver();
+    // Relays already here and not handed over (a crash's, or a stop's that is still ending): listed now, before this
+    // server starts any of its own.
+    const stale = (this.o.relay?.list() ?? []).filter((id) => !handed.some((r) => r.relay === id));
+    if (this.o.relay) setImmediate(() => void this.attachHandedOver(handed, stale));
     this.emit("up");
     // A new chat in the vault's own folder starts on a parked process (the commonest first turn).
     if (this.o.vault) setTimeout(() => void this.warmSpare(this.o.vault), 3_000).unref?.();
@@ -493,6 +509,129 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     if (this.reaper) clearInterval(this.reaper);
     this.reaper = null;
     for (const id of [...this.live.keys()]) this.closeLive(id);
+  }
+
+  // ------------------------------------------------------------------ hand-over
+
+  private get handoverFile(): string {
+    return join(this.o.paths.root, "handover.json");
+  }
+
+  /** The sessions handed over to this server, read once (and the file gone, so a later start never reads them again). */
+  private pendingAttach: HandedOver[] = [];
+
+  private takeHandedOver(): HandedOver[] {
+    let rows: HandedOver[] = [];
+    try {
+      if (existsSync(this.handoverFile)) {
+        const d = JSON.parse(readFileSync(this.handoverFile, "utf8"));
+        // Only a hand-over that just happened: an old file (a server that never came up after it) names CLIs long gone.
+        if (Date.now() - Number(d?.at ?? 0) < 30 * 60_000 && Array.isArray(d?.sessions)) rows = d.sessions;
+      }
+    } catch (e) {
+      this.log(`could not read the handed-over sessions: ${(e as Error).message}`);
+    }
+    rmSync(this.handoverFile, { force: true });
+    this.pendingAttach = rows.filter((r) => r && typeof r.threadId === "string" && typeof r.relay === "string" && this.threads[r.threadId]);
+    return this.pendingAttach;
+  }
+
+  /** Threads whose sessions this server takes over from the last one (the engine maps them to their chats first). */
+  attachedThreads(): string[] {
+    return this.pendingAttach.map((r) => r.threadId);
+  }
+
+  /** Whether a hand-over keeps this backend's sessions running (health busy.keepsWork; the updater need not wait). */
+  keepsWork(): boolean {
+    return !!this.o.relay;
+  }
+
+  /**
+   * Take up the sessions the last server handed over: a new SDK query on each one's relay (Claude Code takes it as a
+   * reconnect), its tools bound again on this server. Relays nobody handed over (a crash's) end with their CLIs: those
+   * chats resume as after any crash. A session that cannot be attached (its relay is gone: a reboot) reports its
+   * background work cut, so its chat takes it up again.
+   */
+  private async attachHandedOver(rows: HandedOver[], stale: string[]): Promise<void> {
+    const relay = this.o.relay;
+    if (!relay) return;
+    for (const id of stale) void relay.kill(id).then(() => this.log(`ended relay ${id}: no server handed it over`));
+    for (const r of rows) {
+      try {
+        const live = await this.open(r.threadId, r);
+        this.log(`took over ${r.threadId} from the last server (relay ${r.relay}${live ? `, ${live.translator.workers()} background task(s) running` : ""})`);
+      } catch (e) {
+        this.log(`could not take over ${r.threadId}: ${(e as Error).message}`);
+      }
+    }
+    this.pendingAttach = [];
+  }
+
+  /**
+   * The server is handing the box to the next one (server/main.ts): every session runs under a relay. First, stop each
+   * relay sending and let what it already sent be handled here; true when no turn runs (`force`, a stop: whatever runs).
+   * Then commitHandOver lets go of the idle sessions for the next server, their background workers and shells still
+   * running; or cancelHandOver, when any vault's engine found a turn running, has every session go on here.
+   */
+  async prepareHandOver(force = false): Promise<boolean> {
+    // No relays: nothing to hold or pass on (the sessions end with this server, their work saved: takeCutWork).
+    if (!this.o.relay) return true;
+    this.spare?.session.dropSpare();
+    this.spare = null;
+    const lives = [...this.live.values()].filter((l) => !l.session.closed && l.session.proc);
+    const ok = await Promise.all(lives.map((l) => l.session.pause()));
+    this.paused = lives.filter((_, i) => ok[i]);
+    if (force) return true;
+    // A vault-chat worker of the host's own (background()) is this server's child: it would not survive.
+    const hostWorkers = [...this.workers.values()].some((w) => !w.endedAt);
+    return !hostWorkers && this.opening.size === 0 && ok.every(Boolean) && !lives.some((l) => this.busyLive(l));
+  }
+
+  private paused: Live[] = [];
+
+  private busyLive(l: Live): boolean {
+    return !!l.turnId || l.pending.size > 0;
+  }
+
+  /** The hand-over was called off: every paused session goes on here. */
+  cancelHandOver(): void {
+    for (const l of this.paused.splice(0)) l.session.unpause();
+  }
+
+  /** Let go of every idle paused session for the next server (handover.json); nothing starts here any more. */
+  async commitHandOver(): Promise<number> {
+    if (!this.o.relay) return 0;
+    this.handingOver = true;
+    const rows: HandedOver[] = [];
+    for (const l of this.paused.splice(0)) {
+      if (this.busyLive(l) || this.live.get(l.id) !== l) {
+        // A turn in flight (a stop): it ends with this server, as before.
+        l.session.unpause();
+        continue;
+      }
+      const d = await l.session.detach();
+      if (!d) continue;
+      rows.push({ threadId: l.id, relay: d.id, from: d.from, translator: l.translator.snapshot() });
+      this.live.delete(l.id);
+      void l.revoke?.().catch(() => undefined);
+    }
+    try {
+      const tmp = `${this.handoverFile}.${process.pid}.tmp`;
+      writeFileSync(tmp, JSON.stringify({ at: Date.now(), sessions: rows }));
+      renameSync(tmp, this.handoverFile);
+    } catch (e) {
+      this.log(`could not write the handed-over sessions: ${(e as Error).message}`);
+    }
+    if (rows.length) this.log(`handed over ${rows.length} session(s) to the next server, their background work running`);
+    return rows.length;
+  }
+
+  /** Set once this server has handed its sessions over: no session starts or resumes here any more. */
+  private handingOver = false;
+
+  /** The sessions left with this server when it goes down (a turn in flight on a stop): their relays end their CLIs. */
+  endSessions(): void {
+    for (const l of this.live.values()) l.session.close();
   }
 
   // ------------------------------------------------------------------ threads
@@ -943,17 +1082,20 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
   private opening = new Map<string, Promise<Live | null>>();
 
   /** The thread's live session, started (or resumed) if it is not up. */
-  private open(threadId: string): Promise<Live | null> {
+  private open(threadId: string, attach?: HandedOver): Promise<Live | null> {
     const inflight = this.opening.get(threadId);
     if (inflight) return inflight;
-    const p = this.openNow(threadId).finally(() => {
+    // Handed over: the next server runs this thread's session now (a second CLI on it would write the same session).
+    // The turn waits, open in the log, and the next server takes it up as it does any turn a restart cut.
+    if (this.handingOver) return new Promise<Live | null>(() => {});
+    const p = this.openNow(threadId, attach).finally(() => {
       if (this.opening.get(threadId) === p) this.opening.delete(threadId);
     });
     this.opening.set(threadId, p);
     return p;
   }
 
-  private async openNow(threadId: string): Promise<Live | null> {
+  private async openNow(threadId: string, attach?: HandedOver): Promise<Live | null> {
     const t = this.threads[threadId];
     if (!t) return null;
     const existing = this.live.get(threadId);
@@ -967,7 +1109,11 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     // Rewritten at each session start, so a near-cap reminder and the import are current.
     const memory = writeClaudeMd(this.o.paths.configDir, this.o.vault);
     const translator = new ClaudeTranslator();
+    // A session the last server handed over: what it knew of the process's background work.
+    if (attach) translator.restore(attach.translator);
     const so: ConstructorParameters<typeof ClaudeSession>[0] = {
+      ...(this.o.relay ? { relay: this.o.relay } : {}),
+      ...(attach ? { attach: { id: attach.relay, from: attach.from } } : {}),
       // The same outer sandbox pi runs in, with Claude Code's own config dir
       // carved back out: the state dir is read-only in there, and the CLI has to
       // be able to write its own config and (phase 6) keep its sign-in.
@@ -1049,7 +1195,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     // A new chat takes the parked process (warmSpare): no process start, tool load or MCP handshake before its first
     // word. Anything else (a resumed session, no spare for its folder, a refused claim) starts as before.
     let session: ClaudeSession | null = null;
-    const spare = !t.sessionId ? await this.takeSpare(t.cwd) : null;
+    const spare = !t.sessionId && !attach ? await this.takeSpare(t.cwd) : null;
     if (spare) {
       const t0 = Date.now();
       if (await spare.claim(so)) session = spare;
@@ -1059,6 +1205,8 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     const live: Live = { id: threadId, session, translator, turnId: null, lastUsed: Date.now(), pending: new Map(), revoke: tools?.revoke ?? null, refreshTools: tools?.refresh ?? null, memory };
     this.live.set(threadId, live);
     if (session !== spare) session.start();
+    // Attached, the CLI still has the last server's tools (its MCP server is gone with it): this server's, in their place.
+    if (attach && tools) await session.setMcpServers(tools.servers as Record<string, unknown>);
     // The next new chat in this folder gets a spare too.
     void this.warmSpare(t.cwd);
     // What the runtime calls its models, asked once per box: the picker shows
@@ -1084,6 +1232,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     const own = this.ownFileTools();
     const extra = Object.keys(this.o.mcpServers?.("") ?? {});
     const session = new ClaudeSession({
+      ...(this.o.relay ? { relay: this.o.relay } : {}),
       cli: sandboxedCli({ install: this.o.install, dir: this.o.paths.binDir, name: "claude-spare", sandbox: this.o.sandbox?.() ?? null, writable: [this.o.paths.configDir, cwd] }),
       cwd,
       model: "haiku",

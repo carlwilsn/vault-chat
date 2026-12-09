@@ -28,12 +28,15 @@ it.concurrent.each([
   "test_term_and_ctrl_c_cleanup_active_curl",
   "test_current_symlink_is_not_actual_http_readiness",
   "test_failed_restart_cannot_accept_a_stale_healthy_daemon",
-  // The wait before the restart (busy.runs, busy.workers, busy.inputs), on the real entry.
+  // The wait before the restart (busy.runs, busy.workers), on the real entry; a surface in use holds nothing.
   "test_busy_wait_holds_for_background_workers",
   "test_busy_wait_reads_a_server_without_the_workers_field_as_zero",
+  // A server that keeps its work across a hand-over (busy.keepsWork, claude/relay.ts) is waited for only between turns.
+  "test_busy_wait_holds_only_for_runs_on_a_server_that_keeps_its_work",
   // The wait is bounded (2026-11-16: a box never idle starved every update until systemd's 3 h timeout): past the
-  // maximum it says so once and updates, inside the unit's timeout; a server that does not answer is waited for.
-  "test_busy_wait_is_bounded_then_updates_anyway",
+  // maximum the pass ends with nothing cut (2026-12-09), inside the unit's timeout; a server that does not answer is
+  // waited for.
+  "test_busy_wait_is_bounded_and_cuts_nothing",
   "test_installed_unit_timeout_outlasts_the_maximum_wait",
   "test_busy_wait_holds_while_health_does_not_answer",
   // Behind the front: the hand-over waits for the old server's work, is asked again when declined, and a new
@@ -41,13 +44,12 @@ it.concurrent.each([
   "Front.test_hand_over_only_when_no_work_runs",
   "Front.test_declined_hand_over_is_asked_again",
   "Front.test_new_server_that_never_stands_by_never_takes_traffic",
-  // Past the maximum wait an old server that keeps declining is stopped (systemd's stop) and the stand-by serves.
-  "Front.test_old_server_that_keeps_declining_is_stopped_after_the_maximum_wait",
-  // Workers a server resumes on the next one (busy.resumesWork) hold it minutes, not hours; a run still holds it;
-  // an older server's workers hold it as before (it would end them with nothing said).
-  "Front.test_workers_a_server_resumes_hold_it_minutes_not_hours_and_it_hands_over",
-  "Front.test_workers_of_a_server_that_cannot_resume_them_still_hold_it",
-  "Front.test_a_run_still_holds_it_on_a_server_that_resumes_workers",
+  // Never a stop under running work: busy all pass (or declining all pass), the old server keeps serving.
+  "Front.test_old_server_busy_all_pass_is_never_stopped",
+  "Front.test_old_server_that_keeps_declining_is_never_stopped",
+  // Workers of a server that keeps them never hold it; a run still does.
+  "Front.test_workers_of_a_server_that_keeps_them_never_hold_it",
+  "Front.test_a_run_still_holds_it_on_a_server_that_keeps_work",
   // A fallback is only a release that supports the front (2026-11-16: 0.8.91 crash-looped on 8848), `current` stays
   // on what serves, marks carry their reason, and a reasonless (older) mark is retried once.
   "Front.test_fallback_never_starts_a_release_from_before_the_front",

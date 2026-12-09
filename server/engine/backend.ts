@@ -242,6 +242,18 @@ export type EngineBackend = {
   /** The server is going down (an update's hand-over, a stop): the background work each thread has running now,
    *  taken once (a later end of that runtime reports nothing more), for the next server to take up. */
   takeCutWork?(): { threadId: string; work: CutWork }[];
+  /** A hand-over keeps this runtime's sessions running for the next server (claude/relay.ts). */
+  keepsWork?(): boolean;
+  /** Hand-over, phase one: stop the sessions' output and say whether nothing runs (`force`: go ahead regardless). */
+  prepareHandOver?(force?: boolean): Promise<boolean>;
+  /** Phase two: let go of the idle sessions for the next server. The number handed over. */
+  commitHandOver?(): Promise<number>;
+  /** Called off: every session goes on here. */
+  cancelHandOver?(): void;
+  /** Going down: end the sessions not handed over (they no longer die with the server's own processes). */
+  endSessions?(): void;
+  /** Threads whose sessions this server took over from the last one (the engine maps them to their chats). */
+  attachedThreads?(): string[];
 
   // -- threads
   /** Open a session for a conversation and return the engine's handle on it (`ref`: where its transcript lives).
