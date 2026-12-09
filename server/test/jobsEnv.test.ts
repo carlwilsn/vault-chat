@@ -131,6 +131,17 @@ describe("job environment file", () => {
     expect(jobArgv({ ...env, memoryMax: "2G" }, "/vault", "x-1", "true", 60, "/e")).toContain("--property=MemoryMax=2G");
   });
 
+  it("a command reaches the shell as written: every $ is doubled for systemd's ExecStart expansion, which undoes it", () => {
+    // 12-09: a key check ran `${!v}` per variable; systemd expanded it to nothing first, so every key read as invalid.
+    const cmd = 'for v in A B; do echo "${!v} ${#v} ${v:-x} $v $$"; done';
+    const argv = jobArgv({ logDir: "/l", wrap: null, env: {} }, "/vault", "x-1", cmd, 60, "/e");
+    expect(argv.slice(-3, -1)).toEqual(["sh", "-c"]);
+    expect(argv.at(-1)).toBe(cmd.replace(/\$/g, "$$$$"));
+    // What systemd runs: "$$" -> "$" (no single $ is left for it to expand).
+    expect(argv.at(-1)!.replace(/\$\$/g, "$")).toBe(cmd);
+    expect(/(^|[^$])\$([^$]|$)/.test(argv.at(-1)!.replace(/\$\$/g, ""))).toBe(false);
+  });
+
   it("the engine hands jobs no wrapper when the agent runs unsandboxed, the bubblewrap layer back with VC_AGENT_SANDBOX=1", async () => {
     const { jobWrap, agentOuter } = await import("../engine/index");
     const sb = { vault: "/v", outer: ["bwrap", "--die-with-parent", "--"], shell: null, denyRead: [], denyWrite: [] } as any;

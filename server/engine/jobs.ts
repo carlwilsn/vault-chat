@@ -228,6 +228,9 @@ export function sweepJobEnvFiles(dir: string = jobEnvDir(), olderMs = 60_000): n
  * from `envFile` (EnvironmentFile=: `systemctl show` prints the path, never the
  * values). Type=exec: systemd-run returns only once the job's process has been
  * exec'd, i.e. after systemd read the file, so the caller can delete it then.
+ * The command line is ExecStart, where systemd expands ${VAR} and $VAR itself
+ * before the shell sees it (so ${!v}, ${#k}, ${x:-y} and $$ arrived mangled or
+ * empty): every $ is doubled, which systemd turns back into one.
  */
 export function jobArgv(env: JobEnv, cwd: string, id: string, shell: string, timeoutS: number, envFile: string): string[] {
   // The log dir must be writable inside the sandbox even though the state dir is read-only there.
@@ -246,12 +249,12 @@ export function jobArgv(env: JobEnv, cwd: string, id: string, shell: string, tim
     "--property=IOWeight=20",
     "--property=Type=exec",
     `--property=EnvironmentFile=${envFile}`,
-    ...wrap,
-    "sh",
-    "-c",
-    shell,
+    ...[...wrap, "sh", "-c", shell].map(literalForSystemd),
   ];
 }
+
+/** An ExecStart argument systemd passes on as written: "$$" is its escape for one "$". */
+const literalForSystemd = (arg: string) => arg.replace(/\$/g, "$$$$");
 
 export function runningJobs(env: JobEnv): JobRec[] {
   return readJobs(env).filter((j) => j.state === "running");
