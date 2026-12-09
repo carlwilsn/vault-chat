@@ -80,9 +80,20 @@ jobs:
           key: tectonic-${{ runner.os }}-${{ hashFiles('scripts/download-tectonic.mjs') }}
 
       # beforeBuildCommand fetches Tectonic and the Node runtime, packs the server the app carries and builds the core.
+      # The one difference from the shipped app: its main window's WebView2 opens a DevTools port (9333) so the window
+      # checks can drive it; WebView2 ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS once the app sets its own arguments,
+      # so they are the app's (Tauri's default) plus the port.
       - name: Build the app (debug, no installer)
         timeout-minutes: 60
-        run: npx tauri build --debug --no-bundle
+        shell: bash
+        run: |
+          node -e '
+            const c = require("./src-tauri/tauri.conf.json");
+            const args = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9333";
+            const windows = c.app.windows.map((w, i) => (i ? w : { ...w, additionalBrowserArgs: args }));
+            require("fs").writeFileSync(process.env.RUNNER_TEMP + "/ci-tauri.json", JSON.stringify({ app: { windows } }));
+          '
+          npx tauri build --debug --no-bundle --config "$RUNNER_TEMP/ci-tauri.json"
 
       - name: Preview harness dependencies
         run: npm ci --prefix preview

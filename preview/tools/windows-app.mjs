@@ -4,7 +4,8 @@
 //     0 or 1. Run: smoke in a fresh temp vault, smoke in a vault path with spaces and non-ASCII letters, status, and
 //     the tour (file tree, editor, PDF) in a copy of test/selftest/tour-vault.
 //  2. The window, as Windows moves it (report 35: 22 of 68 walls were Windows/native bugs, e.g. split screen and snap):
-//     the app is held open by a long self-test wait, WebView2 is opened to CDP (WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS),
+//     the app is held open by a long self-test wait, its WebView2 answers CDP on 9333 (the CI build adds the port to
+//     the main window's browser arguments, windows-check.yml),
 //     and the window is snapped left and right, put in a quarter, made small, maximized, minimized and restored with
 //     Win32 calls. After each, the page must fill the window, not overflow it, and throw nothing.
 //
@@ -179,7 +180,7 @@ async function windowChecks() {
   // Held open: the window paints, its server answers, then a long wait while the checks below move it.
   writeFileSync(stepsPath, JSON.stringify({ steps: [{ waitFor: "#root > *", timeout: 30000 }, { expect: { health: "server", timeout: 120000 } }, ...Array(17).fill({ wait: 10000 })] }));
   const { child, done } = launch(
-    { VC_SELFTEST: stepsPath, VC_SELFTEST_OUT: join(OUT, "window.result.json"), VC_SELFTEST_TIMEOUT: "240", WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
+    { VC_SELFTEST: stepsPath, VC_SELFTEST_OUT: join(OUT, "window.result.json"), VC_SELFTEST_TIMEOUT: "240" },
     "window",
     260_000,
   );
