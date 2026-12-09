@@ -16,9 +16,10 @@ type Scoped = Window & { label: string };
 type Extra = { enabled: boolean; used: number | null; limit: number | null; percent: number | null; currency: string };
 export type Usage = { fiveHour: Window | null; weekly: Window | null; scoped?: Scoped[]; extra?: Extra | null; at?: number; source?: string | null; error?: string };
 
-/** The popover's state: open, and the plan usage it read (app/composer's usage state; its openUsage action). */
-export const useUsage = create<{ open: boolean; usage: Usage | null; loading: boolean; context: { used: number; limit: number; known: boolean } | null }>(() => ({ open: false, usage: null, loading: false, context: null }));
-export const setUsageOpen = (open: boolean) => useUsage.setState({ open });
+/** The popover's state: open (and whose ring: a chat tile's chat id, null the docked panel's), and the plan usage it
+ *  read (app/composer's usage state; its openUsage action). One popover is open at a time. */
+export const useUsage = create<{ open: boolean; owner: string | null; usage: Usage | null; loading: boolean; context: { used: number; limit: number; known: boolean } | null }>(() => ({ open: false, owner: null, usage: null, loading: false, context: null }));
+export const setUsageOpen = (open: boolean, owner: string | null = null) => useUsage.setState({ open, owner });
 
 const hasFigures = (u: Usage | null | undefined): boolean => !!u && !!(u.fiveHour || u.weekly);
 
@@ -140,15 +141,18 @@ const Heading = ({ children }: { children: ReactNode }) => <div className="text-
 
 /**
  * `used`/`limit`: this chat's context in tokens and its window (`known`: the model said so; else an estimate).
- * `ring`: what the button shows (the ring and the count).
+ * `ring`: what the button shows (the ring and the count). `scope`: the chat tile it sits in (null: the docked panel).
  */
-export function UsagePopover({ ring, used, limit, known, title }: { ring: ReactNode; used: number; limit: number; known: boolean; title: string }) {
-  const open = useUsage((s) => s.open);
+export function UsagePopover({ ring, used, limit, known, title, scope = null }: { ring: ReactNode; used: number; limit: number; known: boolean; title: string; scope?: string | null }) {
+  const open = useUsage((s) => s.open && s.owner === scope);
   const usage = useUsage((s) => s.usage);
   const loading = useUsage((s) => s.loading);
-  const setOpen = setUsageOpen;
+  const setOpen = (o: boolean) => setUsageOpen(o, scope);
   const vault = useStore((s) => s.vaultPath);
-  useEffect(() => useUsage.setState({ context: { used, limit, known } }), [used, limit, known]);
+  // The state's context: the open popover's chat, else the docked panel's.
+  useEffect(() => {
+    if (open || (scope === null && !useUsage.getState().open)) useUsage.setState({ context: { used, limit, known } });
+  }, [used, limit, known, open, scope]);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;

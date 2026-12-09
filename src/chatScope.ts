@@ -27,7 +27,7 @@ export function scopedState(s: S, id: string | null): S {
     streamingReasoning: rt?.streamingReasoning ?? "",
     liveTools: rt?.liveTools ?? NO_TOOLS,
     // Its context dial and run clock (the composer's footer, src/ChatFooter.tsx), as switching to it would set them.
-    lastContext: rt?.lastContext || lastReportedContext(conv?.messages ?? NO_MESSAGES),
+    lastContext: rt?.lastContext || conv?.contextUsed || lastReportedContext(conv?.messages ?? NO_MESSAGES),
     busyStartedAt: conv?.status === "running" ? rt?.startedAt ?? null : null,
   });
   return o;

@@ -166,6 +166,9 @@ export type Conversation = {
   todos?: import("./store").TodoItem[];
   // [box mode, in memory] The box model's context window (for the dial).
   contextWindow?: number;
+  // [box mode, in memory] Its context in tokens as the box last reported it (0: not known since a compaction), so a
+  // chat tile that is not the active chat shows the same dial as the docked panel (src/chatScope.ts).
+  contextUsed?: number;
   // One main conversation (src/threads.ts): "main" | "project" | "separate"; none: an older chat (archived, read-only).
   kind?: string;
   // The model THIS chat runs on and how hard it thinks, as Carl set them in the

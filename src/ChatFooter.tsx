@@ -44,6 +44,7 @@ export function ChatFooterTools({ ready, archived }: { ready: boolean; archived:
       {busy && <ElapsedTimer />}
       {lastContext > 0 && (
         <UsagePopover
+          scope={scope}
           title={contextTitle(lastContext, ctxWindow)}
           used={lastContext}
           limit={ctxWindow.tokens}

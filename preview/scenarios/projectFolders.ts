@@ -59,6 +59,20 @@ const manyChats = () => {
   return { sync: { box: BOX, boxChat: { convs, live: true } } };
 };
 
+// Two chats with reported context (the box's usage): Main open in the docked panel, the other in a chat tile.
+const tileChats = () => ({
+  sync: {
+    box: BOX,
+    boxChat: {
+      convs: {
+        main: { title: "Main", source: "main", meta: { kind: "main" }, messages: [{ role: "user", content: "morning" }, { role: "assistant", content: "Morning! What are we working on?", usage: { context: 182_000 } }] },
+        "c-tile": { title: "Spectral clustering recap", source: "manual", meta: { kind: "separate" }, messages: [{ role: "user", content: "Recap spectral clustering" }, { role: "assistant", content: "Build the similarity graph, take the Laplacian's smallest eigenvectors, run k-means on them.", usage: { context: 46_300 } }] },
+      },
+      live: true,
+    },
+  },
+});
+
 const openPanel: Step = { click: "[title^='Chats —']" };
 
 export const projectFolderScenarios: Scenario[] = [
@@ -94,5 +108,26 @@ export const projectFolderScenarios: Scenario[] = [
     build: P3.build,
     host: manyChats,
     open: [openPanel, { sleep: 500 }],
+  },
+  {
+    id: "chat-tile-context",
+    title: "A chat tile's composer — the context ring, as the docked panel's",
+    group: "Projects",
+    clock: "2026-10-27T10:00:00",
+    notes:
+      "Box mode. Main is open in the docked panel (182k); Spectral clustering recap is a chat tile beside it. Its composer shows its own context ring (46.3k), the same component as the panel's; a click opens the usage popover.",
+    build: P3.build,
+    host: tileChats,
+    open: [
+      { conversation: "main" },
+      { sleep: 500 },
+      {
+        run: async () => {
+          const { openAt, SPOTS } = await import(/* @vite-ignore */ "/src/tiles.ts");
+          openAt({ chat: "c-tile" }, SPOTS.right);
+        },
+      },
+      { sleep: 800 },
+    ],
   },
 ];

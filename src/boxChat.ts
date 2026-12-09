@@ -940,7 +940,7 @@ class BoxChatSession {
           queued: (view?.pending ?? []).map((x) => ({ id: x.id, text: x.text, kind: x.kind })),
           pendingAsk: ask ? { question: ask.question ?? "", options: ask.options ?? [], at: ask.at } : undefined,
           ...(p
-            ? { todos: view?.todos ?? undefined, subagents: (p.meta.subagents ?? []) as Conversation["subagents"], contextWindow: view?.window ?? prev?.contextWindow, threadId: p.meta.threadId, model: p.meta.model as Conversation["model"], effort: p.meta.effort as Conversation["effort"], voiceCall: p.meta.voiceCall === true, voiceCue: (p.meta.voiceCue ?? undefined) as Conversation["voiceCue"], saying: (p.meta.saying ?? undefined) as Conversation["saying"] }
+            ? { todos: view?.todos ?? undefined, subagents: (p.meta.subagents ?? []) as Conversation["subagents"], contextWindow: view?.window ?? prev?.contextWindow, contextUsed: view ? (view.context ?? 0) : prev?.contextUsed, threadId: p.meta.threadId, model: p.meta.model as Conversation["model"], effort: p.meta.effort as Conversation["effort"], voiceCall: p.meta.voiceCall === true, voiceCue: (p.meta.voiceCue ?? undefined) as Conversation["voiceCue"], saying: (p.meta.saying ?? undefined) as Conversation["saying"] }
             : {}),
         } as Conversation;
         if (prev && s.activeConversationId !== id && next.lastActivityAt > prev.lastActivityAt && messages.length > prev.messages.length) next.unread = true;
