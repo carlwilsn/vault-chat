@@ -209,8 +209,8 @@ export function warmSwapPicture(): void {
 async function screenPicture(): Promise<string | null> {
   try {
     if (typeof window === "undefined") return null;
-    const { captureWindow } = await import("./screenCapture");
-    const px = Math.round(window.innerWidth * (window.devicePixelRatio || 1));
+    const { captureWindow, viewportSize } = await import("./screenCapture");
+    const px = Math.round(viewportSize().width * (window.devicePixelRatio || 1));
     const c = await captureWindow("window", { maxWidth: Math.min(Math.max(px, 1), 4096), timeoutMs: 2000, blankFrames: true });
     const url = `data:${c.mimeType};base64,${c.data}`;
     return url.length <= SHOT_MAX_CHARS ? url : null;

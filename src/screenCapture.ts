@@ -28,10 +28,24 @@ export function fitSize(cssWidth: number, cssHeight: number, dpr = 1, maxWidth =
   return { width: Math.max(1, Math.min(maxWidth, Math.round(w * scale))), height: Math.max(1, Math.min(maxHeight, Math.round(h * scale))), scale };
 }
 
+/** The window's size in CSS pixels, exactly: at a fractional scale (Windows at 125 % or 150 %) the viewport is a
+ *  fraction of a pixel off whole (689.6 px), and innerWidth/innerHeight round it. A picture laid out at the rounded size
+ *  and stretched back over the screen moved everything by about a pixel (12-10, the OK switch on Carl's laptop). */
+export function viewportSize(): { width: number; height: number } {
+  const vv = window.visualViewport;
+  // The visual viewport is the layout one only when not pinch-zoomed; its size is unrounded.
+  if (vv && Math.abs(vv.scale - 1) < 1e-3 && vv.width > 0 && vv.height > 0 && Math.abs(vv.width - window.innerWidth) < 1 && Math.abs(vv.height - window.innerHeight) < 1) {
+    // Snapped to the device pixel grid (689.5999 is 1034 device pixels at 1.5).
+    const dpr = window.devicePixelRatio || 1;
+    return { width: Math.round(vv.width * dpr) / dpr, height: Math.round(vv.height * dpr) / dpr };
+  }
+  return { width: window.innerWidth, height: window.innerHeight };
+}
+
 /** Where a target is on the screen, in CSS pixels, or why it cannot be drawn. The columns are the app's outer split
  *  (Allotment's views in order: file tree, viewer, chat), as src/layoutOps.ts measures them. */
 export function targetRect(target: CaptureTarget, opts: { chatFullscreen?: boolean; chatPoppedOut?: boolean } = {}): Rect | string {
-  const win: Rect = { x: 0, y: 0, width: Math.round(window.innerWidth), height: Math.round(window.innerHeight) };
+  const win: Rect = { x: 0, y: 0, ...viewportSize() };
   if (target === "window") return win;
   if (target === "chat" && opts.chatFullscreen) return win;
   if (target === "chat" && opts.chatPoppedOut) return "the chat is popped out into its own window; capture the window instead";
@@ -268,9 +282,8 @@ function loadImage(url: string, ms: number): Promise<HTMLImageElement> {
 }
 
 /** The SVG document that draws the window: the cloned <html> inside a foreignObject, with the app's styles. */
-export async function windowSvg(o: { blankFrames?: boolean } = {}): Promise<{ svg: string; width: number; height: number; frames: number }> {
-  const width = Math.round(window.innerWidth);
-  const height = Math.round(window.innerHeight);
+export async function windowSvg(o: { blankFrames?: boolean; /** device pixels per CSS pixel the SVG is sized in */ scale?: number } = {}): Promise<{ svg: string; width: number; height: number; frames: number }> {
+  const { width, height } = viewportSize();
   const ctx: Ctx = { vw: width, vh: height, jobs: [], frames: 0, blankFrames: o.blankFrames };
   const root = document.documentElement;
   const html = root.cloneNode(false) as HTMLElement;
@@ -285,6 +298,8 @@ export async function windowSvg(o: { blankFrames?: boolean } = {}): Promise<{ sv
   html.style.width = `${width}px`;
   html.style.height = `${height}px`;
   html.style.overflow = "hidden";
+  const zoomed = !!o.scale && o.scale !== 1 && Math.abs(o.scale - (window.devicePixelRatio || 1)) < 1e-6;
+  if (zoomed) html.style.setProperty("zoom", String(o.scale));
   const xhtml = new XMLSerializer().serializeToString(html);
   // In the drawing the root element is the <svg>, so rem would resolve against the default 16 px, not the app's root
   // (13 px): everything sized in rem came out ~1.23x too big (the swap picture's jump). Give the svg the page's root size.
@@ -295,7 +310,16 @@ export async function windowSvg(o: { blankFrames?: boolean } = {}): Promise<{ sv
     /* no computed style: the default */
   }
   const fontAttr = /^[\d.]+px$/.test(rootFont) ? ` style="font-size:${rootFont}"` : "";
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"${fontAttr}><foreignObject x="0" y="0" width="100%" height="100%">${xhtml}</foreignObject></svg>`;
+  // Sized in the picture's own pixels and laid out zoomed to them (as Chromium applies the device pixel ratio: zoom),
+  // so edges snap to the same pixels as on the screen; an SVG scaled up after layout snapped them in CSS pixels and
+  // drew everything up to a pixel off at 125 % or 150 % (12-10).
+  // (Only at the screen's own ratio: a picture made smaller, the Screen tool's, is scaled after layout, so its text
+  // wraps exactly as on the screen.)
+  const k = o.scale && o.scale > 0 ? o.scale : 1;
+  const pw = Math.round(width * k);
+  const ph = Math.round(height * k);
+  const box = zoomed ? `0 0 ${pw} ${ph}` : `0 0 ${width} ${height}`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${pw}" height="${ph}" viewBox="${box}"${fontAttr}><foreignObject x="0" y="0" width="100%" height="100%">${xhtml}</foreignObject></svg>`;
   return { svg, width, height, frames: ctx.frames };
 }
 
@@ -304,9 +328,10 @@ export async function captureWindow(target: CaptureTarget = "window", o: { maxWi
   if (typeof document === "undefined" || typeof window === "undefined") throw new Error("there is no screen here");
   const rect = targetRect(target, o);
   if (typeof rect === "string") throw new Error(rect);
-  const { svg, frames } = await windowSvg({ blankFrames: o.blankFrames });
-  const img = await loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, o.timeoutMs ?? 12_000);
   const size = fitSize(rect.width, rect.height, window.devicePixelRatio || 1, o.maxWidth ?? CAPTURE_MAX_WIDTH);
+  const k = size.scale;
+  const { svg, frames } = await windowSvg({ blankFrames: o.blankFrames, scale: k });
+  const img = await loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, o.timeoutMs ?? 12_000);
   const canvas = document.createElement("canvas");
   canvas.width = size.width;
   canvas.height = size.height;
@@ -315,7 +340,7 @@ export async function captureWindow(target: CaptureTarget = "window", o: { maxWi
   const bg = getComputedStyle(document.body ?? document.documentElement).backgroundColor;
   g.fillStyle = bg && bg !== "rgba(0, 0, 0, 0)" ? bg : "#ffffff";
   g.fillRect(0, 0, size.width, size.height);
-  g.drawImage(img, rect.x, rect.y, rect.width, rect.height, 0, 0, size.width, size.height);
+  g.drawImage(img, rect.x * k, rect.y * k, rect.width * k, rect.height * k, 0, 0, size.width, size.height);
   let url: string;
   try {
     url = canvas.toDataURL("image/png");
