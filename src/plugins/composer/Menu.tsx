@@ -1,5 +1,5 @@
 // The composer's two menus, @ files and / skills (./Composer.tsx), as one popover: a small list just above the
-// composer with its left edge at the "@" or "/" that opened it, 28 px rows of an optional icon, a bold name and a dim
+// line with the "@" or "/" that opened it (below it when there is no room above), its left edge at it, 28 px rows of an optional icon, a bold name and a dim
 // detail on the same line, the selected row filled grey, matched letters at full text colour against the rest at 60%.
 // Carl approved the look from the @ mockup (option A) and asked for the / menu to match.
 //
@@ -42,9 +42,9 @@ export function Lit({ text, idx }: { text: string; idx: number[] }) {
   return <>{out}</>;
 }
 
-/** Where the character at `at` sits horizontally inside the textarea (px from its left edge): a mirror of the box's
- *  text up to it, laid out with the same font, padding and wrapping. */
-function caretX(el: HTMLTextAreaElement, at: number): number {
+/** Where the character at `at` sits inside the textarea (px from its top left, after its scroll; h: its line's height):
+ *  a mirror of the box's text up to it, laid out with the same font, padding and wrapping. */
+function caretAt(el: HTMLTextAreaElement, at: number): { x: number; y: number; h: number } {
   const cs = getComputedStyle(el);
   const m = document.createElement("div");
   for (const k of ["fontFamily", "fontSize", "fontWeight", "letterSpacing", "lineHeight", "paddingLeft", "paddingRight", "paddingTop", "borderLeftWidth", "borderRightWidth", "boxSizing", "tabSize", "textIndent"] as const) {
@@ -56,9 +56,9 @@ function caretX(el: HTMLTextAreaElement, at: number): number {
   mark.textContent = el.value[at] || "@";
   m.appendChild(mark);
   document.body.appendChild(m);
-  const x = mark.offsetLeft - el.scrollLeft;
+  const r = { x: mark.offsetLeft - el.scrollLeft, y: mark.offsetTop - el.scrollTop, h: mark.offsetHeight };
   m.remove();
-  return x;
+  return r;
 }
 
 export function ComposerMenu(props: {
@@ -74,7 +74,7 @@ export function ComposerMenu(props: {
   onHover: (i: number) => void;
 }) {
   const { kind, boxRef, inputRef, start, rows, idx, onPick, onHover } = props;
-  const [pos, setPos] = useState<{ left: number; width: number; maxHeight: number } | null>(null);
+  const [pos, setPos] = useState<{ left: number; width: number; maxHeight: number; top?: number; bottom?: number } | null>(null);
 
   useLayoutEffect(() => {
     const place = () => {
@@ -88,19 +88,32 @@ export function ComposerMenu(props: {
       // moves (a window resize can slide it without resizing it, which no ResizeObserver sees).
       let lo = 0;
       let hi = window.innerWidth;
+      let top = 0;
+      let bot = window.innerHeight;
       for (let a = box.parentElement; a; a = a.parentElement) {
         if (getComputedStyle(a).overflowX === "visible") continue;
         ro?.observe(a);
         const r = a.getBoundingClientRect();
         lo = r.left;
         hi = r.right;
+        top = r.top;
+        bot = r.bottom;
         break;
       }
       const width = Math.max(160, Math.min(MENU_W, hi - lo - 16));
-      const at = t.left - b.left + caretX(el, start) - 14;
+      const c = caretAt(el, start);
+      const at = t.left - b.left + c.x - 14;
       const left = Math.max(lo + 8 - b.left, Math.min(at, hi - 8 - width - b.left));
-      const maxHeight = Math.min(MENTION_ROWS * MENU_ROW + 10, Math.max(120, b.top - 14));
-      setPos((p) => (p && p.left === left && p.width === width && p.maxHeight === maxHeight ? p : { left, width, maxHeight }));
+      // Just above the line with the "@" (its top clamped into the box, should the line be scrolled out), so the line
+      // being typed stays clear; below it only when there is no room above and more below.
+      const lineTop = Math.min(Math.max(t.top + c.y, t.top), t.bottom - c.h);
+      const want = MENTION_ROWS * MENU_ROW + 10;
+      const above = lineTop - 6 - Math.max(top, 0) - 8;
+      const below = Math.min(bot, window.innerHeight) - (lineTop + c.h + 6) - 8;
+      const flip = above < Math.min(want, 120) && below > above;
+      const maxHeight = Math.min(want, Math.max(120, flip ? below : above));
+      const next = flip ? { left, width, maxHeight, top: lineTop + c.h + 6 - b.top } : { left, width, maxHeight, bottom: b.bottom - lineTop + 6 };
+      setPos((p) => (p && p.left === next.left && p.width === width && p.maxHeight === maxHeight && p.top === next.top && p.bottom === next.bottom ? p : next));
     };
     // Again whenever the composer, its parent or the panel that clips it changes size (a sash drag, fullscreen, the
     // window), and a frame after a window resize, once the split view has laid itself out.
@@ -130,7 +143,7 @@ export function ComposerMenu(props: {
 
   if (!pos) return null;
   return (
-    <div className="mention-picker" data-el={`${kind}-picker`} role="listbox" style={{ left: pos.left, width: pos.width, maxHeight: pos.maxHeight }}>
+    <div className="mention-picker" data-el={`${kind}-picker`} role="listbox" style={pos}>
       {rows.map((r, i) => (
         <div
           key={r.key}
