@@ -22,7 +22,8 @@ export const NO_SYNC_MARK = "vault-chat-no-sync";
 export type MasterFile = { box?: string; name?: string; projects?: Record<string, { branch?: string; origin?: string | null }> };
 export type BoxMasterInfo = {
   master: string | null;
-  vaults: { name: string; path: string }[];
+  /** main: the box's main vault (never deleted). */
+  vaults: { name: string; path: string; main?: boolean }[];
   projects: { name: string; path: string; branch: string | null; origin: string | null; syncing: boolean; ok: boolean | null; error: string | null }[];
 };
 
