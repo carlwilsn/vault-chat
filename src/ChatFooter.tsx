@@ -16,6 +16,8 @@ export function ChatFooterTools({ ready, archived }: { ready: boolean; archived:
   // in a chat tile, that tile's chat (src/chatScope.ts); elsewhere the active one.
   const busy = useScopedStore((s) => s.busy);
   const lastContext = useScopedStore((s) => s.lastContext);
+  // A chat with no turns yet has no measured context: its ring shows empty and says so (a first turn measures it).
+  const started = useScopedStore((s) => s.messages.length > 0);
   const boxWindow = useScopedStore((s) => (s.boxChat?.on ? s.conversations.find((c) => c.id === s.activeConversationId)?.contextWindow : undefined));
   // The box's model window (reported with its usage); unknown until it reports one.
   const ctxWindow = boxWindow ? { tokens: boxWindow, known: true } : { tokens: 200_000, known: false };
@@ -42,21 +44,20 @@ export function ChatFooterTools({ ready, archived }: { ready: boolean; archived:
   return (
     <div ref={rootRef} className="flex items-center gap-2">
       {busy && <ElapsedTimer />}
-      {lastContext > 0 && (
-        <UsagePopover
-          scope={scope}
-          title={contextTitle(lastContext, ctxWindow)}
-          used={lastContext}
-          limit={ctxWindow.tokens}
-          known={ctxWindow.known}
-          ring={
-            <>
-              <TokenRing used={lastContext} limit={ctxWindow.tokens} size={14} />
-              <span>{formatTokens(lastContext)}</span>
-            </>
-          }
-        />
-      )}
+      <UsagePopover
+        scope={scope}
+        title={contextTitle(lastContext, ctxWindow, started)}
+        used={lastContext}
+        limit={ctxWindow.tokens}
+        known={ctxWindow.known}
+        started={started}
+        ring={
+          <>
+            <TokenRing used={lastContext} limit={ctxWindow.tokens} size={14} />
+            {lastContext > 0 && <span>{formatTokens(lastContext)}</span>}
+          </>
+        }
+      />
       {!archived && (
         <button data-offer="app/chats.newChat"
           onClick={() => {
@@ -154,7 +155,9 @@ function TokenRing({ used, limit, size }: { used: number; limit: number; size: n
   );
 }
 
-function contextTitle(used: number, w: { tokens: number; known: boolean }): string {
+function contextTitle(used: number, w: { tokens: number; known: boolean }, started: boolean): string {
+  // Not measured: a new chat (its first message measures it), or a chat since a compaction (its next message does).
+  if (used <= 0) return started ? "Context: not known until the next message" : "Context: not measured yet (the first message measures it)";
   const pct = Math.round((used / w.tokens) * 100);
   const of = w.known ? `${w.tokens.toLocaleString()}` : `~${w.tokens.toLocaleString()} (window unknown)`;
   return `Context: ${used.toLocaleString()} of ${of} tokens (${pct}%)`;

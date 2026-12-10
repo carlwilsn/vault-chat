@@ -18,7 +18,7 @@ export type Usage = { fiveHour: Window | null; weekly: Window | null; scoped?: S
 
 /** The popover's state: open (and whose ring: a chat tile's chat id, null the docked panel's), and the plan usage it
  *  read (app/composer's usage state; its openUsage action). One popover is open at a time. */
-export const useUsage = create<{ open: boolean; owner: string | null; usage: Usage | null; loading: boolean; context: { used: number; limit: number; known: boolean } | null }>(() => ({ open: false, owner: null, usage: null, loading: false, context: null }));
+export const useUsage = create<{ open: boolean; owner: string | null; usage: Usage | null; loading: boolean; context: { used: number; limit: number; known: boolean; measured: boolean } | null }>(() => ({ open: false, owner: null, usage: null, loading: false, context: null }));
 export const setUsageOpen = (open: boolean, owner: string | null = null) => useUsage.setState({ open, owner });
 
 const hasFigures = (u: Usage | null | undefined): boolean => !!u && !!(u.fiveHour || u.weekly);
@@ -125,6 +125,13 @@ export function asOf(u: Usage, now = Date.now()): string {
 
 const fmtTokens = (n: number) => (n < 1000 ? String(n) : n < 100_000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n / 1000)}k`);
 
+/** The popover's "Context used" figures. 0 is not measured, not empty (the system prompt and tools are always in it).
+ *  Exported for tests. */
+export function contextValue(used: number, limit: number, known: boolean): string {
+  if (used <= 0) return "not measured yet";
+  return `${fmtTokens(used)} / ${known ? "" : "~"}${fmtTokens(limit)} · ${Math.round((used / limit) * 100)}%`;
+}
+
 /** One line (label left, figures right) and its thin bar, as in Carl's approved mockup. */
 function Row({ label, value, percent, first, note }: { label: string; value: string; percent: number | null; first?: boolean; note?: string }) {
   return (
@@ -144,9 +151,10 @@ const Heading = ({ children }: { children: ReactNode }) => <div className="text-
 
 /**
  * `used`/`limit`: this chat's context in tokens and its window (`known`: the model said so; else an estimate).
+ * `used` 0: not measured (`started` false: a chat with no turns, the first message measures it; else since a compaction).
  * `ring`: what the button shows (the ring and the count). `scope`: the chat tile it sits in (null: the docked panel).
  */
-export function UsagePopover({ ring, used, limit, known, title, scope = null }: { ring: ReactNode; used: number; limit: number; known: boolean; title: string; scope?: string | null }) {
+export function UsagePopover({ ring, used, limit, known, title, started = true, scope = null }: { ring: ReactNode; used: number; limit: number; known: boolean; title: string; started?: boolean; scope?: string | null }) {
   const open = useUsage((s) => s.open && s.owner === scope);
   const usage = useUsage((s) => s.usage);
   const loading = useUsage((s) => s.loading);
@@ -154,7 +162,7 @@ export function UsagePopover({ ring, used, limit, known, title, scope = null }: 
   const vault = useStore((s) => s.vaultPath);
   // The state's context: the open popover's chat, else the docked panel's.
   useEffect(() => {
-    if (open || (scope === null && !useUsage.getState().open)) useUsage.setState({ context: { used, limit, known } });
+    if (open || (scope === null && !useUsage.getState().open)) useUsage.setState({ context: { used, limit, known, measured: used > 0 } });
   }, [used, limit, known, open, scope]);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -188,7 +196,12 @@ export function UsagePopover({ ring, used, limit, known, title, scope = null }: 
           <div className="px-2.5 py-2">
             <Heading>This chat</Heading>
             <div data-el="usage-context">
-              <Row first label="Context used" value={`${fmtTokens(used)} / ${known ? "" : "~"}${fmtTokens(limit)} · ${pct}%`} percent={pct} />
+              <Row first label="Context used" value={contextValue(used, limit, known)} percent={pct} />
+              {used <= 0 && (
+                <div className="mt-1.5 text-[10.5px] text-muted-foreground/80" data-el="usage-context-note">
+                  {started ? "Its next message measures it." : "A new chat: its first message measures it."}
+                </div>
+              )}
             </div>
           </div>
           <div className="my-1 border-t border-border" />
