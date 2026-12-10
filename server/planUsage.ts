@@ -34,7 +34,7 @@ export type PlanUsage = {
   /**
    * What Anthropic reported, for the record (names only): the rate-limit headers of the last header read
    * (anthropic-ratelimit-unified-…, e.g. "7d-utilization") and the windows the last turn's event carried. With no
-   * "5h-…" in either, the 5-hour window is not reported to this sign-in: fiveHour is null and the popover says so.
+   * "5h-…" in either, the 5-hour window is not reported to this sign-in: fiveHour is null and the popover shows no 5-hour row.
    */
   reported?: { headers?: string[]; turn?: string[] };
   source: "usage" | "headers" | null;

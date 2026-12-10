@@ -1,6 +1,6 @@
 // The context ring beside the composer, as a button: a click opens a small
 // popover with what this chat's context holds, and Carl's Claude plan usage
-// (the 5-hour window, the weekly limit, per-model weekly limits and extra usage
+// (the 5-hour window when the plan has one, the weekly limit, per-model weekly limits and extra usage
 // when the plan has them: % used and when each resets), read from the box
 // (server/planUsage.ts). The box keeps the figures (every turn updates them), and
 // the app reads them ahead (watchUsage: at start and after each turn), so the
@@ -91,15 +91,16 @@ const current = (w: Window | null, now: number): Window | null => (w && w.resets
 const winText = (w: Window | null, now: number) => (w ? `${Math.round(w.percent)}%${w.resetsAt ? ` · ${resetsAt(w.resetsAt, now)}` : ""}` : "—");
 
 /** The plan's rows, as the popover draws them (label, figures, bar). Exported for tests. */
-export function planRows(u: Usage, now = Date.now()): { label: string; value: string; percent: number | null; note?: string }[] {
-  const rows: { label: string; value: string; percent: number | null; note?: string }[] = [];
+export function planRows(u: Usage, now = Date.now()): { label: string; value: string; percent: number | null }[] {
+  const rows: { label: string; value: string; percent: number | null }[] = [];
   const five = current(u.fiveHour, now);
-  // None: Anthropic did not report it (the box's sign-in, a setup-token, gets only the weekly figures back), which is
-  // not the same as no window running (12-10: "not started" all day was false).
-  if (!five) rows.push({ label: "5-hour window", value: "—", percent: null, note: "Anthropic doesn't report the 5-hour window to this sign-in (a setup-token): only the weekly figures come back." });
-  // No 5-hour window running: it starts with the next message.
-  else if (!five.resetsAt && five.percent === 0) rows.push({ label: "5-hour window", value: "not started", percent: 0 });
-  else rows.push({ label: "5-hour window", value: winText(five, now), percent: five.percent });
+  // None: Anthropic did not report it (an Ultra plan has no 5-hour window; only the weekly figures come back): no
+  // row, as in Anthropic's own popup. The box's state keeps fiveHour null and the reported header names.
+  if (five) {
+    // No 5-hour window running: it starts with the next message.
+    if (!five.resetsAt && five.percent === 0) rows.push({ label: "5-hour window", value: "not started", percent: 0 });
+    else rows.push({ label: "5-hour window", value: winText(five, now), percent: five.percent });
+  }
   const week = current(u.weekly, now);
   rows.push({ label: "Weekly", value: winText(week, now), percent: week?.percent ?? null });
   for (const s of u.scoped ?? []) {
@@ -138,9 +139,9 @@ export function contextValue(used: number, limit: number, known: boolean): strin
 }
 
 /** One line (label left, figures right) and its thin bar, as in Carl's approved mockup. */
-function Row({ label, value, percent, first, note }: { label: string; value: string; percent: number | null; first?: boolean; note?: string }) {
+function Row({ label, value, percent, first }: { label: string; value: string; percent: number | null; first?: boolean }) {
   return (
-    <div data-el="usage-row" title={note}>
+    <div data-el="usage-row">
       <div className={`${first ? "mt-1.5" : "mt-2"} flex items-baseline justify-between gap-3 text-[11px] text-muted-foreground`}>
         <span>{label}</span>
         <span className="tabular-nums">{value}</span>
@@ -209,7 +210,7 @@ export function UsagePopover({ ring, used, limit, known, title, scope = null }: 
             {usage && hasFigures(usage) ? (
               <>
                 {planRows(usage, now).map((r, i) => (
-                  <Row key={r.label} first={i === 0} label={r.label} value={r.value} percent={r.percent} note={r.note} />
+                  <Row key={r.label} first={i === 0} label={r.label} value={r.value} percent={r.percent} />
                 ))}
                 {asOf(usage, now) && <div className="mt-1.5 text-[10.5px] text-muted-foreground/80" data-el="usage-as-of">{asOf(usage, now)}</div>}
               </>
