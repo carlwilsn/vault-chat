@@ -122,7 +122,7 @@ export function composerOffers() {
         read: sendState,
       },
       usage: {
-        description: "The context ring's popover: open; this chat's context (used and limit in tokens, known: the model said so, else an estimate; measured false: no figure yet, a new chat before its first message or a chat since a compaction, used 0 then); the Claude plan (plan: fiveHour and weekly windows: percent used, resetsAt; scoped: per-model weekly limits; extra: extra usage spent / monthly limit; at: when the box read them), kept by the box from every turn and read ahead, so it is here before the popover opens (openUsage reads it again).",
+        description: "The context ring's popover: open; this chat's context (used and limit in tokens, known: the model said so, else an estimate; measured false: the box reported no figure yet, a blank chat or one since a compaction, used 0 then); the Claude plan (plan: fiveHour and weekly windows: percent used, resetsAt; scoped: per-model weekly limits; extra: extra usage spent / monthly limit; at: when the box read them), kept by the box from every turn and read ahead, so it is here before the popover opens (openUsage reads it again).",
         read: () => {
           const u = useUsage.getState();
           return { open: u.open, context: u.context, plan: u.usage, ...(u.usage ? {} : { note: "not read from the box yet (openUsage reads it)" }) };

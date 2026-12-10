@@ -10,15 +10,17 @@ import { toggleChatsList } from "./chatDock";
 import { shortcutHint } from "./shortcuts";
 import { isPopout } from "./sync";
 import { newChatHere, newChatInTile } from "./chat-controller";
-import { UsagePopover } from "./UsagePopover";
+import { UsagePopover, fmtTokens } from "./UsagePopover";
+import { chatModelsNow } from "./chatModels";
+import type { Conversation } from "./conversations";
 
 export function ChatFooterTools({ ready, archived }: { ready: boolean; archived: boolean }) {
   // in a chat tile, that tile's chat (src/chatScope.ts); elsewhere the active one.
   const busy = useScopedStore((s) => s.busy);
   const lastContext = useScopedStore((s) => s.lastContext);
-  // A chat with no turns yet has no measured context: its ring shows empty and says so (a first turn measures it).
-  const started = useScopedStore((s) => s.messages.length > 0);
-  const boxWindow = useScopedStore((s) => (s.boxChat?.on ? s.conversations.find((c) => c.id === s.activeConversationId)?.contextWindow : undefined));
+  // Its own, else (a blank chat: the box reports a window with a turn's usage) the window the latest chat on the model
+  // every chat runs on (one setting, src/chatModels.ts) reported, so a blank chat on a 1M model reads 0 / 1M.
+  const boxWindow = useScopedStore((s) => (s.boxChat?.on ? windowFor(s.conversations, s.activeConversationId, chatModelsNow().model) : undefined));
   // The box's model window (reported with its usage); unknown until it reports one.
   const ctxWindow = boxWindow ? { tokens: boxWindow, known: true } : { tokens: 200_000, known: false };
   // Fullscreen chat shows the chats as its left sidebar (FullscreenChat.tsx), so the button opens and closes that; the
@@ -46,15 +48,14 @@ export function ChatFooterTools({ ready, archived }: { ready: boolean; archived:
       {busy && <ElapsedTimer />}
       <UsagePopover
         scope={scope}
-        title={contextTitle(lastContext, ctxWindow, started)}
+        title={contextTitle(lastContext, ctxWindow)}
         used={lastContext}
         limit={ctxWindow.tokens}
         known={ctxWindow.known}
-        started={started}
         ring={
           <>
             <TokenRing used={lastContext} limit={ctxWindow.tokens} size={14} />
-            {lastContext > 0 && <span>{formatTokens(lastContext)}</span>}
+            <span>{fmtTokens(lastContext)}</span>
           </>
         }
       />
@@ -155,16 +156,18 @@ function TokenRing({ used, limit, size }: { used: number; limit: number; size: n
   );
 }
 
-function contextTitle(used: number, w: { tokens: number; known: boolean }, started: boolean): string {
-  // Not measured: a new chat (its first message measures it), or a chat since a compaction (its next message does).
-  if (used <= 0) return started ? "Context: not known until the next message" : "Context: not measured yet (the first message measures it)";
+/** A chat's context window: its own as the box reported it; a chat with none yet (blank), the latest one reported by a
+ *  chat on `model` (the global model), else by any chat. Exported for tests. */
+export function windowFor(convs: readonly Conversation[], id: string | null, model: string): number | undefined {
+  const own = convs.find((c) => c.id === id)?.contextWindow;
+  if (own) return own;
+  const known = convs.filter((c) => c.contextWindow).sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+  return (known.find((c) => model && c.model === model) ?? known[0])?.contextWindow;
+}
+
+function contextTitle(used: number, w: { tokens: number; known: boolean }): string {
   const pct = Math.round((used / w.tokens) * 100);
   const of = w.known ? `${w.tokens.toLocaleString()}` : `~${w.tokens.toLocaleString()} (window unknown)`;
   return `Context: ${used.toLocaleString()} of ${of} tokens (${pct}%)`;
 }
 
-function formatTokens(n: number): string {
-  if (n < 1000) return String(n);
-  if (n < 100_000) return `${(n / 1000).toFixed(1)}k`;
-  return `${Math.round(n / 1000)}k`;
-}

@@ -123,12 +123,17 @@ export function asOf(u: Usage, now = Date.now()): string {
   return `as of ${new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).toLowerCase()}`;
 }
 
-const fmtTokens = (n: number) => (n < 1000 ? String(n) : n < 100_000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n / 1000)}k`);
+/** A token count as the ring and the popover show it: 512, 98.5k, 250k, 1M, 1.2M (never "1000k"). */
+export function fmtTokens(n: number): string {
+  const one = (x: number) => String(Math.round(x * 10) / 10);
+  if (n < 1000) return String(Math.round(n));
+  if (n < 100_000) return `${one(n / 1000)}k`;
+  if (n < 999_500) return `${Math.round(n / 1000)}k`;
+  return `${one(n / 1_000_000)}M`;
+}
 
-/** The popover's "Context used" figures. 0 is not measured, not empty (the system prompt and tools are always in it).
- *  Exported for tests. */
+/** The popover's "Context used" figures (a blank chat: 0). Exported for tests. */
 export function contextValue(used: number, limit: number, known: boolean): string {
-  if (used <= 0) return "not measured yet";
   return `${fmtTokens(used)} / ${known ? "" : "~"}${fmtTokens(limit)} · ${Math.round((used / limit) * 100)}%`;
 }
 
@@ -151,10 +156,9 @@ const Heading = ({ children }: { children: ReactNode }) => <div className="text-
 
 /**
  * `used`/`limit`: this chat's context in tokens and its window (`known`: the model said so; else an estimate).
- * `used` 0: not measured (`started` false: a chat with no turns, the first message measures it; else since a compaction).
  * `ring`: what the button shows (the ring and the count). `scope`: the chat tile it sits in (null: the docked panel).
  */
-export function UsagePopover({ ring, used, limit, known, title, started = true, scope = null }: { ring: ReactNode; used: number; limit: number; known: boolean; title: string; started?: boolean; scope?: string | null }) {
+export function UsagePopover({ ring, used, limit, known, title, scope = null }: { ring: ReactNode; used: number; limit: number; known: boolean; title: string; scope?: string | null }) {
   const open = useUsage((s) => s.open && s.owner === scope);
   const usage = useUsage((s) => s.usage);
   const loading = useUsage((s) => s.loading);
@@ -197,11 +201,6 @@ export function UsagePopover({ ring, used, limit, known, title, started = true, 
             <Heading>This chat</Heading>
             <div data-el="usage-context">
               <Row first label="Context used" value={contextValue(used, limit, known)} percent={pct} />
-              {used <= 0 && (
-                <div className="mt-1.5 text-[10.5px] text-muted-foreground/80" data-el="usage-context-note">
-                  {started ? "Its next message measures it." : "A new chat: its first message measures it."}
-                </div>
-              )}
             </div>
           </div>
           <div className="my-1 border-t border-border" />
