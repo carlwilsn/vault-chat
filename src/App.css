@@ -727,8 +727,10 @@ input[type="number"]::-webkit-outer-spin-button {
 .composer-backdrop .composer-chip::before {
   content: "";
   position: absolute;
-  inset: -1px -6px;
-  border-radius: 5px;
+  /* Only as wide as "@name" itself: the backdrop has to keep the textarea's glyph positions, so a wider fill would paint
+     over the real spaces on either side and the chip would look glued to its neighbours. */
+  inset: -1px -1px;
+  border-radius: 4px;
   background: var(--file-chip-bg);
   z-index: -1;
 }
