@@ -113,9 +113,13 @@ async function imageDataUrl(img: HTMLImageElement): Promise<string | null> {
 }
 
 const fontCache = new Map<string, Promise<string | null>>();
-/** The app's stylesheets as one text, with @font-face files inlined (an SVG image loads nothing from outside). */
+/** The app's stylesheets as one text, with @font-face files inlined (an SVG image loads nothing from outside). Only
+ *  the faces the screen has loaded go in, each with its first source: the picture draws only what is on screen, and
+ *  every inlined font is parsed again with each drawing (54 faces, 3 MB, ~190 ms of OK's switch in the preview on 12-10;
+ *  the 5 in use, a tenth of it). */
 async function collectCss(): Promise<string> {
   const parts: string[] = [];
+  const faces: { rule: CSSRule; base: string; at: number }[] = [];
   for (const sheet of [...document.styleSheets]) {
     let rules: CSSRuleList;
     try {
@@ -124,27 +128,68 @@ async function collectCss(): Promise<string> {
       continue; // a cross-origin sheet: its rules can't be read
     }
     for (const rule of [...rules]) {
-      let text = rule.cssText;
-      if (rule.constructor.name === "CSSFontFaceRule" || /^@font-face/i.test(text)) {
-        const base = sheet.href ?? document.baseURI;
-        const urls = [...text.matchAll(/url\(\s*(["']?)([^"')]+)\1\s*\)/g)].map((m) => m[2]!).filter((u) => !u.startsWith("data:"));
-        for (const u of urls) {
-          let abs: string;
-          try {
-            abs = new URL(u, base).href;
-          } catch {
-            continue;
-          }
-          // One fetch per font file, shared with a drawing (or warmCapture) already fetching it.
-          if (!fontCache.has(abs)) fontCache.set(abs, fetchDataUrl(abs));
-          const d = await fontCache.get(abs);
-          if (d) text = text.split(u).join(d);
-        }
-      }
-      parts.push(text);
+      if (rule.constructor.name === "CSSFontFaceRule" || /^@font-face/i.test(rule.cssText)) {
+        faces.push({ rule, base: sheet.href ?? document.baseURI, at: parts.length });
+        parts.push("");
+      } else parts.push(rule.cssText);
     }
   }
-  return parts.join("\n");
+  const used = facesInUse(faces.map((f) => f.rule));
+  for (let i = 0; i < faces.length; i++) {
+    if (used && !used[i]) continue;
+    const { rule, base, at } = faces[i]!;
+    let text = firstSource(rule);
+    const urls = [...text.matchAll(/url\(\s*(["']?)([^"')]+)\1\s*\)/g)].map((m) => m[2]!).filter((u) => !u.startsWith("data:"));
+    for (const u of urls) {
+      let abs: string;
+      try {
+        abs = new URL(u, base).href;
+      } catch {
+        continue;
+      }
+      // One fetch per font file, shared with a drawing (or warmCapture) already fetching it.
+      if (!fontCache.has(abs)) fontCache.set(abs, fetchDataUrl(abs));
+      const d = await fontCache.get(abs);
+      if (d) text = text.split(u).join(d);
+    }
+    parts[at] = text;
+  }
+  return parts.filter(Boolean).join("\n");
+}
+
+/** Which @font-face rules the page has loaded (or is loading), in order; null when that can't be told (then all go
+ *  in). The document's CSS faces are its @font-face rules, one each, in the same order. */
+function facesInUse(rules: CSSRule[]): boolean[] | null {
+  try {
+    const all = (document as Document & { fonts?: Iterable<FontFace> }).fonts;
+    if (!all) return null;
+    const css = [...all];
+    if (css.length !== rules.length) return null;
+    const fam = (s: string) => s.replace(/^["']|["']$/g, "").trim().toLowerCase();
+    const out: boolean[] = [];
+    for (let i = 0; i < rules.length; i++) {
+      const r = (rules[i] as CSSFontFaceRule).style;
+      if (!r || fam(r.getPropertyValue("font-family")) !== fam(css[i]!.family)) return null;
+      out.push(css[i]!.status === "loaded" || css[i]!.status === "loading");
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** A @font-face rule with only its first source (the one this browser loads: woff2 before woff), not every format. */
+function firstSource(rule: CSSRule): string {
+  const st = (rule as CSSFontFaceRule).style;
+  const src = st?.getPropertyValue("src") ?? "";
+  if (!st || !src) return rule.cssText;
+  const first = src.split(/,(?![^(]*\))/)[0]!.trim();
+  const decls: string[] = [];
+  for (let i = 0; i < st.length; i++) {
+    const name = st[i]!;
+    if (name !== "src") decls.push(`${name}: ${st.getPropertyValue(name)}`);
+  }
+  return `@font-face { ${decls.join("; ")}; src: ${first}; }`;
 }
 
 /** Fetch what a drawing inlines (the stylesheets' font files) ahead of time, so the next one is drawn at once (a core
@@ -266,8 +311,76 @@ function cloneTree(src: Node, ctx: Ctx): Node | null {
       k.style.transform = `translate(${dx}px, ${dy}px)${t && t !== "none" ? ` ${t}` : ""}`;
     });
     (out as HTMLElement).style.overflow = "hidden";
+    keepScrollbar(el, out as HTMLElement);
   }
   return out;
+}
+
+/** A scrolled box drawn without its scrolling keeps its scrollbar: the gutter (else its content is laid out a
+ *  scrollbar wider: a centred chat moved 2.5 px in OK's picture on Carl's laptop, 12-10) and the thumb where it was. */
+function keepScrollbar(el: Element, out: HTMLElement): void {
+  try {
+    const cs = getComputedStyle(el);
+    const bar = (el as HTMLElement).offsetWidth - el.clientWidth - (parseFloat(cs.borderLeftWidth) || 0) - (parseFloat(cs.borderRightWidth) || 0);
+    if (!(bar > 0)) return;
+    out.style.setProperty("scrollbar-gutter", "stable");
+    const track = el.clientHeight;
+    const range = el.scrollHeight - el.clientHeight;
+    if (track <= 0 || range <= 0) return;
+    const len = Math.max(Math.min(track, bar * 2), (track * el.clientHeight) / el.scrollHeight);
+    const top = ((track - len) * el.scrollTop) / range;
+    const color = scrollbarThumbColor();
+    if (!color) return;
+    const thumb = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${bar}" height="${len}"><rect width="${bar}" height="${len}" rx="${bar / 2}" fill="${color}"/></svg>`)}")`;
+    const right = parseFloat(cs.borderRightWidth) || 0;
+    const topB = parseFloat(cs.borderTopWidth) || 0;
+    const layers = (v: string) => (v && v !== "none" ? `, ${v}` : "");
+    out.style.backgroundImage = `${thumb}${layers(cs.backgroundImage)}`;
+    out.style.backgroundRepeat = `no-repeat${cs.backgroundImage && cs.backgroundImage !== "none" ? `, ${cs.backgroundRepeat}` : ""}`;
+    out.style.backgroundPosition = `right ${right}px top ${top + topB}px${cs.backgroundImage && cs.backgroundImage !== "none" ? `, ${cs.backgroundPosition}` : ""}`;
+    out.style.backgroundSize = `${bar}px ${len}px${cs.backgroundImage && cs.backgroundImage !== "none" ? `, ${cs.backgroundSize}` : ""}`;
+    out.style.backgroundOrigin = "border-box";
+    out.style.backgroundClip = "border-box";
+  } catch {
+    /* drawn without its scrollbar */
+  }
+}
+
+/** The colour the app's stylesheet gives a scrollbar thumb (::-webkit-scrollbar-thumb, not hovered), resolved in the
+ *  theme shown (one lookup per theme). */
+const thumbColors = new Map<string, string | null>();
+function scrollbarThumbColor(): string | null {
+  const theme = document.documentElement.getAttribute("data-theme") ?? "";
+  if (thumbColors.has(theme)) return thumbColors.get(theme)!;
+  let found: string | null = null;
+  const walk = (rules: CSSRuleList | undefined) => {
+    for (const r of rules ? [...rules] : []) {
+      const sr = r as CSSStyleRule & { cssRules?: CSSRuleList };
+      if (sr.cssRules?.length && !sr.selectorText) walk(sr.cssRules);
+      if (!sr.selectorText || !/::-webkit-scrollbar-thumb(?![:\w-])/.test(sr.selectorText) || /:hover|:active/.test(sr.selectorText)) continue;
+      const v = sr.style.getPropertyValue("background-color") || sr.style.getPropertyValue("background");
+      if (v) found = v;
+    }
+  };
+  for (const sheet of [...document.styleSheets]) {
+    try {
+      walk(sheet.cssRules);
+    } catch {
+      /* a cross-origin sheet */
+    }
+  }
+  let color: string | null = null;
+  if (found && document.body) {
+    // Resolved as the page resolves it (a var() of the theme).
+    const probe = document.createElement("span");
+    probe.style.setProperty("background-color", found);
+    document.body.appendChild(probe);
+    const c = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    if (c && c !== "rgba(0, 0, 0, 0)") color = c;
+  }
+  thumbColors.set(theme, color);
+  return color;
 }
 
 function loadImage(url: string, ms: number): Promise<HTMLImageElement> {

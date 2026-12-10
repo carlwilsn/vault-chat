@@ -82,7 +82,12 @@ export type SwapState = {
   expanded?: string[];
   /** When OK was pressed (ms since the epoch): OK to the restored screen is measured from it. */
   okAt?: number;
+  /** When the old page had kept all this, its picture drawn (ms since the epoch): the swap's first stage ends. */
+  savedAt?: number;
 };
+
+/** Wall time as OK's own stamp takes it (src/coreReady.ts wallNow), comparable across the swap's load. */
+const wallClock = (): number => (typeof performance !== "undefined" && performance.timeOrigin ? performance.timeOrigin + performance.now() : Date.now());
 
 const ss = (): Storage | null => {
   try {
@@ -141,7 +146,7 @@ export async function saveSwapState(okAt?: number): Promise<SwapState | null> {
   } catch {
     /* no composer here */
   }
-  const st = { ...swapStateNow(draft), ...(okAt ? { okAt } : {}) };
+  const st: SwapState = { ...swapStateNow(draft), ...(okAt ? { okAt } : {}) };
   // The native web views on screen live on through the load and the new page adopts them (nothing reloads).
   try {
     const { keepViewsForSwap } = await import("./InlineWebPage");
@@ -151,6 +156,7 @@ export async function saveSwapState(okAt?: number): Promise<SwapState | null> {
   }
   // The picture first, while the screen is still exactly as Carl sees it (no more than ~2 s; without it the swap still runs).
   const shot = await screenPicture();
+  st.savedAt = wallClock();
   // The load that follows is on purpose: the window's leave guard (src/linkNav.ts) stands aside for it, and the frames
   // in it leave (their own beforeunload would ask), after the picture so it still shows them.
   holdForSwap();
@@ -308,8 +314,10 @@ export async function restoreSwapState(st: SwapState, d: RestoreDeps): Promise<s
   const kept = new Map<string, string>();
   for (const p of st.panes) if (p.content !== null) kept.set(p.file, p.content);
   if (st.currentFile && st.currentContent !== null) kept.set(st.currentFile, st.currentContent);
-  // (A record whose tiles were never drawn, a window with no screen: its panes, as an older core's.)
-  const legacy = !st.tiles?.tiles?.length;
+  // (A record whose tiles were never drawn, a window with no screen: its panes, as an older core's. A record with no
+  // tiles and no files is this core's empty viewer: it stays empty; as an older core's it grew a chat tile beside the
+  // docked chat, 12-10.)
+  const legacy = !st.tiles || (!st.tiles.tiles?.length && (st.panes.length > 0 || !!st.currentFile));
   const files = st.panes.length >= 2 ? st.panes.map((p) => p.file) : st.currentFile ? [st.currentFile] : [];
   const saved: SavedTiles = !legacy && st.tiles ? st.tiles : tilesFromLegacy({ files, modes: st.panes.length >= 2 ? st.panes.map((p) => p.mode) : undefined, stacked: st.split === "vertical", active: st.active, chat: st.conv, chat_at: st.chatFullscreen ? "full" : st.rightCollapsed ? null : "right" });
   if (saved.tiles.some((t) => t.chat)) await d.chatsLoaded();
@@ -390,6 +398,14 @@ export async function restoreAfterSwap(): Promise<void> {
     return;
   }
   mark("restoring");
+  // Where the time from OK to the restored screen goes (app.coreSwap in the box's app log): the old page keeping the
+  // screen, the load of the new bundle, its vault, putting things back, the page settling, the fade.
+  const t: Record<string, number> = {};
+  const wall = wallClock;
+  const since = (x: number) => (st.okAt ? Math.round(x - st.okAt) : -1);
+  if (st.savedAt) t.saved = since(st.savedAt);
+  if (typeof performance !== "undefined" && performance.timeOrigin) t.load = since(performance.timeOrigin);
+  t.boot = since(wall());
   const until = (ok: () => boolean, ms: number) =>
     new Promise<void>((resolve) => {
       const end = Date.now() + ms;
@@ -398,6 +414,7 @@ export async function restoreAfterSwap(): Promise<void> {
     });
   try {
     await until(() => !!useStore.getState().vaultPath, 8000);
+    t.vault = since(wall());
     const [{ readForPane }, draftMod] = await Promise.all([import("./boxFiles"), import("./plugins/composer/draft")]);
     const done = await restoreSwapState(st, {
       read: (p) => readForPane(p),
@@ -411,7 +428,9 @@ export async function restoreAfterSwap(): Promise<void> {
         else void import("./plugins/filetree/model").then(open);
       },
     });
+    t.restored = since(wall());
     await settled(document.getElementById("root"));
+    t.settled = since(wall());
     console.info(`[core] after the swap, put back: ${done.join(", ") || "nothing"}`);
     mark(done.join(",") || "nothing");
   } catch (e) {
@@ -432,6 +451,15 @@ export async function restoreAfterSwap(): Promise<void> {
       }
     })();
     await shown;
+    t.shown = since(wall());
+    try {
+      const { vlog } = await import("./debugLog");
+      const { viewportSize } = await import("./screenCapture");
+      const v = viewportSize();
+      vlog("app.coreSwap", { ms: t, dpr: window.devicePixelRatio, w: v.width, h: v.height, put: document.documentElement.getAttribute("data-vc-core-swap") });
+    } catch {
+      /* the log is best effort */
+    }
     // OK to the restored screen shown (the picture gone): the swap's own number (box:perf core-swap).
     if (st.okAt) {
       const ms = Math.round((await import("./coreReady")).wallNow() - st.okAt);

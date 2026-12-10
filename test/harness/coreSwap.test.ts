@@ -297,6 +297,16 @@ test("layout identical across a swap: the tiles (a web page too), the lines betw
   }
 });
 
+test("an empty viewer with the chat docked stays that way: no chat tile grows beside the docked chat (12-10)", async () => {
+  const T = await import("../../src/tiles.ts");
+  T.useTiles.setState({ slots: [], focused: null });
+  useStore.setState({ vaultPath: vault, conversations: [conv("c1")], activeConversationId: "c1", panes: [], currentFile: null, currentContent: "", rightCollapsed: false, chatFullscreen: false } as any);
+  const kept = JSON.parse(JSON.stringify({ ...S.swapStateNow(null, 3000), tiles: { tiles: [] } }));
+  const done = await S.restoreSwapState(kept, { read: async () => "", chatsLoaded: async () => {}, setDraft: () => {}, frame: async () => {} });
+  assert.ok(!done.some((d) => d.startsWith("tiles")), done.join(","));
+  assert.deepEqual(T.useTiles.getState().slots.filter((s: any) => s.content), [], "the viewer is as empty as it was");
+});
+
 test("no beforeunload prompt during a swap: the guard stands aside and every frame leaves first; a swap that did not start puts them back", async () => {
   const H = await import("../../src/swapHold.ts");
   G.window ??= globalThis;
