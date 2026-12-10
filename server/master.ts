@@ -25,6 +25,7 @@ import { runGit, git, AGENT_IDENTITY_ARGS } from "./git";
 import { BoxSync, type Alert } from "./sync";
 import { observeChangeDelivery } from "./changeDelivery";
 import { followAcceptedRelease } from "./changeShipping";
+import { folderOpsWalls } from "./folderOps";
 
 export type RepoKind = "vaults" | "projects";
 export const HUB_DIR = ".hub";
@@ -207,7 +208,8 @@ export type MasterProjectInfo = { name: string; path: string; branch: string | n
 export type MasterInfo = {
   master: string | null;
   layout: { vaults: string; projects: string; hub: string } | null;
-  vaults: Array<{ name: string; path: string }>;
+  /** main: the box's main vault (it is never deleted: server/folderOps.ts), so the laptop offers no Delete on it. */
+  vaults: Array<{ name: string; path: string; main?: boolean }>;
   projects: MasterProjectInfo[];
 };
 
@@ -216,7 +218,11 @@ export function masterInfo(): MasterInfo {
   const m = masterDir();
   const out: MasterInfo = { master: m, layout: m ? masterLayout(m) : null, vaults: [], projects: [] };
   if (!m) return out;
-  out.vaults = masterRepoNames(m, "vaults").map((name) => ({ name, path: repoPaths(m, "vaults", name).wc }));
+  const main = folderOpsWalls()?.mainVault;
+  out.vaults = masterRepoNames(m, "vaults").map((name) => {
+    const path = repoPaths(m, "vaults", name).wc;
+    return { name, path, ...(main && resolve(main) === resolve(path) ? { main: true } : {}) };
+  });
   for (const name of masterRepoNames(m, "projects")) {
     const path = repoPaths(m, "projects", name).wc;
     const p = projects.get(name);

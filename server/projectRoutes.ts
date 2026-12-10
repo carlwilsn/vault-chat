@@ -1,17 +1,18 @@
 // Projects for the clients (the laptop's folder picker and chat panel, the phone). A project is a folder with a
 // conversation of its own (server/context/projects.ts); the list is the box's, whatever vault is open:
 //   GET  /projects                         → {projects:[{slug, name, folder, vault, rel}]}: every vault's projects
-//   POST /projects {folder}                → {ok, slug, name, convId}: "Make this a project" (a folder on the box)
+//   POST /projects {folder}                → {ok, slug, name, convId}: a folder on the box made a project
 //   POST /projects {name}                  → the same for a new folder of that name in the open vault ("+ New project");
 //                                            {name, newFolder: true}: a new repo of its own in <vault-chat folder>/projects/
 //   POST /api/v1/folders {op: rename|delete, path, name?}
 //                                          → Carl's ⋯ on a folder that is not a project (server/folderOps.ts)
 // and box:chats openProject (openProject below): Carl asked, in so many words, to start a project or to work on
 // one — the same create-or-attach, then his screens and a live call follow to its thread.
-import { existsSync } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { homedir } from "node:os";
 import { configureContext, ctxConfig, withVault, conversationRoot } from "./context/config";
-import { allProjects, ensureProject, folderName, makeProject } from "./context/projects";
+import { allProjects, ensureProject, findProject, folderName, folderNameFor, makeProject } from "./context/projects";
 import { slugify } from "./context/files";
 import { ensureProjectThread } from "./engine/convs";
 import { MAIN_ID, MAIN_TITLE, projectThreadId } from "../src/threads";
@@ -89,8 +90,8 @@ export function projectsList(vaults: VaultRef[]): { projects: ProjectRow[] } {
 }
 
 /**
- * Carl's "Make this a project" (`folder`: a folder on the box, absolute or relative to the vault-chat folder) or
- * "+ New project" (`name`: a new folder of that name in `vault`, the open one): the project, registered in the vault
+ * A folder made a project (`folder`: a folder on the box, absolute or relative to the vault-chat folder; Carl's ask
+ * through box:chats openProject) or "+ New project" (`name`: a new folder of that name in `vault`, the open one): the project, registered in the vault
  * that holds the folder (else the main vault), and its one thread in that vault's log. `vaults`: every vault.
  */
 export async function createProjectWithThread(
@@ -113,6 +114,14 @@ export async function createProjectWithThread(
   const here = vaults.find((v) => resolve(v.path) === resolve(vault)) ?? { name: "main", path: vault, main: true };
   // A file workspace or an external folder does not become a conversation owner.
   const owner = ownerOfFolder(folder ?? here.path, vaults);
+  // "+ New project" with another vault open: the new folder is in that vault (as the form says), its thread the owner's.
+  let made: string | undefined;
+  if (!folder && name && resolve(here.path) !== resolve(owner.path) && !withVault(owner.path, () => findProject(name))) {
+    const n = folderNameFor(name);
+    if (!n) return { error: `"${name}" does not make a project name` };
+    folder = join(here.path, n);
+    if (!existsSync(folder)) made = mkdirSync(folder, { recursive: true });
+  }
   try {
     const out = withVault(owner.path, () => {
       if (folder) {
@@ -125,7 +134,10 @@ export async function createProjectWithThread(
       }
       return ensureProject(name, slugTaken(vaults, owner));
     });
-    if ("error" in out) return { error: out.error };
+    if ("error" in out) {
+      if (made) rmSync(made, { recursive: true, force: true });
+      return { error: out.error };
+    }
     const { project, created } = out;
     // A new project: a new thread even where a deleted project of that slug had one (box:chats restoreProject brings that back).
     const conv = await ensureProjectThread(owner.path, project.slug, project.name, { fresh: created });
@@ -177,10 +189,37 @@ export function setConversationRouter(fn: Send, vaults: () => VaultRef[]): void 
   vaultsNow = vaults;
 }
 
+/** A name that is really a path ("/home/…/research/Diffusion LM", "research/notes", "~/x"): never a project's name. */
+const pathLike = (s: string) => /[\\/]/.test(s) || s.startsWith("~");
+
+/**
+ * openProject's folder: an absolute box path (or ~/…), or a folder relative to the vault named `vault` (any
+ * registered vault; left out: relative to the vault-chat folder, as the app's picker sends it); the error says why not.
+ */
+export function openProjectFolder(rawFolder: string, rawVault: string, vaults: VaultRef[]): { abs: string } | { error: string } {
+  const f = rawFolder.trim().replace(/\\/g, "/");
+  const home = process.env.HOME || homedir();
+  if (rawVault) {
+    const low = rawVault.trim().toLowerCase();
+    const v = vaults.find((x) => x.name.toLowerCase() === low || resolve(x.path) === resolve(rawVault.trim()));
+    if (!v) return { error: `there is no vault "${rawVault}" (vaults: ${vaults.map((x) => x.name).join(", ")})` };
+    if (f.startsWith("/") || isAbsolute(f) || f.startsWith("~")) return { error: "with vault, folder is relative to that vault (e.g. \"Diffusion LM\"); or leave vault out and give the full path" };
+    const abs = resolve(v.path, f || ".");
+    return under(abs, resolve(v.path)) ? { abs } : { error: `${f} is not inside the vault ${v.name}` };
+  }
+  if (f === "~" || f.startsWith("~/")) return { abs: resolve(join(home, f.slice(1))) };
+  const abs = boxPathOf(f);
+  return abs ? { abs } : { error: `"${f.slice(0, 120)}" is not a folder on the box: give a full path, or vault plus a folder in it` };
+}
+
 /** box:chats openProject: Carl's explicit ask to start or work on a project (or go back to Main). Never throws. */
 export async function openProject(vault: string, args: Record<string, unknown>, d: OpenProjectDeps = {}): Promise<{ ok: boolean; text: string; convId?: string }> {
   const want = typeof args.project === "string" ? args.project.trim() : "";
-  if (!want) return { ok: false, text: "openProject needs project: the name Carl said (or \"main\")." };
+  const rawFolder = typeof args.folder === "string" ? args.folder.trim() : "";
+  const rawVault = typeof args.vault === "string" ? args.vault.trim() : "";
+  if (!want && !rawFolder) return { ok: false, text: "openProject needs project: the name Carl said (or \"main\"), or folder: the folder to work in." };
+  if (want && !rawFolder && pathLike(want))
+    return { ok: false, text: `project is a name, and "${want}" is a path. Nothing changed. For a folder, call openProject with folder (a full path on the box, or vault plus a folder in it), e.g. {folder: "${want}", create: true}.` };
   const request = typeof args.request === "string" ? args.request.trim() : "";
   const vaults = vaultsNow?.() ?? [{ name: "main", path: vault, main: true }];
   let convId: string;
@@ -191,8 +230,15 @@ export async function openProject(vault: string, args: Record<string, unknown>, 
   try {
     ready(vault);
     const low = want.toLowerCase();
-    const isMain = /^main$/i.test(want);
-    const found = isMain ? null : withVault(vault, () => allProjects()).find((p) => p.slug === want || p.name.toLowerCase() === low);
+    const isMain = !rawFolder && /^main$/i.test(want);
+    let target: string | null = null;
+    if (rawFolder) {
+      const t = openProjectFolder(rawFolder, rawVault, vaults);
+      if ("error" in t) return { ok: false, text: `No project: ${t.error}. Nothing changed.` };
+      target = t.abs;
+    }
+    const all = isMain ? [] : withVault(vault, () => allProjects());
+    const found = isMain ? null : target ? all.find((p) => resolve(p.folder) === target) : all.find((p) => p.slug === want || p.name.toLowerCase() === low);
     if (isMain) {
       convId = MAIN_ID;
       title = MAIN_TITLE;
@@ -201,13 +247,34 @@ export async function openProject(vault: string, args: Record<string, unknown>, 
       slug = found.slug;
       title = found.name;
       folder = fwd(found.folder);
+    } else if (args.create === true && target) {
+      // A new folder is made only inside a registered vault (never its .git or .vault-chat), and taken back when the
+      // project is refused.
+      let made: string | undefined;
+      if (!existsSync(target)) {
+        const inVault = vaults.some((v) => {
+          const r = relative(resolve(v.path), target!);
+          return !!r && under(target!, resolve(v.path)) && ![".git", ".vault-chat"].includes(r.split(sep)[0]!);
+        });
+        if (!inVault) return { ok: false, text: `The project was not made: ${target} does not exist (a new folder is made only inside a vault). Nothing changed.` };
+        made = mkdirSync(target, { recursive: true });
+      }
+      const r = await createProjectWithThread(vault, { folder: target }, vaults);
+      if ("error" in r) {
+        if (made) rmSync(made, { recursive: true, force: true });
+        return { ok: false, text: `The project was not made: ${r.error}. Nothing changed.` };
+      }
+      ({ convId, slug, created, folder } = r);
+      title = r.name;
     } else if (args.create === true) {
       const r = await createProjectWithThread(vault, { name: want }, vaults);
       if ("error" in r) return { ok: false, text: `The project was not made: ${r.error}.` };
       ({ convId, slug, created, folder } = r);
       title = r.name;
+    } else if (target) {
+      return { ok: false, text: `There is no project at ${fwd(target)}. Nothing changed. If Carl asked to start one there, call box:chats openProject again with create: true.` };
     } else {
-      const names = withVault(vault, () => allProjects()).map((p) => p.name);
+      const names = all.map((p) => p.name);
       return {
         ok: false,
         text: `Carl has no project "${want}" (${names.length ? `his projects: ${names.join(", ")}` : "he has none yet"}). Nothing changed. If he asked to start it, call box:chats openProject again with create: true; otherwise ask him which one he means.`,

@@ -39,6 +39,19 @@ describe("which folders may be a project's", () => {
     expect(ok(join(vault, "courses", "psych"))).toEqual({ abs: join(vault, "courses", "psych") });
   });
 
+  it("another registered vault: a folder inside it may be a project; the vault itself, its .vault-chat and its .git not", () => {
+    const physics = join(home, "vaults", "physics");
+    mkdirSync(join(physics, "Optics"), { recursive: true });
+    mkdirSync(join(physics, ".vault-chat"), { recursive: true });
+    const w2 = { home, protect: () => [state, keys, join(home, "vaults"), join(physics, ".vault-chat"), join(physics, ".git")], vaults: () => [physics] };
+    expect(pf.checkFolder(vault, join(physics, "Optics"), w2)).toEqual({ abs: join(physics, "Optics") });
+    const whole = pf.checkFolder(vault, physics, w2);
+    expect("error" in whole && whole.error).toBe("physics is a whole vault, and a whole vault can't be a project: make a folder inside it a project instead (e.g. ~/vaults/physics/<project name>)");
+    expect("error" in pf.checkFolder(vault, join(physics, ".vault-chat"), w2)).toBe(true);
+    // Without the vault registered, its folders stay walled.
+    expect("error" in ok(join(physics, "Optics"))).toBe(true);
+  });
+
   it("refused, each with a line saying why: the root, the home, credentials, the server's state, the key store, other vaults, around the vault", () => {
     const why = (p: string) => {
       const r = ok(p);
@@ -46,8 +59,8 @@ describe("which folders may be a project's", () => {
     };
     expect(why(process.platform === "win32" ? "C:\\" : "/")).toMatch(/whole machine/);
     expect(why(home)).toMatch(/your whole home folder/);
-    expect(why("~/.ssh")).toBe("~/.ssh is off limits: the agent never touches it");
-    expect(why(join(home, ".ssh", "keys"))).toMatch(/inside ~\/\.ssh, which the agent never touches|does not exist/);
+    expect(why("~/.ssh")).toBe("~/.ssh is off limits: vault-chat keeps it private, so it can't be a project");
+    expect(why(join(home, ".ssh", "keys"))).toMatch(/inside ~\/\.ssh, which vault-chat keeps private|does not exist/);
     expect(why(state)).toMatch(/inside ~\/\.local\/state|off limits/);
     expect(why(join(home, ".local"))).toMatch(/^~\/\.local holds ~\/\.local\/(state|share)/);
     expect(why(keys)).toMatch(/^~\/\.config\/vault-chat is off limits/);
@@ -189,7 +202,7 @@ describe("end to end: a project working in a folder outside the vault (the real 
     for (const [f, why] of [
       [process.platform === "win32" ? "C:\\" : "/", /whole machine/],
       [home, /your whole home folder/],
-      [join(home, "secrets"), /never touches/],
+      [join(home, "secrets"), /keeps (it )?private/],
       [join(home, "nope"), /does not exist/],
       ...(process.platform === "win32" ? [] : [["/etc", /system folder/] as const]),
     ] as const) {

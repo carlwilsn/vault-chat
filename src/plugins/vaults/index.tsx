@@ -4,8 +4,8 @@
 // there (open a vault, nothing else), and while the records are unknown the picker itself is drawn in the app's tree.
 //
 // It declares what it offers (api.offer, src/pluginOffers.ts): the vaults (name, path, open, whether it is a project)
-// and the menu as state; open a vault, a new vault, rename, delete (recoverable through git), make a vault a project,
-// and open / close the menu as actions; what it did as events. The agent reaches them through PluginRead / PluginAct.
+// and the menu as state; open a vault, a new vault, rename, delete (recoverable through git), and open / close the
+// menu as actions; what it did as events. The agent reaches them through PluginRead / PluginAct.
 // Vaults only: Main and the projects' chats are the chat list's (app/chats).
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -13,11 +13,11 @@ import type { PluginApi } from "../../mountHost";
 import { useStore } from "../../store";
 import { joinPath, masterPath } from "../../master";
 import { Picker } from "./Picker";
-import { createVault, isOpenRow, loadRows, makeProject, onPickerEvent, removeRow, renameRow, setPickerOpen, switchTo, usePicker, type FolderRow } from "./model";
+import { createVault, isOpenRow, loadRows, onPickerEvent, removeRow, renameRow, setPickerOpen, switchTo, usePicker, type FolderRow } from "./model";
 
 const shown = (r: FolderRow) => {
   const m = masterPath();
-  return { name: r.name, path: m ? joinPath(m, r.repo) : r.repo, open: isOpenRow(r), ...(r.project ? { project: { slug: r.project.slug, name: r.project.name } } : {}) };
+  return { name: r.name, path: m ? joinPath(m, r.repo) : r.repo, open: isOpenRow(r), menu: r.menu ?? [], ...(r.project ? { project: { slug: r.project.slug, name: r.project.name } } : {}) };
 };
 
 /** A vault by its name (or its path), from the rows read now. */
@@ -51,7 +51,7 @@ export function vaultsOffers() {
     },
     state: {
       vaults: {
-        description: "The vault folders the picker lists (vaults only; Main and projects' chats are app/chats'): name, path, open (the workspace now), project (slug, name) when the vault is itself a project. As the picker last listed them (it lists them again when it opens).",
+        description: "The vault folders the picker lists (vaults only; Main and projects' chats are app/chats'): name, path, open (the workspace now), menu (what its ⋯ offers now: rename, delete; only what can succeed), project (slug, name) when the vault is itself a project. As the picker last listed them (it lists them again when it opens).",
         // As last listed (the picker lists them again when it opens, and each change here does): read on every change,
         // so not re-listed per read.
         read: async () => {
@@ -112,15 +112,6 @@ export function vaultsOffers() {
           return { deleted: r.name, folder: !r.project || a.folder === true };
         },
       },
-      makeProject: {
-        description: "Give a plain vault its own conversation (Make this a project): a project thread in the chat pane. Only when Carl asks.",
-        args: NAME,
-        run: async (a: Record<string, unknown>) => {
-          const r = await vaultNamed(a.name);
-          must(await makeProject(r));
-          return { project: r.name };
-        },
-      },
       openMenu: {
         description: "Open the picker's menu on screen.",
         run: () => {
@@ -141,7 +132,6 @@ export function vaultsOffers() {
       created: { description: "A new vault was made: name." },
       renamed: { description: "A vault was renamed: name, to." },
       deleted: { description: "A vault was deleted (recoverably): name, folder (whether its folder went)." },
-      madeProject: { description: "A vault became a project: name." },
     },
   };
 }

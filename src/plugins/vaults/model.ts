@@ -1,13 +1,16 @@
 // The vault picker's model (app/vaults): its rows (the vault folders under the vault-chat folder; a vault that is
 // itself a project keeps that project's metadata for its operations), whether its menu is open, and what it does to
-// a row: open it as the workspace, make a new vault, rename, delete (recoverably, through git), make it a project.
+// a row: open it as the workspace, make a new vault, rename, delete (recoverably, through git). A row's menu offers only
+// what can succeed for it (`menu`): no button that could only answer with an error. A vault itself is never made a
+// project (its .vault-chat is its own); a folder inside it is (box:chats openProject {folder}).
 // The picker (./Picker.tsx), its offers (./index.tsx) and the built-in fallback (src/VaultPicker.tsx) all use these.
 // Vaults and projects are many-to-many: the picker lists vaults only; Main and projects live in the chat pane.
 import { create } from "zustand";
 import { useStore } from "../../store";
-import { joinPath, localVaults, masterPath, newVault } from "../../master";
+import { invoke } from "@tauri-apps/api/core";
+import { boxMasterInfo, joinPath, localVaults, masterPath, newVault } from "../../master";
 import { openVaultAt } from "../../openVault";
-import { createProjectThread, deleteProject, folderAction, listProjects, renameProject, type ProjectInfo } from "../../projects";
+import { deleteProject, folderAction, listProjects, renameProject, type ProjectInfo } from "../../projects";
 
 /** Windows paths are case-insensitive; distinct POSIX vault paths must not share a checkmark. */
 export const pickerPathKey = (p: string) => {
@@ -15,8 +18,25 @@ export const pickerPathKey = (p: string) => {
   return /^[a-z]:\//i.test(path) || path.startsWith("//") ? path.toLowerCase() : path;
 };
 
+/** What a row's ⋯ offers: only what can succeed for it now. */
+export type RowAction = "rename" | "delete";
+
 /** A vault folder relative to the vault-chat folder, with existing operation metadata only. */
-export type FolderRow = { rel: string; name: string; repo: string; project: ProjectInfo | null };
+export type FolderRow = { rel: string; name: string; repo: string; project: ProjectInfo | null; menu?: RowAction[] };
+
+/**
+ * What can succeed on a vault: Rename only on a folder that is not a repo of its own (a synced vault's hub, its sync
+ * and the laptop's copy carry its name: server/folderOps.ts) and with the box connected; Delete with the box connected
+ * (a vault that is a project: also without, through the local fallback), never on the box's main vault.
+ */
+export function rowMenu(r: FolderRow, o: { connected: boolean; main: string | null; repo: boolean }): RowAction[] {
+  const out: RowAction[] = [];
+  if (o.connected && !o.repo) out.push("rename");
+  if ((o.connected || r.project) && r.name !== o.main) out.push("delete");
+  return out;
+}
+
+const pathExists = (path: string) => invoke<boolean>("path_exists", { path }).catch(() => false);
 
 /** Vault identities come from localVaults, not the project registry or name deduplication.
  * Project metadata is retained only for the existing operations on a vault that is itself a project. */
@@ -33,8 +53,11 @@ export const setPickerOpen = (open: boolean) => usePicker.setState({ open });
 /** Read the rows afresh (the picker on open, the agent's read). */
 export async function loadRows(): Promise<FolderRow[]> {
   const m = masterPath();
-  const [v, pr] = await Promise.all([localVaults(m), listProjects(useStore.getState().vaultPath)]);
-  const rows = folderRows(v, pr);
+  const [v, pr, info] = await Promise.all([localVaults(m), listProjects(useStore.getState().vaultPath), boxMasterInfo().catch(() => null)]);
+  const main = info?.vaults.find((x) => x.main)?.name ?? null;
+  const rows = await Promise.all(
+    folderRows(v, pr).map(async (r) => ({ ...r, menu: rowMenu(r, { connected: !!info, main, repo: !!m && (await pathExists(joinPath(m, r.repo, ".git"))) }) })),
+  );
   usePicker.setState({ rows });
   return rows;
 }
@@ -46,7 +69,7 @@ export function isOpenRow(r: FolderRow, vaultPath = useStore.getState().vaultPat
 
 type Listener = (name: string, data: Record<string, unknown>) => void;
 const listeners = new Set<Listener>();
-/** What the picker did (switched, created, renamed, deleted, madeProject), for the plugin's events. */
+/** What the picker did (switched, created, renamed, deleted), for the plugin's events. */
 export function onPickerEvent(fn: Listener): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);
@@ -115,16 +138,6 @@ export async function removeRow(r: FolderRow, folderToo: boolean): Promise<Done>
     const other = usePicker.getState().rows.find((x) => x.rel !== r.rel && x.rel === x.repo);
     if (other) await openVaultAt(joinPath(m, other.repo));
   }
-  void loadRows().catch(() => {});
-  return { ok: true };
-}
-
-/** Give a plain vault its own conversation (a project thread in the chat pane). */
-export async function makeProject(r: FolderRow): Promise<Done> {
-  if (r.project) return { ok: false, error: `${r.name} is a project already` };
-  const out = await createProjectThread(r.name, { folder: r.rel }).catch(failed);
-  if (!out.ok) return { ok: false, error: out.error };
-  tell("madeProject", { name: r.name });
   void loadRows().catch(() => {});
   return { ok: true };
 }

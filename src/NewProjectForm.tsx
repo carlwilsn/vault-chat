@@ -1,6 +1,6 @@
 // "+ New project" in the left panel: its name, and it is a new folder of that name in the open folder, with a
-// conversation of its own (Carl, 2026-10-29: a project is a folder that has its own conversation). Any existing folder
-// becomes a project from the folder picker's ⋯ ("Make this a project").
+// conversation of its own (Carl, 2026-10-29: a project is a folder that has its own conversation). An existing folder
+// (in any vault) becomes a project by Carl's ask: box:chats openProject {folder}.
 import { useState } from "react";
 
 export function NewProjectForm({ onCreate, onCancel }: { onCreate: (name: string) => void; onCancel: () => void }) {

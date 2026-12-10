@@ -1,6 +1,6 @@
 // A project's folder on the box, from the laptop (src/boxFiles.ts, src/projects.ts createProjectThread,
 // src/NewProjectForm.tsx): a `box:` path is read and written through the box's routes (never this disk), any
-// other path through Tauri as before; "Make this a project" sends the folder, "+ New project" the name.
+// other path through Tauri as before; "+ New project" sends the name.
 // The box here is a small HTTP stand-in for server/http.ts's routes (the real routes: server/test/projectFolders.test.ts).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -85,14 +85,13 @@ test("any other path is this disk's, as before", async () => {
   assert.equal(await bf.readTextAt(local), "local\n");
 });
 
-test("Make this a project sends the folder (relative to the vault-chat folder); + New project sends the name", async () => {
+test("+ New project sends the name", async () => {
   const projects = await import("../../src/projects.ts");
   posts.length = 0;
-  assert.equal((await projects.createProjectThread("IEMS 469", { folder: "vaults/school2/IEMS 469" })).ok, true);
   assert.equal((await projects.createProjectThread("Lecture Tools")).ok, true);
   assert.deepEqual(
     posts.filter((p) => p.path.endsWith("/projects")).map((p) => p.body),
-    [{ folder: "vaults/school2/IEMS 469" }, { name: "Lecture Tools" }],
+    [{ name: "Lecture Tools" }],
   );
 });
 

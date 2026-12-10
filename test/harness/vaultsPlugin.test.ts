@@ -1,6 +1,6 @@
 // Track 1: the title bar's vault picker is a plugin (src/plugins/vaults, app/vaults). It mounts through the plugin host
 // under the supervisor's records like the chat list and the composer; it offers the vaults, the open one and its menu as
-// state, and open / create / rename / delete / makeProject / openMenu / closeMenu as actions, so the agent reaches it
+// state, and open / create / rename / delete / openMenu / closeMenu as actions (a row's ⋯ offers only what can succeed), so the agent reaches it
 // through PluginRead / PluginAct. Turned off or failing, a minimal built-in picker stands in (src/VaultPicker.tsx
 // VaultPickerFallback: open a vault, nothing else); while the records are unknown the picker itself is drawn.
 import { test, after } from "node:test";
@@ -78,17 +78,17 @@ test("mounted through the host, it draws the picker and declares its offers", as
   const d = listOffers().find((p) => p.id === "app/vaults")!;
   assert.ok(d, "listed while it runs");
   assert.deepEqual(d.state.map((s) => s.name), ["vaults", "current", "menu"]);
-  assert.deepEqual(d.actions.map((a) => a.name), ["open", "create", "rename", "delete", "makeProject", "openMenu", "closeMenu"]);
-  assert.deepEqual(d.events.map((e) => e.name), ["switched", "created", "renamed", "deleted", "madeProject", "stateChanged"]);
+  assert.deepEqual(d.actions.map((a) => a.name), ["open", "create", "rename", "delete", "openMenu", "closeMenu"]);
+  assert.deepEqual(d.events.map((e) => e.name), ["switched", "created", "renamed", "deleted", "stateChanged"]);
 });
 
 test("read: the vaults with the open one marked, the current vault, the menu", async () => {
   const r = await readOffers("vaults");
   assert.equal(r.ok, true, r.error);
   assert.deepEqual(r.state!.vaults, [
-    { name: "physics", path: `${M}/vaults/physics`, open: false },
-    { name: "school2", path: `${M}/vaults/school2`, open: true },
-    { name: "vault-chat", path: `${M}/vaults/vault-chat`, open: false },
+    { name: "physics", path: `${M}/vaults/physics`, open: false, menu: [] },
+    { name: "school2", path: `${M}/vaults/school2`, open: true, menu: [] },
+    { name: "vault-chat", path: `${M}/vaults/vault-chat`, open: false, menu: [] },
   ]);
   assert.deepEqual(r.state!.current, { name: "school2", path: `${M}/vaults/school2` });
   assert.deepEqual(r.state!.menu, { open: false });
@@ -99,7 +99,8 @@ test("act: open the menu on screen, open a vault by name, and refusals say why",
   assert.equal(r.ok, true, r.error);
   await tick();
   assert.match(html(host), /data-el="vault-picker-menu"/);
-  assert.match(html(host), /data-el="picker-row-menu"/, "each row's ⋯ (Rename / Delete) is there");
+  // No box here: nothing on a row could succeed, so no row has a ⋯ (a button that could only error is not drawn).
+  assert.doesNotMatch(html(host), /data-el="picker-row-menu"/);
   r = await actOffers("vaults", "open", { name: "Physics" });
   assert.equal(r.ok, true, r.error);
   assert.equal(useStore.getState().vaultPath, `${M}/vaults/physics`);
@@ -112,6 +113,17 @@ test("act: open the menu on screen, open a vault by name, and refusals say why",
   r = await actOffers("vaults", "rename", { name: "physics", to: "phys" });
   assert.equal(r.ok, false);
   assert.match(r.error ?? "", /box is not connected/);
+});
+
+test("a row's ⋯ offers only what can succeed; never Make this a project", async () => {
+  const { rowMenu } = await import("../../src/plugins/vaults/model.ts");
+  const row = { rel: "vaults/research", name: "research", repo: "vaults/research", project: null };
+  // A synced vault is a repo of its own: Rename can't succeed there; Delete can, unless it is the box's main vault.
+  assert.deepEqual(rowMenu(row, { connected: true, main: "school2", repo: true }), ["delete"]);
+  assert.deepEqual(rowMenu({ ...row, name: "school2" }, { connected: true, main: "school2", repo: true }), []);
+  assert.deepEqual(rowMenu(row, { connected: true, main: "school2", repo: false }), ["rename", "delete"]);
+  assert.deepEqual(rowMenu(row, { connected: false, main: null, repo: true }), []);
+  assert.doesNotMatch(fs.readFileSync("src/plugins/vaults/Picker.tsx", "utf8"), /Make this a project|makeProject/);
 });
 
 test("turned off or failed: the plain picker opens a vault and says what happened; no rename or delete", () => {

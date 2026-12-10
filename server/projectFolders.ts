@@ -16,7 +16,7 @@ import { mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { writeAtomic } from "./atomic";
-import { conversationRoot, legacyProjectRoots } from "./context/config";
+import { conversationRoot, ctxConfig, legacyProjectRoots } from "./context/config";
 
 /** Credential locations in the user's home the agent never sees (hidden in both sandbox layers, denied to pi's own tools). */
 export const HOME_CREDENTIALS = [
@@ -55,6 +55,10 @@ export type FolderWalls = {
   home: string;
   /** Paths the agent never sees or must not write (a project folder may be neither inside nor around one). */
   protect: () => string[];
+  /** The other registered vaults' roots: their ordinary content is shared with every agent (bound read-write in every
+   *  sandbox, their .git and .vault-chat hidden), so a folder inside one may be a project even though the vault roots
+   *  around them are walled. */
+  vaults?: () => string[];
 };
 
 const walls = new Map<string, FolderWalls>();
@@ -72,7 +76,13 @@ export function wallsOf(vault: string): FolderWalls {
   if (hit) return hit;
   const home = process.env.HOME || homedir();
   const env = [process.env.VC_STATE_DIR, process.env.VC_SECRETS_DIR, process.env.VC_ENV_FILE, process.env.VC_TOKEN_FILE].filter((x): x is string => !!x);
-  return { home, protect: () => [...env, join(home, "vaults")] };
+  return { home, protect: () => [...env, join(home, "vaults")], vaults: () => {
+      try {
+        return ctxConfig().vaults?.() ?? [];
+      } catch {
+        return []; // no context configured: no other vault
+      }
+    } };
 }
 
 export function under(p: string, dir: string): boolean {
@@ -146,13 +156,22 @@ export function checkFolder(vault: string, raw: string, w: FolderWalls = wallsOf
   const vaultReal = realish(vault);
   // The vault itself (every project is a vault; a vault may be a project): its own root, already the agent's.
   if (abs === vaultReal) return { abs };
-  // Inside the vault (as projects always could be), away from its .git and .vault-chat.
-  const inVault = under(abs, vaultReal);
+  // Another registered vault: a folder inside it may be a project, the vault itself not (its .vault-chat holds that
+  // vault's own settings and stays private, and a project keeps its memory and rules in <folder>/.vault-chat).
+  const others = (w.vaults?.() ?? []).map((v) => realish(v)).filter((v) => v !== vaultReal);
+  const other = others.find((v) => abs === v);
+  if (other) {
+    const name = basename(other);
+    return { error: `${name} is a whole vault, and a whole vault can't be a project: make a folder inside it a project instead (e.g. ${tilde(other, home)}/<project name>)` };
+  }
+  // Inside the vault (as projects always could be) or inside another registered vault, away from its .git and .vault-chat.
+  const within = [vaultReal, ...others].find((v) => under(abs, v));
+  const inVault = within === vaultReal;
   for (const p of protectedPaths(vault, w)) {
-    if (inVault && !under(p, vaultReal) && under(vaultReal, p)) continue; // the vault's own root (~/vaults) holds it: fine
-    if (abs === p) return { error: `${tilde(abs, home)} is off limits: the agent never touches it` };
-    if (under(abs, p)) return { error: `${tilde(abs, home)} is inside ${tilde(p, home)}, which the agent never touches` };
-    if (under(p, abs)) return { error: `${tilde(abs, home)} holds ${tilde(p, home)}, which the agent never touches: choose a folder inside it` };
+    if (within && !under(p, within) && under(within, p)) continue; // the vault roots folder (~/vaults) holds it: fine
+    if (abs === p) return { error: `${tilde(abs, home)} is off limits: vault-chat keeps it private, so it can't be a project` };
+    if (under(abs, p)) return { error: `${tilde(abs, home)} is inside ${tilde(p, home)}, which vault-chat keeps private, so it can't be a project` };
+    if (under(p, abs)) return { error: `${tilde(abs, home)} holds ${tilde(p, home)}, which vault-chat keeps private: choose a folder inside it` };
   }
   if (!inVault && under(vaultReal, abs)) return { error: `${tilde(abs, home)} holds the vault: choose a folder inside it, or one beside it` };
   return { abs };

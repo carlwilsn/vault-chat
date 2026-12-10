@@ -348,6 +348,8 @@ export async function startEngine(b: EngineBoot): Promise<EngineHandle> {
     setFolderWalls(v.path, {
       home,
       protect: () => [b.stateDir, b.secretsDir, serverEnvFile(home), b.tokenPath, b.localStoragePath, b.pushSubsPath, ...vaultRoots.filter((r) => !underDir(home, r)), ...others()].filter(Boolean),
+      // The other registered vaults: their content is bound read-write here, so a folder in one may be a project.
+      vaults: () => content().folders,
     });
     const sandbox: Sandbox = {
       ...buildSandbox({

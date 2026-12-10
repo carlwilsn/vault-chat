@@ -1,5 +1,5 @@
 // The vault picker (app/vaults), moved unchanged from the title bar's src/VaultPicker.tsx: the vault folders, a
-// check on the open one, a row's ⋯ (or right-click) for Rename / Make this a project / Delete, New vault. What it does
+// check on the open one, a row's ⋯ (or right-click) for Rename / Delete (each only where it can succeed), New vault. What it does
 // is in ./model.ts, shared with its offers (./index.tsx) and the fallback.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -11,7 +11,6 @@ import {
   createVault,
   isOpenRow as isOpenRowOf,
   loadRows,
-  makeProject as makeProjectOf,
   removeRow,
   renameRow,
   setPickerOpen,
@@ -133,10 +132,6 @@ export function Picker() {
     if (!want || want === r.name) return;
     await act(() => renameRow(r, want));
   };
-  const makeProject = async (r: FolderRow) => {
-    setMenu(null);
-    await act(() => makeProjectOf(r));
-  };
   const remove = async (r: FolderRow, folderToo: boolean) => {
     if (await act(() => removeRow(r, folderToo))) setDeleting(null);
   };
@@ -206,20 +201,22 @@ export function Picker() {
                       </span>
                       <span className="truncate">{r.name}</span>
                     </button>
-                    <button data-offer="app/vaults.openMenu"
-                      data-el="picker-row-menu"
-                      title="More"
-                      aria-label={`Actions for ${r.name}`}
-                      aria-haspopup="menu"
-                      aria-expanded={menu?.rel === r.rel}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        showActions(r, e.currentTarget);
-                      }}
-                      className="h-6 w-6 shrink-0 flex items-center justify-center rounded hover:bg-accent text-muted-foreground"
-                    >
-                      <MoreHorizontal className="h-3.5 w-3.5" />
-                    </button>
+                    {!!r.menu?.length && (
+                      <button data-offer="app/vaults.openMenu"
+                        data-el="picker-row-menu"
+                        title="More"
+                        aria-label={`Actions for ${r.name}`}
+                        aria-haspopup="menu"
+                        aria-expanded={menu?.rel === r.rel}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          showActions(r, e.currentTarget);
+                        }}
+                        className="h-6 w-6 shrink-0 flex items-center justify-center rounded hover:bg-accent text-muted-foreground"
+                      >
+                        <MoreHorizontal className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     {menu?.rel === r.rel && createPortal(
                       <div
                         ref={actionRef}
@@ -245,17 +242,16 @@ export function Picker() {
                         onClick={(e) => e.stopPropagation()}
                         className="z-[60] py-1 rounded-md border border-border bg-popover text-popover-foreground shadow-md text-[12px]"
                       >
-                        <button data-offer="app/vaults.rename" role="menuitem" data-el="picker-rename" className={item} onClick={() => (setMenu(null), setRenaming({ rel: r.rel, value: r.name }))}>
-                          Rename
-                        </button>
-                        {!r.project && (
-                          <button data-offer="app/vaults.makeProject" role="menuitem" data-el="picker-make-project" disabled={busy} className={item} onClick={() => void makeProject(r)}>
-                            Make this a project
+                        {r.menu?.includes("rename") && (
+                          <button data-offer="app/vaults.rename" role="menuitem" data-el="picker-rename" className={item} onClick={() => (setMenu(null), setRenaming({ rel: r.rel, value: r.name }))}>
+                            Rename
                           </button>
                         )}
-                        <button data-offer="app/vaults.delete" role="menuitem" data-el="picker-delete" className={cn(item, "text-destructive")} onClick={() => (setMenu(null), setDeleting(r))}>
-                          Delete
-                        </button>
+                        {r.menu?.includes("delete") && (
+                          <button data-offer="app/vaults.delete" role="menuitem" data-el="picker-delete" className={cn(item, "text-destructive")} onClick={() => (setMenu(null), setDeleting(r))}>
+                            Delete
+                          </button>
+                        )}
                       </div>, document.body,
                     )}
                   </div>

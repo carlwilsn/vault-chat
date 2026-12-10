@@ -122,8 +122,14 @@ export function chatsNoun(ctl: ChatsCtl): Noun {
         run: (a) => ctl.restoreProject(s(a.project)),
       },
       openProject: {
-        description: "only when Carl asks in so many words (\"start a project for HW4\": create true; \"let's work on Physics\"; \"back to Main\": project \"main\"): makes or finds it, and his screens and a live call move to its thread. request: what he asked to be done there (that thread does it, not you)",
-        args: obj({ project: str("its name as Carl said it, or main"), create: { type: "boolean", description: "he asked to start (make) one" }, request: str("what he asked to be done there, in his words") }, ["project"]),
+        description: "only when Carl asks in so many words (\"start a project for HW4\": create true; \"let's work on Physics\"; \"back to Main\": project \"main\"): makes or finds it, and his screens and a live call move to its thread. A name makes a new folder in this vault; folder (a full path, or vault plus a folder in it; a new folder inside a vault is made) puts it anywhere else, e.g. in another vault. A vault itself is never a project: a folder inside it. request: what he asked to be done there (that thread does it, not you)",
+        args: obj({
+          project: str("its name as Carl said it, or main (a name, never a path: a path goes in folder)"),
+          folder: str("the project's folder: a full path on the box, or with vault a folder in that vault"),
+          vault: str("a vault's name: folder is inside it"),
+          create: { type: "boolean", description: "he asked to start (make) one" },
+          request: str("what he asked to be done there, in his words"),
+        }),
         run: (a) => ctl.openProject(a),
       },
       compact: {

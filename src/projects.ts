@@ -3,7 +3,7 @@
 // A project is a folder with a conversation of its own (server/context/projects.ts): its thread
 // (project-<slug>), its folder (the thread's cwd: AGENTS.md, .vault-chat/project-memory.md, .vault-chat/rules.md).
 // Main and the projects are the box's, whatever folder is open here (GET /projects lists the global registry).
-// Only Carl makes projects ("Make this a project" on a folder, "+ New project"): no agent tool does on
+// Only Carl makes projects ("+ New project", or his ask through box:chats openProject): no agent tool does on
 // its own. Without a box the older local form (agent-projects/<slug>/project.md) is read and written here.
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, type FileEntry } from "./store";
@@ -224,18 +224,16 @@ export function openThread(id: string, title?: string): void {
  */
 export async function createProjectThread(
   name: string,
-  where: { folder?: string } = {},
 ): Promise<{ ok: true; id: string; slug: string } | { ok: false; error: string }> {
   const vault = useStore.getState().vaultPath;
   const want = name.trim();
-  if (!vault || (!want && !where.folder)) return { ok: false, error: "no name" };
+  if (!vault || !want) return { ok: false, error: "no name" };
   const link = await boxLinkFor(vault);
   let slug: string;
   let title = want;
-  if (!link && where.folder) return { ok: false, error: "a project needs the box connected" };
   if (link) {
-    // "Make this a project" (`folder`: relative to the vault-chat folder) or a new folder of that name in the open vault.
-    const r = await boxPost(link, "/projects", where.folder ? { folder: where.folder } : { name: want });
+    // A new folder of that name in the open vault.
+    const r = await boxPost(link, "/projects", { name: want });
     if (!r.ok) return { ok: false, error: r.error ?? "the box refused" };
     slug = String(r.data?.slug ?? slugify(want));
     title = String(r.data?.name ?? want);

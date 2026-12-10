@@ -67,6 +67,7 @@ import { proposeEditSpec } from "./proposeEdit";
 import { capabilitiesOf, capabilityNote } from "./capabilities";
 import { randomUUID } from "node:crypto";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { homedir } from "node:os";
 import { projectFolderOf, reviveFolder } from "../projectFolders";
 import { deleteFolder, folderOpsWalls } from "../folderOps";
 import { answerReview, cloneDirOf, ensureClone, isGatedProject, pendingReview } from "../projectChanges";
@@ -1493,8 +1494,16 @@ export class Engine {
       start: async (text, place) => {
         if (!text) return { ok: false, text: "start needs text: the whole message (the new chat has none of this context). Nothing was made." };
         const main = !place || place.toLowerCase() === "main";
-        const p = main ? null : findProject(place);
-        if (!main && !p) return { ok: false, text: `No project "${place}" (only Carl makes projects). Nothing was made.` };
+        // place: a project's name or slug, or its folder (a full path on the box).
+        const atFolder = !main && /[\\/]/.test(place) ? resolve(place.startsWith("~/") ? join(process.env.HOME || homedir(), place.slice(2)) : place) : null;
+        const p = main ? null : atFolder ? (listProjects().find((x) => resolve(x.folder) === atFolder) ?? null) : findProject(place);
+        if (!main && !p)
+          return {
+            ok: false,
+            text: atFolder
+              ? `${place} is not a project's folder. Nothing was made. To work there, box:chats openProject {folder: "${place}", create: true, request} makes it a project (only when Carl asked for one) and its thread does the work.`
+              : `No project "${place}" (only Carl makes projects). Nothing was made.`,
+          };
         const id = `chat-${randomUUID().slice(0, 12)}`;
         const r = await this.message({ convId: id, text, via: "handoff", ...(p ? { project: p.slug } : {}) });
         if (!r || r.error) return { ok: false, text: `Not started: ${String(r?.error ?? "no answer")}.` };
