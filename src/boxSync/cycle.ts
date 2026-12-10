@@ -1001,6 +1001,9 @@ async function cycle(git: Git, vault: string, push: boolean): Promise<BoxSyncRep
       masterMoved = true;
       fail(gate.error);
     }
+    // The gate may have committed a file over 50 MB (a file edited since step 1) and saved its LFS debt: `st` was read
+    // before that, and writing its older list back would drop the debt, so those bytes would never be sent to the box.
+    st.lfs_owed = (await loadState(repo)).lfs_owed;
     await saveState(repo, st);
   }
   r.conflict = st.conflict;
