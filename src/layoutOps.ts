@@ -9,7 +9,7 @@ import { useStore } from "./store";
 import { onZoomMoved } from "./plugins/viewer/zoom";
 import { PANE_SIDES, relToVault, sideOf } from "./paneLayout";
 import { readForPane } from "./boxFiles";
-import { SPOTS, spotName, rectEq, zoomTile, closeTile, ensureChatTile, ensureTilesStarted, fileTilesInPlace, fillTile, findLeaf, findSlot, focusTile, moveTile, newChatAt, openAt, openBeside, openFilling, placeTile, restoreTiles, restoredFrom, setSplit, takeMigration, tileAtSide, tilesFromLegacy, tileOfPane, tilesForLayout, useTiles, type Rect, type SavedTiles, type TileWhat } from "./tiles";
+import { SPOTS, spotName, rectEq, zoomTile, setWebBar, closeTile, ensureChatTile, ensureTilesStarted, fileTilesInPlace, fillTile, findLeaf, findSlot, focusTile, moveTile, newChatAt, openAt, openBeside, openFilling, placeTile, restoreTiles, restoredFrom, setSplit, takeMigration, tileAtSide, tilesFromLegacy, tileOfPane, tilesForLayout, useTiles, type Rect, type SavedTiles, type TileWhat } from "./tiles";
 import type { HostLayout, LayoutOp, LayoutOpResult, LayoutResult, PaneSide, WebPageSeen } from "./layoutTypes";
 import { isPicking, isWebAddress, navigateWebPane, openWebInPane, paneKey, webPageAct } from "./webPane";
 import { signOutOfSites } from "./webProfile";
@@ -19,7 +19,7 @@ import { closeWindow, openWindow } from "./newWindow";
 import { isSecondWindow, windowNo } from "./windowKind";
 export type { HostLayout, LayoutOp, LayoutOpResult, LayoutResult, WebPageSeen } from "./layoutTypes";
 
-export const LAYOUT_OPS = ["openLeftPanel", "closeLeftPanel", "openRightPanel", "closeRightPanel", "closePane", "openInPane", "webPage", "split", "focus", "chatSidebar", "resize", "signOutOfSites", "moveTile", "zoom", "page", "newChat", "autoHideTitleBar", "newWindow", "closeWindow", "background"] as const;
+export const LAYOUT_OPS = ["openLeftPanel", "closeLeftPanel", "openRightPanel", "closeRightPanel", "closePane", "openInPane", "webPage", "split", "focus", "chatSidebar", "resize", "signOutOfSites", "moveTile", "zoom", "page", "newChat", "autoHideTitleBar", "webBar", "newWindow", "closeWindow", "background"] as const;
 
 /** The outer split's own resize (Allotment's, registered by src/App.tsx): what dragging a sash does, in pixels per column. */
 let outerResize: ((sizes: number[]) => void) | null = null;
@@ -248,7 +248,7 @@ export function readLayout(measure: () => Pick<HostLayout, "viewport" | "sizes">
   // picking: its Select is on, waiting for Carl's click on the page.
   const content = (f: string, key: string) =>
     isWebAddress(f)
-      ? { url: f, ...(s.webTitles[f] ? { title: s.webTitles[f] } : {}), ...(s.webPages[f] ? { page: s.webPages[f] } : {}), ...(isPicking(key) ? { picking: true } : {}) }
+      ? { url: f, ...(s.webTitles[f] ? { title: s.webTitles[f] } : {}), ...(s.webPages[f] ? { page: s.webPages[f] } : {}), ...(isPicking(key) ? { picking: true } : {}), ...(barHiddenOf(key) ? { barHidden: true } : {}) }
       : { file: relToVault(vault, f) };
   // Two or more files: in place order (the tiles'), "left" and "right" the first two (src/tiles.ts tileAtSide).
   const inPlace = fileTilesInPlace().map((l) => s.panes.find((p) => p.id === l.content.paneId)).filter((p): p is (typeof s.panes)[number] => !!p);
@@ -282,6 +282,9 @@ export function readLayout(measure: () => Pick<HostLayout, "viewport" | "sizes">
     ...(s.webBackground.length ? { background: s.webBackground } : {}),
   };
 }
+
+/** A web pane's tile has its title row hidden (src/tiles.ts setWebBar). */
+const barHiddenOf = (key: string) => !!findSlot(useTiles.getState().slots, tileOfPane(key === paneKey(null) ? null : key)?.id ?? null)?.barHidden;
 
 const sideOk = (v: unknown): v is PaneSide => PANE_SIDES.includes(v as PaneSide);
 const done = (note?: string) => ({ ok: true, ...(note ? { note } : {}) });
@@ -450,6 +453,14 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
       if (typeof op.on !== "boolean") return no("autoHideTitleBar needs on: true or false");
       if ((setting("titleBarAutoHide") === true) === op.on) return done(`the title bar was already ${op.on ? "auto-hidden" : "shown"}`);
       const why = await saveSetting("titleBarAutoHide", op.on);
+      return why ? no(why) : done();
+    }
+    case "webBar": {
+      // As the web tile's title row right-click Hide bar / Show bar.
+      if (typeof op.hidden !== "boolean") return no("webBar needs hidden: true or false");
+      if (op.pane !== undefined && !sideOk(op.pane)) return no('webBar\'s pane is "left" or "right"');
+      const id = op.tile ?? (op.pane ? tileAtSide(op.pane)?.id : useTiles.getState().focused) ?? null;
+      const why = setWebBar(id, op.hidden);
       return why ? no(why) : done();
     }
     case "chatSidebar": {

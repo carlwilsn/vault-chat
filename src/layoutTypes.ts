@@ -33,6 +33,9 @@ export type LayoutOp =
   | { op: "zoom"; tile?: string; zoom: number | "in" | "out" | "reset" }
   /** The title bar auto-hidden (on) or always shown (off): the same setting as its right-click menu. */
   | { op: "autoHideTitleBar"; on: boolean }
+  /** A web tile's title row hidden (the page fills the tile; a small handle in its corner shows the row on hover) or
+   *  shown, as the row's right-click Hide bar / Show bar. tile left out: the focused tile; pane: a split's side. */
+  | { op: "webBar"; hidden: boolean; tile?: string; pane?: PaneSide }
   /** A new chat: tile (a chat tile): in its place (its project or Main), replacing that tile's chat, as its New chat;
    *  else in place ("main" or a project's slug; left out: where Carl is) at spot (left out: where new things go), as
    *  "+ New chat" or a project row dropped there. */
@@ -101,7 +104,7 @@ export type HostLayout = {
   direction: "side-by-side" | "stacked" | null;
   /** The viewer's panes, in order (one entry when there is no split, none when nothing is open): a vault file
    *  (vault-relative) or a web page (its address now, and its title when known). */
-  panes: ({ side: PaneSide | "single"; active: boolean } & ({ file: string } | { url: string; title?: string; page?: WebPageSeen; picking?: boolean }))[];
+  panes: ({ side: PaneSide | "single"; active: boolean } & ({ file: string } | { url: string; title?: string; page?: WebPageSeen; picking?: boolean; /** its tile's title row hidden (webBar) */ barHidden?: boolean }))[];
   /** The file the viewer is on (the active pane's; null when that is a web page). */
   currentFile: string | null;
   /** The web page the viewer is on, when the active pane holds one. */

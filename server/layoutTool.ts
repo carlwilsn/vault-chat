@@ -12,7 +12,7 @@ import { waitAck, type Ack } from "./show";
 import { loopbackUrl } from "./devProxy";
 import { controlDown, laptopElsewhere, noteAnswer, unansweredNote, vaultName } from "./deviceLink";
 
-const OPS = ["openLeftPanel", "closeLeftPanel", "openRightPanel", "closeRightPanel", "closePane", "openInPane", "webPage", "split", "focus", "chatSidebar", "resize", "signOutOfSites", "openChat", "moveTile", "zoom", "newChat", "autoHideTitleBar", "page", "newWindow", "closeWindow", "background"] as const;
+const OPS = ["openLeftPanel", "closeLeftPanel", "openRightPanel", "closeRightPanel", "closePane", "openInPane", "webPage", "split", "focus", "chatSidebar", "resize", "signOutOfSites", "openChat", "moveTile", "zoom", "newChat", "autoHideTitleBar", "webBar", "page", "newWindow", "closeWindow", "background"] as const;
 // The viewer's Snap spots (src/tiles.ts SPOTS), and full: the whole viewer. No stacking: a tile covered by a move or
 // an open closes.
 const SPOTS = ["full", "left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right", "left-third", "middle-third", "right-third", "top-left-third", "bottom-left-third", "top-middle-third", "bottom-middle-third", "top-right-third", "bottom-right-third"];
@@ -73,6 +73,12 @@ function parseOps(a: Record<string, unknown>): Op[] | string {
     if (action === "autoHideTitleBar") {
       if (typeof o.on !== "boolean") return "autoHideTitleBar needs on: true or false.";
       out.push({ op: action, on: o.on });
+      continue;
+    }
+    if (action === "webBar") {
+      if (typeof o.hidden !== "boolean") return "webBar needs hidden: true or false (tile: a web tile's id; left out: the focused tile; or pane).";
+      if (o.pane !== undefined && o.pane !== "left" && o.pane !== "right") return 'webBar: pane is "left" or "right".';
+      out.push({ op: action, hidden: o.hidden, ...(typeof o.tile === "string" ? { tile: o.tile } : {}), ...(o.pane !== undefined ? { pane: o.pane } : {}) });
       continue;
     }
     if (action === "newWindow") {

@@ -557,6 +557,28 @@ test("zoom (Carl 11-25): Ctrl+= / Ctrl+- / Ctrl+0 and the agent's zoom are one o
   assert.equal(r.ok, false);
 });
 
+test("webBar (Carl 12-10): a web tile's title row hidden and shown by one op; tiles[] and panes[] say it; a file tile refuses; it is kept with the tile", async () => {
+  const alive = () => true;
+  const fx = { add: (_n: string, f: () => void) => f } as any;
+  const api = createHostApi(appHostBackend, fx, alive, (f) => f);
+  const { snapshotTiles } = await import("../../src/tiles.ts");
+  let r = await api.layout.apply([{ op: "openInPane", path: "a.md", pane: "left" }, { op: "openInPane", url: "https://example.com/w", pane: "right" }]);
+  const tiles = (l: any) => l.tiles as any[];
+  const web = tiles(r.layout).find((t) => t.file === "https://example.com/w").tile;
+  const md = tiles(r.layout).find((t) => t.file?.endsWith("a.md")).tile;
+  r = await api.layout.apply({ op: "webBar", tile: web, hidden: true });
+  assert.equal(r.ok, true);
+  assert.equal(tiles(r.layout).find((t) => t.tile === web).barHidden, true);
+  assert.equal((r.layout.panes as any[]).find((p) => p.url === "https://example.com/w").barHidden, true);
+  assert.equal(snapshotTiles((p) => p).tiles.find((t) => t.file === "https://example.com/w")!.barHidden, true, "kept with the tile");
+  r = await api.layout.apply({ op: "webBar", tile: md, hidden: true });
+  assert.equal(r.ok, false, "a file tile has no web bar");
+  r = await api.layout.apply({ op: "webBar", pane: "right", hidden: false });
+  assert.equal(r.ok, true);
+  assert.equal(tiles(r.layout).find((t) => t.tile === web).barHidden, undefined);
+  assert.equal((r.layout.panes as any[]).find((p) => p.url === "https://example.com/w").barHidden, undefined);
+});
+
 test("the docked chat panel (Carl 11-26): the list overlay alone, a closed tile's neighbours fill in, the dock's chat moves into a tile and Ctrl+Shift+B opens a new one", async () => {
   const alive = () => true;
   const fx = { add: (_n: string, f: () => void) => f } as any;
