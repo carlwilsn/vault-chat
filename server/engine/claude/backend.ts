@@ -1454,8 +1454,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         this.limitAt = Date.now();
         this.emit("rateLimit", this.limit);
         // The plan usage the context ring shows, kept from every turn (no request).
-        notePlanLimit({ rateLimitType: e.kindOfLimit, utilization: e.utilization, resetsAt: e.resetsAt });
-        for (const [k, w] of Object.entries(e.windows ?? {})) notePlanLimit({ rateLimitType: k, utilization: w.utilization, resetsAt: w.resetsAt });
+        notePlanLimit({ rateLimitType: e.kindOfLimit, utilization: e.utilization, resetsAt: e.resetsAt, windows: e.windows });
         return;
       case "done": {
         // Every turn is a check of the sign-in: one the API refused says so (the

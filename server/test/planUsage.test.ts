@@ -115,8 +115,9 @@ describe("plan usage", () => {
     };
     const a = await planUsage(TOKEN, f);
     expect(a.source).toBe("headers");
-    // Headers with no 5-hour figures: no window running.
-    expect(a.fiveHour).toEqual({ percent: 0, resetsAt: null });
+    // Headers with no 5-hour figures: not reported (null), not "no window running"; and which headers came is kept.
+    expect(a.fiveHour).toBeNull();
+    expect(a.reported?.headers).toEqual(["7d-utilization"]);
     forgetPlanUsage({ keepBackoff: true });
     await planUsage(TOKEN, f);
     expect(urls.filter((u) => u.endsWith("/api/oauth/usage")).length).toBe(1);
@@ -134,6 +135,17 @@ describe("plan usage", () => {
       expect(x.fiveHour).toEqual({ percent: 41, resetsAt: Math.floor(reset / 1000) * 1000 });
     }
     expect(again.weekly?.percent).toBe(10);
+  });
+
+  it("a turn's event keeps every window it carries and which ones it carried", () => {
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    notePlanLimit({ rateLimitType: "seven_day", utilization: 0.28, resetsAt: reset, windows: { five_hour: { utilization: 0.12, resetsAt: reset } } });
+    notePlanLimit({ rateLimitType: "seven_day", utilization: 0.29, resetsAt: reset });
+    return planUsage(TOKEN, async () => new Response("{}", { status: 500 })).then((u) => {
+      expect(u.fiveHour?.percent).toBe(12);
+      expect(u.weekly?.percent).toBe(29);
+      expect(u.reported?.turn).toEqual(["seven_day"]);
+    });
   });
 
   it("a token the usage endpoint refuses (no profile scope) goes straight to the headers next time", async () => {

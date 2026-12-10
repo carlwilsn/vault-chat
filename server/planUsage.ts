@@ -31,6 +31,12 @@ export type PlanUsage = {
   at: number;
   /** When a turn's rate-limit event last updated a figure. */
   turnAt?: number;
+  /**
+   * What Anthropic reported, for the record (names only): the rate-limit headers of the last header read
+   * (anthropic-ratelimit-unified-…, e.g. "7d-utilization") and the windows the last turn's event carried. With no
+   * "5h-…" in either, the 5-hour window is not reported to this sign-in: fiveHour is null and the popover says so.
+   */
+  reported?: { headers?: string[]; turn?: string[] };
   source: "usage" | "headers" | null;
   error?: string;
 };
@@ -138,8 +144,18 @@ export function fromHeaders(h: { get(name: string): string | null }): Figures | 
  * A turn's rate-limit event (Claude Code's SDKRateLimitInfo: rateLimitType, utilization 0-1, resetsAt in
  * seconds): that window's figure, kept at once. Other kinds (overage) say nothing about a window shown here.
  */
-export function notePlanLimit(info: { rateLimitType?: unknown; utilization?: unknown; resetsAt?: unknown } | null | undefined, now = Date.now()): void {
+type LimitInfo = { rateLimitType?: unknown; utilization?: unknown; resetsAt?: unknown };
+export function notePlanLimit(info: (LimitInfo & { windows?: Record<string, LimitInfo> }) | null | undefined, now = Date.now()): void {
   if (!info) return;
+  // Every window the event carries (unifiedWindows), not only the one it names; and which ones those were.
+  const windows = Object.entries(info.windows ?? {});
+  const kinds = [...new Set([...(info.rateLimitType ? [String(info.rateLimitType)] : []), ...windows.map(([k]) => k)])];
+  if (kinds.length) keep({ ...(cached ?? { fiveHour: null, weekly: null, at: 0, source: null }), reported: { ...cached?.reported, turn: kinds } });
+  noteWindow(info, now);
+  for (const [k, w] of windows) noteWindow({ rateLimitType: k, utilization: w.utilization, resetsAt: w.resetsAt }, now);
+}
+
+function noteWindow(info: LimitInfo, now: number): void {
   const w = win(info.utilization, info.resetsAt, 100);
   if (!w) return;
   const base: PlanUsage = cached ?? { fiveHour: null, weekly: null, at: 0, source: null };
@@ -220,11 +236,17 @@ async function ask(token: string, f: Fetch): Promise<PlanUsage> {
       signal: AbortSignal.timeout(15_000),
     });
     const u = fromHeaders(r.headers);
+    const names: string[] = [];
+    r.headers.forEach((_v, k) => {
+      const m = /^anthropic-ratelimit-unified-(.+)$/i.exec(k);
+      if (m) names.push(m[1]!.toLowerCase());
+    });
     // The headers carry no per-model limit or extra usage: the last ones the endpoint gave stay. Without 5h headers,
-    // the 5-hour window a turn reported stays while its reset is ahead (12-09: every refresh wrote "not started"
-    // over it); none: not started.
+    // the 5-hour window a turn reported stays while its reset is ahead; none: null, not reported (12-10: a setup-token's
+    // headers carry only the 7d figures, and "not started" all day was false).
     const keptFive = cached?.fiveHour?.resetsAt && cached.fiveHour.resetsAt > now ? cached.fiveHour : null;
-    if (u) return { ...u, fiveHour: u.fiveHour ?? keptFive ?? { percent: 0, resetsAt: null }, ...(cached?.scoped ? { scoped: cached.scoped } : {}), ...(cached?.extra ? { extra: cached.extra } : {}), ...(cached?.turnAt ? { turnAt: cached.turnAt } : {}), at: now, source: "headers" };
+    const reported = { ...cached?.reported, headers: names.sort() };
+    if (u) return { ...u, fiveHour: u.fiveHour ?? keptFive, ...(cached?.scoped ? { scoped: cached.scoped } : {}), ...(cached?.extra ? { extra: cached.extra } : {}), ...(cached?.turnAt ? { turnAt: cached.turnAt } : {}), reported, at: now, source: "headers" };
     why = `${why}; messages ${r.status} without rate-limit headers`;
   } catch (e) {
     why = `${why}; messages: ${(e as Error).name}`;

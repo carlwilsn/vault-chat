@@ -91,12 +91,15 @@ const current = (w: Window | null, now: number): Window | null => (w && w.resets
 const winText = (w: Window | null, now: number) => (w ? `${Math.round(w.percent)}%${w.resetsAt ? ` · ${resetsAt(w.resetsAt, now)}` : ""}` : "—");
 
 /** The plan's rows, as the popover draws them (label, figures, bar). Exported for tests. */
-export function planRows(u: Usage, now = Date.now()): { label: string; value: string; percent: number | null }[] {
-  const rows: { label: string; value: string; percent: number | null }[] = [];
+export function planRows(u: Usage, now = Date.now()): { label: string; value: string; percent: number | null; note?: string }[] {
+  const rows: { label: string; value: string; percent: number | null; note?: string }[] = [];
   const five = current(u.fiveHour, now);
+  // None: Anthropic did not report it (the box's sign-in, a setup-token, gets only the weekly figures back), which is
+  // not the same as no window running (12-10: "not started" all day was false).
+  if (!five) rows.push({ label: "5-hour window", value: "—", percent: null, note: "Anthropic doesn't report the 5-hour window to this sign-in (a setup-token): only the weekly figures come back." });
   // No 5-hour window running: it starts with the next message.
-  const idle = !five || (!five.resetsAt && five.percent === 0);
-  rows.push({ label: "5-hour window", value: idle ? "not started" : winText(five, now), percent: idle ? 0 : five.percent });
+  else if (!five.resetsAt && five.percent === 0) rows.push({ label: "5-hour window", value: "not started", percent: 0 });
+  else rows.push({ label: "5-hour window", value: winText(five, now), percent: five.percent });
   const week = current(u.weekly, now);
   rows.push({ label: "Weekly", value: winText(week, now), percent: week?.percent ?? null });
   for (const s of u.scoped ?? []) {
@@ -123,9 +126,9 @@ export function asOf(u: Usage, now = Date.now()): string {
 const fmtTokens = (n: number) => (n < 1000 ? String(n) : n < 100_000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n / 1000)}k`);
 
 /** One line (label left, figures right) and its thin bar, as in Carl's approved mockup. */
-function Row({ label, value, percent, first }: { label: string; value: string; percent: number | null; first?: boolean }) {
+function Row({ label, value, percent, first, note }: { label: string; value: string; percent: number | null; first?: boolean; note?: string }) {
   return (
-    <div data-el="usage-row">
+    <div data-el="usage-row" title={note}>
       <div className={`${first ? "mt-1.5" : "mt-2"} flex items-baseline justify-between gap-3 text-[11px] text-muted-foreground`}>
         <span>{label}</span>
         <span className="tabular-nums">{value}</span>
@@ -194,7 +197,7 @@ export function UsagePopover({ ring, used, limit, known, title, scope = null }: 
             {usage && hasFigures(usage) ? (
               <>
                 {planRows(usage, now).map((r, i) => (
-                  <Row key={r.label} first={i === 0} label={r.label} value={r.value} percent={r.percent} />
+                  <Row key={r.label} first={i === 0} label={r.label} value={r.value} percent={r.percent} note={r.note} />
                 ))}
                 {asOf(usage, now) && <div className="mt-1.5 text-[10.5px] text-muted-foreground/80" data-el="usage-as-of">{asOf(usage, now)}</div>}
               </>

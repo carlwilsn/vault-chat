@@ -11,10 +11,13 @@ const { asOf, planRows } = await import("../../src/UsagePopover.tsx");
 
 const NOW = Date.parse("2026-11-24T18:00:00Z");
 
-test("no running 5-hour window reads 'not started', not a dash", () => {
+test("no running 5-hour window reads 'not started'; one Anthropic doesn't report reads a dash that says so", () => {
   const rows = planRows({ fiveHour: { percent: 0, resetsAt: null }, weekly: { percent: 40, resetsAt: null } }, NOW);
   assert.deepEqual(rows[0], { label: "5-hour window", value: "not started", percent: 0 });
-  assert.equal(planRows({ fiveHour: null, weekly: { percent: 1, resetsAt: null } }, NOW)[0]!.value, "not started");
+  const unreported = planRows({ fiveHour: null, weekly: { percent: 1, resetsAt: null } }, NOW)[0]!;
+  assert.equal(unreported.value, "—");
+  assert.equal(unreported.percent, null);
+  assert.match(unreported.note!, /doesn't report the 5-hour window/);
   // A kept window whose reset has passed is over: not started either.
   assert.equal(planRows({ fiveHour: { percent: 90, resetsAt: NOW - 1000 }, weekly: null }, NOW)[0]!.value, "not started");
   assert.match(planRows({ fiveHour: { percent: 37.4, resetsAt: NOW + 3600_000 }, weekly: null }, NOW)[0]!.value, /^37% · resets /);
