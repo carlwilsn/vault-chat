@@ -198,10 +198,17 @@ export type ClaudeBackendOptions = {
    * workers and shells, to the next server instead of ending them (handOver, and the next server's start).
    */
   relay?: RelayHost;
+  /**
+   * When Carl's saved keys last changed (server/keys.ts keysChangedAt), and their names now: a session's environment
+   * is fixed when its process starts, so one started before a change is restarted (resumed) as soon as nothing runs in
+   * it, and told the names. Absent: keys never change under a session (tests).
+   */
+  keysChangedAt?: () => number;
+  keyNames?: () => string[];
 };
 
 /** One session handed to the next server (handOver): its relay, the last line read, and its background work. */
-type HandedOver = { threadId: string; relay: string; from: number; translator: TranslatorSnapshot };
+type HandedOver = { threadId: string; relay: string; from: number; translator: TranslatorSnapshot; envAt?: number };
 
 /** What survives a restart for one thread. */
 type ThreadState = {
@@ -216,6 +223,8 @@ type ThreadState = {
   file: string;
   /** How far the "you" layer has been told to this thread (see youLayer). */
   youUntil?: number;
+  /** The key change (keysChangedAt) this thread has been told of; its instructions name the keys as they were then. */
+  keysToldAt?: number;
 };
 
 /** One message pushed into a session's input, and the user entry it will become. */
@@ -245,6 +254,10 @@ type Live = {
   memory: MemoryMark;
   /** The thinking level this session was last set to (the voice turns it off). */
   thinking?: string;
+  /** When its process's environment (keys included) was read: 0 when unknown (handed over by an older server). */
+  envAt: number;
+  /** The key change it was told it cannot use yet (it had work running), so that is said once. */
+  keysNoted?: number;
 };
 
 /** Thread ids this backend owns. The router needs no state to tell them apart. */
@@ -627,7 +640,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       }
       const d = await l.session.detach();
       if (!d) continue;
-      rows.push({ threadId: l.id, relay: d.id, from: d.from, translator: l.translator.snapshot() });
+      rows.push({ threadId: l.id, relay: d.id, from: d.from, translator: l.translator.snapshot(), envAt: l.envAt });
       this.live.delete(l.id);
       void l.revoke?.().catch(() => undefined);
     }
@@ -656,7 +669,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     const threadId = `${CLAUDE_THREAD_PREFIX}${randomUUID()}`;
     mkdirSync(this.o.feedSessionsDir, { recursive: true });
     const file = newSessionFile(join(this.o.feedSessionsDir, `${threadId}.jsonl`), o.cwd);
-    this.threads[threadId] = { sessionId: null, cwd: o.cwd, model: o.model, ...(o.effort ? { effort: o.effort } : {}), instructions: o.instructions, file };
+    this.threads[threadId] = { sessionId: null, cwd: o.cwd, model: o.model, ...(o.effort ? { effort: o.effort } : {}), instructions: o.instructions, file, keysToldAt: this.o.keysChangedAt?.() ?? 0 };
     this.save();
     return { threadId, ref: file };
   }
@@ -1114,7 +1127,13 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
   private async openNow(threadId: string, attach?: HandedOver): Promise<Live | null> {
     const t = this.threads[threadId];
     if (!t) return null;
-    const existing = this.live.get(threadId);
+    let existing = this.live.get(threadId);
+    // Started before Carl's keys changed and nothing runs in it: resumed with the keys as they are now.
+    if (existing && !existing.session.closed && this.keysStale(existing) && this.restartable(existing)) {
+      this.log(`restarting ${threadId}: Carl's keys changed since its process started`);
+      this.closeLive(threadId);
+      existing = undefined;
+    }
     if (existing && !existing.session.closed) {
       existing.lastUsed = Date.now();
       return existing;
@@ -1125,6 +1144,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     // Rewritten at each session start, so a near-cap reminder and the import are current.
     const memory = writeClaudeMd(this.o.paths.configDir, this.o.vault);
     const translator = new ClaudeTranslator();
+    const openedAt = Date.now();
     // A session the last server handed over: what it knew of the process's background work.
     if (attach) translator.restore(attach.translator);
     const so: ConstructorParameters<typeof ClaudeSession>[0] = {
@@ -1203,10 +1223,10 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       onPrompt: async () => {
         const live = this.live.get(threadId);
         if (!live) return "";
+        const keys = this.keysNote(threadId, live);
         const update = memoryUpdate(this.o.vault, live.memory);
-        if (!update) return "";
-        live.memory = update.mark;
-        return update.text;
+        if (update) live.memory = update.mark;
+        return [keys, update?.text ?? ""].filter(Boolean).join("\n\n");
       },
       onMessage: (m) => {
         if (this.live.get(threadId)?.session === session) this.onMessage(threadId, m);
@@ -1221,6 +1241,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     // A new chat takes the parked process (warmSpare): no process start, tool load or MCP handshake before its first
     // word. Anything else (a resumed session, no spare for its folder, a refused claim) starts as before.
     let session: ClaudeSession | null = null;
+    const spareEnvAt = this.spare?.envAt ?? 0;
     const spare = !t.sessionId && !attach ? await this.takeSpare(t.cwd) : null;
     if (spare) {
       const t0 = Date.now();
@@ -1228,7 +1249,10 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       this.log(`spare ${session ? "claimed" : "refused"} for ${threadId} in ${Date.now() - t0} ms`);
     }
     if (!session) session = new ClaudeSession(so);
-    const live: Live = { id: threadId, session, translator, turnId: null, lastUsed: Date.now(), pending: new Map(), revoke: tools?.revoke ?? null, refreshTools: tools?.refresh ?? null, memory };
+    // When its environment was read: a claimed spare's at its prewarm, a handed-over process's on the server that
+    // started it (0: unknown), else now (so.env above).
+    const envAt = session === spare ? spareEnvAt : attach ? (attach.envAt ?? 0) : openedAt;
+    const live: Live = { id: threadId, session, translator, turnId: null, lastUsed: Date.now(), pending: new Map(), revoke: tools?.revoke ?? null, refreshTools: tools?.refresh ?? null, memory, envAt };
     this.live.set(threadId, live);
     if (session !== spare) session.start();
     // Attached, the CLI still has the last server's tools (its MCP server is gone with it): this server's, in their place.
@@ -1248,13 +1272,14 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
   }
 
   /** A parked Claude Code process for the next new chat in a folder (one at a time; ClaudeSession.prewarm). */
-  private spare: { cwd: string; session: ClaudeSession; ready: Promise<boolean> } | null = null;
+  private spare: { cwd: string; session: ClaudeSession; ready: Promise<boolean>; envAt: number } | null = null;
 
   /** Park a process for the next new chat in `cwd` (the vault's own folder at start; each chat's after it opens). */
   warmSpare(cwd: string): Promise<boolean> {
     if (this.spare?.cwd === cwd) return this.spare.ready;
     if (process.env.VC_CLAUDE_SPARE === "off" || this.cannotRun()) return Promise.resolve(false);
     this.spare?.session.dropSpare();
+    const envAt = Date.now();
     const own = this.ownFileTools();
     const extra = Object.keys(this.o.mcpServers?.("") ?? {});
     const session = new ClaudeSession({
@@ -1284,7 +1309,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         return false;
       },
     );
-    this.spare = { cwd, session, ready };
+    this.spare = { cwd, session, ready, envAt };
     return ready;
   }
 
@@ -1292,6 +1317,12 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
   private async takeSpare(cwd: string): Promise<ClaudeSession | null> {
     const s = this.spare;
     if (!s || s.cwd !== cwd) return null;
+    // Parked before Carl's keys changed: its environment has the old ones.
+    if (s.envAt < (this.o.keysChangedAt?.() ?? 0)) {
+      this.spare = null;
+      s.session.dropSpare();
+      return null;
+    }
     this.spare = null;
     return (await s.ready) ? s.session : null;
   }
@@ -1609,6 +1640,54 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     const now = Date.now();
     // A session with a wakeup or cron job of its own pending stays warm: closing it would drop the wakeup.
     for (const live of [...this.live.values()]) if (!live.turnId && !live.translator.workers() && live.translator.scheduledUntil(now) <= now && now - live.lastUsed > idle) this.closeLive(live.id);
+    // Started before Carl's keys changed: closed as soon as nothing runs in it (its next turn resumes it with the
+    // keys as they are now), not after the idle wait, so a chat in steady use gets them too. Never mid hand-over.
+    if (this.handingOver || this.paused.length) return;
+    for (const live of [...this.live.values()]) {
+      if (!this.keysStale(live) || !this.restartable(live, now)) continue;
+      this.log(`closing ${live.id}: Carl's keys changed since its process started (its next turn resumes it)`);
+      this.closeLive(live.id);
+    }
+    const s = this.spare;
+    if (s && s.envAt < (this.o.keysChangedAt?.() ?? 0)) {
+      this.spare = null;
+      s.session.dropSpare();
+      void this.warmSpare(s.cwd);
+    }
+  }
+
+  /** Its process read its environment before Carl's keys last changed. */
+  private keysStale(l: Live): boolean {
+    return l.envAt < (this.o.keysChangedAt?.() ?? 0);
+  }
+
+  /** Nothing runs in it that closing would cut: no turn, nothing queued, no background work, no wakeup of its own. */
+  private restartable(l: Live, now = Date.now()): boolean {
+    return !this.busyLive(l) && !l.translator.workers() && l.translator.scheduledUntil(now) <= now;
+  }
+
+  /**
+   * The line a turn carries when Carl's keys changed after this thread was told them (its instructions name the keys
+   * as they were): names only, never a value. A session that could not restart yet (work ran in it) is told to use
+   * StartJob, which reads the store fresh, until it does; said once per change.
+   */
+  private keysNote(threadId: string, live: Live): string {
+    const t = this.threads[threadId];
+    const changed = this.o.keysChangedAt?.() ?? 0;
+    if (!t || changed <= (t.keysToldAt ?? 0)) return "";
+    const names = (this.o.keyNames?.() ?? []).map((k) => `$${k}`).join(", ") || "none";
+    if (this.keysStale(live)) {
+      if (live.keysNoted === changed) return "";
+      live.keysNoted = changed;
+      return (
+        `Carl's saved API keys changed after this chat's Claude Code process started, so its shell (Bash, workers, ` +
+        `subagents) still has them as they were. It restarts with the new ones once nothing runs in it; until then run ` +
+        `a command that needs a new or changed key through StartJob (it reads the key store fresh). Keys now: ${names}.`
+      );
+    }
+    t.keysToldAt = changed;
+    this.save();
+    return `Carl's saved API keys changed since this chat began; your shell has them as they are now: ${names}. Use them by name; never print their values.`;
   }
 
   private closeLive(threadId: string): void {

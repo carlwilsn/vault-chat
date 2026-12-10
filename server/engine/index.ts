@@ -32,7 +32,7 @@ import { claudeCliEnv } from "./claude/cliEnv";
 import { findClaude, type ClaudeInstall } from "./claude/install";
 import { logOf } from "./convs";
 import { signal } from "../convlog/log";
-import { agentKeyEnv, claudeCodeToken } from "../keys";
+import { agentKeyEnv, agentKeyEnvNames, claudeCodeToken, keysChangedAt } from "../keys";
 import { sweepJobEnvFiles } from "./jobs";
 import { PushGate, pushGate } from "../pushGate";
 import { legacyPushEnabled } from "../pushPreferences";
@@ -405,6 +405,9 @@ export async function startEngine(b: EngineBoot): Promise<EngineHandle> {
           // Read at each session start: the saved keys as they are now reach every
           // shell, worker and subagent of the session (claude/cliEnv.ts).
           env: () => claudeCliEnv({ processEnv: process.env, configDir: st.claude.configDir, token: claudeCodeToken(), keys: agentKeyEnv() }),
+          // A session started before a key change is restarted once nothing runs in it, and told the names.
+          keysChangedAt,
+          keyNames: agentKeyEnvNames,
           // The same deny lists pi uses, from the sandbox alone (filePolicy.wallsOf):
           // what Claude Code's own file tools are ruled against when they are on.
           walls: () => wallsOf(sandbox),

@@ -6,7 +6,7 @@
 // — every key, each a name and a secret stored alike as user.<name>, plus Claude
 // Code's sign-in). Anything that needs a key asks for it by name (keyValue).
 // Values are never logged.
-import { readFileSync, writeFileSync, existsSync, mkdirSync, chmodSync, copyFileSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, chmodSync, copyFileSync, statSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { Decrypter, Encrypter } from "age-encryption";
@@ -19,6 +19,14 @@ export const CLAUDE_CODE_KEY = "service.claude-code";
 
 let secrets: Map<string, string> = new Map();
 let loadError: string | null = null;
+/** When the store last changed (ms): the store file's own time, so a server started later knows it too. */
+let changedAt = 0;
+
+/** When the keys last changed (0: never seen). A Claude Code session whose process started before it has the old
+ *  ones in its environment (claude/backend.ts restarts it once nothing runs in it). A time, never a value. */
+export function keysChangedAt(): number {
+  return changedAt;
+}
 
 /** Decrypt the store. Missing files yield an empty map plus a reason. */
 export async function loadKeyStore(dir: string): Promise<{ count: number; error: string | null }> {
@@ -29,6 +37,7 @@ export async function loadKeyStore(dir: string): Promise<{ count: number; error:
   try {
     pass = readFileSync(join(dir, "fallback.key"), "utf8").trim();
     blob = readFileSync(join(dir, "secrets.age"), "utf8").trim();
+    changedAt = Math.max(changedAt, statSync(join(dir, "secrets.age")).mtimeMs);
   } catch (e) {
     loadError = `key store not readable in ${dir}: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`;
     return { count: 0, error: loadError };
@@ -97,6 +106,7 @@ export async function saveKeys(dir: string, keys: Record<string, string>): Promi
   }
   secrets = next;
   loadError = null;
+  changedAt = Math.max(Date.now(), statSync(ageFile).mtimeMs);
   return true;
 }
 
