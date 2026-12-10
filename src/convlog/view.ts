@@ -9,6 +9,7 @@ import type { PendingInput, Todo } from "./protocol";
 import { isOpen, pendingOf, planOf, shown, type Item, type Picture } from "./reduce";
 import { ASK_TOOLS } from "../review";
 import { hostToolName } from "../mcpNames";
+import { boxInputOf } from "./boxInputs";
 import { hasTranslators, registerBuiltinTranslator, translate, translatorChain, translatorsVersion } from "./translators";
 
 export const DIVIDER_TEXT = "Earlier conversation summarized";
@@ -197,6 +198,15 @@ registerBuiltinTranslator("notice", ({ item: it, retry }) => {
   return [{ role: "assistant", system: true, content: it.text ?? "", mid: it.id, ...(it.level === "error" ? { failed: true } : {}), ...(retry ? { retry: true } : {}), ...(it.change ? { change: it.change } : {}) }];
 });
 
+/** A user item a box folded as Carl's before box inputs carried their kind (a checkpoint or cached picture keeps that
+ *  fold: Carl saw "Job … finished: exit 0" as his own bubble on 2026-12-10) but that is the box's own text: drawn as
+ *  the box input it is. Carl's words carry the device he sent them from, so they are never taken for one. */
+export function boxItem(it: Item): Item {
+  if (it.kind !== "user" || it.device || it.images?.length || (it.via && !["chat", "queue", "steer"].includes(it.via))) return it;
+  const box = boxInputOf(it.text ?? "");
+  return box ? { ...it, via: box.via, text: box.shown } : it;
+}
+
 /** A non-tool item's event type: a worker's line, a user line by how it came in (when that has translators), text
  *  beside a tool call, else the item's kind. */
 export function eventTypeOf(it: Item, commentaryIds?: ReadonlySet<string>): string {
@@ -213,6 +223,7 @@ export function eventTypeOf(it: Item, commentaryIds?: ReadonlySet<string>): stri
  *  last thing here (Try again). `repeat`: a worker line already said since the last reply. */
 function messagesOfItem(it: Item, retry = false, repeat = false, commentaryIds?: ReadonlySet<string>): ViewMessage[] {
   if (it.kind === "tool") return [];
+  it = boxItem(it);
   const type = eventTypeOf(it, commentaryIds);
   return translate({ type, item: it, ...(retry ? { retry: true } : {}), ...(repeat ? { repeat: true } : {}) }) as ViewMessage[];
 }

@@ -69,3 +69,18 @@ test("box:chats read names a box line as [box], not Carl", () => {
   assert.match(r.text, /\[box\] ↻ The box restarted/);
   assert.match(r.text, /\[Carl\] hi/);
 });
+
+test("a picture folded before the kind rode on the entry (a checkpoint keeps it as Carl's): drawn as the box's line", () => {
+  // Carl saw this job's end as his own dark bubble (2026-12-10): the box had folded it with via "chat" and kept that fold.
+  const JOB = "Job job-dollar-verify-mxg8nftv finished: exit 0.\n--- last output ---\nindirect=[] len=[] pid=[$]\n[exit 0]";
+  const entry = (i: number, t: string, extra: Record<string, unknown>) =>
+    rec(i, { type: "entry", file: "f", entry: { type: "message", id: `e${i}`, message: user(t) } as any, ...extra } as any);
+  const recs = [entry(1, JOB, { via: "chat" }), entry(2, "Wake: check the run", { via: "chat" }), entry(3, "Wake: my own words", { via: "chat", device: "laptop" })];
+  const msgs = messagesOf(fold(recs, "c"));
+  assert.deepEqual(msgs.map((m) => `${m.system ? "system" : m.role}:${m.content}`), [
+    "system:Job finished · job dollar verify",
+    "system:⏰ check the run",
+    "user:Wake: my own words",
+  ]);
+  assert.match(msgs[0]!.job!.output, /indirect=\[\]/);
+});
