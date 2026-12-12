@@ -208,6 +208,31 @@ describe("box sync loop", () => {
     expect(needs).toEqual([true, false]);
   });
 
+  it("an empty vault waits quietly for master, but a broken hub is a failing cycle, not ok", async () => {
+    const r2 = tmp("vcsync-empty-");
+    try {
+      const wc = join(r2, "v");
+      const hub = join(r2, "v.git");
+      const s1 = new BoxSync(wc, hub, 60_000, async (title, body) => {
+        alerts.push({ title, body });
+      }, 0);
+      await s1.ensure(true);
+      await s1.runOnce();
+      expect(s1.status.ok).toBe(true);
+      expect(s1.status.steps.push?.detail).toBe("no commits yet");
+      // The hub goes bad (not a repo any more): the cycle fails and says so.
+      writeFileSync(join(hub, "HEAD"), "garbage\n");
+      await s1.runOnce();
+      expect(s1.status.ok).toBe(false);
+      expect(s1.status.steps.fetch?.ok).toBe(false);
+      expect(s1.status.lastError).toMatch(/git fetch master \(exit \d+\): .+/);
+      expect(alerts.map((a) => a.title)).toContain("Needs you: box sync is failing");
+      s1.stop();
+    } finally {
+      cleanup(r2);
+    }
+  });
+
   it("refuses to sync a working copy that is not on box", async () => {
     git(box, "checkout", "-q", "-b", "elsewhere");
     await sync.runOnce();
