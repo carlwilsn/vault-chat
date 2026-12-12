@@ -319,6 +319,11 @@ export function keptWindows(): { window: number; layout: unknown; at: number; op
   const others = v ? keptWindowNumbers(v).map((n) => ({ window: n, ...stored.windows[v]![String(n)]! })) : [];
   return [...(kept ? [{ window: 1, ...kept }] : []), ...others];
 }
+/** The vault those windows are of (its name on the box), or null before any layout was kept. */
+export function keptVaultName(): string | null {
+  loadStored();
+  return keptVault ?? Object.entries(stored.vaults).sort((x, y) => y[1].at - x[1].at)[0]?.[0] ?? null;
+}
 /** Tests: forget it (in memory; the file stays). */
 export function resetKeptLayout(): void {
   kept = null;

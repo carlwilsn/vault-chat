@@ -197,6 +197,20 @@ async function main(): Promise<void> {
     },
   });
 
+  // A file on the laptop's screen that changes on the box's disk, whoever wrote it, shows at once (server/openFileWatch.ts).
+  {
+    const { OpenFileWatch, layoutFiles } = await import("./openFileWatch");
+    const { keptWindows, keptVaultName } = await import("./layoutTool");
+    new OpenFileWatch({
+      files: () => {
+        const name = keptVaultName();
+        const root = name ? vaultRefs().find((v) => v.name === name)?.path : null;
+        return name && root ? layoutFiles(keptWindows().map((w) => w.layout), name, root) : [];
+      },
+      changed: (name, rel) => liveEdits.note(name, [rel]),
+    }).start();
+  }
+
   // The engine starts in the background (a first start installs pi with npm,
   // which can take minutes): the server answers at once, health says
   // "starting", and agent routes say so until it is up.

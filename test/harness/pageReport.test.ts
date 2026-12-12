@@ -165,3 +165,25 @@ test("a page reports what it threw and what it drew as its _page state: the erro
   assert.deepEqual([...saved[1].empty], ["chart"]);
   assert.equal(saved[1].elements, 4);
 });
+
+test("a page that throws on every frame is reported at once, then ever more rarely: never a save per error", async () => {
+  const listeners: Record<string, ((e: any) => void)[]> = {};
+  const delays: number[] = [];
+  const saved: any[] = [];
+  const win: any = {
+    innerWidth: 800, innerHeight: 600, navigator: { userAgent: "" }, document: { readyState: "loading", body: null },
+    addEventListener: (t: string, f: (e: any) => void) => (listeners[t] ??= []).push(f),
+    setTimeout: (f: () => void, ms: number) => (delays.push(ms), setTimeout(f, 0), delays.length), clearTimeout() {}, JSON, Date, String, Math,
+    save: (r: any) => saved.push(r), isLive: () => true,
+  };
+  win.window = win;
+  vm.runInNewContext(pageReportJs("save", "isLive"), win);
+  for (let i = 0; i < 12; i++) {
+    listeners.error!.forEach((f) => f({ target: win, message: "boom " + i, lineno: 5 }));
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.deepEqual(delays.slice(0, 9), [300, 600, 1200, 2400, 4800, 9600, 19200, 38400, 38400]);
+  assert.equal(saved[saved.length - 1].errors.length, 8, "the first error and the latest are kept");
+  assert.equal(saved[saved.length - 1].errors[0].message, "boom 0");
+  assert.equal(saved[saved.length - 1].errorCount, 12);
+});

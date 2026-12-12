@@ -26,9 +26,9 @@ export function pageLineMark(htmlBeforeHead: string): string {
  */
 export function pageReportJs(save: string, ready = "function(){return true;}"): string {
   return String.raw`(function(save,ready){
-var L=${JSON.stringify(PAGE_REPORT_LIMITS)},errors=[],count=0,timer=0,last="",dirty=false;
+var L=${JSON.stringify(PAGE_REPORT_LIMITS)},errors=[],count=0,timer=0,due=0,last="",dirty=false;
 function txt(v,n){v=String(v==null?"":v).replace(/\s+/g," ").trim();return v.length>n?v.slice(0,n)+"\u2026":v;}
-function add(e){count++;e.at=new Date().toISOString();if(errors.length>=L.errors)errors.splice(1,1);errors.push(e);soon(300);}
+function add(e){count++;e.at=new Date().toISOString();if(errors.length>=L.errors)errors.splice(1,1);errors.push(e);soon(300*Math.pow(2,Math.min(count-1,7)));}
 addEventListener("error",function(e){
   var t=e.target;
   if(t&&t!==window&&t.nodeType===1){var u=t.getAttribute("src")||t.getAttribute("href")||"";add({what:"did not load",el:t.tagName.toLowerCase(),src:/^data:/i.test(u)?"data: URI":txt(u,160)});return;}
@@ -66,7 +66,8 @@ function flush(){
   rec.at=new Date().toISOString();
   try{save(rec);}catch(e){}
 }
-function soon(ms){dirty=true;clearTimeout(timer);timer=setTimeout(flush,ms);}
+// The earliest look asked for wins (a page throwing on every frame is reported at once, then ever more rarely).
+function soon(ms){dirty=true;var at=Date.now()+ms;if(timer&&due<=at)return;clearTimeout(timer);due=at;timer=setTimeout(function(){timer=0;flush();},ms);}
 addEventListener("load",function(){soon(600);});
 if(document.readyState==="complete")soon(600);
 ["click","keyup","change"].forEach(function(t){addEventListener(t,function(e){if(e.isTrusted)soon(500);},true);});

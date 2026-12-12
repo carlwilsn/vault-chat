@@ -72,7 +72,6 @@ import { projectFolderOf, reviveFolder } from "../projectFolders";
 import { deleteFolder, folderOpsWalls } from "../folderOps";
 import { answerReview, cloneDirOf, ensureClone, isGatedProject, pendingReview } from "../projectChanges";
 import { WRITE_TOOLS, writtenPath } from "../liveEdits";
-import { keptWindows } from "../layoutTool";
 import { appendActivity, contextImage, youLayer } from "../activity";
 import { CAPTURE_FRESH_MS, chatPointerEntry } from "../../src/activityCore";
 import type { EventBody, ItemImage, PendingInput } from "../../src/convlog/protocol";
@@ -2943,12 +2942,8 @@ export class Engine {
           const input = rel && !isAbsolute(rel) && l.cwd !== this.d.vault ? { ...o.input, path: resolve(l.cwd, rel) } : o.input;
           const p = writtenPath(this.d.vault, input);
           if (p) this.d.onFilesWritten?.([p]);
-        } else if (o && !READ_ONLY_TOOLS.includes(o.name) && this.d.onFilesWritten) {
-          // A shell (or any other tool) that changed a file open on his screen: shown at once, as a Write/Edit is
-          // (a page or code the agent writes with a shell command used to show only after the next sync).
-          const changed = openFilesChangedSince(this.d.vault, (o as { at?: number }).at ?? 0);
-          if (changed.length) this.d.onFilesWritten(changed);
         }
+        // A shell command, a worker or a job that changed a file on his screen: server/openFileWatch.ts sees it.
         l.open.delete(id);
         break;
       }
@@ -3691,35 +3686,4 @@ function errText(e: any): string {
 
 function validDevice(device: unknown): Interaction["device"] {
   return device === "laptop" || device === "phone" ? device : null;
-}
-
-
-
-/** Vault files open on the laptop's screen (its kept layout, every window) written since `since` (ms). */
-export function openFilesChangedSince(vault: string, since: number): string[] {
-  const files = new Set<string>();
-  const walk = (v: unknown, depth = 0): void => {
-    if (!v || typeof v !== "object" || depth > 8) return;
-    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-      if ((k === "file" || k === "currentFile") && typeof x === "string" && x) files.add(x.replace(/\\/g, "/"));
-      else if (typeof x === "object") walk(x, depth + 1);
-    }
-  };
-  try {
-    for (const w of keptWindows()) walk(w.layout);
-  } catch {
-    return [];
-  }
-  const out: string[] = [];
-  for (const f of files) {
-    const abs = isAbsolute(f) ? f : resolve(vault, f);
-    const rel = relative(resolve(vault), abs).replace(/\\/g, "/");
-    if (!rel || rel.startsWith("..") || isAbsolute(rel)) continue;
-    try {
-      if (statSync(abs).mtimeMs >= since - 5) out.push(rel);
-    } catch {
-      /* not there */
-    }
-  }
-  return out;
 }
