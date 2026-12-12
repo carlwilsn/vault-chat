@@ -6,7 +6,7 @@
 // screenCapture.ts asks each viewer frame on screen (snapFrame) and puts that picture where the frame is; a frame that
 // does not answer in time stays a labelled box, and the note says how many.
 
-/** The page's side, injected into a viewer page's head (src/HtmlView.tsx injectHeadScripts). Plain ES5, no imports. */
+/** The page's side, injected into a viewer page's head (src/pageHead.ts injectHeadScripts). Plain ES5, no imports. */
 export const PAGE_SNAP_BRIDGE = `<script>(function(){
   function done(id, r){ r.id = id; try { parent.postMessage({ __vc_snap_result: r }, '*'); } catch(_) {} }
   function clone(n){

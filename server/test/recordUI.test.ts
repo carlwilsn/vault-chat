@@ -117,6 +117,38 @@ describe.skipIf(!browser)("a real recording", { concurrent: true }, () => {
     expect(f.subarray(0, 4).toString("hex")).toBe("1a45dfa3");
   });
 
+  // 2026-12-12: a deck called history.replaceState(null, "", "#3") at load. That throws in the app's viewer frame (a
+  // sandboxed srcdoc page, no address of its own) and every script after it never ran: blank on the laptop, while the
+  // check of the file opened directly drew it. A vault page is checked in the viewer's frame, and the frame's shims
+  // (src/pageCompat.ts) make those calls harmless.
+  it("a vault page runs in the viewer's sandboxed frame: history.replaceState and localStorage at load do not blank it, and an error names the page's line", async () => {
+    writeFileSync(
+      join(dir, "deck.html"),
+      [
+        "<!doctype html>",
+        "<html><head><title>Deck</title></head>",
+        "<body><h1 id=t></h1><p id=o></p><button id=boom>boom</button>",
+        "<script>",
+        'history.replaceState(null, "", "#3");',
+        'history.pushState({ a: 1 }, "", "#4");',
+        'localStorage.setItem("k", "kept"); sessionStorage.setItem("s", "1"); document.cookie = "c=1";',
+        'var sandboxed = "?"; try { sandboxed = String(window.origin); } catch (e) {}',
+        'document.getElementById("t").textContent = "Screen " + location.hash;',
+        'document.getElementById("o").textContent = "origin " + sandboxed + " store " + localStorage.getItem("k") + " state " + JSON.stringify(history.state);',
+        'document.getElementById("boom").onclick = function () { notDefinedAnywhere(); };',
+        "</script></body></html>",
+      ].join("\n"),
+    );
+    const r = await record(dir, { url: "deck.html", out: "proof/deck.webm", seconds: 1, width: 640, height: 480, steps: [{ waitFor: { text: "Screen #4" } }, { click: "#boom" }] });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.log.filter((l) => /failed/.test(l))).toEqual([]);
+    expect(r.log[0]).toMatch(/deck\.html in the viewer's frame/);
+    expect(r.text).toContain('origin null store kept state {"a":1}');
+    expect(r.errors.join("\n")).toMatch(/notDefinedAnywhere is not defined[\s\S]*line 11:/);
+    expect(r.errors.filter((e) => !/notDefinedAnywhere/.test(e))).toEqual([]);
+  });
+
   it("refuses what it can't record, with why", async () => {
     expect(await record(dir, { url: "ftp://x" })).toMatchObject({ ok: false, error: expect.stringMatching(/http/) });
     expect(await record(dir, { url: "app.html", out: "../outside.webm" })).toMatchObject({ ok: false, error: expect.stringMatching(/inside the vault/) });

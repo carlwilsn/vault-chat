@@ -42,6 +42,7 @@
 //          has the box mint the token, and answers only that iframe's window (event.source, origin "null").
 
 import { PAGE_INPUT_KEY, PAGE_INPUT_LIMITS, inputRecorderJs } from "./pageInput";
+import { PAGE_REPORT_KEY, pageReportJs } from "./pageReport";
 import { noteFollowing, noteMic, notePlayed, notePrompt, noteRequests, noteSpeaking } from "./livePagesState";
 import { dropDrawnSoon, setDrawn } from "./voiceGate";
 import type { PageChatEvent } from "./pageChat";
@@ -76,6 +77,8 @@ export const LIVE_LIMITS = {
  *  page's form fields now and his last clicks, picks, typing, keys and drags (PluginRead {plugin: <page>} reads it,
  *  `wait` follows it). src/pageInput.ts, shared with the viewer's web pages. */
 export { PAGE_INPUT_KEY, PAGE_INPUT_LIMITS };
+/** What the page threw and drew where Carl sees it, reported by the page script itself (src/pageReport.ts). */
+export { PAGE_REPORT_KEY };
 
 /** The CSS variables the app defines (src/App.css): a page's `vc.theme.vars` (HSL triples) and `--name` on its root. */
 export const LIVE_THEME_VARS = [
@@ -511,6 +514,9 @@ vc.chat.subscribe=function(fn){
 // Carl's input, kept by itself (src/pageInput.ts, the one recorder every kind of page gets): the form fields and his
 // last clicks, picks, typing, keys and drags, one state write after each burst, once the host has answered.
 flushInput=${inputRecorderJs('function(rec){vc.state.set(KEY,rec).catch(function(){});}', "function(){return vc.live;}")}.flush;
+// What it threw and what it drew, kept by itself too (src/pageReport.ts): saved once the host has answered.
+var flushReport=${pageReportJs(`function(rec){vc.state.set(${JSON.stringify(PAGE_REPORT_KEY)},rec).catch(function(){});}`, "function(){return vc.live;}")}.flush;
+ready.then(function(){flushReport();});
 window.vc=vc;
 })();`;
 

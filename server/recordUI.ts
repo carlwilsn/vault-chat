@@ -11,12 +11,15 @@
 // agent's command sandbox (server/sandboxRun.ts runSandboxed): the browser sees what the agent's shell sees and
 // no more, and a `run` step is a command in that sandbox.
 import { execSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { openPage } from "./headless";
 import { runSandboxed } from "./sandboxRun";
+import { injectHeadScripts } from "../src/pageHead";
+import { pageThemeFor } from "../src/pageTheme";
+import { embedPageAssets } from "./pageAssets";
 
 export type Step =
   | { wait: number }
@@ -38,7 +41,7 @@ export type RecordOut =
 
 export const RECORD_DESCRIPTION =
   "Use a web page with real mouse and keyboard in a muted headless browser on the box, and record it as a short video (MP4): to test a web UI you are building " +
-  "(the dev server you started with StartJob, http://localhost:5173; vault-chat's own frontend: the box's standing preview serves any worktree warm at http://localhost:1499/w-<key>/?scenario=… (the edit hook gives the address; never start preview/serve.mjs yourself); an HTML file in your working folder) and to prove to Carl that it works. " +
+  "(the dev server you started with StartJob, http://localhost:5173; vault-chat's own frontend: the box's standing preview serves any worktree warm at http://localhost:1499/w-<key>/?scenario=… (the edit hook gives the address; never start preview/serve.mjs yourself); an HTML file in your working folder; a vault .html page runs in the viewer's sandboxed frame, as the app shows it) and to prove to Carl that it works. " +
   "steps run in order, each followed by a short pause so the video shows its effect: " +
   '{"click": "css selector"} or {"click": {"text": "Save"}} or {"click": {"x": 200, "y": 120}}, {"hover": …the same}, {"type": "hello", "into": "#name"}, {"press": "Enter"} (or "Control+K", "Shift+Tab", "a"), {"scroll": 600}, ' +
   '{"wait": 1000}, {"waitFor": "css selector"} or {"waitFor": {"text": "Done"}} (an assertion: it fails the run when it never appears), {"goto": "url"}, {"shot": "name"} (a screenshot you can read), {"run": "shell command"} (in your sandbox, in your working folder: e.g. an edit, to film hot reload). ' +
@@ -98,8 +101,26 @@ export async function record(cwd: string, a: RecordArgs, vault = cwd, browserOnl
   const log: string[] = [];
   const url = String(a.url ?? "").trim();
   let target: string;
+  let wrapped: string | null = null;
+  let lineShift = 0;
   if (/^https?:\/\//i.test(url)) target = url;
-  else if (url && /\.html?$/i.test(url)) target = pathToFileURL(resolve(cwd, url)).href;
+  else if (url && /\.html?$/i.test(url)) {
+    const file = resolve(cwd, url);
+    // A page in the vault is shown as the app's viewer shows it (viewerPage below); any other file, as a browser opens it.
+    const rel = relative(vault, file);
+    if (rel && !rel.startsWith("..") && !isAbsolute(rel)) {
+      try {
+        wrapped = join(mkdtempSync(join(tmpdir(), "vc-rec-page-")), "viewer.html");
+        const page = viewerPage(vault, rel.split("\\").join("/"), readFileSync(file, "utf8"));
+        writeFileSync(wrapped, page.html);
+        lineShift = page.lineShift;
+      } catch (e) {
+        return { ok: false, error: `could not read ${url}: ${(e as Error).message}` };
+      }
+      target = pathToFileURL(wrapped).href;
+      log.push(`${rel.split("\\").join("/")} in the viewer's frame (sandboxed, as the app shows it)`);
+    } else target = pathToFileURL(file).href;
+  }
   else return { ok: false, error: "url must be an http(s) address (e.g. http://localhost:5173) or a vault .html file" };
   const mobile = a.mobile === true;
   const w = clampInt(a.width, mobile ? 390 : 1280, 320, 1920) & ~1;
@@ -110,7 +131,7 @@ export async function record(cwd: string, a: RecordArgs, vault = cwd, browserOnl
   if (typeof out !== "string") return { ok: false, error: out.error };
   const steps = Array.isArray(a.steps) ? a.steps : [];
 
-  const page = await openPage(w, h);
+  const page: Pg = await openPage(w, h);
   const frames: Frame[] = [];
   const errors: string[] = [];
   const shots: string[] = [];
@@ -130,9 +151,26 @@ export async function record(cwd: string, a: RecordArgs, vault = cwd, browserOnl
       });
       await page.call("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
     }
+    // A vault page runs in the wrapper's frame: steps, the text and the finder work inside it (its newest script context).
+    const inner: number[] = [];
+    let top = "";
+    page.on("Runtime.executionContextCreated", (p: any) => {
+      const c = p?.context;
+      if (c?.auxData?.isDefault && c.auxData.frameId && c.auxData.frameId !== top) inner.push(c.id);
+    });
+    page.on("Runtime.executionContextDestroyed", (p: any) => {
+      const i = inner.indexOf(p?.executionContextId);
+      if (i >= 0) inner.splice(i, 1);
+    });
+    page.on("Runtime.executionContextsCleared", () => void (inner.length = 0));
+    if (wrapped) {
+      top = String((await page.call("Page.getFrameTree"))?.frameTree?.frame?.id ?? "");
+      page.inner = () => inner[inner.length - 1];
+    }
     await page.call("Runtime.enable");
     await page.call("Log.enable").catch(() => {});
-    const err = (m: string) => errors.length < 30 && errors.push(m.slice(0, 400));
+    // A vault page's error names its line in the page's own file, not in the frame's document.
+    const err = (m: string) => errors.length < 30 && errors.push(m.replace(/about:srcdoc:(\d+)/g, (_, n) => `line ${Math.max(1, Number(n) - lineShift)}`).slice(0, 400));
     page.on("Runtime.exceptionThrown", (p: any) => err(`uncaught: ${p?.exceptionDetails?.exception?.description ?? p?.exceptionDetails?.text ?? "error"}`));
     page.on("Runtime.consoleAPICalled", (p: any) => {
       if (p?.type === "error") err(`console.error: ${(p.args ?? []).map((x: any) => x?.value ?? x?.description ?? "").join(" ")}`);
@@ -208,6 +246,7 @@ export async function record(cwd: string, a: RecordArgs, vault = cwd, browserOnl
       await navigate(page, "about:blank", []);
       await page.call("Fetch.disable");
     }
+    page.inner = undefined;
     const enc = await encode(page, all.map((f) => ({ data: f.data, t: f.t - startT })), w, h, want);
     const durMs = last.t - startT;
     const file = enc.kind === "mp4" ? mp4(enc.chunks, w, h, durMs, enc.description!) : webm(enc.chunks, w, h, durMs);
@@ -224,7 +263,30 @@ export async function record(cwd: string, a: RecordArgs, vault = cwd, browserOnl
     return { ok: true, path, seconds: Math.round(durMs / 100) / 10, frames: all.length, bytes: file.length, width: w, height: h, log, shots, errors, text, failed };
   } finally {
     await page.close();
+    if (wrapped) rmSync(dirname(wrapped), { recursive: true, force: true });
   }
+}
+
+/**
+ * A vault page as the laptop's viewer shows it (src/HtmlView.tsx): a sandboxed srcdoc frame with an opaque origin and
+ * no address of its own, filling the window, with the same head the viewer adds (src/pageHead.ts: theme, window.vc,
+ * the sandbox shims, the bridges). So what breaks only in that frame (2026-12-12: a history.replaceState that threw
+ * there and left the page blank, while the file opened directly drew fine) breaks here too. Its images and media are
+ * embedded (the frame cannot read files); nobody answers window.vc here: vc.ready never resolves, nothing is saved.
+ * `lineShift`: the lines the head added above the page's own.
+ */
+export function viewerPage(vault: string, page: string, raw: string): { html: string; lineShift: number } {
+  const html = embedPageAssets(vault, page, raw, { handoff: false });
+  const doc = injectHeadScripts(html, pageThemeFor("light"), 0, true);
+  const attr = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  return {
+    html:
+      `<!doctype html><html><head><meta charset="utf-8"><title>viewer</title>` +
+      `<style>html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;border:0;width:100%;height:100%}</style></head>` +
+      `<body><iframe sandbox="allow-scripts" allow="autoplay; fullscreen" srcdoc="${attr(doc)}"></iframe>` +
+      `<script>addEventListener("load",function(){try{document.querySelector("iframe").focus();}catch(e){}});</script></body></html>`,
+    lineShift: doc.split("\n").length - html.split("\n").length,
+  };
 }
 
 function clampInt(v: unknown, def: number, lo: number, hi: number): number {
@@ -242,7 +304,8 @@ function outPath(cwd: string, o: unknown): string | { error: string } {
   return abs;
 }
 
-type Pg = Awaited<ReturnType<typeof openPage>>;
+/** `inner`: the script context of the vault page's frame, while one is shown (else the page itself). */
+type Pg = Awaited<ReturnType<typeof openPage>> & { inner?: () => number | undefined };
 
 async function navigate(page: Pg, url: string, log: string[]): Promise<void> {
   const loaded = new Promise<void>((res) => page.on("Page.loadEventFired", () => res()));
@@ -253,7 +316,8 @@ async function navigate(page: Pg, url: string, log: string[]): Promise<void> {
 }
 
 async function evalJs(page: Pg, expression: string): Promise<any> {
-  const r = await page.call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+  const contextId = page.inner?.();
+  const r = await page.call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, ...(contextId ? { contextId } : {}) });
   if (r?.exceptionDetails) throw new Error(String(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text).slice(0, 300));
   return r?.result?.value;
 }
@@ -371,7 +435,10 @@ async function step(page: Pg, s: Step, cwd: string, log: string[], shot: (name: 
   else if ("scroll" in o) {
     const dy = Number(o.scroll) || 0;
     await page.call("Input.dispatchMouseEvent", { type: "mouseWheel", x: 200, y: 200, deltaX: 0, deltaY: dy });
-  } else if ("goto" in o) await navigate(page, String(o.goto), log);
+  } else if ("goto" in o) {
+    page.inner = undefined;
+    await navigate(page, String(o.goto), log);
+  }
   else if ("waitFor" in o) {
     const until = Date.now() + Math.min(60_000, Number(o.timeout) || 10_000);
     while (!(await evalJs(page, findJs(o.waitFor)))) {

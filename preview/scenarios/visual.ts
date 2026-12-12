@@ -18,6 +18,7 @@ import LIVE_HTML from "./live-chat-demo.html?raw";
 import LAB_HTML from "./voice-lab.html?raw";
 // A counter that keeps its number with the state service (change 1.2): every view of it shows the same number.
 import STATE_HTML from "./page-state.html?raw";
+import SANDBOX_HTML from "./page-sandbox.html?raw";
 // A page that starts real chats with the converse service (change 1.3): the new chat appears in the chat list.
 import CONVERSE_HTML from "./page-converse.html?raw";
 // Pages that declare an in-process mount (change 1.5, src/mountHost.ts): one that works, one whose mount() throws.
@@ -504,6 +505,49 @@ export const visualScenarios: Scenario[] = [
     llm: { scripts: [{ id: "live-ask", match: /./, steps: [{ text: "Hi! I'm answering through vc.ask: an ephemeral, read-only side session on the box, streamed into this page. Nothing here touched your vault or your chat list." }] }] },
     activeConversation: "c-live-page",
     open: [{ file: ".vault-chat/visuals/live-chat-demo.html" }, { sleep: 1500 }],
+    surfaces: ["desktop"],
+  },
+  {
+    id: "page-sandbox",
+    title: "Page in the viewer's sandbox — a deck that calls history.replaceState, localStorage and document.cookie at load still draws, and reports how it ran (_page)",
+    group: "Chat",
+    notes:
+      "2026-12-12: a deck's go() called history.replaceState(null, '', '#3'). In the viewer's frame (sandboxed, no address of its own) that threw at load, nothing after it ran, and the page was blank on the laptop but fine in a headless check of the file. The frame's shims (src/pageCompat.ts) make those calls harmless; the page script reports what the page threw and drew as its _page state (src/pageReport.ts). The scenario fails unless the page's own report says: no errors, its text drawn, nothing left empty.",
+    build: (ctx: BuildCtx) => {
+      ctx.write(".vault-chat/visuals/deck.html", SANDBOX_HTML);
+    },
+    // The page's report goes to the box (the page is live once the box grants it): a box, no chats.
+    host: () => ({ sync: { box: { box: "https://thinkbox.tail0a1b2.ts.net", vault: "summer-demo" } } }),
+    open: [
+      {
+        // The page saves its report through the app (vc.state.set → a message from its frame): kept as it passes.
+        run: () => {
+          const w = window as unknown as { __pageReports?: Record<string, unknown>[] };
+          w.__pageReports = [];
+          window.addEventListener("message", (e) => {
+            const d = e.data as { op?: string; path?: string; method?: string; body?: ArrayBuffer } | null;
+            if (!d || d.op !== "fetch" || d.method !== "POST" || d.path !== "/api/v2/plugin/state" || !d.body) return;
+            try {
+              const j = JSON.parse(new TextDecoder().decode(d.body)) as { key?: string; value?: Record<string, unknown> };
+              if (j.key === "_page" && j.value) w.__pageReports!.push(j.value);
+            } catch {
+              /* not a state write */
+            }
+          });
+        },
+      },
+      { file: ".vault-chat/visuals/deck.html" },
+      {
+        run: async () => {
+          const w = window as unknown as { __pageReports: { errorCount?: number; errors?: unknown[]; text?: number; empty?: string[] }[] };
+          const until = Date.now() + 10_000;
+          while (!w.__pageReports.length && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+          const r = w.__pageReports[w.__pageReports.length - 1];
+          if (!r) throw new Error("the page in the viewer never reported how it ran (_page)");
+          if (r.errorCount || (r.text ?? 0) < 40 || r.empty?.length) throw new Error(`the page did not run cleanly in the viewer's frame: ${JSON.stringify(r)}`);
+        },
+      },
+    ],
     surfaces: ["desktop"],
   },
   {

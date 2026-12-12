@@ -55,7 +55,7 @@ test("the page's side is valid script, answers only its parent, and every viewer
   assert.match(body, /e\.source === parent/);
   assert.match(body, /__vc_snap_result/);
   const view = readFileSync(new URL("../../src/HtmlView.tsx", import.meta.url), "utf8");
-  assert.match(view, /SCROLL_BRIDGE \+ PAGE_SNAP_BRIDGE \+/, "injectHeadScripts puts it in every viewer page's head");
+  assert.match(readFileSync(new URL("../../src/pageHead.ts", import.meta.url), "utf8"), /SCROLL_BRIDGE \+ PAGE_SNAP_BRIDGE \+/, "injectHeadScripts puts it in every viewer page's head");
   assert.match(view, /data-look-frame/, "the viewer frame carries the attribute the capture asks");
   assert.equal(SNAP_FRAME_SELECTOR, 'iframe[data-look-frame], iframe[data-el="web-pane-frame"]', "viewer pages and the box's dev servers in a pane");
   const proxy = readFileSync(new URL("../../server/devProxy.ts", import.meta.url), "utf8");

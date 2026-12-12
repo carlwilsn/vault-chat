@@ -73,6 +73,9 @@ function flags(profile: string, w: number, h: number): string[] {
     "--disable-component-update",
     "--mute-audio",
     "--hide-scrollbars",
+    // A sandboxed frame (a vault page as the viewer shows it, server/recordUI.ts viewerPage) stays in the page's own
+    // process, so the one DevTools session reads and drives it.
+    "--disable-features=IsolateSandboxedIframes",
     ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : []),
     `--user-data-dir=${profile}`,
     `--window-size=${Math.round(w)},${Math.round(h)}`,

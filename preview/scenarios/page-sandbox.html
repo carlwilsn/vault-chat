@@ -1,0 +1,36 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Deck</title>
+<style>
+  body { margin: 0; font: 18px/1.4 system-ui, sans-serif; }
+  nav { display: flex; gap: 8px; padding: 12px 20px; border-bottom: 1px solid #8884; }
+  section { display: none; padding: 24px 20px; }
+  section.on { display: block; }
+</style>
+</head>
+<body>
+<nav id="top"></nav>
+<section data-t="Idea"><h1 id="h-idea"></h1><p id="p-idea"></p></section>
+<section data-t="Result"><h1 id="h-result"></h1><p id="p-result"></p></section>
+<script>
+// What a page written for a browser does at load: each of these throws in a sandboxed frame with no address of its own.
+var secs = [].slice.call(document.querySelectorAll("section")), cur = 0, bar = document.getElementById("top");
+secs.forEach(function (s, i) { var b = document.createElement("button"); b.textContent = (i + 1) + " " + s.dataset.t; b.onclick = function () { go(i); }; bar.appendChild(b); });
+function go(i) {
+  cur = i;
+  secs.forEach(function (s, j) { s.classList.toggle("on", j === cur); });
+  history.replaceState(null, "", "#" + (cur + 1));
+}
+go(0);
+localStorage.setItem("deck-seen", "yes");
+document.cookie = "deck=1";
+// Everything below ran only when none of the above threw.
+document.getElementById("h-idea").textContent = "Three ways to write a sentence";
+document.getElementById("p-idea").textContent = "Screen " + location.hash + ", seen: " + localStorage.getItem("deck-seen") + ".";
+document.getElementById("h-result").textContent = "Which learns language best?";
+document.getElementById("p-result").textContent = "The chart goes here.";
+</script>
+</body>
+</html>

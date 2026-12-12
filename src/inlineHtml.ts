@@ -8,6 +8,8 @@
 // its content height so the frame fits it.
 
 import { liveScript } from "./liveBridge";
+import { PAGE_COMPAT } from "./pageCompat";
+import { pageLineMark } from "./pageReport";
 import { modeOf, pageThemeFor, pageThemeHead, type PageTheme } from "./pageTheme";
 
 /** Optional: the stylesheet a page links to get the app's real CSS (Tailwind build, theme variables, fonts). */
@@ -196,16 +198,17 @@ export function inlineHtmlDocument(html: string, opts: { css: string; theme?: st
   const styles = `<style data-vc-app-styles>${safeCss}</style><style>html,body{height:auto;overflow:visible}</style>`;
   const body = html.replace(LINK_RE, () => styles);
   const head =
-    `<meta http-equiv="Content-Security-Policy" content="${HTML_CSP}">` + pageThemeHead(opts.pageTheme ?? pageThemeFor(modeOf(opts.theme === "graphite" ? "dark" : opts.theme))) + (html.includes(MEDIA_HANDOFF_PREFIX) ? pageMediaScript() : "") + (opts.live ? liveScript() : "") + sizeScript(opts.theme ?? null);
+    `<meta http-equiv="Content-Security-Policy" content="${HTML_CSP}">` + pageThemeHead(opts.pageTheme ?? pageThemeFor(modeOf(opts.theme === "graphite" ? "dark" : opts.theme))) + PAGE_COMPAT + (html.includes(MEDIA_HANDOFF_PREFIX) ? pageMediaScript() : "") + (opts.live ? liveScript() : "") + sizeScript(opts.theme ?? null);
   // The CSP first in <head>, after any doctype (a tag before the doctype would put the page in quirks mode).
-  const insertAfter = (m: RegExpExecArray, s: string) => body.slice(0, m.index + m[0].length) + s + body.slice(m.index + m[0].length);
+  // Last in what is added: the mark that says how many lines went in above the page's own (src/pageReport.ts).
+  const insertAfter = (m: RegExpExecArray, s: string) => body.slice(0, m.index + m[0].length) + s.replace(/(<\/head>)?$/, pageLineMark(body.slice(0, m.index)) + "$1") + body.slice(m.index + m[0].length);
   const headTag = /<head\b[^>]*>/i.exec(body);
   const htmlTag = /<html\b[^>]*>/i.exec(body);
   const doctype = /^\s*<!doctype[^>]*>/i.exec(body);
   const out = headTag ? insertAfter(headTag, head)
     : htmlTag ? insertAfter(htmlTag, `<head>${head}</head>`)
     : doctype ? insertAfter(doctype, `<head>${head}</head>`)
-    : `<head>${head}</head>` + body;
+    : `<head>${head}${pageLineMark("")}</head>` + body;
   // Standards mode, as the app renders: a fragment without a doctype gets one.
   return doctype ? out : `<!doctype html>${out}`;
 }
