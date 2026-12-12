@@ -3436,7 +3436,7 @@ export class Engine {
           return text(r.text);
         }
         case "RecordUI":
-          return text(await recordUITool(this.d.shell?.(), vault, a, { cwd: this.cwdOf(conv) }));
+          return text(await recordUITool(this.d.shell?.(), vault, a, { cwd: this.cwdOf(conv), vaults: this.d.vaultList?.().map((v) => v.path) }));
         default: {
           return { success: false, contentItems: [{ type: "inputText", text: `Unknown tool ${name}.` }] };
         }

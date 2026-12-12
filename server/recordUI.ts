@@ -93,7 +93,8 @@ type Frame = { data: string; t: number };
 // ---------------------------------------------------------------- the recording (runs in the sandbox)
 
 /** Record `a.url` with its steps into `cwd`-relative `a.out` (a .webm). */
-export async function record(cwd: string, a: RecordArgs, vault = cwd, browserOnly = false): Promise<RecordOut> {
+/** `vaults`: every registered vault's folder (a page of any of them is a vault page); default the one vault. */
+export async function record(cwd: string, a: RecordArgs, vault = cwd, browserOnly = false, vaults: string[] = [vault]): Promise<RecordOut> {
   if (browserOnly) {
     const why = browserOnlyError(a);
     if (why) return { ok: false, error: why };
@@ -106,12 +107,18 @@ export async function record(cwd: string, a: RecordArgs, vault = cwd, browserOnl
   if (/^https?:\/\//i.test(url)) target = url;
   else if (url && /\.html?$/i.test(url)) {
     const file = resolve(cwd, url);
-    // A page in the vault is shown as the app's viewer shows it (viewerPage below); any other file, as a browser opens it.
-    const rel = relative(vault, file);
-    if (rel && !rel.startsWith("..") && !isAbsolute(rel)) {
+    // A page in a vault (this chat's or any other) is shown as the app's viewer shows it (viewerPage below); any other
+    // file, as a browser opens it.
+    const inside = (root: string) => {
+      const r = relative(root, file);
+      return r && !r.startsWith("..") && !isAbsolute(r) ? r : null;
+    };
+    const home = [vault, ...vaults].find((v) => inside(v) !== null);
+    const rel = home ? inside(home) : null;
+    if (home && rel) {
       try {
         wrapped = join(mkdtempSync(join(tmpdir(), "vc-rec-page-")), "viewer.html");
-        const page = viewerPage(vault, rel.split("\\").join("/"), readFileSync(file, "utf8"));
+        const page = viewerPage(home, rel.split("\\").join("/"), readFileSync(file, "utf8"));
         writeFileSync(wrapped, page.html);
         lineShift = page.lineShift;
       } catch (e) {
@@ -675,14 +682,15 @@ export async function recordCli(): Promise<void> {
   let out: RecordOut;
   const scratch: string[] = [];
   try {
-    const { vault, browserOnly, ...a } = JSON.parse(raw || "{}");
+    const { vault, browserOnly, vaults, ...a } = JSON.parse(raw || "{}");
     // The installed sandbox keeps HOME read-only. Chromium's crashpad/config
     // must use private writable scratch space, not the real home directory.
     process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), "vc-rec-config-"));
     scratch.push(process.env.XDG_CONFIG_HOME);
     process.env.XDG_CACHE_HOME = mkdtempSync(join(tmpdir(), "vc-rec-cache-"));
     scratch.push(process.env.XDG_CACHE_HOME);
-    out = await record(process.cwd(), a, typeof vault === "string" && vault ? vault : process.cwd(), browserOnly === true);
+    const home = typeof vault === "string" && vault ? vault : process.cwd();
+    out = await record(process.cwd(), a, home, browserOnly === true, Array.isArray(vaults) ? vaults.filter((v) => typeof v === "string" && v) : [home]);
   } catch (e) {
     out = { ok: false, error: (e as Error)?.message ?? String(e) };
   } finally {
@@ -694,10 +702,10 @@ export async function recordCli(): Promise<void> {
 
 /** RecordUI for the agent: the recorder in the sandbox (`shell`), in the thread's folder (`o.cwd`, default the
  *  vault); the video goes in the vault. A line for the agent. */
-export async function recordUITool(shell: string[] | null | undefined, vault: string, a: Record<string, unknown>, o: { entry?: string[]; cwd?: string; browserOnly?: boolean; signal?: AbortSignal } = {}): Promise<string> {
+export async function recordUITool(shell: string[] | null | undefined, vault: string, a: Record<string, unknown>, o: { entry?: string[]; cwd?: string; browserOnly?: boolean; signal?: AbortSignal; /** Every registered vault's folder. */ vaults?: string[] } = {}): Promise<string> {
   const entry = o.entry ?? [process.execPath, process.argv[1] ?? "", "record-ui"];
   const seconds = Math.min(MAX_SECONDS, Math.max(1, Number(a?.seconds) || 4));
-  const r = await runSandboxed(shell, entry, { cwd: o.cwd ?? vault, timeoutMs: (seconds + 120) * 1000, stdin: JSON.stringify({ ...(a ?? {}), vault, browserOnly: o.browserOnly === true }), extraEnv: { TMPDIR: "/tmp" }, signal: o.signal });
+  const r = await runSandboxed(shell, entry, { cwd: o.cwd ?? vault, timeoutMs: (seconds + 120) * 1000, stdin: JSON.stringify({ ...(a ?? {}), vault, browserOnly: o.browserOnly === true, vaults: o.vaults ?? [vault] }), extraEnv: { TMPDIR: "/tmp" }, signal: o.signal });
   if ("refused" in r) return `RecordUI is unavailable: ${r.refused}`;
   const line = r.out.split("@@vc-record@@")[1];
   let res: RecordOut | null = null;

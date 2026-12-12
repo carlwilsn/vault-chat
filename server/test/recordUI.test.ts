@@ -149,6 +149,21 @@ describe.skipIf(!browser)("a real recording", { concurrent: true }, () => {
     expect(r.errors.filter((e) => !/notDefinedAnywhere/.test(e))).toEqual([]);
   });
 
+  it("a page of another registered vault is a vault page too; a file outside every vault opens as a browser opens it", async () => {
+    const other = tmp("vc-rec-other-");
+    const page = "<!doctype html><title>x</title><body><p id=o></p><script>history.replaceState(null,'','#2');document.getElementById('o').textContent='drawn '+String(window.origin)</script>";
+    writeFileSync(join(other, "page.html"), page);
+    try {
+      const inVault = await record(dir, { url: join(other, "page.html"), out: "proof/other.webm", seconds: 1, width: 640, height: 480 }, dir, false, [dir, other]);
+      expect(inVault).toMatchObject({ ok: true, text: "drawn null" });
+      expect(inVault.ok && inVault.log[0]).toMatch(/^page\.html in the viewer's frame/);
+      const outside = await record(dir, { url: join(other, "page.html"), out: "proof/outside.webm", seconds: 1, width: 640, height: 480 }, dir, false, [dir]);
+      expect(outside.ok && outside.log[0]).toMatch(/^opened file:.*page\.html$/);
+    } finally {
+      cleanup(other);
+    }
+  });
+
   it("refuses what it can't record, with why", async () => {
     expect(await record(dir, { url: "ftp://x" })).toMatchObject({ ok: false, error: expect.stringMatching(/http/) });
     expect(await record(dir, { url: "app.html", out: "../outside.webm" })).toMatchObject({ ok: false, error: expect.stringMatching(/inside the vault/) });
