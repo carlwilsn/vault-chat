@@ -196,8 +196,8 @@ test("voice: mounted, it registers its controls (drawn by the title bar and comp
   assert.equal(parts.voicePartsSource({ state: "stopped" }), "plain", "turned off: plain controls");
   const d = listOffers().find((p: any) => p.id === "app/voice")!;
   assert.deepEqual(d.state.map((s: any) => s.name), ["call", "textPanel"]);
-  assert.deepEqual(d.actions.map((a: any) => a.name), ["start", "end", "mute", "openTextPanel", "removeImage", "say"]);
-  assert.deepEqual(d.events.map((e: any) => e.name), ["started", "ended", "muted", "failed", "stateChanged"]);
+  assert.deepEqual(d.actions.map((a: any) => a.name), ["start", "end", "move", "mute", "openTextPanel", "removeImage", "say"]);
+  assert.deepEqual(d.events.map((e: any) => e.name), ["started", "ended", "muted", "moved", "failed", "stateChanged"]);
   let r = await readOffers("app/voice");
   assert.equal(r.ok, true, r.error);
   assert.equal(r.state.call.on, false);

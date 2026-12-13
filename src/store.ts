@@ -408,6 +408,9 @@ type State = {
   chatSidebarOpen: boolean;
   // Resets to false on app start — never persisted.
   voiceMode: boolean;
+  // The ONE chat the call speaks (its composer line shows the voice's bars bright; every other chat's, dim, moves voice
+  // there: src/voiceCall.ts moveVoiceTo). Null with no call.
+  voiceChatId: string | null;
   // Always-on: the active document and viewport are sent as context
   // with every voice contextual update and chat message. No UI toggle;
   // kept as a flag for code-level reasoning and future override.
@@ -724,6 +727,7 @@ export const useStore = create<State>((set) => ({
   chatFullscreen: false,
   chatSidebarOpen: isSecondWindow ? false : readChatSidebarOpen(),
   voiceMode: false,
+  voiceChatId: null,
   followAlong: true,
   voiceListening: false,
   voiceSpeaking: false,

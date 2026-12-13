@@ -6,7 +6,7 @@ import * as W from "./world";
 import { phase3Scenarios } from "./phase3";
 import { phase2Scenarios } from "./phase2";
 import { convFullScenarios } from "./convFull";
-import { voiceScenarios } from "./voice";
+import { voiceChatScenarios, voiceScenarios } from "./voice";
 import { steerScenarios } from "./steer";
 import { compactScenarios } from "./compact";
 import { retryScenarios } from "./retry";
@@ -931,6 +931,7 @@ export const scenarios: Scenario[] = [
   ...phase2Scenarios,
   ...convFullScenarios,
   ...voiceScenarios,
+  ...voiceChatScenarios,
   ...steerScenarios,
   ...compactScenarios,
   ...retryScenarios,

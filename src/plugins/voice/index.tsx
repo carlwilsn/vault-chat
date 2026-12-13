@@ -6,15 +6,16 @@
 // and voice still works; while the records are unknown the built-in controls are drawn.
 //
 // It declares what it offers (api.offer, src/pluginOffers.ts): the call (on, connecting, listening, speaking, thinking,
-// muted, the tool it runs, its error, where voice went) and the text box as state; start, end, mute / unmute, open or
-// close the text box and say a line in text as actions; the call starting, ending, muting and failing as events.
+// muted, the tool it runs, its error, where voice went, the chat it speaks) and the text box as state; start, end, move
+// to a chat, mute / unmute, open or close the text box and say a line in text as actions; the call starting, ending,
+// moving, muting and failing as events.
 import { createRoot } from "react-dom/client";
 import type { PluginApi } from "../../mountHost";
 import { useStore } from "../../store";
 import { onVoicePanelChanged, voicePanel } from "./panel";
-import { endVoiceCall, isVoiceCallPending, isVoiceSessionActive, sendVoiceUserText, toggleVoiceMute, toggleVoice } from "../../voiceCall";
+import { endVoiceCall, isVoiceCallPending, isVoiceSessionActive, moveVoiceTo, sendVoiceUserText, toggleVoiceMute, toggleVoice } from "../../voiceCall";
 import { registerVoiceParts } from "../../voiceParts";
-import { InlineVoiceWaves, VoiceCockpit, VoiceMicGroup, VoiceMuteButton } from "./Controls";
+import { ChatVoice, InlineVoiceWaves, VoiceCockpit, VoiceMicGroup, VoiceMuteButton } from "./Controls";
 import { VoiceTextPanel } from "./TextPanel";
 
 type S = ReturnType<typeof useStore.getState>;
@@ -28,6 +29,7 @@ const callOf = (s: S) => ({
   tool: s.voiceCurrentTool,
   error: s.voiceError,
   notice: s.voiceNotice,
+  chat: s.voiceMode ? s.voiceChatId : null,
 });
 
 /** The plugin's offers (exported for tests). */
@@ -43,7 +45,7 @@ export function voiceOffers() {
     },
     state: {
       call: {
-        description: "The voice call: on, connecting, listening, speaking, thinking, muted (the mic: nothing is sent), tool (what the voice agent runs now), error (why it failed), notice (voice moved to another device).",
+        description: "The voice call: on, connecting, listening, speaking, thinking, muted (the mic: nothing is sent), tool (what the voice agent runs now), error (why it failed), notice (voice moved to another device), chat (the one chat it speaks: bright bars in that chat's line).",
         read: () => callOf(S()),
       },
       textPanel: {
@@ -67,6 +69,18 @@ export function voiceOffers() {
         run: async () => {
           if (!S().voiceMode && !isVoiceSessionActive()) return { ...callOf(S()), note: "no call" };
           await endVoiceCall("agent");
+          return callOf(S());
+        },
+      },
+      move: {
+        description: "Voice into this chat (as its dim bars, 'Move voice here'): a live call moves there with no new connection; with no call, one starts there (only when Carl asks).",
+        args: { type: "object", properties: { chat: { type: "string", description: "The chat's id (box:chats)." } }, required: ["chat"], additionalProperties: false },
+        run: async (a: Record<string, unknown>) => {
+          const chat = String(a.chat ?? "").trim();
+          if (!chat) throw new Error("which chat");
+          if (!S().vaultPath) throw new Error("no vault is open");
+          if (isVoiceCallPending()) throw new Error("the call is still connecting");
+          await moveVoiceTo(chat, "agent");
           return callOf(S());
         },
       },
@@ -116,6 +130,7 @@ export function voiceOffers() {
       started: { description: "A call started (connected)." },
       ended: { description: "The call ended." },
       muted: { description: "The mic was muted or unmuted: muted." },
+      moved: { description: "Voice moved to another chat: chat." },
       failed: { description: "Voice failed: error." },
     },
   };
@@ -133,11 +148,23 @@ export function mount(el: HTMLElement, api: PluginApi): () => void {
       if (!now.on && was.on) offers.emit("ended");
       if (now.on && now.muted !== was.muted) offers.emit("muted", { muted: now.muted });
       if (now.error && now.error !== was.error) offers.emit("failed", { error: now.error });
+      if (now.on && was.on && now.chat && now.chat !== was.chat) offers.emit("moved", { chat: now.chat });
       was = now;
     }),
   );
+  // The box moved the call (he opened a project: server/voiceBrain.ts followCall): when a chat newly says the call
+  // speaks it, the bright bars go there.
+  let speaking = new Set(useStore.getState().conversations.filter((c) => c.voiceCall === true).map((c) => c.id));
+  api.effect(
+    useStore.subscribe((s) => {
+      const now = new Set(s.conversations.filter((c) => c.voiceCall === true).map((c) => c.id));
+      const fresh = [...now].filter((id) => !speaking.has(id));
+      speaking = now;
+      if (s.voiceMode && s.voiceChatId && fresh.length === 1 && fresh[0] !== s.voiceChatId) useStore.setState({ voiceChatId: fresh[0]! });
+    }),
+  );
   // The controls the title bar and the composer draw (a throw in one is this plugin's failure).
-  api.effect(registerVoiceParts({ cockpit: VoiceCockpit, mic: VoiceMicGroup, mute: VoiceMuteButton, inlineWaves: InlineVoiceWaves }, (e) => api.error(e)));
+  api.effect(registerVoiceParts({ cockpit: VoiceCockpit, mic: VoiceMicGroup, mute: VoiceMuteButton, inlineWaves: InlineVoiceWaves, chatVoice: ChatVoice }, (e) => api.error(e)));
   const root = createRoot(el, { onUncaughtError: (e) => api.error(e) });
   queueMicrotask(() => alive && root.render(<VoiceTextPanel />));
   return () => {

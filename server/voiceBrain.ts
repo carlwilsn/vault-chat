@@ -22,6 +22,7 @@
 //   POST /api/v1/brain/call            {convId, device}         → {callId, model}         (any authorised client)
 //   POST /api/v1/brain/offer           {callId, sdp, type}      → {sdp, type, pc_id}      (proxied to the pipeline)
 //   POST /api/v1/brain/call/<id>/end                            → {ok}
+//   POST /api/v1/brain/call/<id>/move  {convId}                  → {ok, convId} (voice moves to that chat)
 //   GET  /api/v1/brain/calls                                    → the live calls (diagnostics)
 //   POST /v1/chat/completions          OpenAI-compatible, SSE   (loopback + the call's token only)
 //   GET  /api/v1/brain/call/<id>/speak SSE {text, turn}        (loopback + the call's token only)
@@ -421,7 +422,21 @@ export function activeVoiceSessions(now = Date.now()): number {
 export function followCall(vault: string, convId: string, from?: string): boolean {
   const c = [...calls.values()].filter((x) => sameVault(x.vault, vault) && (!from || x.convId === from)).sort((x, y) => y.lastActive - x.lastActive)[0];
   if (!c) return false;
-  if (c.convId === convId) return true;
+  retarget(c, convId, "call.follow");
+  return true;
+}
+
+/** Carl moved voice to another chat (its dim bars, or app/voice move): the live call, by id, speaks that chat from now
+ *  on, with no new connection (as followCall). False: no such call. */
+export function moveCall(id: string, convId: string): boolean {
+  const c = calls.get(id);
+  if (!c || !/^[A-Za-z0-9_-]{1,80}$/.test(convId)) return false;
+  retarget(c, convId, "call.move");
+  return true;
+}
+
+function retarget(c: Call, convId: string, ev: string): void {
+  if (c.convId === convId) return;
   const other = callByConv.get(callOwner(c.vault, convId));
   if (other && other !== c.id) endCall(c.deps, other, "replaced");
   revokeSpeech(c);
@@ -434,13 +449,12 @@ export function followCall(vault: string, convId: string, from?: string): boolea
   c.engine.setTalker(c.convId, null);
   c.engine.voiceNote?.(c.convId, { voiceCall: null, voiceCue: null });
   if (callByConv.get(callOwner(c.vault, c.convId)) === c.id) callByConv.delete(callOwner(c.vault, c.convId));
-  log(c.deps, { ev: "call.follow", call: c.id, from: c.convId, to: convId });
+  log(c.deps, { ev, call: c.id, from: c.convId, to: convId });
   c.convId = convId;
   c.engine.setTalker(convId, { model: c.model, rules: voiceCallRules(c.device), thinking: c.thinking });
   c.untap = c.engine.tap(convId, (ev) => onPi(c.deps, c, ev));
   c.engine.voiceNote?.(convId, { voiceCall: true });
   callByConv.set(callOwner(c.vault, convId), c.id);
-  return true;
 }
 
 export function liveCalls(): Record<string, unknown>[] {
@@ -1320,6 +1334,14 @@ export async function brainRoute(
     // The token is the pipeline's (on this machine), never a device's.
     const { token: _t, ...body } = r.body;
     json(res, r.status, loopback ? r.body : body);
+    return true;
+  }
+  // Voice moves to another chat (src/voiceCall.ts moveVoiceTo): any authorised client, like /end; the call is named by id.
+  const mv = /^\/api\/v1\/brain\/call\/([^/]+)\/move$/.exec(path);
+  if (mv && method === "POST") {
+    const convId = String((await readJson())?.convId ?? "");
+    const ok = moveCall(decodeURIComponent(mv[1]!), convId);
+    json(res, ok ? 200 : 404, ok ? { ok, convId } : { error: "no such call" });
     return true;
   }
   const end = /^\/api\/v1\/brain\/call\/([^/]+)\/end$/.exec(path);

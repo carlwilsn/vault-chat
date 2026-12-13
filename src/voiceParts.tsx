@@ -1,5 +1,5 @@
 // Where the voice controls are drawn. Voice is a plugin (src/plugins/voice, app/voice): while it runs, its controls
-// (the title bar's mic and waves, the composer's Mute, fullscreen chat's waves) are registered here by its mount and
+// (the title bar's voice bars, each chat's voice glyph, where voice went, fullscreen chat's bars) are registered here by its mount and
 // drawn by the title bar and the composer in their places through these components. The call itself is core (src/voiceCall.ts), so voice never just
 // stops working:
 //  - while the records are not known yet, or the plugin has not drawn yet, the built-in controls are drawn
@@ -16,8 +16,9 @@ import { isPopout } from "./windowKind";
 import * as builtin from "./plugins/voice/Controls";
 import { shortcutHint } from "./shortcuts";
 
-export type VoicePartName = "cockpit" | "mic" | "mute" | "inlineWaves";
-export type VoicePartSet = Partial<Record<VoicePartName, ComponentType>>;
+export type VoicePartName = "cockpit" | "mic" | "mute" | "inlineWaves" | "chatVoice";
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type VoicePartSet = Partial<Record<VoicePartName, ComponentType<any>>>;
 
 type Reg = { parts: VoicePartSet | null; onError: ((e: unknown) => void) | null; failed: string | null; fns: Set<() => void>; v: number };
 const KEY = "__vcVoiceParts";
@@ -80,7 +81,7 @@ class PartBoundary extends Component<{ children: ReactNode; plain: ReactNode; on
   }
 }
 
-function Part({ name, plain }: { name: VoicePartName; plain: () => ReactNode }) {
+function Part({ name, plain, props }: { name: VoicePartName; plain: () => ReactNode; props?: Record<string, unknown> }) {
   useSyncExternalStore(subscribe, version, version);
   const desired = usePluginDesired(VOICE_PLUGIN_ID);
   const src = voicePartsSource(desired);
@@ -93,7 +94,7 @@ function Part({ name, plain }: { name: VoicePartName; plain: () => ReactNode }) 
   };
   return (
     <PartBoundary key={`${src}:${r.v}`} plain={plain()} onError={onError}>
-      {createElement(C)}
+      {createElement(C, props)}
     </PartBoundary>
   );
 }
@@ -104,6 +105,7 @@ export const builtinParts: Required<VoicePartSet> = {
   mic: builtin.VoiceMicGroup,
   mute: builtin.VoiceMuteButton,
   inlineWaves: builtin.InlineVoiceWaves,
+  chatVoice: builtin.ChatVoice,
 };
 
 function PlainMic() {
@@ -164,6 +166,11 @@ export function VoiceMicGroup() {
 /** The composer's Mute while a call is live (or where voice went). */
 export function VoiceMuteButton() {
   return <Part name="mute" plain={() => <PlainMute />} />;
+}
+/** One chat's voice, right of its model and effort: bright where the call is, dim (moves voice there) elsewhere. Plain:
+ *  nothing (the plain mic starts a call on the open chat). */
+export function ChatVoice({ convId }: { convId: string | null }) {
+  return <Part name="chatVoice" plain={() => null} props={{ convId }} />;
 }
 /** Fullscreen chat's waves beside the composer's mic. */
 export function InlineVoiceWaves() {

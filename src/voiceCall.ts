@@ -34,6 +34,8 @@ type Conv = {
   getInputByteFrequencyData(): Uint8Array;
   getOutputByteFrequencyData(): Uint8Array;
   endSession(): Promise<void>;
+  /** Speak another chat on the same connection (BrainConversation.move); absent or false: the box did not move it. */
+  move?(convId: string): Promise<boolean>;
 };
 
 let active: Conv | null = null;
@@ -50,15 +52,18 @@ function isMicProblem(e: unknown): boolean {
 function reportVoiceError(message: string): void {
   console.error("[voice] voice start failed:", message);
   // The waves turn red (VoiceCockpit) until the next start attempt or a successful connect.
-  useStore.setState({ voiceError: message, voiceMode: false, voiceMicMuted: false });
+  useStore.setState({ voiceError: message, voiceMode: false, voiceMicMuted: false, voiceChatId: null });
   useStore.getState().setVoiceConnecting(false);
 }
 
-/** Start a call on the conversation that is open (Main when none is). Errors end it with one plain line. */
-export async function startVoiceCall(): Promise<void> {
+/** Start a call on `convId` (the conversation that is open when left out; Main when none is). Errors end it with one
+ *  plain line. */
+export async function startVoiceCall(convId?: string): Promise<void> {
   if (active) return;
   const myCall = ++liveCall;
   const state = useStore.getState();
+  const chat = convId ?? state.activeConversationId ?? MAIN_ID;
+  useStore.setState({ voiceChatId: chat });
   const { boxLinkFor, boxPost, boxGet } = await import("./boxChat");
   const link = await boxLinkFor(state.vaultPath);
   if (!link) {
@@ -101,7 +106,7 @@ export async function startVoiceCall(): Promise<void> {
     const outId = canPickOutput() ? await outPin.atStart(listed) : (outPin.reset(), undefined);
     const conv: BrainConversation = await BrainConversation.start({
       post,
-      convId: state.activeConversationId ?? MAIN_ID,
+      convId: chat,
       device: "laptop",
       ...(micId ? { inputDeviceId: micId } : {}),
       ...(outId ? { outputDeviceId: outId } : {}),
@@ -159,7 +164,7 @@ export async function endVoiceCall(by = "app"): Promise<void> {
       /* */
     }
   }
-  useStore.setState({ voiceMode: false, voiceMicMuted: false });
+  useStore.setState({ voiceMode: false, voiceMicMuted: false, voiceChatId: null });
   useStore.getState().setVoiceListening(false);
   useStore.getState().setVoiceSpeaking(false);
   useStore.getState().setVoiceThinking(false);
@@ -174,7 +179,7 @@ export async function endVoiceCall(by = "app"): Promise<void> {
 
 /** The mic button and Ctrl+D: start a call, or end the live one. A press while the call is still connecting does
  *  nothing (it connects, or fails and says so; then the mic toggles as always). */
-export function toggleVoice(by: string = "toggle"): void {
+export function toggleVoice(by: string = "toggle", convId?: string): void {
   const who = typeof by === "string" ? by : "toggle";
   if (useStore.getState().voiceConnecting && !active) {
     vlog("voice toggle ignored", { why: "connecting", by: who });
@@ -191,7 +196,7 @@ export function toggleVoice(by: string = "toggle"): void {
     askVoiceSignIn(false);
     vlog("voice start", { by: who });
     useStore.setState({ voiceMode: true, voiceError: null, voiceMicMuted: false });
-    void startVoiceCall();
+    void startVoiceCall(convId);
   } else {
     void endVoiceCall(who);
   }
@@ -240,12 +245,37 @@ export function setVoiceOutputMuted(muted: boolean): void {
   }
 }
 
+/** Voice into this chat (its dim bars, app/voice move): with no call, a call starts there; a live call moves there on
+ *  the box with no new connection (server/voiceBrain.ts moveCall), or, when the box does not have it, ends and starts
+ *  again there. While a call connects: nothing (it connects, then it can move). */
+export async function moveVoiceTo(convId: string, by = "move voice here"): Promise<void> {
+  const s = useStore.getState();
+  if (!s.voiceMode) return toggleVoice(by, convId);
+  if (s.voiceChatId === convId) return;
+  const conv = active;
+  if (!conv) {
+    vlog("voice move ignored", { why: "connecting", to: convId, by });
+    return;
+  }
+  vlog("voice move", { from: s.voiceChatId, to: convId, by });
+  const moved = (await conv.move?.(convId).catch(() => false)) ?? false;
+  if (active !== conv) return;
+  if (moved) {
+    useStore.setState({ voiceChatId: convId });
+    return;
+  }
+  // The box did not move it (an older box): the same call again, on that chat.
+  vlog("voice move by restart", { to: convId });
+  await endVoiceCall(by);
+  toggleVoice(by, convId);
+}
+
 /** A typed line during a call: the same kind of turn as a spoken one, a message to the conversation; the voice says
  *  the reply. */
 export function sendVoiceUserText(text: string): boolean {
   const trimmed = text.trim();
   if (!active || !trimmed) return false;
-  void import("./boxChat").then(({ boxSend }) => boxSend({ text: trimmed, convId: useStore.getState().activeConversationId }));
+  void import("./boxChat").then(({ boxSend }) => boxSend({ text: trimmed, convId: voiceChat() }));
   return true;
 }
 
@@ -253,7 +283,13 @@ export function sendVoiceUserText(text: string): boolean {
 export async function sendVoiceUserMultimodal(text: string, imageDataUrl: string): Promise<boolean> {
   if (!active) return false;
   const { boxSend } = await import("./boxChat");
-  return boxSend({ text: text.trim(), attachments: [{ imageDataUrl }], convId: useStore.getState().activeConversationId });
+  return boxSend({ text: text.trim(), attachments: [{ imageDataUrl }], convId: voiceChat() });
+}
+
+/** The chat the call speaks (where a typed line to the voice goes). */
+function voiceChat(): string | null {
+  const s = useStore.getState();
+  return s.voiceChatId ?? s.activeConversationId;
 }
 
 /**
@@ -286,10 +322,11 @@ function bins(data: Uint8Array, n: number): number[] {
 export function adoptVoiceSessionForPreview(conv: unknown): void {
   if (conv) {
     active = conv as Conv;
-    useStore.setState({ voiceMode: true, voiceMicMuted: false });
+    const s = useStore.getState();
+    useStore.setState({ voiceMode: true, voiceMicMuted: false, voiceChatId: s.voiceChatId ?? s.activeConversationId ?? MAIN_ID });
     useStore.getState().setVoiceConnecting(false);
   } else {
     active = null;
-    useStore.setState({ voiceMode: false, voiceMicMuted: false });
+    useStore.setState({ voiceMode: false, voiceMicMuted: false, voiceChatId: null });
   }
 }

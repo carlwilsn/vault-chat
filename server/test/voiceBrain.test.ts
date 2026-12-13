@@ -473,6 +473,22 @@ describe("voice with one brain", () => {
     expect(second.utt).toBe(first[0].utt + 1);
   });
 
+  it("voice moves to another chat on the live call (POST /move): no new connection, its turns are that chat's", async () => {
+    const vb = await import("../voiceBrain");
+    const c = await call();
+    const bad = await fetch(`${base}/api/v1/brain/call/nope/move`, { method: "POST", body: JSON.stringify({ convId: "c-two" }) });
+    expect(bad.status).toBe(404);
+    const r = await fetch(`${base}/api/v1/brain/call/${c.id}/move`, { method: "POST", body: JSON.stringify({ convId: "c-two" }) });
+    expect(await r.json()).toMatchObject({ ok: true, convId: "c-two" });
+    expect(vb.liveCalls()).toHaveLength(1);
+    expect(vb.liveCalls()[0]).toMatchObject({ id: c.id, convId: "c-two" });
+    const p = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: "what is on page two" }] }) });
+    await until(() => eng.messages.length);
+    expect(eng.messages[0]).toMatchObject({ convId: "c-two", text: "what is on page two" });
+    eng.emit({ type: "vc_turn_end", status: "completed" });
+    await p.then((r) => sse(r)).catch(() => null);
+  });
+
   it("a live call is the vault's voice: it counts as live and busy, and it follows him to another thread (OpenProject)", async () => {
     const vb = await import("../voiceBrain");
     expect(vb.voiceLiveIn("/v")).toBe(false);

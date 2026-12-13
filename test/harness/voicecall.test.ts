@@ -103,3 +103,41 @@ test("signed out of Claude: nothing starts, no media, and the prompt is raised i
   assert.equal(starts.length, 1, "the mic works again once the box reports the sign-in");
   await voice.endVoiceCall();
 });
+
+test("voice moves between chats: 'Move voice here' moves the live call on the box (same connection), or starts one there; the chat holds it", async () => {
+  ready = true;
+  signedIn = true;
+  reread();
+  starts = [];
+  const moves: string[] = [];
+  let moveOk = true;
+  BrainConversation.start = async (o) => {
+    starts.push(o);
+    o.onConnect?.();
+    return { setMicMuted() {}, endSession: async () => { ended++; }, move: async (c: string) => (moves.push(c), moveOk) } as unknown as BrainConversation;
+  };
+  useStore.setState({ vaultPath: vault, activeConversationId: "c-open", voiceMode: false, voiceConnecting: false });
+  // No call: the dim bars in chat B start one there, not in the open chat.
+  await voice.moveVoiceTo("c-b");
+  await new Promise((r) => setTimeout(r, 50));
+  for (let i = 0; i < 40 && !voice.isVoiceSessionActive(); i++) await new Promise((r) => setTimeout(r, 25));
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0].convId, "c-b");
+  assert.equal(useStore.getState().voiceChatId, "c-b");
+  // Live: moving to A is the box's move on the same call, no new start.
+  await voice.moveVoiceTo("c-a");
+  assert.deepEqual(moves, ["c-a"]);
+  assert.equal(starts.length, 1, "no new connection");
+  assert.equal(useStore.getState().voiceChatId, "c-a");
+  await voice.moveVoiceTo("c-a");
+  assert.deepEqual(moves, ["c-a"], "already there: nothing");
+  // A box that does not move it: the call ends and starts again on that chat.
+  moveOk = false;
+  const endedBefore = ended;
+  await voice.moveVoiceTo("c-b");
+  for (let i = 0; i < 40 && starts.length < 2; i++) await new Promise((r) => setTimeout(r, 25));
+  assert.equal(ended, endedBefore + 1);
+  assert.equal(starts[1].convId, "c-b");
+  await voice.endVoiceCall();
+  assert.equal(useStore.getState().voiceChatId, null, "no call: no chat holds voice");
+});

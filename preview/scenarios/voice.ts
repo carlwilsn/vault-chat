@@ -3,6 +3,7 @@
 // as the box's feed would set it.
 import type { Scenario, Step } from "./types";
 import * as P3 from "./phase3";
+import { homePlaces } from "./homePlaces";
 
 let phase: "idle" | "user" | "agent" = "idle";
 
@@ -24,6 +25,10 @@ function scriptedConversation() {
     setMicMuted() {},
     setVolume() {},
     async endSession() {},
+    // The box's move of a live call to another chat (server/voiceBrain.ts moveCall): taken.
+    async move() {
+      return true;
+    },
   };
 }
 
@@ -119,6 +124,65 @@ export const voiceScenarios: Scenario[] = [
       ...waitSpeak(1500),
       waitCaption("Done"),
       { sleep: 800 },
+    ],
+    surfaces: ["desktop"],
+  },
+];
+
+// ---- voice-chats: which ONE chat voice is in (Carl 12-09) ----------------------------------------------------------
+// Two chats side by side in tiles and one docked on the right; the call is live in the left tile. Each chat's composer
+// line has the voice's four still bars right of its model and effort: bright where the call is, dim elsewhere ("Move
+// voice here"); only the title bar's four bars move. ?theme=light|contrast; ?voice=right|dock: where it starts.
+const Q = () => new URLSearchParams(location.search);
+const TILE_L = "c-lr";
+const TILE_R = "c-syllabus";
+const DOCK = "c-mup";
+let talkT: ReturnType<typeof setInterval> | null = null;
+function talking(): void {
+  // Carl and the voice take turns, so the bars move (the preview has no mic).
+  if (talkT) return;
+  let k = 0;
+  talkT = setInterval(() => {
+    k = (k + 1) % 10;
+    phase = k < 5 ? "user" : k < 9 ? "agent" : "idle";
+    void import("../../src/store").then(({ useStore }) => useStore.setState({ voiceSpeaking: phase === "agent" }));
+  }, 700);
+}
+export const voiceChatScenarios: Scenario[] = [
+  {
+    id: "voice-chats",
+    title: "Voice in one chat: its bars bright there, dim 'Move voice here' in every other; only the title bar's move",
+    group: "Voice · Box",
+    notes:
+      "Two chat tiles and the docked chat; the call is live in the left tile. Click a chat's dim bars to move voice there (the same call, moved on the box). ?theme=light|contrast, ?voice=right|dock.",
+    clock: "2026-12-09T10:00:00",
+    build: (ctx) => homePlaces(ctx),
+    activeConversation: DOCK,
+    open: [
+      {
+        run: async () => {
+          const t = Q().get("theme");
+          const { useStore } = await import("../../src/store");
+          if (t === "light" || t === "contrast") useStore.getState().applyTheme(t);
+          const { openAt, SPOTS } = await import("../../src/tiles");
+          openAt({ chat: TILE_L }, SPOTS.left);
+          openAt({ chat: TILE_R }, SPOTS.right);
+        },
+      },
+      { sleep: 300 },
+      {
+        run: async () => {
+          const { useStore: st } = await import("../../src/store");
+          const s = st.getState();
+          if (s.rightCollapsed) s.toggleRight();
+          const v = Q().get("voice");
+          const at = v === "right" ? TILE_R : v === "dock" ? DOCK : TILE_L;
+          st.setState({ activeConversationId: DOCK, voiceChatId: at });
+          const call = await import("../../src/voiceCall");
+          call.adoptVoiceSessionForPreview(scriptedConversation());
+          talking();
+        },
+      },
     ],
     surfaces: ["desktop"],
   },

@@ -597,6 +597,13 @@ export class BrainConversation {
     return this.mic;
   }
 
+  /** The call speaks another chat from now on, on the same connection (server/voiceBrain.ts moveCall). False: the box
+   *  did not move it. */
+  async move(convId: string): Promise<boolean> {
+    if (this.ended) return false;
+    return this.o.post(`/api/v1/brain/call/${encodeURIComponent(this.callId)}/move`, { convId }).then(() => true, () => false);
+  }
+
   /** End the call here and on the box. */
   async endSession(): Promise<void> {
     if (this.ended) return;

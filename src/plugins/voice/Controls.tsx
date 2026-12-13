@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Keyboard, Mic, MicOff } from "lucide-react";
+import { Keyboard } from "lucide-react";
 import { useStore } from "../../store";
-import { toggleVoice, toggleVoiceMute, voiceBarLevels } from "../../voiceCall";
+import { moveVoiceTo, toggleVoice, voiceBarLevels } from "../../voiceCall";
 import { isPopout } from "../../windowKind";
 import { relayedVoiceLevels } from "../../sync";
 import { WaitTracker, calibFrom, renderWaitLine, waitInputs, type WaitCalib } from "../../voiceWaitLine";
@@ -9,23 +9,19 @@ import { askVoiceSignIn, useVoiceSignInAsked } from "../../claudeAuthLive";
 import { ClaudeSignInPrompt, useAiBlocked } from "../../ClaudeCodeSignIn";
 import { shortcutHint } from "../../shortcuts";
 
-const NUM_BARS = 12;
 const LEVEL_DECAY = 0.85;
+/** The voice's glyph (Carl 12-09): four 2 px bars, 2 px apart, these heights. Still in every chat's line; the title
+ *  bar's (in place of the mic) moves with the voice. */
+const GLYPH = [3, 7, 10, 6];
+/** The moving bars at rest: the glyph's shape (each bar's share of the tallest). */
+const GLYPH_REST = GLYPH.map((h) => h / GLYPH[2]!);
 
-// Floats absolutely-positioned in the center of the titlebar when
-// voice mode is on. Two mutually-exclusive presentations:
-//   • label only — when there's no real audio to visualise
-//     (connecting / thinking)
-//   • bars only — once the session has audio (listening / speaking)
-// No pill chrome, no separator. Reads as another titlebar element.
+// The centre of the title bar while voice is on: "Connecting…", then only the waiting line (src/voiceWaitLine.ts). The
+// moving bars are the title bar's four, where the mic was (VoiceMicGroup).
 
 export function VoiceCockpit() {
   const voiceMode = useStore((s) => s.voiceMode);
   const voiceConnecting = useStore((s) => s.voiceConnecting);
-  const muted = useStore((s) => s.voiceMicMuted);
-  // Chat open (docked, fullscreen or popped out): its rows say what is running and the composer has Mute; closed,
-  // the waves are the voice's one control (a click mutes) with a tiny line beside them for work still running.
-  const chatOpen = useStore((s) => !s.rightCollapsed || s.chatFullscreen || s.popoutOpen);
   // The mic was pressed while signed out of Claude (src/voiceCall.ts): no call
   // was started, and the prompt goes exactly where the waves would have been.
   // Dismissed by pressing the mic again, which clears the flag.
@@ -46,43 +42,17 @@ export function VoiceCockpit() {
   }
   if (!voiceMode) return null;
 
-  // Only Connecting gets a label — the listening↔speaking gap is
-  // brief enough that a "Thinking" label flashes faster than it
-  // reads. Bars stay up the whole conversation; speaking spectrum
-  // takes over when the agent's audio starts.
   return (
-    <div
-      className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center z-10 pointer-events-auto"
-    >
+    <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center z-10 pointer-events-auto">
       {voiceConnecting ? (
         <div className="text-[10.5px] font-medium tabular-nums whitespace-nowrap text-titlebar-muted animate-pulse">
           Connecting…
         </div>
-      ) : chatOpen ? (
-        <VoiceWaves />
       ) : (
-        <button data-offer="app/voice.mute"
-          type="button"
-          data-el="voice-waves-mute"
-          aria-pressed={muted}
-          onClick={() => toggleVoiceMute()}
-          title={muted ? `Muted: nothing is sent. Click (or ${shortcutHint("voice.mute")}) to talk` : `Listening. Click to mute (${shortcutHint("voice.mute")})`}
-          className={`relative flex items-center rounded px-0.5 ${muted ? "opacity-40" : ""}`}
-        >
-          <VoiceWaves />
-          {muted && <span aria-hidden className="pointer-events-none absolute left-1/2 top-1/2 h-[1.5px] w-[22px] -translate-x-1/2 -translate-y-1/2 -rotate-45 rounded bg-titlebar-foreground/80" />}
-        </button>
+        <div className="flex flex-col items-stretch text-primary" data-el="voice-wait">
+          <WaitLine />
+        </div>
       )}
-    </div>
-  );
-}
-
-/** The bars, and under them the waiting line (src/voiceWaitLine.ts): one element, the same on every surface. */
-function VoiceWaves() {
-  return (
-    <div className="flex flex-col items-stretch text-primary">
-      <VoiceBars />
-      <WaitLine />
     </div>
   );
 }
@@ -130,6 +100,8 @@ export function VoiceMicGroup() {
   const voiceMode = useStore((s) => s.voiceMode);
   const voiceSignIn = useVoiceSignInAsked();
   const vaultPath = useStore((s) => s.vaultPath);
+  const muted = useStore((s) => s.voiceMicMuted);
+  const connecting = useStore((s) => s.voiceConnecting);
   const voiceTextPanelOpen = useStore((s) => s.voiceTextPanelOpen);
   const setVoiceTextPanelOpen = useStore((s) => s.setVoiceTextPanelOpen);
   // Right after the click that turns voice on the cursor sits on the mic, so
@@ -163,9 +135,24 @@ export function VoiceMicGroup() {
         className={`h-7 w-7 flex items-center justify-center rounded bg-titlebar hover:bg-titlebar-hover relative z-10 disabled:opacity-40 ${
           voiceMode ? "text-titlebar-foreground" : "text-titlebar-muted"
         }`}
-        title={voiceMode ? `Voice mode (on) — ${shortcutHint("voice.toggle")} to turn off` : `Voice mode (off) — ${shortcutHint("voice.toggle")} to turn on`}
+        data-live={voiceMode && !connecting && !muted ? "1" : undefined}
+        data-muted={voiceMode && muted ? "1" : undefined}
+        title={
+          voiceMode
+            ? `Voice on${muted ? `, muted (${shortcutHint("voice.mute")} to talk)` : ""} — ${shortcutHint("voice.toggle")} to turn off`
+            : `Voice off — ${shortcutHint("voice.toggle")} to turn on`
+        }
       >
-        <Mic className="h-3.5 w-3.5" strokeWidth={voiceMode ? 2.5 : 2} />
+        {/* The voice's four bars: moving with the voice while a call is live (his mic, or the reply while it speaks), still
+            when off, connecting or muted (dimmed, with a slash). */}
+        {voiceMode && !connecting && !muted ? (
+          <VoiceBars count={4} height={GLYPH[2]!} barClass="w-[2px] rounded-full" gapClass="gap-[2px]" colorClass="bg-current" rest={GLYPH_REST} />
+        ) : (
+          <span className={`relative flex items-center ${voiceMode && muted ? "opacity-40" : ""}`}>
+            <VoiceGlyph className="bg-current" />
+            {voiceMode && muted && <span aria-hidden className="pointer-events-none absolute left-1/2 top-1/2 h-[1.5px] w-[16px] -translate-x-1/2 -translate-y-1/2 -rotate-45 rounded bg-current" />}
+          </span>
+        )}
       </button>
       {voiceMode && (
         <div
@@ -188,42 +175,21 @@ export function VoiceMicGroup() {
   );
 }
 
-// Mute: the big, plain toggle by the composer (Carl lets voice sit muted while he works and unmutes to ask).
-// Muted is unmistakable: solid red, a slashed mic, the word. Ctrl+Shift+M (App.tsx) does the same. The
-// mute is the SDK's own: no audio leaves the laptop, and the voice can still speak a result. Voice runs in
-// the main window, so a popout shows nothing here. When voice moved to another device, this spot says so.
+// Where voice went, by the composer, when it moved to another device. The chat has no Mute (Carl 12-09): Ctrl+Shift+M,
+// and the title bar's bars show it (dim, slashed). Voice runs in the main window, so a popout shows nothing here.
 export function VoiceMuteButton() {
-  const live = useStore((s) => s.voiceMode && !s.voiceConnecting);
-  const muted = useStore((s) => s.voiceMicMuted);
   const notice = useStore((s) => s.voiceNotice);
   const voiceMode = useStore((s) => s.voiceMode);
-  if (isPopout) return null;
-  if (!voiceMode && notice)
-    return (
-      <span data-el="voice-notice" className="h-7 px-2.5 flex items-center rounded-full text-[11px] font-medium whitespace-nowrap text-muted-foreground bg-muted/60" title="Start voice here to bring it back">
-        {notice}
-      </span>
-    );
-  if (!live) return null;
+  if (isPopout || voiceMode || !notice) return null;
   return (
-    <button data-offer="app/voice.mute"
-      onClick={() => toggleVoiceMute()}
-      data-el="voice-mute"
-      aria-pressed={muted}
-      aria-label={muted ? "Unmute" : "Mute"}
-      title={muted ? `Muted: nothing is sent. Click or ${shortcutHint("voice.mute")} to talk` : `Mute the mic (${shortcutHint("voice.mute")})`}
-      className={`h-7 px-2.5 gap-1.5 flex items-center rounded-full text-[11px] font-semibold whitespace-nowrap transition-colors ${
-        muted ? "bg-red-600 text-white hover:bg-red-700" : "bg-accent/70 text-foreground hover:bg-accent"
-      }`}
-    >
-      {muted ? <MicOff className="h-3.5 w-3.5" strokeWidth={2.5} /> : <Mic className="h-3.5 w-3.5" />}
-      <span>{muted ? "Muted" : "Mute"}</span>
-    </button>
+    <span data-el="voice-notice" className="h-7 px-2.5 flex items-center rounded-full text-[11px] font-medium whitespace-nowrap text-muted-foreground bg-muted/60" title="Start voice here to bring it back">
+      {notice}
+    </span>
   );
 }
 
-// Fullscreen chat has no titlebar: while voice is on, the titlebar's waves sit
-// inside the composer, beside its mic — no extra row, nothing moves.
+// Fullscreen chat has no titlebar: while voice is on, the title bar's four moving bars sit inside the composer, beside
+// its mic — no extra row, nothing moves.
 export function InlineVoiceWaves() {
   const voiceMode = useStore((s) => s.voiceMode);
   const connecting = useStore((s) => s.voiceConnecting);
@@ -240,13 +206,13 @@ export function InlineVoiceWaves() {
   if (!voiceMode) return null;
   return (
     <span data-el="voice-waves" className="flex items-center h-7 px-1">
-      {connecting ? <span className="text-[10.5px] text-muted-foreground animate-pulse">Connecting…</span> : <VoiceBars />}
+      {connecting ? <span className="text-[10.5px] text-muted-foreground animate-pulse">Connecting…</span> : <VoiceBars count={4} height={GLYPH[2]!} barClass="w-[2px] rounded-full" colorClass="bg-foreground" rest={GLYPH_REST} />}
     </span>
   );
 }
 
 /** The waves at rest (no audio): the bars' floor height, in `colorClass`. */
-function FlatBars({ count = NUM_BARS, height = 14, colorClass }: { count?: number; height?: number; colorClass: string }) {
+function FlatBars({ count = 4, height = GLYPH[2]!, colorClass }: { count?: number; height?: number; colorClass: string }) {
   return (
     <div className="flex items-center gap-[2px]" style={{ height: height + 2 }}>
       {Array.from({ length: count }).map((_, i) => (
@@ -257,12 +223,13 @@ function FlatBars({ count = NUM_BARS, height = 14, colorClass }: { count?: numbe
 }
 
 function VoiceBars({
-  count = NUM_BARS,
-  height = 14,
+  count = 4,
+  height = GLYPH[2]!,
   barClass = "w-[2px] rounded-sm",
   gapClass = "gap-[2px]",
   colorClass = "bg-primary",
-}: { count?: number; height?: number; barClass?: string; gapClass?: string; colorClass?: string } = {}) {
+  rest,
+}: { count?: number; height?: number; barClass?: string; gapClass?: string; colorClass?: string; rest?: number[] } = {}) {
   const n = count;
   const barRefs = useRef<(HTMLDivElement | null)[]>([]);
   const smoothed = useRef<number[]>(new Array(n).fill(0));
@@ -279,8 +246,9 @@ function VoiceBars({
         sm[i] = raw[i] > decayed ? raw[i] : decayed;
         const ref = barRefs.current[i];
         if (ref) {
-          // Floor at ~20% so bars never fully collapse.
-          const h = 0.2 + Math.min(1, sm[i]) * 0.8;
+          // Silent: the bar's rest (the glyph's shape; else ~20%, so bars never fully collapse); sound lifts it to full.
+          const floor = rest?.[i] ?? 0.2;
+          const h = floor + Math.min(1, sm[i]) * (1 - floor);
           ref.style.transform = `scaleY(${h.toFixed(3)})`;
         }
       }
@@ -288,7 +256,7 @@ function VoiceBars({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [n]);
+  }, [n, rest]);
 
   // Centre-anchored bars + transform-origin: center → bars grow
   // symmetrically up and down from a central baseline, like an
@@ -305,10 +273,53 @@ function VoiceBars({
           style={{
             height: `${height}px`,
             transformOrigin: "center",
-            transform: "scaleY(0.3)",
+            transform: `scaleY(${rest?.[i] ?? 0.3})`,
           }}
         />
       ))}
     </div>
+  );
+}
+
+/** The voice's glyph, still: GLYPH's four bars in `className`'s colour. */
+function VoiceGlyph({ className }: { className: string }) {
+  return (
+    <span className="flex items-center gap-[2px]" style={{ height: GLYPH[2]! + 2 }} aria-hidden>
+      {GLYPH.map((h, i) => (
+        <span key={i} className={`block w-[2px] rounded-full transition-colors duration-150 ${className}`} style={{ height: h }} />
+      ))}
+    </span>
+  );
+}
+
+/**
+ * The voice in one chat, right of its model and effort: one still glyph. The chat the call speaks: bright. Every other
+ * chat: dim, a button that moves voice there ("Move voice here"; with no call, "Start voice here": app/voice move).
+ */
+export function ChatVoice({ convId }: { convId: string | null }) {
+  const voiceMode = useStore((s) => s.voiceMode);
+  const here = useStore((s) => s.voiceMode && !!convId && s.voiceChatId === convId);
+  const vaultPath = useStore((s) => s.vaultPath);
+  if (isPopout || !convId) return null;
+  if (here)
+    return (
+      <span data-el="chat-voice" data-here="1" className="flex items-center h-5 px-1.5" title="Voice is in this chat">
+        <VoiceGlyph className="bg-foreground" />
+      </span>
+    );
+  const tip = voiceMode ? "Move voice here" : "Start voice here";
+  return (
+    <button
+      data-offer="app/voice.move"
+      data-el="chat-voice"
+      type="button"
+      disabled={!vaultPath}
+      onClick={() => void moveVoiceTo(convId)}
+      title={tip}
+      aria-label={tip}
+      className="group flex items-center h-5 px-1.5 rounded-md hover:bg-accent/60 transition-colors duration-150 disabled:opacity-40"
+    >
+      <VoiceGlyph className="bg-muted-foreground/45 group-hover:bg-foreground" />
+    </button>
   );
 }

@@ -15,7 +15,7 @@ import { clipboardImageDataUrls } from "../../chatImage";
 import { dispatchChatAction, isPopout } from "../../sync";
 import { useStore } from "../../store";
 import { toggleVoice } from "../../voiceCall";
-import { InlineVoiceWaves, VoiceMuteButton } from "../../voiceParts";
+import { ChatVoice, InlineVoiceWaves, VoiceMuteButton } from "../../voiceParts";
 import { Button, Textarea } from "../../ui";
 import { cn } from "../../lib/utils";
 import { ATTACH_MAX_BYTES, BOX_UNREACHABLE, CONNECTING } from "../../boxChat";
@@ -632,7 +632,7 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
                   chips={chips}
                   className={cn(
                     "composer-backdrop text-[13px] leading-relaxed px-3 !py-2 !pl-11",
-                    voiceMode || voiceNotice ? (chatFullscreen ? "!pr-52" : "!pr-40") : chatFullscreen && voiceError ? "!pr-32" : "!pr-20",
+                    (chatFullscreen && voiceMode) || (voiceNotice && !voiceMode) ? (chatFullscreen ? "!pr-52" : "!pr-40") : chatFullscreen && voiceError ? "!pr-32" : "!pr-20",
                   )}
                 />
               )}
@@ -650,14 +650,14 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
                 rows={1}
                 className={cn(
                   "composer-input border-0 bg-transparent min-h-0 max-h-[200px] overflow-y-hidden focus-visible:ring-0 shadow-none !py-2",
-                  voiceMode || voiceNotice ? (chatFullscreen ? "!pr-52" : "!pr-40") : chatFullscreen && voiceError ? "!pr-32" : "!pr-20",
+                  (chatFullscreen && voiceMode) || (voiceNotice && !voiceMode) ? (chatFullscreen ? "!pr-52" : "!pr-40") : chatFullscreen && voiceError ? "!pr-32" : "!pr-20",
                   "!pl-11",
                   chips.length > 0 && "composer-chipped",
                 )}
               />
             </div>
             <div className="absolute right-3 bottom-2 flex items-center gap-1">
-              {/* Mute, by the composer while voice is on (or where voice went, when it moved to another device). */}
+              {/* Where voice went, when it moved to another device. */}
               <VoiceMuteButton />
               {chatFullscreen && <InlineVoiceWaves />}
               {chatFullscreen && (
@@ -690,7 +690,11 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
       <div className="flex items-center justify-between px-1 pt-1.5 text-[11px] text-muted-foreground">
         <div className="flex items-center gap-3 min-w-0">
           {/* What this chat runs on, and how hard it thinks (src/chatModels.ts). */}
-          <ChatModelPicker convId={convId} />
+          <div className="flex items-center gap-0.5">
+            <ChatModelPicker convId={convId} />
+            {/* The voice: bright in the chat the call speaks, dim (moves voice here) in every other (the voice plugin's ChatVoice). */}
+            <ChatVoice convId={convId} />
+          </div>
           {/* A failed attempt within the grace: calm, muted, the transport's words only in the tooltip. */}
           {connecting && reason && (
             <span className="truncate text-muted-foreground" data-el="box-connecting" title={reason}>
