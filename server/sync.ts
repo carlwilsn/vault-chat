@@ -365,7 +365,11 @@ exit 0
   private async pushBox(): Promise<void> {
     const s = this.status;
     try {
-      const r = await runGit(this.vault, ["push", "-q", this.bare, `refs/heads/${this.BRANCH}:refs/heads/${BOX_BRANCH}`], {
+      // --no-verify: a pre-push hook has no business on this local push. Where git-lfs is installed (a system or global
+      // filter.lfs.process outranks the box's own clean/smudge), it adds its hooks to the working copy, and its
+      // pre-push hook refuses a path remote ("does not support the Git LFS locking API"): every cycle with an LFS file
+      // failed for good. The bytes need no upload: they stay in the working copy's .git/lfs/objects (server/lfs.ts).
+      const r = await runGit(this.vault, ["push", "--no-verify", "-q", this.bare, `refs/heads/${this.BRANCH}:refs/heads/${BOX_BRANCH}`], {
         env: { VC_PUSHER: "box" },
       });
       if (r.code !== 0) throw new Error(`git push ${this.BRANCH === BOX_BRANCH ? BOX_BRANCH : `${this.BRANCH} → ${BOX_BRANCH}`} (exit ${r.code}): ${r.stderr.trim()}`);
