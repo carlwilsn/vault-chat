@@ -1,7 +1,7 @@
 // The box sync loop against two local repos: the bare hub and the box's
 // working copy, plus a "laptop" clone playing the other side.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { writeFileSync, readFileSync, existsSync, mkdirSync, openSync, closeSync, ftruncateSync, utimesSync } from "node:fs";
+import { writeFileSync, readFileSync, existsSync, mkdirSync, openSync, closeSync, ftruncateSync, utimesSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { BoxSync } from "../sync";
 import { tmp, cleanup, makeVault, git, sh, waitFor } from "./helpers";
@@ -131,6 +131,19 @@ describe("box sync loop", () => {
     expect(alerts).toEqual([]);
     await sync.runOnce();
     expect(git(box, "status", "--porcelain").trim()).toBe("");
+  });
+
+  it("a pre-push hook in the working copy never blocks the box's push (git-lfs's refuses a path remote)", async () => {
+    // Where git-lfs is installed, its filter-process outranks the box's filter and adds its hooks; its pre-push then
+    // failed every cycle with "does not support the Git LFS locking API". The box's push skips hooks.
+    const hook = join(box, ".git", "hooks", "pre-push");
+    mkdirSync(join(box, ".git", "hooks"), { recursive: true });
+    writeFileSync(hook, "#!/bin/sh\necho 'Remote does not support the Git LFS locking API' >&2\nexit 1\n");
+    chmodSync(hook, 0o755);
+    writeFileSync(join(box, "hooked.md"), "pushed anyway\n");
+    await sync.runOnce();
+    expect(sync.status.ok, String(sync.status.lastError)).toBe(true);
+    expect(sh(bare, "git", ["show", "box:hooked.md"])).toBe("pushed anyway\n");
   });
 
   it("never commits a new archive: excluded for good, reported, one alert naming the work area", async () => {
