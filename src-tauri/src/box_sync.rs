@@ -2017,6 +2017,9 @@ fn cycle(vault: &str, push: bool) -> BoxSyncReport {
                 fail(&mut r, e);
             }
         }
+        // The gate may have committed a file over 50 MB (edited since step 1) and saved its LFS debt: `st` was read
+        // before that, and writing its older list back would drop the debt (same fix as src/boxSync/cycle.ts).
+        st.lfs_owed = load_state(vault).lfs_owed;
         save_state(vault, &st);
     }
     r.conflict = st.conflict.clone();
