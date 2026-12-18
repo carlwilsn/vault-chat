@@ -219,7 +219,7 @@ export class Repo {
   /** `args` with the hooks switched off when they are Git LFS's alone. */
   syncArgs(args: string[]): string[] {
     if (!this.hooksOff) return args;
-    return ["-c", `core.hooksPath=${this.inGitDir("vault-chat-no-hooks").replace(/\\/g, "/")}`, ...args];
+    return ["-c", `core.hooksPath=${this.inGitDir(HOOKS_OFF).replace(/\\/g, "/")}`, ...args];
   }
   sg(args: string[]) {
     return this.run(this.syncArgs(args));
@@ -254,6 +254,20 @@ export class Repo {
 const isBig = (sizes: Map<string, number | null>, p: string) => (sizes.get(p) ?? 0) > BOX_MAX_FILE_BYTES;
 
 // ---------- hooks ----------
+
+/** core.hooksPath for the sync's own git while the hooks are skipped: a FILE in .git, never a folder. git finds no hook
+ *  under a file, and git-lfs cannot install into it: its clean filter installs its hooks into whatever core.hooksPath
+ *  names, so the old empty folder (.git/vault-chat-no-hooks) filled with git-lfs's four hooks on the first file over
+ *  50 MB and every "hooks off" commit, merge, checkout and push ran them again (the GitHub backup's push too). */
+export const HOOKS_OFF = "vault-chat-hooks-off";
+
+/** The HOOKS_OFF file exists (written when missing); false when it can't be (the hooks then simply run). */
+async function ensureHooksOffFile(repo: Repo): Promise<boolean> {
+  const has = async () => ((await repo.git.sizes(repo.gitDir, [HOOKS_OFF]))[0] ?? null) !== null;
+  if (await has()) return true;
+  await repo.writeText(repo.inGitDir(HOOKS_OFF), "vault-chat: core.hooksPath for the sync's own git (a file, so no hook is found or installed here)\n");
+  return has();
+}
 
 /** The vault's hooks may be skipped for the sync's own git: no core.hooksPath anywhere (known from this process's
  *  config read) and every hook in .git/hooks is Git LFS's. A few file reads. */
@@ -938,7 +952,7 @@ async function cycle(git: Git, vault: string, push: boolean): Promise<BoxSyncRep
       }
       rc = await readRepoConfig(repo);
       HOOKS_PATH_SET.set(vault, rc.get("core.hookspath") !== undefined);
-      repo.hooksOff = await syncHooksSkippable(git, vault, repo);
+      repo.hooksOff = (await syncHooksSkippable(git, vault, repo)) && (await ensureHooksOffFile(repo));
       await ensureBoxRemote(repo, cfg, rc);
       await ensureLfsConfig(repo, cfg, rc);
       // Someone is resolving by hand: never abort their merge, never commit over it.
@@ -1001,6 +1015,9 @@ async function cycle(git: Git, vault: string, push: boolean): Promise<BoxSyncRep
       masterMoved = true;
       fail(gate.error);
     }
+    // The gate may have committed again (a file edited since step 1) and recorded a new file over 50 MB in lfs_owed:
+    // keep that list, or 4a would push commits whose LFS objects never reach the box (the hooks are off).
+    st.lfs_owed = (await loadState(repo)).lfs_owed;
     await saveState(repo, st);
   }
   r.conflict = st.conflict;

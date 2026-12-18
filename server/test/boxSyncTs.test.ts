@@ -431,6 +431,36 @@ describe("box sync (TypeScript cycle) on real repos", { concurrent: true }, () =
     expect(read(r.laptop, ".gitattributes")).not.toContain("renamed.bin");
   });
 
+  it("a file over 50 MB written while the cycle fetches: the merge gate's commit keeps it owed, its bytes reach the box", async () => {
+    if (!HAS_LFS) return;
+    const r = await rig("bigmidcycle");
+    r.boxCommit([["box-note.md", "from the box\n"]], "box edit");
+    // Git LFS's own hooks, as after this vault's first big file: the sync's git then runs with the hooks off, so only
+    // the cycle's own `git lfs push` sends the bytes.
+    git(r.laptop, ["lfs", "install", "--local"]);
+    const size = BOX_MAX_FILE_BYTES + 11;
+    const body = bigBody(5, size);
+    // Written just after step 1 committed (here: as the fetch runs), so only the merge gate's own commit stages it.
+    const racing: Git = {
+      ...nodeGit,
+      async run(cwd, args, o) {
+        const out = await nodeGit.run(cwd, args, o);
+        if (args.includes("fetch") && args.includes("box")) writeFileSync(join(r.laptop, "late.mp4"), body);
+        return out;
+      },
+    };
+    write(r.laptop, "small.md", "small\n");
+    const rep = await boxSyncCycle(racing, s(r.laptop));
+    expect(rep.ok && rep.merged, JSON.stringify(rep)).toBe(true);
+    const ptr = git(r.bare, ["show", "master:late.mp4"]);
+    expect(ptr.startsWith("version https://git-lfs.github.com/spec/v1\noid sha256:")).toBe(true);
+    expect(statSync(lfsObject(r.bare, ptr)).size, "the bytes went up with the commit").toBe(size);
+    expect(parseState(read(r.laptop, ".git/vault-chat-box-sync.json")).lfs_owed).toEqual([]);
+    // The hooks stayed off: git-lfs's filter found no folder to install its hooks into.
+    expect(statSync(join(r.laptop, ".git/vault-chat-hooks-off")).isFile()).toBe(true);
+    expect(existsSync(join(r.laptop, ".git/vault-chat-no-hooks"))).toBe(false);
+  });
+
   it("files the old rule kept out go through LFS (without git-lfs here: no raw blob)", async () => {
     const r = await rig("bigmigrate");
     const size = BOX_MAX_FILE_BYTES + 3;
