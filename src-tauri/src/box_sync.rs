@@ -2017,6 +2017,9 @@ fn cycle(vault: &str, push: bool) -> BoxSyncReport {
                 fail(&mut r, e);
             }
         }
+        // The gate's own re-commit (a file edited since step 1) may have staged a file over 50 MB and owed its
+        // bytes to the box: keep that list, never the one read before the gate.
+        st.lfs_owed = load_state(vault).lfs_owed;
         save_state(vault, &st);
     }
     r.conflict = st.conflict.clone();
@@ -2113,6 +2116,8 @@ fn cycle(vault: &str, push: bool) -> BoxSyncReport {
     // 6. A project with its own remote: the box has no credentials, so after this laptop pulls a change from the
     // box (a kept change, a box edit) it pushes the branch to `origin` itself. Owed until it succeeds.
     if cfg.project && rc.get("remote.origin.url").is_some() {
+        // What the LFS upload (4a) just cleared stays cleared: never write the older list back.
+        st.lfs_owed = load_state(vault).lfs_owed;
         if r.merged {
             st.origin_owed = true;
             save_state(vault, &st);

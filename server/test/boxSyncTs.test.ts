@@ -449,6 +449,36 @@ describe("box sync (TypeScript cycle) on real repos", { concurrent: true }, () =
     expect(statSync(lfsObject(r.bare, ptr)).size).toBe(size);
   });
 
+  it("a file over 50 MB written while the merge gate runs stays owed to the box (the gate's re-commit staged it)", async () => {
+    if (!HAS_LFS) return;
+    const r = await rig("biginGate");
+    const size = BOX_MAX_FILE_BYTES + 11;
+    r.boxCommit([["from-box.md", "box\n"]], "box edit");
+    // The file lands between step 1's commit and the merge: the gate commits it again before merging, and owes its
+    // bytes to the box. The cycle's own state (read before the gate) must not write that debt away.
+    let dropped = false;
+    const racing: Git = {
+      ...nodeGit,
+      async run(cwd, args, o) {
+        if (!dropped && args.includes("merge-tree")) {
+          dropped = true;
+          writeFileSync(join(r.laptop, "late.mp4"), bigBody(5, size));
+        }
+        return nodeGit.run(cwd, args, o);
+      },
+    };
+    let rep = await boxPullCycle(racing, s(r.laptop));
+    expect(dropped).toBe(true);
+    expect(rep.ok && rep.merged, JSON.stringify(rep)).toBe(true);
+    expect(git(r.laptop, ["show", "HEAD:late.mp4"]).startsWith("version https://git-lfs.github.com/spec/v1")).toBe(true);
+    expect(parseState(read(r.laptop, ".git/vault-chat-box-sync.json")).lfs_owed).toEqual(["late.mp4"]);
+    rep = await r.cycle();
+    expect(rep.ok, JSON.stringify(rep)).toBe(true);
+    const ptr = git(r.bare, ["show", "master:late.mp4"]);
+    expect(statSync(lfsObject(r.bare, ptr)).size).toBe(size);
+    expect(parseState(read(r.laptop, ".git/vault-chat-box-sync.json")).lfs_owed).toEqual([]);
+  });
+
   it("the old exclude block is read and emptied through git (no git-lfs needed for a small file)", async () => {
     const r = await rig("excludeblock");
     write(r.laptop, "kept out.md", "small now\n");
