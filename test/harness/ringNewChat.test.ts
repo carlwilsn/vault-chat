@@ -1,5 +1,5 @@
-// The composer footer on a blank chat (Carl 12-10): the context ring shows 0 with no explanatory words, its popover
-// reads "0 / 1M · 0%" (the window another chat on the model reported), token counts read 1M not 1000k, and the
+// The composer footer on a blank chat (Carl 12-20, reversing 12-10): no context ring and no "0" until the chat has
+// context; the popover (opened by the agent) reads "0 / 1M · 0%" (the window another chat on the model reported), token counts read 1M not 1000k, and the
 // chat-list button is there and opens the list as in a started chat.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -14,7 +14,7 @@ after(() => fs.rmSync(vault, { recursive: true, force: true }));
 
 const conv = (id: string, extra: Record<string, unknown> = {}) => ({ id, title: "New chat", messages: [], createdAt: 1, lastActivityAt: 1, ...extra });
 
-test("a blank chat's ring reads 0 of the model's window, docked and in a tile, with no words about it", async () => {
+test("a blank chat shows no ring and no 0, docked and in a tile; a chat with context shows it", async () => {
   const { ChatFooterTools } = await import("../../src/ChatFooter.tsx");
   const { ChatScope } = await import("../../src/chatScope.ts");
   const { useStore } = await import("../../src/store.ts");
@@ -22,13 +22,15 @@ test("a blank chat's ring reads 0 of the model's window, docked and in a tile, w
   const started = conv("c-old", { messages: [{ role: "user", content: "hi" }], contextWindow: 1_000_000, contextUsed: 98_500, lastActivityAt: 5 });
   Object.assign(snap, { vaultPath: vault, boxChat: { on: true, reachable: true }, activeConversationId: "c-new", messages: [], lastContext: 0, conversations: [conv("c-new"), conv("c-tile"), started], convRuntime: {} });
   const docked = renderToStaticMarkup(createElement(ChatFooterTools, { ready: true, archived: false }));
-  assert.match(docked, /data-el="context-ring"/);
-  assert.match(docked, /title="Context: 0 of 1,000,000 tokens \(0%\)"/);
-  assert.match(docked, /<span>0<\/span>/);
-  assert.doesNotMatch(docked, /measure|not known|first message/i);
+  assert.doesNotMatch(docked, /data-el="context-ring"/);
+  assert.doesNotMatch(docked, /<span>0<\/span>/);
   const tile = renderToStaticMarkup(createElement(ChatScope.Provider, { value: "c-tile" }, createElement(ChatFooterTools, { ready: true, archived: false })));
-  assert.match(tile, /title="Context: 0 of 1,000,000 tokens \(0%\)"/);
-  assert.doesNotMatch(tile, /measure|not known|first message/i);
+  assert.doesNotMatch(tile, /data-el="context-ring"/);
+  Object.assign(snap, { activeConversationId: "c-old", lastContext: 98_500 });
+  const busy = renderToStaticMarkup(createElement(ChatFooterTools, { ready: true, archived: false }));
+  assert.match(busy, /data-el="context-ring"/);
+  assert.match(busy, /title="Context: 98,500 of 1,000,000 tokens \(10%\)"/);
+  assert.match(busy, /<span>98.5k<\/span>/);
 });
 
 test("the open popover on a blank chat says 0 / 1M · 0% and nothing else about it", async () => {
