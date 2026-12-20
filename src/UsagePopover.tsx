@@ -157,7 +157,7 @@ const Heading = ({ children }: { children: ReactNode }) => <div className="text-
 
 /**
  * `used`/`limit`: this chat's context in tokens and its window (`known`: the model said so; else an estimate).
- * `ring`: what the button shows (the ring and the count). `scope`: the chat tile it sits in (null: the docked panel).
+ * `ring`: what the button shows (the ring, no count: Carl 12-20). `scope`: the chat tile it sits in (null: the docked panel).
  */
 export function UsagePopover({ ring, used, limit, known, title, scope = null }: { ring: ReactNode; used: number; limit: number; known: boolean; title: string; scope?: string | null }) {
   const open = useUsage((s) => s.open && s.owner === scope);
@@ -187,21 +187,18 @@ export function UsagePopover({ ring, used, limit, known, title, scope = null }: 
   const pct = limit > 0 ? Math.round((used / limit) * 100) : 0;
   const now = Date.now();
   return (
-    // A chat with no context yet (a new chat: 0 tokens) shows no ring and no "0" (Carl 12-20); the popover still opens
-    // for the agent (openUsage) and the state still reads it.
-    <div className={used > 0 || open ? "relative" : "hidden"} ref={ref}>
-      {used > 0 && <button data-offer="app/composer.openUsage"
+    <div className="relative" ref={ref}>
+      <button data-offer="app/composer.openUsage"
         onClick={() => setOpen(!open)}
         data-el="context-ring"
         title={title}
         className={`flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] hover:bg-accent/60 hover:text-foreground transition-colors ${open ? "bg-accent/60 text-foreground" : "text-muted-foreground"}`}
       >
         {ring}
-      </button>}
+      </button>
       {open && (
         <div data-el="usage-popover" className="absolute bottom-full right-0 mb-1.5 z-20 w-72 rounded-lg border border-border bg-popover p-1 shadow-lg text-[12.5px]">
           <div className="px-2.5 py-2">
-            <Heading>This chat</Heading>
             <div data-el="usage-context">
               <Row first label="Context used" value={contextValue(used, limit, known)} percent={pct} />
             </div>

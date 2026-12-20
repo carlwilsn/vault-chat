@@ -10,7 +10,7 @@ import { toggleChatsList } from "./chatDock";
 import { shortcutHint } from "./shortcuts";
 import { isPopout } from "./sync";
 import { newChatHere, newChatInTile } from "./chat-controller";
-import { UsagePopover, fmtTokens } from "./UsagePopover";
+import { UsagePopover } from "./UsagePopover";
 import { chatModelsNow } from "./chatModels";
 import type { Conversation } from "./conversations";
 
@@ -52,12 +52,7 @@ export function ChatFooterTools({ ready, archived }: { ready: boolean; archived:
         used={lastContext}
         limit={ctxWindow.tokens}
         known={ctxWindow.known}
-        ring={
-          <>
-            <TokenRing used={lastContext} limit={ctxWindow.tokens} size={14} />
-            <span>{fmtTokens(lastContext)}</span>
-          </>
-        }
+        ring={<TokenRing used={lastContext} limit={ctxWindow.tokens} size={14} />}
       />
       {!archived && (
         <button data-offer="app/chats.newChat"
