@@ -17,7 +17,7 @@ import { basename, dirname, join } from "node:path";
 import { loadConfig } from "./config";
 import { releaseExcludedBig } from "./lfsAttrs";
 import { masterDir, masterRepoNames, repoPaths, startMasterProjects, triggerProject, flushProject } from "./master";
-import { runGit, git, withRepoLock, abortStuckMergeOrRebase, stageForCommit, onStageResult, sameRepo, ensureLfsFilter, ARCHIVE_RE, AGENT_IDENTITY_ARGS, type StageResult } from "./git";
+import { runGit, git, withRepoLock, abortStuckMergeOrRebase, stageForCommit, onStageResult, sameRepo, ensureLfsFilter, lfsHooksOffArgs, ARCHIVE_RE, AGENT_IDENTITY_ARGS, type StageResult } from "./git";
 
 /** The box's branch in the hub, written only by the box. */
 const BOX_BRANCH = "box";
@@ -358,7 +358,7 @@ exit 0
   private async pushBox(): Promise<void> {
     const s = this.status;
     try {
-      const r = await runGit(this.vault, ["push", "-q", this.bare, `refs/heads/${this.BRANCH}:refs/heads/${BOX_BRANCH}`], {
+      const r = await runGit(this.vault, [...(await lfsHooksOffArgs(this.vault)), "push", "-q", this.bare, `refs/heads/${this.BRANCH}:refs/heads/${BOX_BRANCH}`], {
         env: { VC_PUSHER: "box" },
       });
       if (r.code !== 0) throw new Error(`git push ${this.BRANCH === BOX_BRANCH ? BOX_BRANCH : `${this.BRANCH} → ${BOX_BRANCH}`} (exit ${r.code}): ${r.stderr.trim()}`);
