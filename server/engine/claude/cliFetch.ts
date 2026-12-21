@@ -18,7 +18,7 @@ import { createReadStream, createWriteStream, chmodSync, existsSync, mkdirSync, 
 import { join } from "node:path";
 
 /** The CLI the SDK pins. Kept in step with package.json's @anthropic-ai/claude-agent-sdk by a test. */
-export const CLI_VERSION = "0.3.321";
+export const CLI_VERSION = "0.3.354";
 export const REGISTRY = "https://registry.npmjs.org";
 
 /** The npm package holding the native CLI for a platform (Node's names), or null where Anthropic publishes none. */
