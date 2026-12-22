@@ -19,6 +19,22 @@ export function placedCliPath(stateDir: string): string {
   return join(stateDir, "claude", "cli", "claude");
 }
 
+/** `--version` of an executable here, run directly or through this Node's loader (NixOS); null: it does not run. */
+export function cliVersion(file: string): string | null {
+  if (!existsSync(file)) return null;
+  const direct = probe(file);
+  if (direct) return direct;
+  const loader = elfInterpreter(process.execPath);
+  return loader && existsSync(loader) ? probe(loader, [file]) : null;
+}
+
+export function newerVersion(a: string, b: string): boolean {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+}
+
 /**
  * Copy a Claude Code executable to the place a box reads it from, after proving
  * this machine can actually run it — directly, or through the loader on a box
@@ -32,11 +48,7 @@ export function placeCli(o: { from: string; stateDir: string; env?: NodeJS.Proce
   if (!statSync(from).isFile()) return { error: `not a file: ${from}` };
 
   // Prove it runs BEFORE it replaces whatever is already installed.
-  let version = probe(from);
-  if (!version) {
-    const loader = elfInterpreter(process.execPath);
-    if (loader && existsSync(loader)) version = probe(loader, [from]);
-  }
+  const version = cliVersion(from);
   if (!version) return { error: `${from} did not answer --version, directly or through this Node's loader` };
 
   const dest = placedCliPath(o.stateDir);
@@ -73,6 +85,13 @@ export function installClaudeCli(argv: string[], stateDirDefault: string): numbe
     return 2;
   }
   const stateDir = argv[1] || stateDirDefault;
+  // A release carries the CLI its SDK pins; the box may since have taken a newer one (cliUpdate.ts). Keep that.
+  const have = cliVersion(placedCliPath(stateDir));
+  const given = cliVersion(from);
+  if (have && given && newerVersion(have, given)) {
+    console.log(`install-claude-cli: keeping Claude Code ${have}, newer than ${given}`);
+    return 0;
+  }
   const r = placeCli({ from, stateDir });
   if ("error" in r) {
     console.error(`install-claude-cli: ${r.error}`);

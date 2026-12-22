@@ -17,6 +17,28 @@ import { randomUUID } from "node:crypto";
 import type { Effort } from "../backend";
 import type { RelayHost, RelayProcess } from "./relay";
 
+/** Ask a CLI what models it has, with no message sent and no session kept. Null: it did not answer. */
+export async function askModels(o: { cli: string; cwd: string; env: Record<string, string | undefined> }, timeoutMs = 60_000): Promise<ModelInfo[] | null> {
+  let done = () => {};
+  const closed = new Promise<void>((r) => (done = r));
+  const silent = (async function* (): AsyncGenerator<SDKUserMessage> {
+    await closed;
+  })();
+  let timer: NodeJS.Timeout | undefined;
+  let q: Query | null = null;
+  try {
+    q = query({ prompt: silent, options: { pathToClaudeCodeExecutable: o.cli, cwd: o.cwd, env: o.env, settingSources: [] } });
+    const late = new Promise<null>((r) => (timer = setTimeout(r, timeoutMs, null)));
+    return await Promise.race([q.supportedModels(), late]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    done();
+    q?.close();
+  }
+}
+
 export type SessionSend = {
   text: string;
   /** data: URLs, sent as the API's image blocks. */

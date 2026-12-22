@@ -48,7 +48,7 @@ import { EFFORTS, FALLBACK_MODELS, isEffort, modelName, pickerModels } from "./m
 import type { UserRequest } from "../piFeed";
 import { appendEntries, newSessionFile } from "../../convlog/piSession";
 import { McpRuntime, type ProcessServices } from "../../mcp/runtime";
-import { CLAUDE_BUILTINS_OFF, ClaudeSession, type SessionSend } from "./session";
+import { CLAUDE_BUILTINS_OFF, askModels, ClaudeSession, type SessionSend } from "./session";
 import { authRefused, SIGN_IN_AGAIN } from "./auth";
 import { ruleOnToolUse, onCallStep, externalPath as rulePath } from "./filePolicy";
 import { ClaudeSideRuns } from "./side";
@@ -302,6 +302,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
   private started = false;
   private reaper: NodeJS.Timeout | null = null;
   private watcher: NodeJS.Timeout | null = null;
+  private modelsTimer: NodeJS.Timeout | null = null;
   /** The last call vault-chat's policy refused each worker (by agent id): a worker that stops right after is blocked. */
   private refused = new Map<string, { at: number; why: string }>();
   /** Compacting a thread: waiting for the end of Claude Code's /compact, and what it said on the way. */
@@ -374,6 +375,10 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     const stale = (this.o.relay?.list() ?? []).filter((id) => !handed.some((r) => r.relay === id));
     if (this.o.relay) setImmediate(() => void this.attachHandedOver(handed, stale));
     this.emit("up");
+    // The model list is asked now and every hour, not only when Carl next sends a message.
+    void this.refreshModels();
+    this.modelsTimer = setInterval(() => void this.refreshModels(), MODELS_REFRESH_MS);
+    this.modelsTimer.unref?.();
     // A new chat in the vault's own folder starts on a parked process (the commonest first turn).
     if (this.o.vault) setTimeout(() => void this.warmSpare(this.o.vault), 3_000).unref?.();
   }
@@ -537,6 +542,8 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     this.reaper = null;
     if (this.watcher) clearInterval(this.watcher);
     this.watcher = null;
+    if (this.modelsTimer) clearInterval(this.modelsTimer);
+    this.modelsTimer = null;
     for (const id of [...this.live.keys()]) this.closeLive(id);
   }
 
@@ -1336,7 +1343,35 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     return this.modelRows.length ? this.modelRows : FALLBACK_MODELS;
   }
 
-  private async learnModels(session: ClaudeSession): Promise<void> {
+  /** Ask the CLI for its models with a throwaway process (no chat needed). */
+  async refreshModels(): Promise<void> {
+    if (process.env.VC_CLAUDE_MODEL_ASK === "off" || this.cannotRun()) return;
+    this.modelsAskedAt = Date.now();
+    const cwd = this.o.vault || this.o.paths.configDir;
+    await this.learnModels({ models: () => askModels({ cli: this.probeCli(this.o.install.cli), cwd, env: this.o.env() }) });
+    this.log(`model list asked: ${this.models().map((m) => m.name).join(", ")}`);
+  }
+
+  /** `cli` behind this box's sandbox, as sessions run it. */
+  private probeCli(cli: string): string {
+    return sandboxedCli({ install: { ...this.o.install, cli }, dir: this.o.paths.binDir, name: "claude-models", sandbox: this.o.sandbox?.() ?? null, writable: [this.o.paths.configDir] });
+  }
+
+  /** How many models a candidate CLI lists to this server (cliUpdate.ts: it is not swapped in unless some). */
+  async triesCli(cli: string): Promise<number> {
+    return (await askModels({ cli: this.probeCli(cli), cwd: this.o.paths.configDir, env: this.o.env() }))?.length ?? 0;
+  }
+
+  /** The CLI was swapped: the parked process is the old one, and the list may have changed. */
+  async cliChanged(version: string): Promise<void> {
+    this.o.install.version = version;
+    this.spare?.session.dropSpare();
+    this.spare = null;
+    if (this.o.vault) void this.warmSpare(this.o.vault);
+    await this.refreshModels();
+  }
+
+  private async learnModels(session: Pick<ClaudeSession, "models">): Promise<void> {
     const rows = await session.models().catch(() => null);
     if (!rows?.length) {
       this.modelsAskedAt = 0; // not answered: the next session asks again

@@ -75,7 +75,7 @@ export type FetchDeps = {
   env: NodeJS.ProcessEnv;
 };
 
-const realDeps = (): FetchDeps => ({
+export const realDeps = (): FetchDeps => ({
   fetch: globalThis.fetch,
   untar: (tgz, into) => {
     const r = spawnSync("tar", ["-xzf", tgz, "-C", into], { stdio: "ignore", windowsHide: true });
@@ -88,31 +88,26 @@ const realDeps = (): FetchDeps => ({
 });
 
 /**
- * Fetch the pinned CLI for this machine and put it where everything looks. Nothing is replaced until the new binary
- * has answered `--version` here: a truncated download or a binary for another machine must not become the thing every
- * turn runs on.
+ * Download one published version of the CLI package into `dir`, checked against the hash npm publishes for it, unpack
+ * it and prove it runs. Nothing outside `dir/incoming*` is touched: the caller moves `unpacked` where it wants it.
  */
-export async function fetchClaudeCli(stateDir: string, progress: (done: number, total: number) => void, d: FetchDeps = realDeps()): Promise<{ cli: string; version: string }> {
-  const own = cliPath(stateDir, d.platform);
-  const have = d.probe(own);
-  if (have) return { cli: own, version: have };
-  // A machine that already has Claude Code keeps using it rather than spending 350 MB to end up where it already was.
-  const here = d.probe === probeCli ? alreadyHere(d.env) : null;
-  if (here) return here;
-  const pkg = packageFor(d.platform, d.arch);
-  if (!pkg) throw new Error(`Anthropic publishes no Claude Code for ${d.platform}-${d.arch}`);
-
-  const meta = await d.fetch(`${REGISTRY}/${pkg}/${CLI_VERSION}`, { signal: AbortSignal.timeout(60_000) }).catch((e) => {
+export async function downloadCli(
+  dir: string,
+  pkg: string,
+  wanted: string,
+  d: FetchDeps = realDeps(),
+  progress: (done: number, total: number) => void = () => {},
+): Promise<{ unpacked: string; version: string; cleanup: () => void }> {
+  const meta = await d.fetch(`${REGISTRY}/${pkg}/${wanted}`, { signal: AbortSignal.timeout(60_000) }).catch((e) => {
     throw new Error(`asking npm for ${pkg}: ${(e as Error).message}`);
   });
-  if (!meta.ok) throw new Error(`npm has no ${pkg}@${CLI_VERSION} (${meta.status})`);
+  if (!meta.ok) throw new Error(`npm has no ${pkg}@${wanted} (${meta.status})`);
   const body = (await meta.json().catch(() => null)) as { dist?: { tarball?: string; integrity?: string } } | null;
   const tarball = body?.dist?.tarball ?? "";
   const integrity = body?.dist?.integrity ?? "";
-  if (!tarball || !integrity.startsWith("sha512-")) throw new Error(`npm gave no verifiable download for ${pkg}@${CLI_VERSION}`);
+  if (!tarball || !integrity.startsWith("sha512-")) throw new Error(`npm gave no verifiable download for ${pkg}@${wanted}`);
 
-  const dir = join(stateDir, "claude");
-  mkdirSync(join(dir, "bin"), { recursive: true });
+  mkdirSync(dir, { recursive: true });
   const download = join(dir, "incoming.tgz");
   rmSync(download, { force: true });
   const res = await d.fetch(tarball, { signal: AbortSignal.timeout(20 * 60_000) }).catch((e) => {
@@ -150,10 +145,34 @@ export async function fetchClaudeCli(stateDir: string, progress: (done: number, 
   if (d.platform !== "win32") chmodSync(unpacked, 0o755);
   const version = d.probe(unpacked);
   if (!version) throw new Error("the downloaded Claude Code would not run here");
+  const cleanup = () => {
+    rmSync(unpack, { recursive: true, force: true });
+    rmSync(download, { force: true });
+  };
+  return { unpacked, version, cleanup };
+}
+
+/**
+ * Fetch the pinned CLI for this machine and put it where everything looks. Nothing is replaced until the new binary
+ * has answered `--version` here: a truncated download or a binary for another machine must not become the thing every
+ * turn runs on.
+ */
+export async function fetchClaudeCli(stateDir: string, progress: (done: number, total: number) => void, d: FetchDeps = realDeps()): Promise<{ cli: string; version: string }> {
+  const own = cliPath(stateDir, d.platform);
+  const have = d.probe(own);
+  if (have) return { cli: own, version: have };
+  // A machine that already has Claude Code keeps using it rather than spending 350 MB to end up where it already was.
+  const here = d.probe === probeCli ? alreadyHere(d.env) : null;
+  if (here) return here;
+  const pkg = packageFor(d.platform, d.arch);
+  if (!pkg) throw new Error(`Anthropic publishes no Claude Code for ${d.platform}-${d.arch}`);
+
+  const dir = join(stateDir, "claude");
+  mkdirSync(join(dir, "bin"), { recursive: true });
+  const { unpacked, version, cleanup } = await downloadCli(dir, pkg, CLI_VERSION, d, progress);
   rmSync(own, { force: true });
   renameSync(unpacked, own);
-  rmSync(unpack, { recursive: true, force: true });
-  rmSync(download, { force: true });
+  cleanup();
   return { cli: own, version };
 }
 

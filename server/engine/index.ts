@@ -30,6 +30,8 @@ import { RelayHost, relaysEnabled } from "./claude/relay";
 import { claudePaths, type ClaudePaths } from "./claude/paths";
 import { claudeCliEnv } from "./claude/cliEnv";
 import { findClaude, type ClaudeInstall } from "./claude/install";
+import { downloadHere, updateCli } from "./claude/cliUpdate";
+import { placedCliPath } from "./claude/cliInstall";
 import { logOf } from "./convs";
 import { signal } from "../convlog/log";
 import { agentKeyEnv, agentKeyEnvNames, claudeCodeToken, keysChangedAt } from "../keys";
@@ -327,6 +329,8 @@ export async function startEngine(b: EngineBoot): Promise<EngineHandle> {
   const vaults = (): VaultRef[] => b.vaults?.() ?? [mainRef];
   const stateOf = (v: VaultRef) => vaultState(b.stateDir, v);
 
+  const backends: ClaudeCodeBackend[] = [];
+
   const make = (v: VaultRef): Engine => {
     const st = stateOf(v);
     excludeLocalDir(v.path);
@@ -432,6 +436,7 @@ export async function startEngine(b: EngineBoot): Promise<EngineHandle> {
           ...(relaysEnabled() ? { relay: new RelayHost(join(st.claude.root, "r"), (m) => console.log(`[claude] ${m}`)) } : {}),
           ...(v.main ? {} : { log: (m: string) => console.log(`[claude:${v.name}] ${m}`) }),
     });
+    backends.push(claude);
     const engine = new Engine({
       vault: v.path,
       backend: claude,
@@ -469,6 +474,15 @@ export async function startEngine(b: EngineBoot): Promise<EngineHandle> {
 
   const engine = make(mainRef);
   const engines = new Map<string, Engine>([[mainRef.name, engine]]);
+  // The box's own CLI (placed by a release, cliInstall.ts) is kept current, so a new model needs no code change.
+  if (existsSync(placedCliPath(b.stateDir)) && !process.env.VC_CLAUDE_BIN && process.env.VC_CLI_UPDATE !== "off") {
+    const check = async () => {
+      const version = await updateCli(b.stateDir, { fetch: globalThis.fetch, download: downloadHere, models: (cli) => backends[0]!.triesCli(cli) }, (s) => console.log(`[claude] ${s}`));
+      if (version) for (const c of backends) await c.cliChanged(version);
+    };
+    setTimeout(() => void check(), 60_000).unref?.();
+    setInterval(() => void check(), 24 * 3_600_000).unref?.();
+  }
   const opening = new Map<string, Promise<Engine>>();
   const open = (v: VaultRef): Promise<Engine> => {
     if (v.main || v.path === b.vault || globalCutover(b.vault)?.legacyRoots.includes(v.path)) return Promise.resolve(engine);
