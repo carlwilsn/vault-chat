@@ -1,10 +1,10 @@
-// What the chat shows inline besides its rows' text: the live web pages (src/InlineWebPage.tsx) and the inline vault
-// pages (src/InlineHtmlFrame.tsx). Each registers what it shows and its own controls while drawn, so app/chat-rows'
-// inline state reads them and its inline action runs what its buttons do (report 28: they were the frames' own
-// state). A change (it navigated, loaded, was resized, made larger, closed) tells the offers' watch.
+// What the chat shows inline besides its rows' text: the inline vault pages (src/InlineHtmlFrame.tsx). Each registers
+// what it shows and its own controls while drawn, so app/chat-rows' inline state reads them and its inline action runs
+// what its buttons do (report 28: they were the frames' own state). A change (it was resized, made larger) tells the
+// offers' watch.
 export type InlineFrame = {
   id: string;
-  kind: "web" | "html";
+  kind: "html";
   state(): Record<string, unknown>;
   act: Record<string, (a: Record<string, unknown>) => unknown>;
 };
@@ -32,6 +32,6 @@ export function inlineAct(id: string, action: string, a: Record<string, unknown>
   const f = frames.get(id) ?? (id ? undefined : all[all.length - 1]);
   if (!f) throw new Error(`no inline page "${id}" in the chat (inline: ${all.map((x) => x.id).join(", ") || "none"})`);
   const run = f.act[action];
-  if (!run) throw new Error(`an inline ${f.kind === "web" ? "web page" : "vault page"} has no ${action} (it has: ${Object.keys(f.act).join(", ")})`);
+  if (!run) throw new Error(`an inline vault page has no ${action} (it has: ${Object.keys(f.act).join(", ")})`);
   return run(a);
 }

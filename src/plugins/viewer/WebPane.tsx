@@ -8,7 +8,7 @@
 //
 // A public page (NativeWebPane): most sites refuse to be framed, so it is the desktop shell's native browser view
 // (src-tauri/src/web_embed.rs) laid over the pane's body and kept on it as the pane moves, resizes or splits, hidden while the pane is hidden or something of
-// the app's lies over it (a menu, a dialog): the same view and placement inline chat pages use (src/InlineWebPage.tsx).
+// the app's lies over it (a menu, a dialog): src/webView.ts.
 // Carl's own navigation in the page becomes the pane's address (the store), so the workspace noun's state and watch
 // follow it. Where no view can be made (not the desktop app, Linux, an address it refuses, an older shell for a dev
 // server), the pane says why and links to the page.
@@ -18,7 +18,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ArrowLeft, ArrowRight, ExternalLink, Globe, PanelTopClose, PanelTopOpen, RotateCw, SquareMousePointer, X } from "lucide-react";
 import { useStore } from "../../store";
 import { openUrl } from "../../opener";
-import { adoptSwapView, followPlaceholder, inOrder, measure, native, nativeView, newId, useZoom } from "../../InlineWebPage";
+import { adoptSwapView, followPlaceholder, inOrder, measure, native, nativeView, newId, useZoom } from "../../webView";
 import { downloadNote } from "../../webProfile";
 import { takeAdoption } from "../../webBackground";
 import { displayHost, WEB_EMBED_EVENT, type ViewPlacer, type WebEmbedEvent } from "../../inlineWeb";
@@ -148,7 +148,7 @@ const LEAVE_MS = 300;
  * Hidden: the page takes the tile and a small handle sits in the top-right corner; the pointer resting on the tile's
  * top edge (about 200 ms) brings the row back until it leaves; a click on the handle, or Show bar in the row's menu,
  * shows it for good. A public page is the shell's native view (WebView2 on Windows), a window of its own that nothing
- * of the app's draws over (src/InlineWebPage.tsx measure hides it when something does): so over it the handle keeps a
+ * of the app's draws over (src/webView.ts measure hides it when something does): so over it the handle keeps a
  * 6 px strip of its own and the row comes back in the layout (the view shrinks under it while it shows). A dev server's
  * frame is the app's own page: there the handle and the row float over it, taking nothing.
  */
@@ -377,7 +377,7 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
   const idRef = useRef<string | null>(null);
   const adopted = useRef(false);
   if (idRef.current === null) {
-    // From the background, or a view a core swap kept on screen (src/InlineWebPage.tsx adoptSwapView): nothing reloads.
+    // From the background, or a view a core swap kept on screen (src/webView.ts adoptSwapView): nothing reloads.
     const took = noViewWhy(url) ? null : (takeAdoption(url) ?? adoptSwapView(url));
     adopted.current = !!took;
     idRef.current = took ?? newId();

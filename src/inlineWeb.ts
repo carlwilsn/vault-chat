@@ -1,15 +1,13 @@
-// Inline web pages in chat messages: `![label](https://example.com/post)` (a public page, not an image/video file)
-// shows that page live in the chat on the laptop: a real browser view, scrollable and clickable, with Back / Forward /
-// Reload, Full window, Open in browser and Close (src/InlineWebPage.tsx).
+// Web pages by address: which image-syntax srcs in a chat message are pages (`![label](https://example.com/post)` on a
+// line of its own: a button with the page's title and site, src/plugins/chat-rows/rows.tsx WebPageLink; a link on the
+// phone), and the pure parts of the desktop's native browser views (src/webView.ts): which addresses may load, where the
+// view goes.
 //
-// How: most sites refuse to be framed (X-Frame-Options / CSP frame-ancestors), so there is no iframe. The desktop shell
-// lays a native browser view (WebView2 / WKWebView, src-tauri/src/web_embed.rs) over a placeholder the chat draws, and
-// the chat keeps it on the placeholder as it scrolls: the part of the placeholder inside every clipping ancestor and
-// the window, hidden when something of the app's lies over it (a menu, a dialog). The view has none of the app's IPC
-// or protocols, its own browser profile (kept, so sign-ins last: src/webProfile.ts), and goes only to public http(s) hosts. Where that cannot happen (the phone,
-// a browser, Linux, a refused address, a failure) the chat shows the label as a plain link.
-//
-// This file: the pure parts (which srcs are pages, which addresses may load, where the view goes).
+// Most sites refuse to be framed (X-Frame-Options / CSP frame-ancestors), so a page in a tile is no iframe: the desktop
+// shell lays a native browser view (WebView2 / WKWebView, src-tauri/src/web_embed.rs) over a placeholder the pane draws,
+// and the app keeps it there: the part of the placeholder inside every clipping ancestor and the window, hidden when
+// something of the app's lies over it (a menu, a dialog). The view has none of the app's IPC or protocols, its own browser
+// profile (kept, so sign-ins last: src/webProfile.ts), and goes only to public http(s) hosts.
 
 /** The desktop event the native views report on (src-tauri/src/web_embed.rs EVENT). */
 export const WEB_EMBED_EVENT = "web-embed";
@@ -36,7 +34,7 @@ function publicV4(o: number[]): boolean {
     || (a === 192 && b === 0 && o[2] === 2) || (a === 198 && b === 51 && o[2] === 100) || (a === 203 && b === 0 && o[2] === 113));
 }
 
-/** May the inline view load this address? http(s), no credentials, a public host: not the laptop itself, the local
+/** May a native view load this address? http(s), no credentials, a public host: not the laptop itself, the local
  *  network, the tailnet (the box) or a single-label name. The same rule as web_embed.rs public_web_url (which decides;
  *  this one only picks link vs view up front). */
 export function publicWebUrl(raw: string): boolean {
@@ -116,7 +114,7 @@ export type PlacerOptions = {
   onMoving?: (moving: boolean) => void;
 };
 
-/** One native view kept exactly on its placeholder. `to(b)` with where the placeholder is now (src/InlineWebPage.tsx
+/** One native view kept exactly on its placeholder. `to(b)` with where the placeholder is now (src/webView.ts
  *  measure), as often as anything moves: the view is made the first time it is seen, then moved there.
  *
  *  The shell answers each call after an IPC hop and a turn of its main thread (tens of ms when it is busy), slower
@@ -243,14 +241,6 @@ export function viewPlacer(id: string, calls: ViewCalls, before: () => Promise<u
 }
 export type ViewPlacer = ReturnType<typeof viewPlacer>;
 
-/** At most this many native views live at once; past it the one seen longest ago rests (it comes back where it was). */
-export const MAX_LIVE_VIEWS = 4;
-export function pickToRest(live: ReadonlyMap<string, { lastSeen: number; visible: boolean }>, max = MAX_LIVE_VIEWS): string[] {
-  const extra = live.size - max;
-  if (extra <= 0) return [];
-  return [...live.entries()].filter(([, v]) => !v.visible).sort((a, b) => a[1].lastSeen - b[1].lastSeen).slice(0, extra).map(([k]) => k);
-}
-
 type HastLike = { type?: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: HastLike[] };
 /** The children of a paragraph (a hast node) that are a web page on a line of its own: an image whose src is a page
  *  (isWebPageSrc) with only a line break or the paragraph's edge before and after it. Indexes into `node.children`.
@@ -320,8 +310,8 @@ export function viewsToClose(): string[] | null {
   return tracked.filter((id) => !keep.includes(id));
 }
 
-/** A core swap's load (src/coreSwap.ts): the views on screen (a pane's page, a chat's page) are not closed, and the new
- *  run's pane or chat page showing the same address takes its view as it is (nothing reloads: a video keeps playing).
+/** A core swap's load (src/coreSwap.ts): the views on screen (a pane's page) are not closed, and the new
+ *  run's pane showing the same address takes its view as it is (nothing reloads: a video keeps playing).
  *  Each with the addresses it may be found by (where it was opened, where it is now). */
 export const SWAP_VIEWS_KEY = "vc.swapViews";
 export type SwapView = { id: string; urls: string[] };

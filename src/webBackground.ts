@@ -18,11 +18,11 @@
 // from then on it plays hidden, as a page sent from a pane does.
 //
 // Across a core swap the views live on: the list is kept in the window's sessionStorage and the new bundle's first
-// view spares them (src/InlineWebPage.tsx ready), then picks them up again (restoreBackground, src/main.tsx).
+// view spares them (src/webView.ts ready), then picks them up again (restoreBackground, src/main.tsx).
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useStore } from "./store";
-import { inOrder, native, newId, ready } from "./InlineWebPage";
+import { inOrder, native, newId, ready } from "./webView";
 import { answerOf, driveScript, seenOf, type DriveOp } from "./webDrive";
 import { BACKGROUND_KEY, publicWebUrl, trackView, WEB_EMBED_EVENT, type WebEmbedEvent } from "./inlineWeb";
 import { isWebAddress, openWebInPane, paneAt, webPaneHandle, type WebPaneHandle } from "./webPane";

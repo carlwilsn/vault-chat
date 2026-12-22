@@ -5,7 +5,7 @@
 //     tile closes, and layout.background / the noun's `background` state say what plays.
 //  2. play / pause run in the page; show puts it back in a pane as the same view (nothing reloads); close closes it.
 //  3. open: a url straight into the background (a hidden view) and its media started.
-//  4. a core swap's new run spares the background views when it closes the earlier run's (src/InlineWebPage.tsx ready).
+//  4. a core swap's new run spares the background views when it closes the earlier run's (src/webView.ts ready).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -298,7 +298,7 @@ test("a core swap's new run closes the earlier views but the background's", () =
 
 test("a core swap keeps the views on screen for the new run: never closed, adopted by address, the rest closed", async () => {
   mem.clear();
-  const IW = await import("../../src/InlineWebPage.tsx");
+  const IW = await import("../../src/webView.ts");
   const VIDEO = "https://www.youtube.com/watch?v=swap";
   const pv = IW.nativeView("paneV", () => VIDEO);
   pv.to({ x: 10, y: 10, width: 400, height: 300, visible: true });

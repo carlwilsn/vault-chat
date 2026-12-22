@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { create } from "zustand";
 import { pressToDrag, tileDrag } from "./tileDrag";
+import { placeAtPoint } from "./ui";
 import { webPageAct } from "./webPane";
 
 // A web link clicked in the app (src/linkNav.ts tryOpenLink) asks where it goes (Carl 12-09): "Open in browser" (the
@@ -12,7 +13,7 @@ type Choice = { url: string; x: number; y: number } | null;
 const useChoice = create<{ at: Choice }>(() => ({ at: null }));
 let mounted = 0;
 
-/** Ask where `url` goes, at (x, y) (below the link). False when no popover is mounted (a chat popout: no tiles). */
+/** Ask where `url` goes, at (x, y): where Carl clicked. False when no popover is mounted (a chat popout: no tiles). */
 export function askLinkChoice(url: string, x: number, y: number): boolean {
   if (!mounted) return false;
   useChoice.setState({ at: { url, x, y } });
@@ -34,6 +35,7 @@ export function LinkChoice() {
   // never missed.
   useLayoutEffect(() => {
     if (!at) return;
+    if (ref.current) placeAtPoint(ref.current, at);
     const key = (e: KeyboardEvent) => e.key === "Escape" && (e.preventDefault(), closeLinkChoice());
     const away = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && closeLinkChoice();
     // Its drag has begun: the popover goes, the pill carries the link.
@@ -47,11 +49,11 @@ export function LinkChoice() {
     };
   }, [at]);
   if (!at) return null;
-  const left = Math.max(4, Math.min(at.x, (typeof innerWidth === "number" ? innerWidth : 1e4) - 170));
   return (
-    <div ref={ref} data-el="link-choice" className="fixed z-[1001] w-40 rounded-lg border border-border bg-card shadow-lg py-1" style={{ left, top: at.y + 4 }}>
+    <div ref={ref} role="menu" data-el="link-choice" className="fixed z-[1001] w-40 rounded-lg border border-border bg-card shadow-lg py-1" style={{ left: at.x, top: at.y }}>
       <button
         data-offer="box:workspace.webPage"
+        role="menuitem"
         data-el="link-browser"
         className={item}
         onClick={() => {
@@ -64,6 +66,7 @@ export function LinkChoice() {
       <div className="my-1 h-px bg-border" />
       <button
         data-offer="box:workspace.openInPane"
+        role="menuitem"
         data-el="link-vault-chat"
         className={`${item} cursor-grab`}
         onPointerDown={(e) => pressToDrag(e, { kind: "web", url: at.url, title: at.url.replace(/^https?:\/\/(www\.)?/i, "") }, e.currentTarget)}

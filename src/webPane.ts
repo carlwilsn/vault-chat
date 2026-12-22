@@ -2,7 +2,7 @@
 // (server/devProxy.ts: https on the box's tailnet name). The pane's `file` (the store's panes / currentFile) is then
 // the page's http(s) address, so everything that already places, swaps, closes and reports panes (src/paneLayout.ts,
 // src/layoutOps.ts, the workspace noun) does it for pages too. A public page is drawn by the desktop shell's native
-// browser view laid over the pane (most sites refuse to be framed; the same view inline chat pages use, src/inlineWeb.ts).
+// browser view laid over the pane (most sites refuse to be framed, src/webView.ts).
 // The box's dev server is an iframe in the app's own page (its proxy lets the app frame it and reports where the page
 // is: server/devProxy.ts FRAME_SCRIPT), so it moves and resizes with the app and its own frames work. Where neither can
 // be made, the pane shows a link and why (src/plugins/viewer/WebPane.tsx).

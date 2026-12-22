@@ -3,7 +3,8 @@
 // {url, spot}. Esc or a click away closes the choice and opens nothing.
 //  1. The box's real Layout tool: openInPane {url, spot}.
 //  2. The real anchor path (src/linkNav.ts tryOpenLink), popover (src/LinkChoice.tsx), drag and tile area's drop.
-//  2. The drag: the real header listener (src/tileDrag.ts startPageDrag) and the real tile area's drop (src/TileArea.tsx).
+//  3. Where the choice shows, and the button a web page in a reply is (src/plugins/chat-rows/rows.tsx WebPageLink).
+//  4. The drag: the real header listener (src/tileDrag.ts startPageDrag) and the real tile area's drop (src/TileArea.tsx).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -79,7 +80,10 @@ const { resetPresence } = await import("../../server/show.ts");
 const { webDropOp } = await import("../../src/layoutOps.ts");
 const { TileArea } = await import("../../src/TileArea.tsx");
 const { LinkChoice, linkChoiceNow } = await import("../../src/LinkChoice.tsx");
-const { tryOpenLink } = await import("../../src/linkNav.ts");
+const { clickPoint, tryOpenLink } = await import("../../src/linkNav.ts");
+const { placeAtPoint } = await import("../../src/ui.tsx");
+const { Markdown } = await import("../../src/Markdown.tsx");
+const { chatComponents } = await import("../../src/plugins/chat-rows/rows.tsx");
 const S = () => useStore.getState();
 
 async function waitFor(what: string, fn: () => boolean, ms = 8000): Promise<void> {
@@ -154,6 +158,50 @@ test("a link: Esc closes its choice; a click away too; nothing opens", async () 
     assert.equal(spots({ tiles: tilesNow() }), "full=a.md", "nothing opened in a tile");
   } finally {
     a.remove();
+    root.unmount();
+  }
+});
+
+test("a link's choice shows where he clicked; a key press puts it under the link's first line, a wrapped one too", async () => {
+  const root = createRoot(document.getElementById("app")!);
+  root.render(createElement(LinkChoice));
+  await tick();
+  // Wrapped: it starts mid-line at 520, so its own box starts at the paragraph's left edge (the far-left popup).
+  const a = document.createElement("a") as any;
+  a.getClientRects = () => [{ left: 520, top: 100, right: 700, bottom: 120 }, { left: 40, top: 120, right: 300, bottom: 140 }];
+  a.getBoundingClientRect = () => ({ left: 40, top: 100, right: 700, bottom: 140, width: 660, height: 40 });
+  try {
+    await tryOpenLink("https://example.com/wrapped", a, { clientX: 333, clientY: 66 });
+    assert.deepEqual(linkChoiceNow(), { url: "https://example.com/wrapped", x: 333, y: 66 });
+    await until(() => document.querySelector('[data-el="link-choice"]'), "the popover is drawn");
+    assert.equal((document.querySelector('[data-el="link-choice"]') as any).style.left, "333px");
+    assert.deepEqual(clickPoint(a, { clientX: 0, clientY: 0 }), { x: 520, y: 120 }, "Enter on the link");
+  } finally {
+    root.unmount();
+  }
+});
+
+test("a box put at a point stays inside the window: left of it at the right edge, above it at the bottom", () => {
+  const at = (x: number, y: number) => {
+    const el = { style: {} as Record<string, string>, getBoundingClientRect: () => ({ width: 160, height: 80 }) };
+    placeAtPoint(el as any, { x, y });
+    return [el.style.left, el.style.top];
+  };
+  assert.deepEqual(at(600, 300), ["600px", "302px"]);
+  assert.deepEqual(at(1390, 300), ["1230px", "302px"]);
+  assert.deepEqual(at(600, 890), ["600px", "808px"]);
+});
+
+test("a web page on its own line in a reply is a button with its title and site, a link: no browser view", async () => {
+  const root = createRoot(document.getElementById("app")!);
+  root.render(createElement(Markdown as any, { profile: "chat", components: chatComponents, source: "Here:\n\n![Malleable software](https://www.example.com/post)\n\nDone." }));
+  try {
+    await until(() => document.querySelector('[data-el="chat-web-page"]'), "the button is drawn");
+    const a = document.querySelector('a[data-el="chat-web-page"]')!;
+    assert.equal(a.getAttribute("href"), "https://www.example.com/post");
+    assert.match(a.textContent!, /Malleable software.*example\.com/);
+    assert.equal(fake.calls.filter((c) => c.cmd === "web_embed_open" && String(c.args.url).includes("example.com/post")).length, 0);
+  } finally {
     root.unmount();
   }
 });

@@ -1,4 +1,4 @@
-// Inline web pages in the chat (src/inlineWeb.ts): which srcs are pages, which addresses may load, where the native
+// Web pages by address (src/inlineWeb.ts): which srcs are pages, which addresses may load, where the native
 // view goes, and which images are pages on a line of their own.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -6,7 +6,7 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkBreaks from "remark-breaks";
 import remarkRehype from "remark-rehype";
-import { displayHost, isWebPageSrc, nativeBounds, pickToRest, probePoints, publicWebUrl, sameBounds, SETTLE_MS, soloWebImages, viewPlacer, visibleBox, type Bounds } from "../../src/inlineWeb.ts";
+import { displayHost, isWebPageSrc, nativeBounds, probePoints, publicWebUrl, sameBounds, SETTLE_MS, soloWebImages, viewPlacer, visibleBox, type Bounds } from "../../src/inlineWeb.ts";
 
 test("a page is an http(s) address that is not a picture, video, audio or PDF file", () => {
   assert.ok(isWebPageSrc("https://www.geoffreylitt.com/2023/03/25/llm-end-user-programming.html"));
@@ -16,7 +16,7 @@ test("a page is an http(s) address that is not a picture, video, audio or PDF fi
     assert.equal(isWebPageSrc(no), false, String(no));
 });
 
-test("only public hosts load inline: never the laptop, the LAN, the tailnet (the box) or the app's own schemes", () => {
+test("only public hosts load in a native view: never the laptop, the LAN, the tailnet (the box) or the app's own schemes", () => {
   assert.ok(publicWebUrl("https://www.geoffreylitt.com/"));
   assert.ok(publicWebUrl("http://93.184.215.14/"));
   for (const bad of [
@@ -47,16 +47,6 @@ test("the view covers the visible part of the placeholder, in logical pixels, an
   assert.ok(sameBounds({ x: 1, y: 2, width: 3, height: 4, visible: false }, { x: 9, y: 9, width: 9, height: 9, visible: false }), "hidden is hidden");
   assert.ok(!sameBounds(null, { x: 0, y: 0, width: 1, height: 1, visible: false }));
   assert.equal(displayHost("https://www.geoffreylitt.com/a"), "geoffreylitt.com");
-});
-
-test("past the cap, the views seen longest ago that are off screen rest", () => {
-  const live = new Map([
-    ["a", { lastSeen: 1, visible: false }], ["b", { lastSeen: 5, visible: true }], ["c", { lastSeen: 2, visible: false }],
-    ["d", { lastSeen: 3, visible: false }], ["e", { lastSeen: 9, visible: true }],
-  ]);
-  assert.deepEqual(pickToRest(live, 4), ["a"]);
-  assert.deepEqual(pickToRest(live, 3), ["a", "c"]);
-  assert.deepEqual(pickToRest(live, 5), []);
 });
 
 function para(md: string, breaks = false) {

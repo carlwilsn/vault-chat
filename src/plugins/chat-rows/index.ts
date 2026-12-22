@@ -144,7 +144,7 @@ export function chatRowsOffers(doc: Document = document) {
         read: () => describeTranslators(),
       },
       inline: {
-        description: "What the chat shows inline: live web pages (kind web: id, url, title, loading, fullWindow, resting, height, a refused link's note) and vault pages (kind html: id, page, title, larger, height, inViewer). Change one with inline.",
+        description: "What the chat shows inline: vault pages (kind html: id, page, title, larger, height, inViewer). Change one with inline.",
         read: () => inlineFramesNow(),
       },
       rows: {
@@ -265,8 +265,8 @@ export function chatRowsOffers(doc: Document = document) {
         },
       },
       inline: {
-        description: "Use an inline page's buttons (id from inline; left out: the newest): a web page's back, forward, reload, fullWindow {on}, browser (open in the browser), close, wake (show it again after it rested), resize {height}, dismissNote (a refused link's note), reopen (a closed page's show here); a vault page's larger {on}, resize {height}, openInViewer.",
-        args: { type: "object", properties: { id: { type: "string" }, action: { type: "string", enum: ["back", "forward", "reload", "fullWindow", "browser", "close", "wake", "resize", "dismissNote", "reopen", "larger", "openInViewer"] }, on: { type: "boolean" }, height: { type: "number", minimum: 80 } }, required: ["action"], additionalProperties: false },
+        description: "Use an inline page's buttons (id from inline; left out: the newest): larger {on}, resize {height}, openInViewer.",
+        args: { type: "object", properties: { id: { type: "string" }, action: { type: "string", enum: ["resize", "larger", "openInViewer"] }, on: { type: "boolean" }, height: { type: "number", minimum: 80 } }, required: ["action"], additionalProperties: false },
         run: async (a: Record<string, unknown>) => {
           await inlineAct(String(a.id ?? ""), String(a.action), a);
           return inlineFramesNow().find((f) => f.id === a.id) ?? { done: a.action };

@@ -72,7 +72,7 @@ function SafeAnchor(props: ComponentPropsWithoutRef<"a"> & { node?: unknown }) {
     e.preventDefault();
     e.stopPropagation();
     console.log("[SafeAnchor] click href=", href);
-    tryOpenLink(href, e.currentTarget).catch((err) => console.error("[link] failed:", err));
+    tryOpenLink(href, e.currentTarget, e).catch((err) => console.error("[link] failed:", err));
   };
   const isExternal = /^(https?:|mailto:)/i.test(href);
   if (isExternal) {

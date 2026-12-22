@@ -32,13 +32,13 @@ G.ResizeObserver ??= class { observe() {} disconnect() {} };
 G.IntersectionObserver ??= class { observe() {} unobserve() {} disconnect() {} };
 G.requestAnimationFrame ??= (f: () => void) => setTimeout(f, 0);
 G.cancelAnimationFrame ??= (t: any) => clearTimeout(t);
-// The desktop app: native web views can be made (src/InlineWebPage.tsx native).
+// The desktop app: native web views can be made (src/webView.ts native).
 G.isTauri = true;
 G.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
 (globalThis as any).__TAURI_INTERNALS__.metadata = { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } };
 for (const c of ["web_embed_open", "web_embed_place", "web_embed_close", "web_embed_go", "web_embed_eval", "web_embed_url"]) tauri.setHandler(c, () => (c === "web_embed_url" ? "" : null));
 
-// Every element is on screen, nothing over the page: its view is made (src/InlineWebPage.tsx measure).
+// Every element is on screen, nothing over the page: its view is made (src/webView.ts measure).
 (lw as any).Element.prototype.getBoundingClientRect = () => ({ left: 100, top: 100, right: 900, bottom: 700, width: 800, height: 600, x: 100, y: 100 });
 (document as any).elementFromPoint = () => document.querySelector('[data-el="web-pane-body"]');
 

@@ -5,15 +5,14 @@
 // only, to the built-in and then to the plain fallback row, so the chat always stands.
 import { ChangeLine } from "../../ChangeLine";
 import { Component, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ComponentType, type ReactNode } from "react";
-import { ArrowUpRight, Check, ChevronDown, Clock, Wrench, Mic, AlertCircle, Info, Loader2, FileText, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, Clock, Wrench, Mic, AlertCircle, Info, Loader2, FileText, Globe, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { Markdown } from "../../Markdown";
 import { readChatImage } from "../../chatImage";
 import { InlineHtmlFrame } from "../../InlineHtmlFrame";
 import { VideoPlayer } from "../../VideoPlayer";
 import { isHtmlSrc } from "../../inlineHtml";
-import { InlineWebPage } from "../../InlineWebPage";
-import { soloWebImages } from "../../inlineWeb";
+import { displayHost, soloWebImages } from "../../inlineWeb";
 import { localPathFromUrl } from "../../mdPipeline";
 import { planDone } from "../../planPlace";
 import { splitFilesLine } from "../../filesLine";
@@ -180,8 +179,22 @@ function ChatMedia(props: ComponentPropsWithoutRef<"img">) {
   return <ChatImage {...props} />;
 }
 
-/** A paragraph holding a public web page on a line of its own (`![label](https://…)`, src/inlineWeb.ts): the page shows
- *  live there (InlineWebPage); the rest of the paragraph stays text around it. */
+/** A web page on a line of its own: a button with its title and site. A link like any other, so a click asks where it
+ *  opens (src/linkNav.ts, src/LinkChoice.tsx). */
+function WebPageLink({ src, alt }: { src: string; alt?: string }) {
+  const host = displayHost(src);
+  const title = alt?.trim();
+  return (
+    <a data-offer="box:workspace.openInPane" data-el="chat-web-page" href={src} title={src} className="!no-underline !text-foreground flex w-fit max-w-full items-center gap-2 my-2 px-2.5 py-1.5 rounded-md border border-border/60 bg-muted/40 hover:bg-muted text-[12px]">
+      <Globe className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      <span className="truncate min-w-0">{title || host}</span>
+      {title ? <span className="shrink-0 text-muted-foreground">{host}</span> : null}
+    </a>
+  );
+}
+
+/** A paragraph holding a public web page on a line of its own (`![label](https://…)`, src/inlineWeb.ts): its button
+ *  goes there (WebPageLink); the rest of the paragraph stays text around it. */
 function ChatParagraph({ node, children, ...rest }: ComponentPropsWithoutRef<"p"> & { node?: unknown }) {
   const solo = soloWebImages(node as Parameters<typeof soloWebImages>[0]);
   const kids = Array.isArray(children) ? children : [children];
@@ -197,7 +210,7 @@ function ChatParagraph({ node, children, ...rest }: ComponentPropsWithoutRef<"p"
     if (!solo.includes(i)) { run.push(k); return; }
     flush();
     const pr = hast[i]?.properties ?? {};
-    out.push(<InlineWebPage key={`w${i}`} src={String(pr.src)} alt={typeof pr.alt === "string" ? pr.alt : undefined} sizeHint={typeof pr.title === "string" ? pr.title : undefined} />);
+    out.push(<WebPageLink key={`w${i}`} src={String(pr.src)} alt={typeof pr.alt === "string" ? pr.alt : undefined} />);
   });
   flush();
   return <>{out}</>;

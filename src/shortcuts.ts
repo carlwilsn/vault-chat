@@ -78,12 +78,11 @@ export const SHORTCUTS = [
     keys: ["Esc"],
     label: "Close / cancel",
     group: "Views & windows",
-    where: "popovers, panels, dialogs, a capture, the open background-tasks list, a web page shown full window",
+    where: "popovers, panels, dialogs, a capture, the open background-tasks list",
     files: [
       "src/fileChip.tsx",
       "src/LinkChoice.tsx",
       "src/App.tsx",
-      "src/InlineWebPage.tsx",
       "src/ChatsPanel.tsx",
       "src/plugins/chats/ChatsList.tsx",
       "src/NewProjectForm.tsx",

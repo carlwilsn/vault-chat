@@ -19,20 +19,28 @@ function resolveRelative(baseFile: string, rel: string): string {
   return baseParts.join(sep);
 }
 
+/** Where a click on `el` was. A key press on it (Enter: a click at 0,0) is at the element: under its first line, since a
+ *  wrapped link's own box starts at the paragraph's left edge, not at the link. */
+export function clickPoint(el: Element | null | undefined, e?: { clientX: number; clientY: number }): { x: number; y: number } | undefined {
+  if (e && (e.clientX || e.clientY)) return { x: e.clientX, y: e.clientY };
+  const r = el?.getClientRects?.()[0] ?? el?.getBoundingClientRect?.();
+  return r && { x: r.left, y: r.bottom };
+}
+
 // Resolve a link href and open it in the viewer. Returns true if the
 // link was handled (caller should preventDefault); false if it's a
 // non-navigation href (in-page anchor, empty) that the caller should
 // leave alone. `from`: the clicked element; a link in a file's tile (a
 // note) opens beside that tile and the note stays (Carl 12-03), through
-// the agent's own box:workspace openInPane {beside}.
-export async function tryOpenLink(href: string | null | undefined, from?: Element | null): Promise<boolean> {
+// the agent's own box:workspace openInPane {beside}. `click`: the click itself, for where a web link's choice shows.
+export async function tryOpenLink(href: string | null | undefined, from?: Element | null, click?: { clientX: number; clientY: number }): Promise<boolean> {
   if (!href) return false;
   if (href.startsWith("#")) return false;
 
   if (isExternalHref(href)) {
-    // A web link: Carl picks the browser or a tile (src/LinkChoice.tsx), below the link.
-    const r = /^https?:/i.test(href) ? from?.getBoundingClientRect?.() : undefined;
-    if (r && askLinkChoice(href, r.left, r.bottom)) return true;
+    // A web link: Carl chooses the browser or a tile (src/LinkChoice.tsx), where he clicked.
+    const at = /^https?:/i.test(href) ? clickPoint(from, click) : undefined;
+    if (at && askLinkChoice(href, at.x, at.y)) return true;
     try {
       await openUrl(href);
     } catch (err) {
@@ -130,7 +138,7 @@ export function useGlobalAnchorClickHandler(): void {
       if (href.startsWith("#")) return;
       e.preventDefault();
       e.stopPropagation();
-      tryOpenLink(href, anchor).catch((err) => console.error("[link] failed:", err));
+      tryOpenLink(href, anchor, e).catch((err) => console.error("[link] failed:", err));
     };
     const onAuxClick = (e: MouseEvent) => {
       if (e.button === 1) onClick(e);

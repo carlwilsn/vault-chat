@@ -23,7 +23,7 @@
 // What else Carl was looking at comes back as it was (12-09, "only what the update changed should change"): every
 // scrolled box at its offset (the viewer's file, the file tree, the chat: keyed by its place in the page, src/domPlace.ts),
 // the open folders of the file tree, the focused field and its caret, and the native web views (a YouTube video in a
-// pane or a chat) are never closed: the new page adopts them as they are (src/inlineWeb.ts swap views), so nothing
+// pane) are never closed: the new page adopts them as they are (src/inlineWeb.ts swap views), so nothing
 // reloads. The picture is drawn cheaply (the fonts it inlines are fetched while the Ready card is up: warmSwapPicture)
 // and fades into the restored screen in 150 ms; then the card's place says "Updated" for 2 s (src/coreReady.ts).
 import { useStore, type Pane, type SplitDirection } from "./store";
@@ -183,7 +183,7 @@ export async function saveSwapState(okAt?: number): Promise<SwapState | null> {
   const st: SwapState = { ...swapStateNow(null), ...(okAt ? { okAt } : {}) };
   // The native web views on screen live on through the load and the new page adopts them (nothing reloads).
   try {
-    const { keepViewsForSwap } = await import("./InlineWebPage");
+    const { keepViewsForSwap } = await import("./webView");
     await keepViewsForSwap();
   } catch {
     /* no views: nothing to keep */
@@ -254,7 +254,7 @@ function bigRecord(op: "put" | "get" | "delete", st?: SwapState): Promise<SwapSt
 /** The swap did not start (the loader refused): the frames and the leave guard come back, in every window. */
 export async function cancelSwap(): Promise<void> {
   releaseSwapHold();
-  void import("./InlineWebPage").then((m) => m.dropSwapViews()).catch(() => {});
+  void import("./webView").then((m) => m.dropSwapViews()).catch(() => {});
   try {
     ss()?.removeItem(SWAP_KEY);
     ss()?.removeItem(SWAP_SHOT_KEY);

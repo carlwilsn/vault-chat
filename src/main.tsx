@@ -106,6 +106,8 @@ if (isSecondWindow) {
     if (sessionStorage.getItem("vc.coreSwap")) void import("./coreSwap").then((m) => m.restoreAfterSwap());
     // Web pages playing in the background before the swap (src/webBackground.ts): their views lived on; this run takes them.
     if (sessionStorage.getItem("vc.webBackground")) void import("./webBackground").then((m) => m.restoreBackground());
+    // Native views the swap kept that no pane of this run takes are closed, with or without a web page opened since.
+    if (sessionStorage.getItem("vc.swapViews")) void import("./webView").then((m) => m.ready());
   } catch {
     /* no storage */
   }

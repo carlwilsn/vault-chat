@@ -81,8 +81,8 @@ export function createPhoneMarkdown(opts: PhoneMarkdownOptions) {
       const url = href && isVaultPath(href) ? opts.fileUrl(vaultPath(href), origin) : href;
       return createElement("a", { ...rest, href: url, target: "_blank", rel: "noopener noreferrer" }, children);
     },
-    // A public web page on a line of its own (`![label](https://…)`, src/inlineWeb.ts): the phone has no safe native
-    // browser view to lay in the chat, so it is a plain link that opens the page in the browser.
+    // A public web page on a line of its own (`![label](https://…)`, src/inlineWeb.ts): a plain link that
+    // opens the page in the browser.
     p: ({ node, children, ...rest }) => {
       const solo = soloWebImages(node as Parameters<typeof soloWebImages>[0]);
       const kids = Array.isArray(children) ? children : [children];

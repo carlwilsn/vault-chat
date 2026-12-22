@@ -183,6 +183,14 @@ export const menuItemClass = (danger?: boolean) =>
     danger ? "text-destructive hover:bg-destructive/10 focus-visible:bg-destructive/10" : "text-foreground/85 hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground",
   );
 
+/** Puts a drawn fixed-position box at a point, inside the window: left of / above it when it would run off. */
+export function placeAtPoint(el: HTMLElement, at: { x: number; y: number }): void {
+  const { width: w, height: h } = el.getBoundingClientRect();
+  const M = 4;
+  el.style.left = `${Math.max(M, at.x + w + M > window.innerWidth ? at.x - w : at.x)}px`;
+  el.style.top = `${Math.max(M, at.y + 2 + h + M > window.innerHeight ? at.y - h - 2 : at.y + 2)}px`;
+}
+
 /**
  * A right-click menu at the cursor, in the app's menu look (MENU_PANEL), portalled to the body and kept inside the
  * window (it flips left / above the point when it would run off). It closes on Esc, a press outside, or the window
@@ -193,10 +201,7 @@ export function ContextMenu({ at, onClose, children, ...rest }: { at: { x: numbe
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const { width: w, height: h } = el.getBoundingClientRect();
-    const M = 4;
-    el.style.left = `${Math.max(M, at.x + w + M > window.innerWidth ? at.x - w : at.x)}px`;
-    el.style.top = `${Math.max(M, at.y + 2 + h + M > window.innerHeight ? at.y - h - 2 : at.y + 2)}px`;
+    placeAtPoint(el, at);
     el.style.visibility = "visible";
     el.querySelector<HTMLElement>('[role^="menuitem"]')?.focus({ preventScroll: true });
   }, [at.x, at.y]);

@@ -1,14 +1,14 @@
-// [mock] The desktop shell's native web views (src-tauri/src/web_embed.rs) in the preview: the real chat code
-// (src/InlineWebPage.tsx) asks for a view and moves it as it scrolls; here the "native view" is a fixed box drawn
-// over the page at exactly the bounds the chat sends (outlined, labelled), showing a local stand-in page (the
+// [mock] The desktop shell's native web views (src-tauri/src/web_embed.rs) in the preview: the real pane code
+// (src/webView.ts) asks for a view and moves it as the pane moves; here the "native view" is a fixed box drawn
+// over the page at exactly the bounds the pane sends (outlined, labelled), showing a local stand-in page (the
 // preview's network wall loads no real site). It reports load/title events the way web_embed.rs does, so the title
-// bar, Back/Forward/Reload, Full window, Close and the hide-when-covered rule run for real.
+// bar, Back/Forward/Reload, Close and the hide-when-covered rule run for real.
 import { emitFromBackend } from "../ipc";
 import { report } from "../overlay";
 
 type View = { box: HTMLDivElement; frame: HTMLIFrameElement; history: string[]; at: number };
 const views = new Map<string, View>();
-// A native view is not part of the page's DOM, so the chat's "is something lying over it" probe
+// A native view is not part of the page's DOM, so the app's "is something lying over it" probe
 // (document.elementFromPoint) sees through it to the placeholder; the stand-in box must be see-through to that probe too.
 const nativeFromPoint = document.elementFromPoint.bind(document);
 document.elementFromPoint = (x: number, y: number) => {

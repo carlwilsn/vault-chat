@@ -211,17 +211,17 @@ export const visualScenarios: Scenario[] = [
   })),
   {
     id: "inline-web",
-    title: "Inline web page — a public page the agent found, live in the reply (a native browser view on the laptop)",
+    title: "Web page in a reply — a public page the agent found: a button with its title and site",
     group: "Chat",
     notes:
-      "The agent puts ![title](https://…) on its own line: the chat draws a placeholder with a title bar (Back, Forward, Reload, Full window, Browser, Close) and asks the desktop shell for a native browser view over it (src-tauri/src/web_embed.rs), moved as the chat scrolls and hidden when something covers it. In the preview the native view is a dashed stand-in box at the exact bounds the chat sends, showing a local page (no network). A badge inside a sentence stays an image.",
+      "The agent puts ![title](https://…) on its own line: a button with the page's title and site (src/plugins/chat-rows/rows.tsx WebPageLink). A click asks where it opens, as any web link (src/LinkChoice.tsx). Nothing loads in the chat. A badge inside a sentence stays an image.",
     build: (ctx: BuildCtx) => {
       ctx.conversations([{
         id: "c-inline-web", title: "End-user programming", source: "manual", status: "idle", unread: false,
         createdAt: ctx.now - 5 * MIN, lastActivityAt: ctx.now - MIN,
         messages: [
           { role: "user", content: "find me Geoffrey Litt's post on LLMs and end-user programming" },
-          { role: "assistant", content: "Here it is, live — scroll it, click through, or open it full window:\n\n![Geoffrey Litt — Malleable software in the age of LLMs](https://www.geoffreylitt.com/2023/03/25/llm-end-user-programming.html)\n\nThe core argument is in the second half." + "\n\nMore notes below so the chat scrolls.".repeat(1) + "\n\n" + Array.from({ length: 12 }, (_, i) => `${i + 1}. A point worth reading closely.`).join("\n") },
+          { role: "assistant", content: "Here it is:\n\n![Geoffrey Litt — Malleable software in the age of LLMs](https://www.geoffreylitt.com/2023/03/25/llm-end-user-programming.html)\n\nThe core argument is in the second half." + "\n\nMore notes below so the chat scrolls.".repeat(1) + "\n\n" + Array.from({ length: 12 }, (_, i) => `${i + 1}. A point worth reading closely.`).join("\n") },
         ],
       }]);
     },
@@ -333,13 +333,13 @@ export const visualScenarios: Scenario[] = [
     id: "link-choice",
     title: "A web link in a chat — Open in browser, or drag Open in vault-chat into a tile",
     group: "Chat",
-    notes: "Clicking a web link asks where it goes (src/LinkChoice.tsx): Open in browser (box:workspace webPage {do: browser, url}), or Open in vault-chat, dragged onto a spot like + New chat; the drop is box:workspace openInPane {url, spot}. Esc or a click away closes it.",
+    notes: "Clicking a web link asks where it goes, at the click (src/LinkChoice.tsx), a wrapped link too: Open in browser (box:workspace webPage {do: browser, url}), or Open in vault-chat, dragged onto a spot like + New chat; the drop is box:workspace openInPane {url, spot}. Esc or a click away closes it.",
     build: (ctx: BuildCtx) => {
       ctx.write("notes.md", "# Notes\n\nA file in a tile.\n");
       ctx.conversations([{
         id: "c-link-choice", title: "Reading", source: "manual", status: "idle", unread: false,
         createdAt: ctx.now - 5 * MIN, lastActivityAt: ctx.now - MIN,
-        messages: [{ role: "user", content: "where's that post?" }, { role: "assistant", content: "Here: [Malleable software](https://www.geoffreylitt.com/2023/03/25/llm-end-user-programming.html)." }],
+        messages: [{ role: "user", content: "where's that post?" }, { role: "assistant", content: "Here: [Malleable software](https://www.geoffreylitt.com/2023/03/25/llm-end-user-programming.html).\n\nThe follow-up is the essay from Ink & Switch, [Malleable software: restoring user agency in a world of locked-down apps](https://www.inkandswitch.com/essay/malleable-software/), which goes further." }],
       }]);
     },
     activeConversation: "c-link-choice",

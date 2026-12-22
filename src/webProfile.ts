@@ -1,5 +1,5 @@
 // The web pages' own browser profile and their downloads (the native views of src-tauri/src/web_embed.rs: a viewer
-// pane's public page, a chat's inline page).
+// pane's public page).
 //
 // Profile: every view shares one profile kept across restarts in the app's local data (never in a vault), so a site
 // Carl signs in to stays signed in. "Sign out of all sites" wipes it: the workspace noun's signOutOfSites (a layout op,
