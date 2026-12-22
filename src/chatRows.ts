@@ -1,7 +1,8 @@
 // The chat transcript's rows are rendered by renderers looked up here (the chat pane's first step to a plugin,
 // reports/09 blocker #1). Each row has a kind (kindOf: a user bubble, an agent reply, a notice, the compaction divider,
 // a job's end, a voice line, a voice ask, the plan card) and parts of a reply have kinds of their own (each tool call,
-// "tool-call" or "tool-call:<Name>"; a vault .html shown inline, "inline-html"). The app's own renderers are registered
+// "tool-call" or "tool-call:<Name>"; a vault .html shown inline, "inline-html"). An unbroken run of thoughts and tool
+// calls, over as many messages as it takes, is one row ("steps": rowItems). The app's own renderers are registered
 // as the built-in layer (src/plugins/chat-rows/rows.tsx). The live tail under the rows (what streams while the agent
 // works) is rows too: the streaming reply ("stream"), the live tool ticker ("live-tool"), the reasoning as it streams
 // ("reasoning") and the working pulse ("thinking-indicator"), built-ins in src/plugins/chat-rows/tail.tsx.
@@ -15,7 +16,7 @@
 
 /** What a row is, from its message. */
 export type RowKind = "divider" | "job" | "working" | "notice" | "voice-ask" | "voice" | "user" | "assistant";
-export const ROW_KINDS: readonly string[] = ["divider", "job", "working", "notice", "voice-ask", "voice", "user", "assistant", "plan", "tool-call", "inline-html", "stream", "live-tool", "reasoning", "thinking-indicator"];
+export const ROW_KINDS: readonly string[] = ["divider", "job", "working", "notice", "voice-ask", "voice", "user", "assistant", "steps", "plan", "tool-call", "inline-html", "stream", "live-tool", "reasoning", "thinking-indicator"];
 /** The live tail's kinds (drawn under the rows while the agent works; no index, no message). */
 export const TAIL_KINDS: readonly string[] = ["stream", "live-tool", "reasoning", "thinking-indicator"];
 
@@ -310,7 +311,7 @@ export const CHAT_REVEAL_EVENT = "vc-chat-reveal";
 
 type Msg = {
   role?: string; content?: string; display?: string; mid?: string; hidden?: boolean; system?: boolean; working?: unknown;
-  job?: unknown; voice?: unknown; voiceAsk?: unknown; toolCalls?: { name?: string }[]; dividerSummary?: unknown; thinking?: string;
+  job?: { failed?: boolean; status?: string }; voice?: unknown;  voiceAsk?: unknown; toolCalls?: { name?: string }[]; waiting?: boolean; attachments?: unknown[]; askOptions?: unknown[]; dividerSummary?: unknown; thinking?: string;
 };
 
 /** A message's row kind (the order the transcript always used: the divider first, then a job's end, ...). */
@@ -324,10 +325,47 @@ export function kindOf(m: Msg, isDivider: (m: unknown) => boolean): RowKind {
   return m.role === "user" ? "user" : "assistant";
 }
 
-let view: { messages: readonly Msg[]; windowStart: number; isDivider: (m: unknown) => boolean } | null = null;
+/** A thought or tool calls with nothing else to see: what a run of steps is made of. */
+function isStep(m: Msg, isDivider: (m: unknown) => boolean): boolean {
+  if (kindOf(m, isDivider) !== "assistant" || m.waiting) return false;
+  if (String(m.display ?? m.content ?? "").trim() || m.attachments?.length || m.askOptions?.length) return false;
+  return !!m.thinking?.trim() || !!m.toolCalls?.length;
+}
+/** Draws nothing: a job that finished (the reply after it tells), so the steps around it are not broken by it. */
+const unseen = (m: Msg): boolean => !!m.hidden || (!!m.job && !m.job.failed && m.job.status !== "stopped" && rowChain("job")[0]?.id === "builtin:job");
+
+/** One row of the transcript: a message, or a run of steps (the indexes of its messages; the first names the run). */
+export type RowItem = { steps: false; index: number } | { steps: true; index: number; of: number[] };
+
+/**
+ * The transcript's rows: each message its own, except that every unbroken run of thoughts and tool calls is one, over
+ * message boundaries. `endsAfter`: something is drawn right under that message (a worker's row, the plan), so its run
+ * ends there. A plugin (or the fallback) drawing "assistant" or "steps" off: each message is its own row again.
+ */
+export function rowItems(messages: readonly Msg[], isDivider: (m: unknown) => boolean, endsAfter: (i: number) => boolean = () => false): RowItem[] {
+  const out: RowItem[] = [];
+  const grouped = groupsSteps();
+  let run: number[] | null = null;
+  messages.forEach((m, i) => {
+    if (m.hidden) return;
+    if (grouped && isStep(m, isDivider)) {
+      if (run) run.push(i);
+      else out.push({ steps: true, index: i, of: (run = [i]) });
+      if (endsAfter(i)) run = null;
+      return;
+    }
+    out.push({ steps: false, index: i });
+    if (!unseen(m)) run = null;
+  });
+  return out;
+}
+/** Runs of steps are one row (the app draws both the reply and the run). */
+export const groupsSteps = (): boolean => rowChain("assistant")[0]?.id === "builtin:assistant" && rowChain("steps").length > 0;
+
+let view: { messages: readonly Msg[]; windowStart: number; isDivider: (m: unknown) => boolean; items?: readonly RowItem[] } | null = null;
 /** The transcript tells what it shows (no work here: the summary is made when the agent reads it). */
-export function setVisibleRows(messages: readonly Msg[], windowStart: number, isDivider: (m: unknown) => boolean): void {
-  view = { messages, windowStart, isDivider };
+export function setVisibleRows(messages: readonly Msg[], windowStart: number, isDivider: (m: unknown) => boolean, items?: readonly RowItem[]): void {
+  view = { messages, windowStart, isDivider, ...(items ? { items } : {}) };
 }
 
 const one = (t: string, n: number) => {
@@ -335,17 +373,20 @@ const one = (t: string, n: number) => {
   return x.length > n ? x.slice(0, n - 1) + "…" : x;
 };
 
-/** The rows on screen now: index, kind, renderer, id, a line of text and its tool calls. */
+/** The rows on screen now: index, kind, renderer, id, a line of text and its tool calls; `run`: the first index of the
+ *  run of steps a message is drawn in. */
 export function visibleRows(limit = 60): { total: number; shownFrom: number; rows: Record<string, unknown>[] } {
   if (!view) return { total: 0, shownFrom: 0, rows: [] };
   const { messages, windowStart, isDivider } = view;
+  const run = new Map<number, number>();
+  for (const it of view.items ?? []) if (it.steps) for (const i of it.of) run.set(i, it.index);
   const rows: Record<string, unknown>[] = [];
   for (let i = windowStart; i < messages.length; i++) {
     const m = messages[i]!;
     if (m.hidden) continue;
     const kind = kindOf(m, isDivider);
     const tools = (m.toolCalls ?? []).map((t) => String(t?.name ?? "")).filter(Boolean);
-    rows.push({ index: i, kind, renderer: rowChain(kind)[0]?.id ?? "fallback", ...(m.mid ? { mid: m.mid } : {}), text: one(String(m.display ?? m.content ?? ""), 140), ...(tools.length ? { tools } : {}), ...(m.thinking ? { thought: true } : {}) });
+    rows.push({ index: i, kind, renderer: rowChain(kind)[0]?.id ?? "fallback", ...(m.mid ? { mid: m.mid } : {}), text: one(String(m.display ?? m.content ?? ""), 140), ...(tools.length ? { tools } : {}), ...(m.thinking ? { thought: true } : {}), ...(run.has(i) ? { run: run.get(i) } : {}) });
   }
   return { total: messages.length, shownFrom: windowStart, rows: rows.slice(-Math.max(1, limit)) };
 }

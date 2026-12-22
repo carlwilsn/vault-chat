@@ -12,12 +12,13 @@ import { StreamingMarkdown } from "../../Markdown";
 import type { LiveTool } from "../../store";
 import { cn } from "../../lib/utils";
 import { registerBuiltin } from "../../chatRows";
-import { Row, chatComponents } from "./rows";
+import { Row, chatComponents, toolSummary } from "./rows";
 
 type Live = { silent: boolean; activeTool?: string; streaming: boolean; reasoning: boolean; liveChars: number };
 
-/** What streams now: the tail's rows (each drawn by its kind's renderer). The DOM is the chat pane's as it was. */
-export function LiveTail({ text, reasoning, tools, busy }: { text: string; reasoning: string; tools: LiveTool[]; busy: boolean }) {
+/** What streams now: the tail's rows (each drawn by its kind's renderer). `inRun`: the tool calls and the reasoning are
+ *  drawn in the run of steps above (./rows.tsx StepsRun), not here. */
+export function LiveTail({ text, reasoning, tools, busy, inRun }: { text: string; reasoning: string; tools: LiveTool[]; busy: boolean; inRun?: { tools: boolean; reasoning: boolean } }) {
   const live: Live | null = busy
     ? {
         silent: !text && !reasoning && tools.length === 0,
@@ -41,10 +42,10 @@ export function LiveTail({ text, reasoning, tools, busy }: { text: string; reaso
     : null;
   return (
     <>
-      {(text || reasoning || tools.length > 0) && (
+      {(text || (reasoning && !inRun?.reasoning) || (tools.length > 0 && !inRun?.tools)) && (
         <div className="space-y-2">
-          {tools.length > 0 && <Row kind="live-tool" props={{ tools }} data={{ kind: "live-tool", tools }} />}
-          {reasoning && !text && <Row kind="reasoning" props={{ text: reasoning }} data={{ kind: "reasoning", text: reasoning }} />}
+          {tools.length > 0 && !inRun?.tools && <Row kind="live-tool" props={{ tools }} data={{ kind: "live-tool", tools }} />}
+          {reasoning && !text && !inRun?.reasoning && <Row kind="reasoning" props={{ text: reasoning }} data={{ kind: "reasoning", text: reasoning }} />}
           {text && <Row kind="stream" props={{ text }} data={{ kind: "stream", text }} />}
         </div>
       )}
@@ -63,22 +64,11 @@ function StreamRow({ text }: { text: string }) {
   );
 }
 
-function toolSummary(input: any): string {
-  if (!input || typeof input !== "object") return "";
-  const primary = input.path ?? input.file_path ?? input.command ?? input.pattern ?? input.url ?? input.query ?? input.from ?? null;
-  if (primary != null && typeof primary !== "object") {
-    const extra = input.to != null ? ` → ${input.to}` : input.old_string != null ? ` (edit)` : input.glob_filter != null ? ` [${input.glob_filter}]` : "";
-    return `${primary}${extra}`;
-  }
-  const first = Object.values(input)[0];
-  return typeof first === "object" || first == null ? "" : String(first);
-}
-
 // Single-line ticker for live tool calls. Instead of stacking every
 // tool invocation, it shows only the most recent one, cross-fading
 // between entries as they arrive. A small count in the corner makes it
 // clear more than one tool has run in this turn.
-function LiveToolTicker({ tools }: { tools: LiveTool[] }) {
+function LiveToolTicker({ tools, inline }: { tools: LiveTool[]; /** On a run's own row, after its count. */ inline?: boolean }) {
   // Prefer showing a still-running tool over the most-recently-added one.
   // Otherwise a fast-completing tool added late (e.g. a Read) hides a
   // slow tool that started first (e.g. a Bash subprocess).
@@ -87,6 +77,15 @@ function LiveToolTicker({ tools }: { tools: LiveTool[] }) {
   const running = !latest.result;
   // A subagent call waiting on its children: the background-tasks chip shows them moving, not a bare timer.
   if (running && latest.name === "subagent") return null;
+  if (inline)
+    return (
+      <span data-el="live-tool" className="flex min-w-0 items-center gap-1.5 opacity-70">
+        <span key={latest.id} className="live-tool-flip min-w-0 truncate" title={toolSummary(latest.input)}>
+          · {latest.name} {toolSummary(latest.input)}
+        </span>
+        {running && latest.startedAt && <ToolElapsed startedAt={latest.startedAt} />}
+      </span>
+    );
   return (
     <div className="space-y-1">
     <div data-el="live-tool" className="flex items-center gap-2 text-[11px] font-mono text-muted-foreground overflow-hidden">
@@ -147,7 +146,8 @@ export function ThinkingIndicator({ liveChars, silent }: { silent?: boolean; act
   // No raw token count: it said nothing about the work (Carl). The pulse alone says it runs.
   void liveChars;
   return (
-    <div className="flex items-center gap-2 py-1 text-foreground/80">
+    // As tall with the word as without it: the rows above do not move each time a call starts or ends.
+    <div className="flex items-center gap-2 py-1 min-h-[1.9rem] text-foreground/80">
       <span className="relative inline-flex h-3 w-3 vc-pulse-drift">
         <span className="absolute inset-0 rounded-full bg-current vc-pulse-ring-a" />
         <span className="absolute inset-0 rounded-full bg-current vc-pulse-ring-b" />

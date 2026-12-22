@@ -75,7 +75,8 @@ function rowEl(doc: Document, index: number | "last"): HTMLElement | null {
     const all = doc.querySelectorAll<HTMLElement>("[data-row]");
     return all[all.length - 1] ?? null;
   }
-  return doc.querySelector<HTMLElement>(`[data-row="${index}"]`);
+  // A message inside a run of steps: the run's row.
+  return doc.querySelector<HTMLElement>(`[data-row="${index}"]`) ?? doc.querySelector<HTMLElement>(`[data-rows~="${index}"]`);
 }
 
 const lastLine = (t: string) => {
@@ -106,8 +107,13 @@ function collapsible(r: Record<string, unknown>): string[] {
   if (k === "voice-ask") return ["voice-ask"];
   if (k === "job") return ["job"];
   if (k === "divider") return ["divider"];
-  if (k === "assistant") return [...(Array.isArray(r.tools) && r.tools.length ? ["tools"] : []), ...(r.thought ? ["thought"] : [])];
+  if (k === "assistant") return [...(r.run === r.index ? ["steps"] : []), ...(Array.isArray(r.tools) && r.tools.length ? ["tools"] : []), ...(r.thought ? ["thought"] : [])];
   return [];
+}
+
+/** The open-state parts one of a row's `collapsible` parts stands for: in a run of steps each tool call opens alone. */
+function openParts(r: Record<string, unknown>, part: string): string[] {
+  return part === "tools" && r.run !== undefined ? (r.tools as string[]).map((_, j) => `call:${j}`) : [part];
 }
 
 export function chatRowsOffers(doc: Document = document) {
@@ -115,7 +121,7 @@ export function chatRowsOffers(doc: Document = document) {
     state: {
       renderers: {
         description:
-          "Each kind of row (user, assistant, notice, working, divider, job, voice, voice-ask, plan, tool-call, tool-call:<Tool>, inline-html; and the live tail while the agent works: stream = the reply as it streams, live-tool = the tool ticker, reasoning = the reasoning as it streams, thinking-indicator = the working pulse) with the renderer drawing it (active: builtin:<kind>, a plugin's <plugin id>#<kind>, or fallback = the plain text row) and every renderer registered for it (by, enabled, failures).",
+          "Each kind of row (user, assistant, notice, working, divider, job, voice, voice-ask, steps = an unbroken run of thoughts and tool calls, plan, tool-call, tool-call:<Tool>, inline-html; and the live tail while the agent works: stream = the reply as it streams, live-tool = the tool ticker, reasoning = the reasoning as it streams, thinking-indicator = the working pulse) with the renderer drawing it (active: builtin:<kind>, a plugin's <plugin id>#<kind>, or fallback = the plain text row) and every renderer registered for it (by, enabled, failures).",
         read: () => describeRows(),
       },
       options: {
@@ -142,11 +148,11 @@ export function chatRowsOffers(doc: Document = document) {
         read: () => inlineFramesNow(),
       },
       rows: {
-        description: "The rows drawn now (the newest 60): {index, kind, renderer, mid?, text (one line), tools?, open? (its collapsible parts open now: tools, thought, voice-ask, job, divider)}; total = messages in the chat, shownFrom = the first index drawn (older ones join on scroll).",
+        description: "The rows drawn now (the newest 60): {index, kind, renderer, mid?, text (one line), tools?, thought?, run? (its thought and tool calls are drawn in the one collapsed row of an unbroken run of steps: the index the run starts at), open? (its collapsible parts open now: steps = the run's row, on the run's first index; tools, thought, voice-ask, job, divider)}; total = messages in the chat, shownFrom = the first index drawn (older ones join on scroll).",
         read: () => {
           const v = visibleRows(60);
           return { ...v, rows: v.rows.map((r) => {
-            const open = rowOpenParts(Number(r.index), useStore.getState().activeConversationId);
+            const open = [...new Set(rowOpenParts(Number(r.index), useStore.getState().activeConversationId).map((p) => (p.startsWith("call:") ? "tools" : p)))];
             return open.length ? { ...r, open } : r;
           }) };
         },
@@ -267,15 +273,17 @@ export function chatRowsOffers(doc: Document = document) {
         },
       },
       toolRows: {
-        description: "Open or close the collapsible rows (a reply's tool calls and Thought, voice-ask work, job output, a summary divider), as a click on each: every one drawn, or the parts of the row at index. Kept as the rows' open state (rows: open).",
-        args: { type: "object", properties: { open: { type: "boolean" }, index: { type: "integer" }, part: { type: "string", enum: ["tools", "thought", "voice-ask", "job", "divider"] } }, required: ["open"], additionalProperties: false },
+        description: "Open or close the collapsible rows (a run of steps, the tool calls and Thought in it, voice-ask work, job output, a summary divider), as a click on each: every one drawn, or the parts of the row at index (opening one inside a run opens the run too). Kept as the rows' open state (rows: open).",
+        args: { type: "object", properties: { open: { type: "boolean" }, index: { type: "integer" }, part: { type: "string", enum: ["steps", "tools", "thought", "voice-ask", "job", "divider"] } }, required: ["open"], additionalProperties: false },
         run: (a: Record<string, unknown>) => {
           const { rows } = visibleRows(10_000);
           const want = a.index === undefined ? rows : rows.filter((r) => r.index === Number(a.index));
           if (!want.length) throw new Error(a.index === undefined ? "no chat rows on screen" : `row ${a.index} is not drawn`);
           let n = 0;
+          const set = (index: number, part: string) => setRowOpen(rowKey(index, part, useStore.getState().activeConversationId)!, a.open === true);
           for (const r of want) for (const part of collapsible(r)) if (a.part === undefined || a.part === part) {
-            setRowOpen(rowKey(Number(r.index), part, useStore.getState().activeConversationId)!, a.open === true);
+            for (const p of openParts(r, part)) set(Number(r.index), p);
+            if (a.open === true && r.run !== undefined) set(Number(r.run), "steps");
             n++;
           }
           return { rows: n, open: a.open === true };

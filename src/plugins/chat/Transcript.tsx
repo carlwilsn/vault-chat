@@ -9,12 +9,12 @@
 // drawn in the app's own tree. Speed: it reads the store per field, and the history is a memoized list, so a keystroke
 // in the composer (its own root) or a streaming reply never re-walks the history.
 import { useShallow } from "zustand/react/shallow";
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { planCards, currentPlan, type PlanCard } from "../../planPlace";
 import { dispatchChatAction } from "../../sync";
 import { isCompactionDivider } from "../../chatContext";
-import { useStore, type ChatMessage } from "../../store";
+import { useStore, type ChatMessage, type LiveTool } from "../../store";
 import { Button } from "../../ui";
 import { BOX_UNREACHABLE, NO_BOX, STARTING, boxAnswer, boxChatOn, boxRetry, boxSubagent } from "../../boxChat";
 import { Subagents, VerdictLine, chosenAnswer, subagentsOfMessage, type SubagentRec } from "../../chatExtras";
@@ -24,9 +24,9 @@ import { OngoingLine } from "../../OngoingLine";
 import { useChatGate } from "../../chatGate";
 import { ComposerSlot } from "../../ComposerPanel";
 import { scrollHold } from "../composer/draft";
-import { MessageBubble, PinnedPlan, PlanRow } from "../chat-rows/rows";
+import { MessageBubble, PinnedPlan, PlanRow, StepsRow, planShowsInline, type LiveSteps } from "../chat-rows/rows";
 import { LiveTail } from "../chat-rows/tail";
-import { CHAT_REVEAL_EVENT, setVisibleRows } from "../../chatRows";
+import { CHAT_REVEAL_EVENT, groupsSteps, rowChain, rowItems, rowsVersion, setVisibleRows, subscribeRows, type RowItem } from "../../chatRows";
 import { ChatHeaderSlot } from "../../ChatHeader";
 import { DockHeader } from "./Header";
 import { isPopout } from "../../windowKind";
@@ -40,6 +40,8 @@ import { gateReply, useDrawn } from "../../voiceGate";
 import { captionReply } from "../../voiceCaptions";
 
 const NO_SUBAGENTS: SubagentRec[] = [];
+const NO_LIVE_TOOLS: LiveTool[] = [];
+const isDivider = isCompactionDivider as (m: unknown) => boolean;
 
 /** How many messages a chat draws at first, and how many more each scroll to the top adds. */
 const CHAT_WINDOW = 60;
@@ -295,6 +297,17 @@ export function Transcript() {
     }
   };
 
+  /** He opened a row to read it: what it shows stays put, though more comes in below (one that still fits: following on). */
+  const openedToRead = (e: { target: EventTarget }) => {
+    const row = (e.target as Element).closest?.("summary")?.parentElement as HTMLDetailsElement | null | undefined;
+    if (!row || row.open || !pinnedToBottomRef.current) return;
+    pin(false);
+    setTimeout(() => {
+      const el = scrollRef.current;
+      if (el && el.scrollHeight - el.clientHeight - el.scrollTop < NEAR_BOTTOM) pin(true);
+    }, 100);
+  };
+
   const jumpToLatest = () => {
     const el = scrollRef.current;
     if (!el) return;
@@ -355,6 +368,20 @@ export function Transcript() {
 
   const todos = useMemo(() => currentPlan(messages), [messages]);
   const plans = useMemo(() => planCards(messages), [messages]);
+  // The rows: every unbroken run of thoughts and tool calls is one (src/chatRows.ts rowItems), what still streams of it
+  // included, unless a plugin draws the live tool calls or the reasoning its own way (then the tail has them).
+  const rowsV = useSyncExternalStore(subscribeRows, rowsVersion, rowsVersion);
+  const items = useMemo(
+    () => rowItems(shown.messages, isDivider, (i) => !!messageSubagents[i]?.length || plans.some((p) => p.index === i && planShowsInline(p.todos))),
+    [shown.messages, messageSubagents, plans, rowsV],
+  );
+  const inRun = useMemo(() => {
+    const own = (k: string) => groupsSteps() && rowChain(k)[0]?.id === `builtin:${k}`;
+    return { tools: own("live-tool"), reasoning: own("reasoning") };
+  }, [rowsV]);
+  const runTools = inRun.tools && liveTools.length ? liveTools : NO_LIVE_TOOLS;
+  const runReasoning = inRun.reasoning && !shown.live ? streamingReasoning : "";
+  const liveSteps = useMemo<LiveSteps | null>(() => (runTools.length || runReasoning.trim() ? { tools: runTools, reasoning: runReasoning } : null), [runTools, runReasoning]);
   if (starting) {
     return (
       <div className="h-full flex flex-col bg-card border-l border-border" data-el="box-starting">
@@ -392,6 +419,8 @@ export function Transcript() {
     if (messages[i]!.hidden || messages[i]!.waiting) continue;
     if (++n > shownCount) { windowStart = i + 1; break; }
   }
+  // Never half a run of steps at the top: its count would change as older ones join.
+  for (const it of items) if (it.steps && it.index < windowStart && it.of[it.of.length - 1]! >= windowStart) windowStart = it.index;
   // Scrolled up, the rows above him stay drawn as new ones join below: the window moves on once he is back down.
   if (!pinnedToBottomRef.current && windowConvRef.current === activeConversationId) windowStart = Math.min(windowStart, windowStartRef.current);
   windowStartRef.current = windowStart;
@@ -419,6 +448,7 @@ export function Transcript() {
           if (e.deltaY > 0 && el && el.scrollHeight - el.clientHeight - el.scrollTop < 1) pin(true);
         }}
         onTouchStart={() => { heldScrollRef.current = null; }}
+        onClickCapture={openedToRead}
         onPointerDown={() => { heldScrollRef.current = null; }}
       >
         <div className="max-w-[820px] mx-auto space-y-4">
@@ -435,6 +465,8 @@ export function Transcript() {
 
         <HistoryList
           messages={shown.messages as ChatMessage[]}
+          items={items}
+          live={liveSteps}
           windowStart={windowStart}
           lastVisible={lastVisible}
           busy={busy}
@@ -457,7 +489,7 @@ export function Transcript() {
             it. Gone at the first text, thinking or tool line. */}
 
         {/* What streams now: the live tail's rows (src/plugins/chat-rows/tail.tsx), each drawn by its kind's renderer. */}
-        <LiveTail text={shown.live} reasoning={streamingReasoning} tools={liveTools} busy={busy} />
+        <LiveTail text={shown.live} reasoning={streamingReasoning} tools={liveTools} busy={busy} inRun={inRun} />
 
         </div>
       </div>
@@ -501,10 +533,13 @@ export function Transcript() {
  * (its own root) never re-walks the history: only a new message, the window or the
  * run state redraws it. */
 const HistoryList = memo(function HistoryList({
-  messages, windowStart, lastVisible, busy, messageSubagents, openableThreadIds, onAsk, onOpenSubagent, onSubagent, onRetry, plans, scoped,
+  messages, items, live, windowStart, lastVisible, busy, messageSubagents, openableThreadIds, onAsk, onOpenSubagent, onSubagent, onRetry, plans, scoped,
 }: {
   scoped?: boolean;
   messages: ChatMessage[];
+  items: readonly RowItem[];
+  /** The steps still under way (null: none): they join the newest run, or start one. */
+  live: LiveSteps | null;
   windowStart: number;
   lastVisible: number;
   busy: boolean;
@@ -518,30 +553,50 @@ const HistoryList = memo(function HistoryList({
   plans: PlanCard[];
 }) {
   // What is on screen, for the agent (src/chatRows.ts visibleRows; read only when asked).
-  useEffect(() => void (!scoped && setVisibleRows(messages, windowStart, isCompactionDivider as (m: unknown) => boolean)), [messages, windowStart, scoped]);
-  return (
-    <>
-      {messages.map((m, i) =>
-        i < windowStart || m.hidden ? null : (
-          <Fragment key={m.mid ?? i}>
-            <MessageBubble
-              message={m}
-              index={i}
-              askLive={!!m.askOptions?.length && i === lastVisible && !busy}
-              askChosen={m.askOptions?.length ? chosenAnswer(messages, i) : undefined}
-              onAsk={onAsk}
-              spawns={messageSubagents[i]}
-              onOpenSubagent={onOpenSubagent}
-              openableThreadIds={openableThreadIds}
-              onSubagent={onSubagent}
-              onRetry={onRetry}
-              voiceCont={!!m.voice && i > 0 && !!messages[i - 1]?.voice && !messages[i - 1]?.hidden}
-            />
-            {/* Native writes own their snapshot; never lift old work into the live window. */}
-            {plans.filter((p) => p.index === i).map((p) => <PlanRow key={p.id} todos={p.todos} index={i} />)}
-          </Fragment>
-        ),
-      )}
-    </>
-  );
+  useEffect(() => void (!scoped && setVisibleRows(messages, windowStart, isDivider, items)), [messages, windowStart, scoped, items]);
+  // Under way: right after the last message the agent has taken (what waits for it is drawn below).
+  let end = messages.length;
+  while (end > 0 && (messages[end - 1]!.waiting || messages[end - 1]!.hidden)) end--;
+  const drawn = items.filter((it) => (it.steps ? it.of[it.of.length - 1]! : it.index) >= windowStart);
+  const last = live ? drawn.filter((it) => it.index < end).pop() : undefined;
+  const joins = last?.steps && last.of[last.of.length - 1] === end - 1 && !messageSubagents[end - 1]?.length && !plans.some((p) => p.index === end - 1 && planShowsInline(p.todos)) ? last : null;
+  const steps = (it: { index: number; of: number[] }, l: LiveSteps | null) => <StepsRow key={`steps-${it.index}`} index={it.index} of={it.of} messages={it.of.map((i) => messages[i]!)} live={l ?? undefined} />;
+  const alone = live && !joins ? steps({ index: end, of: [] }, live) : null;
+  // One list, so a run under way keeps its place (and its element) when its steps land in the log.
+  const out: ReactNode[] = [];
+  let placed = !alone;
+  for (const it of drawn) {
+    const i = it.steps ? it.of[it.of.length - 1]! : it.index;
+    const m = messages[i]!;
+    const spawns = messageSubagents[i];
+    if (!placed && it.index >= end) {
+      placed = true;
+      out.push(alone);
+    }
+    if (it.steps) {
+      out.push(steps(it, it === joins ? live : null));
+      // The workers a run started stay in view under it.
+      if (spawns?.length) out.push(<Subagents key={`workers-${i}`} list={spawns} variant="inline" onControl={onSubagent} onOpen={onOpenSubagent} openableThreadIds={openableThreadIds} />);
+    } else
+      out.push(
+        <MessageBubble
+          key={m.mid ?? i}
+          message={m}
+          index={i}
+          askLive={!!m.askOptions?.length && i === lastVisible && !busy}
+          askChosen={m.askOptions?.length ? chosenAnswer(messages, i) : undefined}
+          onAsk={onAsk}
+          spawns={spawns}
+          onOpenSubagent={onOpenSubagent}
+          openableThreadIds={openableThreadIds}
+          onSubagent={onSubagent}
+          onRetry={onRetry}
+          voiceCont={!!m.voice && i > 0 && !!messages[i - 1]?.voice && !messages[i - 1]?.hidden}
+        />,
+      );
+    // Native writes own their snapshot; never lift old work into the live window.
+    for (const p of plans) if (p.index === i) out.push(<PlanRow key={p.id} todos={p.todos} index={i} />);
+  }
+  if (!placed) out.push(alone);
+  return <>{out}</>;
 });

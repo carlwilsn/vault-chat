@@ -93,7 +93,7 @@ const resumed: Step[] = [
 
 /** Turns the box woke the chat with (server/engine/engine.ts tickJobs, wakes), two of them folded as Carl's before the kind
  *  rode on the entry (a checkpoint kept that fold: Carl saw a job's end as his own bubble on 2026-12-10). A finished job
- *  leaves no row (the reply carries it), a failed one is a quiet red row with its output, a wake a grey ⏰ line. */
+ *  leaves no row (the reply carries it), a failed one is a quiet row with its output, a wake a grey line with a clock. */
 const JOB_OLD = "Job job-dollar-verify-mxg8nftv finished: exit 0.\n--- last output ---\nindirect=[] len=[] pid=[$]\n[exit 0]";
 const JOB_FAIL = "Job kr-pct-probe-mxg5yc67 finished: exit 2.\n--- last output ---\npct=[%n %h 100%]\nbash: line 1: ${!v}: bad substitution\n[exit 2]";
 const jobEnded: Step[] = [
@@ -131,7 +131,7 @@ export const retryScenarios: Scenario[] = [
     group: "Chat · the box's own turns",
     id: "box-resume-quiet",
     title: "The box restarted and resumed a worker — a quiet line, not Carl's message",
-    notes: "The restart's resume instruction to the agent shows as one grey ↻ line (an old chat's, known by its text; a new one's, by the kind on its entry), never as Carl's bubble.",
+    notes: "The restart's resume instruction to the agent shows as one grey line with a clock (an old chat's, known by its text; a new one's, by the kind on its entry), never as Carl's bubble.",
     open: resumed,
   },
   {
@@ -139,7 +139,7 @@ export const retryScenarios: Scenario[] = [
     group: "Chat · the box's own turns",
     id: "box-job-quiet",
     title: "A job ended and woke the chat — a quiet row, not Carl's message",
-    notes: "A finished job (folded as Carl's in an old picture, known by its text) leaves no bubble; a failed one is one quiet red row that opens to its last output; a wake is a grey ⏰ line. None is Carl's bubble.",
+    notes: "A finished job (folded as Carl's in an old picture, known by its text) leaves no bubble; a failed one is one quiet row that opens to its last output; a wake is a grey line with a clock. None is Carl's bubble.",
     open: jobEnded,
   },
   {

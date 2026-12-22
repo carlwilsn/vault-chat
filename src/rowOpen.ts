@@ -11,7 +11,7 @@ import { createContext, createElement, useContext, type ReactNode } from "react"
 export const RowChat = createContext<string>("");
 
 /** A row part's key: its chat, the message's index in it and which part ("tools", "thought", "voice-ask", "job",
- *  "divider"). */
+ *  "divider"; "steps": the run of steps that starts there, "call:<n>": the message's n-th tool call inside it). */
 export const rowKey = (index: number | undefined, part: string, chat: string | null): string | null =>
   typeof index === "number" ? `${chat ?? ""}|${index}:${part}` : null;
 

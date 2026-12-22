@@ -4,8 +4,8 @@
 // api.host.chat.row(kind, render)) draws into a plain block element; a renderer that throws falls back, for that row
 // only, to the built-in and then to the plain fallback row, so the chat always stands.
 import { ChangeLine } from "../../ChangeLine";
-import { Component, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ComponentType, type ReactNode } from "react";
-import { ChevronDown, Wrench, Mic, AlertCircle, Info, Loader2, FileText } from "lucide-react";
+import { Component, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ComponentType, type ReactNode } from "react";
+import { ArrowUpRight, Check, ChevronDown, Clock, Wrench, Mic, AlertCircle, Info, Loader2, FileText, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { Markdown } from "../../Markdown";
 import { readChatImage } from "../../chatImage";
@@ -20,9 +20,10 @@ import { splitFilesLine } from "../../filesLine";
 import { FileChip, relInVault, resolveVaultFile } from "../../fileChip";
 import { sendQueuedNow, unqueue } from "../composer/draft";
 import { useChatScope } from "../../chatScope";
-import { OpenRow } from "../../rowOpen";
+import { OpenRow, RowChat, rowKey, useRowOpen } from "../../rowOpen";
+import { noticeLook, type NoticeIcon } from "./notice";
 import { COMPACTION_DIVIDER_TEXT, isCompactionDivider, dividerSummary } from "../../chatContext";
-import { useStore, type ChatMessage, type TodoItem } from "../../store";
+import { useStore, type ChatMessage, type LiveTool, type TodoItem } from "../../store";
 import { cn } from "../../lib/utils";
 import { boxLinkFor, fetchBoxFile } from "../../boxChat";
 import { AskOptions, ReplyCost, Subagents, Thought, isLegacySubagentRecord, withoutOptionList, type SubagentRec } from "../../chatExtras";
@@ -338,13 +339,29 @@ function WorkingRow({ message, index }: RowProps) {
   );
 }
 
-// A quiet notice (voice ended, an error): left, in the tool rows' small muted type.
-function NoticeRow({ message, index, onRetry }: RowProps) {
+const NOTICE_ICONS = { check: Check, x: X, clock: Clock, handoff: ArrowUpRight } as const;
+/** A line the box put in (a ship's result, a worker's end, a reminder, a failed job): the step rows' own line, its icon
+ *  where their wrench is, one line long. */
+function BoxLine({ icon, text, attrs }: { icon: NoticeIcon; text: string; attrs: Record<string, unknown> }) {
+  const Icon = NOTICE_ICONS[icon];
   return (
-    <div className={cn("flex items-start gap-1.5 text-[11px] leading-snug", message.failed ? "text-destructive/90" : "text-muted-foreground")} data-el="notice" {...rowAttr(index)}>
+    <div className="flex items-center gap-1.5 pl-[1.125rem] text-[11px] text-muted-foreground min-w-0" title={text} {...attrs}>
+      <Icon className="h-3 w-3 shrink-0" data-icon={icon} />
+      <span className="truncate min-w-0">{text}</span>
+    </div>
+  );
+}
+
+// A quiet notice: what the box says of its own work (BoxLine), else a notice of the chat's (voice ended, an error), in
+// the same small type, whole.
+function NoticeRow({ message, index, onRetry }: RowProps) {
+  const { icon, text } = noticeLook(message);
+  if (icon) return <BoxLine icon={icon} text={text} attrs={{ "data-el": "notice", ...rowAttr(index) }} />;
+  return (
+    <div className={cn("flex items-start gap-1.5 pl-[1.125rem] text-[11px] leading-snug", message.failed ? "text-destructive/90" : "text-muted-foreground")} data-el="notice" {...rowAttr(index)}>
       {message.failed ? <AlertCircle className="h-3 w-3 mt-px shrink-0" /> : <Info className="h-3 w-3 mt-px shrink-0" />}
       <span className="break-words min-w-0">
-        {message.content}
+        {text}
         {message.change?.offer && <ChangeLine change={message.change} />}
       </span>
       {message.retry && onRetry && (
@@ -434,13 +451,15 @@ function AssistantBubble({ message, index, askLive = false, askChosen = "", onAs
               ))}
             </div>
           )}
-          <div className="prose-chat text-foreground/95">
-            <Markdown
-              source={message.askOptions?.length ? withoutOptionList(message.content, message.askOptions) : (message.display ?? message.content)}
-              profile="chat"
-              components={chatComponents}
-            />
-          </div>
+          {(message.display ?? message.content).trim() && (
+            <div className="prose-chat text-foreground/95">
+              <Markdown
+                source={message.askOptions?.length ? withoutOptionList(message.content, message.askOptions) : (message.display ?? message.content)}
+                profile="chat"
+                components={chatComponents}
+              />
+            </div>
+          )}
           {onAsk && message.askOptions && message.askOptions.length > 0 && <AskOptions options={message.askOptions} live={askLive} chosen={askChosen} onPick={onAsk} />}
           {calls.length > 0 && (
             <OpenRow index={index} part="tools" className="group" attrs={{ "data-el": "tool-calls" }}>
@@ -463,12 +482,105 @@ function AssistantBubble({ message, index, askLive = false, askChosen = "", onAs
   );
 }
 
-type ToolCallProps = { tool: NonNullable<ChatMessage["toolCalls"]>[number] };
-/** One tool call inside a reply's "N tool calls". */
-function ToolCallRow({ tool: t }: ToolCallProps) {
+// ---------------------------------------------------------------- a run of steps
+
+/** What a tool call is about, in a few words (its path, its command). */
+export function toolSummary(input: any): string {
+  if (!input || typeof input !== "object") return "";
+  const primary = input.path ?? input.file_path ?? input.command ?? input.pattern ?? input.url ?? input.query ?? input.from ?? null;
+  if (primary != null && typeof primary !== "object") {
+    const extra = input.to != null ? ` → ${input.to}` : input.old_string != null ? ` (edit)` : input.glob_filter != null ? ` [${input.glob_filter}]` : "";
+    return `${primary}${extra}`;
+  }
+  const first = Object.values(input)[0];
+  return typeof first === "object" || first == null ? "" : String(first);
+}
+
+/** The part of a run still under way: the turn's live tool calls, the reasoning as it streams. */
+export type LiveSteps = { tools: readonly LiveTool[]; reasoning: string };
+export type StepsProps = {
+  /** The run's messages and their indexes in the chat; live only: none yet, and `index` is where they will be. */
+  messages: readonly ChatMessage[];
+  of: readonly number[];
+  index: number;
+  live?: LiveSteps;
+};
+const callsOf = (m: ChatMessage) => (m.toolCalls ?? []).filter((t) => !isLegacySubagentRecord(t));
+
+/** The run's row, through the registry; drawn again only when one of its own steps changed. */
+export const StepsRow = memo(
+  function StepsRow(p: StepsProps) {
+    const tools = [...p.messages.flatMap(callsOf), ...(p.live?.tools ?? [])];
+    return <Row kind="steps" props={p} data={{ kind: "steps", index: p.index, message: p.messages[0], tools }} />;
+  },
+  (a, b) => a.index === b.index && a.live === b.live && a.messages.length === b.messages.length && a.messages.every((m, i) => m === b.messages[i] && a.of[i] === b.of[i]),
+);
+
+/** An unbroken run of thoughts and tool calls: one quiet row that counts the calls, opened to the steps in order. The
+ *  running call shows on the row itself, so the row neither grows nor moves as calls join it. */
+function StepsRun({ messages, of, index, live }: StepsProps) {
+  const chat = useContext(RowChat);
+  const open = useRowOpen((s) => !!s.open[rowKey(index, "steps", chat)!]);
+  // Where the live calls will be once they are done: a message of their own after the run's last.
+  const liveAt = of.length ? of[of.length - 1]! + 1 : index;
+  const count = messages.reduce((n, m) => n + callsOf(m).length, 0) + (live?.tools.length ?? 0);
+  const running = !!live;
+  const label = count ? `${count} tool call${count === 1 ? "" : "s"}` : live?.reasoning ? "Thinking…" : "Thought";
+  return (
+    <OpenRow index={index} part="steps" className="group/steps" attrs={{ "data-el": count ? "tool-calls" : "thinking", ...(running ? { "data-live": "1" } : {}), ...rowAttr(index), "data-rows": of.join(" ") }}>
+      <summary className="flex items-center gap-1.5 min-w-0 text-[11px] text-muted-foreground cursor-pointer hover:text-foreground list-none select-none">
+        <ChevronDown className="h-3 w-3 shrink-0 transition-transform group-open/steps:rotate-0 -rotate-90" />
+        {count > 0 && <Wrench className="h-3 w-3 shrink-0" />}
+        <span className="shrink-0">{label}</span>
+        {live && live.tools.length > 0 && <Row kind="live-tool" props={{ tools: live.tools, inline: true }} data={{ kind: "live-tool", tools: live.tools }} />}
+        {live && !live.tools.length && live.reasoning && count > 0 && <span className="truncate opacity-70">· Thinking…</span>}
+      </summary>
+      {open && (
+        <div className="mt-2 space-y-2 pl-[1.125rem]" data-el="steps">
+          {messages.map((m, k) => (
+            <MessageSteps key={of[k]} message={m} index={of[k]!} />
+          ))}
+          {live && live.tools.length > 0 && <MessageSteps message={{ role: "assistant", content: "", toolCalls: live.tools as ChatMessage["toolCalls"] }} index={liveAt} />}
+          {live?.reasoning && <Thought text={live.reasoning} />}
+        </div>
+      )}
+    </OpenRow>
+  );
+}
+
+/** One message's steps: its thought, then each call, a line of its own that opens. */
+function MessageSteps({ message, index }: { message: ChatMessage; index: number }) {
+  return (
+    <>
+      {message.thinking && <Thought text={message.thinking} index={index} />}
+      {callsOf(message).map((t, j) => {
+        const data: RowData = { kind: "tool-call", index, message, tool: t };
+        const chain = chainFor(toolChain(t.name), data);
+        // A plugin draws this call its own way: as it is, not folded away.
+        if (chain[0] && !chain[0].builtin) return <Part key={t.id ?? j} chain={chain} props={{ tool: t }} data={data} />;
+        return (
+          <OpenRow key={t.id ?? j} index={index} part={`call:${j}`} className="group" attrs={{ "data-el": "tool-step" }}>
+            <summary className="flex items-center gap-1.5 min-w-0 text-[11px] text-muted-foreground cursor-pointer hover:text-foreground list-none select-none">
+              <ChevronDown className="h-3 w-3 shrink-0 transition-transform group-open:rotate-0 -rotate-90" />
+              <span className="shrink-0">{t.name}</span>
+              <span className="truncate opacity-70">{toolSummary(t.input)}</span>
+            </summary>
+            <div className="mt-1.5 pl-[1.125rem]">
+              <Part chain={chain} props={{ tool: t, bare: true }} data={data} />
+            </div>
+          </OpenRow>
+        );
+      })}
+    </>
+  );
+}
+
+type ToolCallProps = { tool: NonNullable<ChatMessage["toolCalls"]>[number]; bare?: boolean };
+/** One tool call inside a reply's "N tool calls" (`bare`: its name is already on the line that opened it). */
+function ToolCallRow({ tool: t, bare }: ToolCallProps) {
   return (
     <div className="space-y-1">
-      <div className="text-[11px] font-mono text-primary">{t.name}</div>
+      {!bare && <div className="text-[11px] font-mono text-primary">{t.name}</div>}
       <pre className="text-[10.5px] font-mono bg-muted/60 border border-border/40 rounded p-2 max-h-[140px] overflow-auto whitespace-pre-wrap break-all">
         {JSON.stringify(t.input, null, 2)}
       </pre>
@@ -490,6 +602,9 @@ function ToolPart({ tool, index, message }: { tool: ToolCallProps["tool"]; index
 // The plan: where it shows is the plan renderer's own choice (its `placement` option, settable live through
 // app/chat-rows: src/plugins/chat-rows/options.ts), not the chat pane's. The pane offers two places, under the reply
 // that wrote it (PlanRow) and above the composer (PinnedPlan); each draws only when the plan is placed there.
+
+/** A plan's card is drawn under the reply that wrote it. */
+export const planShowsInline = (todos: TodoItem[]): boolean => rowOption<PlanPlacement>("plan", "placement") === "inline" && !(planDone(todos) && rowOption<PlanDone>("plan", "done") === "hidden");
 
 /** The plan card under the reply that wrote it (placement "inline"). */
 export function PlanRow({ todos, index }: { todos: TodoItem[]; index?: number }) {
@@ -701,23 +816,18 @@ function VoiceAskRow({ ask, index }: { ask: NonNullable<ChatMessage["voiceAsk"]>
   );
 }
 
-// A background job that ended: one quiet row like a tool row ("Job finished · safety copies"), red when
+// A background job that ended: one quiet row like a tool row ("Job finished · safety copies"), an x when
 // it failed; its last output lines when opened. (The agent gets the whole wake: exit code and output.)
 function JobRow({ job, index }: { job: NonNullable<ChatMessage["job"]>; index?: number }) {
   // A background task's end: the row only (the agent's next message tells the result).
-  if (job.task)
-    return (
-      <div data-el="task-end" {...rowAttr(index)} data-failed={job.failed ? "1" : "0"} className={cn("flex items-center gap-1.5 text-[11px] min-w-0", job.failed ? "text-destructive/90" : "text-muted-foreground")}>
-        <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", job.failed ? "bg-destructive/80" : job.status === "finished" ? "bg-emerald-600" : "bg-muted-foreground/50")} />
-        <span className="shrink-0">Background task {job.status}</span>
-        <span className="truncate opacity-80">· {job.name}</span>
-      </div>
-    );
+  const icon: NoticeIcon = job.failed ? "x" : job.status === "finished" ? "check" : "clock";
+  if (job.task) return <BoxLine icon={icon} text={`Background task ${job.status} · ${job.name}`} attrs={{ "data-el": "task-end", "data-failed": job.failed ? "1" : "0", ...rowAttr(index) }} />;
+  const Icon = NOTICE_ICONS[icon];
   return (
     <OpenRow index={index} part="job" className="group" attrs={{ "data-el": "job-end", ...rowAttr(index) }}>
-      <summary className={cn("flex items-center gap-1.5 text-[11px] cursor-pointer hover:text-foreground list-none select-none min-w-0", job.failed ? "text-destructive/90" : "text-muted-foreground")} title={job.id}>
+      <summary className="flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer hover:text-foreground list-none select-none min-w-0" title={job.id}>
         <ChevronDown className="h-3 w-3 shrink-0 transition-transform group-open:rotate-0 -rotate-90" />
-        <Wrench className="h-3 w-3 shrink-0" />
+        <Icon className="h-3 w-3 shrink-0" data-icon={icon} />
         <span className="shrink-0">Job {job.status}</span>
         <span className="truncate opacity-80">· {job.name}</span>
       </summary>
@@ -844,6 +954,7 @@ registerBuiltin("voice-ask", VoiceAskMessageRow);
 registerBuiltin("voice", VoiceMessageRow);
 registerBuiltin("user", UserBubble);
 registerBuiltin("assistant", AssistantBubble);
+registerBuiltin("steps", StepsRun);
 registerBuiltin("tool-call", ToolCallRow);
 registerBuiltin("plan", PlanCardRow);
 registerBuiltin("inline-html", InlineHtmlRow);
