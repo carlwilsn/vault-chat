@@ -3,6 +3,8 @@
 // were called; nothing here touches a live port, systemd or a real sign-in.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, freePort, makeKeyStore, makeVault, startServer, tmp, waitFor, type Running } from "./helpers";
@@ -11,8 +13,8 @@ import { fakeAnthropic, type FakeApi } from "./claudeFakeApi";
 const SCRIPT = join(__dirname, "..", "deploy", "vault-chat-terminal.mjs");
 
 /** Run it, answering each prompt once its text shows (steps: [what to wait for, what to type]). */
-async function terminal(env: Record<string, string>, steps: [string, string][]): Promise<string> {
-  const p = spawn(process.execPath, [SCRIPT], { env: { PATH: "", VC_TERMINAL_WAIT_MS: "300", ...env }, stdio: ["pipe", "pipe", "pipe"] });
+async function terminal(env: Record<string, string>, steps: [string, string][], args: string[] = []): Promise<string> {
+  const p = spawn(process.execPath, [SCRIPT, ...args], { env: { PATH: "", VC_TERMINAL_WAIT_MS: "300", ...env }, stdio: ["pipe", "pipe", "pipe"] });
   let out = "";
   p.stdout.on("data", (d) => (out += d));
   p.stderr.on("data", (d) => (out += d));
@@ -83,12 +85,13 @@ describe.skipIf(process.platform !== "linux")("vault-chat in a terminal", () => 
     const before = original.map((f) => readFileSync(f, "utf8"));
     const bin = join(home, "bin");
     program(bin, "systemctl", `echo "$*" >> '${home}/systemctl'`);
+    program(bin, "journalctl", "exit 0");
     // Writes the transcript a real one would, under the id it was given.
     program(join(home, ".local", "bin"), "claude", `echo "$*" > '${home}/called'; pwd >> '${home}/called'\nwhile [ $# -gt 0 ]; do case $1 in --session-id) id=$2;; --append-system-prompt-file) cp "$2" '${home}/prompt';; esac; shift; done\nmkdir -p "$HOME/.claude/projects/x"; echo '{}' > "$HOME/.claude/projects/x/$id.jsonl"`);
     const out = await terminal({ ...env, PATH: `${bin}:${process.env.PATH}` }, [["to search", "r"], ["[y/N]", ""], ["to search", "1"]]);
     expect(out).toContain("Using: Claude Code on the box. The vault-chat server is down (it is not running)");
     expect(out).toContain("Saved on the box, not in the app");
-    expect(existsSync(join(home, "systemctl"))).toBe(false);
+    expect(readFileSync(join(home, "systemctl"), "utf8")).not.toMatch(/restart|start |stop/);
     const called = readFileSync(join(home, "called"), "utf8");
     const fork = /--resume (\S+) --fork-session/.exec(called)?.[1];
     expect(original).toContain(fork);
@@ -96,6 +99,63 @@ describe.skipIf(process.platform !== "linux")("vault-chat in a terminal", () => 
     expect(readFileSync(join(home, "prompt"), "utf8")).toContain("a remembered thing");
     expect(original.map((f) => readFileSync(f, "utf8"))).toEqual(before);
     expect(JSON.parse(readFileSync(join(state, "terminal-copies.json"), "utf8"))).toHaveLength(1);
+  });
+
+  it("server down, a restart that does not help: why it is down, then Claude Code in the project with the evidence", async () => {
+    const h = join(home, "broken");
+    const vault = join(h, "vc", "vaults", "main");
+    const project = join(h, "vc", "projects", "vault-chat");
+    const st = join(h, "state");
+    for (const d of [join(vault, ".git"), join(vault, ".vault-chat"), project, join(st, "claude")]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(project, "AGENTS.md"), "the project's rules\n");
+    writeFileSync(join(st, "active-backend"), "8851");
+    writeFileSync(join(st, "claude", "threads.json"), JSON.stringify({ t: { file: join(vault, ".vault-chat", "x.jsonl") } }));
+    const bin = join(h, "bin");
+    program(bin, "systemctl", `echo "$*" >> '${h}/systemctl'\ncase "$*" in *show*server@*) printf 'ActiveState=failed\\nResult=exit-code\\nExecMainStatus=1\\nNRestarts=5\\n';; esac`);
+    program(bin, "journalctl", `echo "2026-12-22T16:40:01-0600 box node[12]: boot failed: TypeError: no path"`);
+    program(join(h, ".local", "bin"), "claude", `if [ "$1 $2" = "auth status" ]; then [ -e '${h}/in' ] && echo '{"loggedIn": true}' || echo '{"loggedIn": false}'; exit 0; fi\nif [ "$1 $2" = "auth login" ]; then touch '${h}/in'; exit 0; fi\npwd > '${h}/called'; echo "$*" >> '${h}/called'\nwhile [ $# -gt 0 ]; do case $1 in --append-system-prompt-file) cp "$2" '${h}/prompt';; esac; shift; done`);
+    const e = { HOME: h, VC_SERVER_STATE: st, VC_PORT: String(await freePort()), VC_TERMINAL_RESTART_MS: "300", PATH: `${bin}:${process.env.PATH}` };
+    const out = await terminal(e, [["to search", "r"], ["[y/N]", "y"], ["f has Claude Code look", "f"], ["to search", "q"]]);
+    expect(out).toContain("Its service: failed, exit-code, exit 1, restarted 5 times.");
+    expect(out).toContain("Last error in its log: boot failed: TypeError: no path");
+    expect(readFileSync(join(h, "systemctl"), "utf8").match(/^--user restart .*$/gm)).toEqual(["--user restart vault-chat-server@8851.service"]);
+    // Logged out in this terminal: Claude Code's own login ran, then the session.
+    expect(out).toContain("Claude Code is logged out in this terminal");
+    expect(existsSync(join(h, "in"))).toBe(true);
+    const called = readFileSync(join(h, "called"), "utf8");
+    expect(called.split("\n")[0]).toBe(project);
+    expect(readFileSync(/Read (\S+\.txt)/.exec(called)![1]!, "utf8")).toContain("boot failed: TypeError: no path");
+    expect(readFileSync(join(h, "prompt"), "utf8")).toContain("the project's rules");
+  });
+
+  it("agents signed out: says so, and offers Claude Code on the box itself", async () => {
+    const http = createServer((q, r) => {
+      r.setHeader("content-type", "application/json");
+      r.end(JSON.stringify(q.url!.startsWith("/api/v2/conversations") ? { rows: [] } : { ok: true, engine: { claude: { signedIn: false, tokenOk: false } } }));
+    });
+    await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
+    try {
+      const out = await terminal({ ...env, VC_PORT: String((http.address() as AddressInfo).port), PATH: process.env.PATH! }, [["to search", "c"], ["beside the vault-chat server", "q"]]);
+      expect(out).toContain("Your agents are signed out of Claude");
+      expect(out).not.toContain("The vault-chat server is down");
+    } finally {
+      http.closeAllConnections();
+      http.close();
+    }
+  });
+
+  it("reinstall: a download that the release key did not sign is not installed", async () => {
+    let base = "";
+    const sig = Buffer.from(`untrusted comment: x\n${Buffer.concat([Buffer.from("ED"), Buffer.alloc(72)]).toString("base64")}\n`).toString("base64");
+    const http = createServer((q, r) => r.end(q.url!.endsWith("latest.json") ? JSON.stringify({ version: "9.9.9", platforms: { "windows-x86_64": { url: `${base}/setup.exe`, signature: sig } } }) : "not ours"));
+    await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
+    base = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
+    try {
+      expect(await terminal({ ...env, VC_TERMINAL_RELEASES: base }, [], ["reinstall"])).toContain("not signed by vault-chat's release key: not installed");
+    } finally {
+      http.closeAllConnections();
+      http.close();
+    }
   });
 
   it("a laptop: SSH first; no box, its own copy of a vault; no Claude Code, what to do", async () => {

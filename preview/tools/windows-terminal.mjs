@@ -89,12 +89,13 @@ server.close();
 // No box: an address nothing answers on (RFC 5737; the runner has an ssh server of its own on 127.0.0.1).
 writeFileSync(join(home, "vc", ".vault-chat-master.json"), JSON.stringify({ box: "http://192.0.2.1" }));
 const PATH = `${process.env.SystemRoot}\\System32;${process.env.SystemRoot}\\System32\\OpenSSH;${process.env.LOCALAPPDATA}\\Microsoft\\WindowsApps`;
-const none = await run(CMD, { PATH, Path: PATH });
+const who = () => [["Your user name", "nobody"]]; // that box never told it
+const none = await run(CMD, { PATH, Path: PATH }, who());
 check("no server, no box, no Claude Code: ssh was tried, then plain instructions", none.includes("Using: SSH to the box") && none.includes("The box cannot be reached") && none.includes("install.ps1"), none);
 const bin = join(home, "npm bin");
 mkdirSync(bin);
 writeFileSync(join(bin, "claude.cmd"), '@echo off\r\nif "%~1"=="--version" (echo 2.1.0& exit /b 0)\r\necho STANDIN in "%CD%"\r\nif exist "%~4" echo PROMPT FILE THERE\r\n');
-const local = await run(CMD, { PATH: `${PATH};${bin}`, Path: `${PATH};${bin}` });
+const local = await run(CMD, { PATH: `${PATH};${bin}`, Path: `${PATH};${bin}` }, who());
 check("no box: Claude Code opens in this computer's copy of the vault", local.includes("STANDIN in") && local.includes("My notes") && local.includes("PROMPT FILE THERE"), local);
 
 const md = `## Windows: vault-chat in a terminal\n\n| check | result |\n|---|---|\n${lines.join("\n")}\n`;

@@ -234,6 +234,8 @@ The launcher just runs `npm run tauri dev` in the foreground under a shorter nam
 
 The Windows app puts a `vault-chat` command on your `PATH` each time it starts (on the box it is `~/.local/bin/vault-chat`). It talks to your agents without the app: through the server when that answers, else with Claude Code on the box over SSH, else with Claude Code on this computer's copy of a vault. It says which one it is using.
 
+From there you can also repair it. With the server down it shows why, offers a restart (only on your yes), and `f` opens Claude Code in the vault-chat project with the service's state and log. Logged out of Claude Code in that terminal, it runs Claude Code's own login first. When the app itself does not start, `vault-chat reinstall` downloads the newest release, checks its signature and runs its installer (`vault-chat reinstall 0.10.14`: that release).
+
 ## License
 
 MIT. See [LICENSE](./LICENSE).

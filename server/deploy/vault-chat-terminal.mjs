@@ -8,11 +8,15 @@
 // server/engine/claude/relay.ts), so a terminal never resumes it: case 2 forks it (--fork-session, a new session id)
 // and says so, and offers to send what was done there into the chat once the server is back.
 //
+// And the repairs: signed out (it says which login, and runs Claude Code's own), a server that is down (why, a restart
+// on his yes, or Claude Code in the vault-chat project with the evidence), and `vault-chat reinstall` when the app itself
+// does not start.
+//
 // Plain Node, built-ins only, one file: it must run when nothing else does. Installed by the server at each start
 // (<state>/bin/, server/terminalCommand.ts) and by the app at each start (src-tauri/src/terminal_command.rs).
 import { spawn, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -330,8 +334,17 @@ async function chat(base, conv, title, project) {
   return end;
 }
 
-/** The server's chats: list, one chat, back to the list. "lost" when the server went away; else he is done. */
+const DIRECT = { c: "use Claude Code on the box directly" };
+
+/** The server's chats: list, one chat, back to the list. "lost" when the server went away, "direct" when he wants
+ *  Claude Code itself; else he is done. */
 async function viaServer(base) {
+  const engine = (await api(base, "/api/v1/health").catch(() => null))?.engine?.claude;
+  const signedOut = !!engine && (engine.signedIn === false || engine.tokenOk === false);
+  if (signedOut) {
+    say(`\n${bold("Your agents are signed out of Claude")}: they cannot answer until you sign in again. In the app: Settings, Sign in with Claude.`);
+    say("If the app does not open: c below works with Claude Code directly, on the box's own terminal login.");
+  }
   for (;;) {
     let rows;
     try {
@@ -340,9 +353,10 @@ async function viaServer(base) {
       say(`The server is up, but its chats do not load: ${why(e)}`);
       return "lost";
     }
-    if (ON_BOX) await sendCopies(base);
-    const p = await pick(rows);
+    if (ON_BOX && !signedOut) await sendCopies(base);
+    const p = await pick(rows, signedOut ? DIRECT : {});
     if (!p) return "done";
+    if (p.key) return "direct";
     let end;
     try {
       if (p.row) end = await chat(base, p.row.id, p.row.title);
@@ -378,8 +392,20 @@ function claudeCli() {
   return null;
 }
 
-/** Claude Code in `cwd` with the vault's instructions and memory. `fork`: a transcript to start a copy of, as session `id`. */
-async function claude(cli, { cwd, vault, instructions = "", name, fork, id }) {
+/** Claude Code in `cwd` with the vault's instructions and memory. `fork`: a transcript to start a copy of, as session
+ *  `id`. `prompt`: its first message. Logged out here, its own login comes first (this terminal's, ~/.claude: the agents
+ *  run on the sign-in the app gave the box, which this never touches). */
+async function claude(cli, { cwd, vault, instructions = "", name, fork, id, prompt }) {
+  const cmd = WIN && cli.endsWith(".cmd");
+  const exe = cmd ? `"${cli}"` : cli;
+  const status = spawnSync(exe, ["auth", "status"], { stdio: ["ignore", "pipe", "ignore"], timeout: 30_000, shell: cmd, encoding: "utf8" });
+  if (/"loggedIn":\s*false/.test(status.stdout ?? "")) {
+    say("Claude Code is logged out in this terminal. Logging in: open the link it shows in any browser, then paste the code here.");
+    if ((await run(exe, ["auth", "login"], { cwd, shell: cmd })) !== 0) {
+      say("Not logged in.");
+      return 1;
+    }
+  }
   const memory = [join(vault, ".vault-chat", "MEMORY.md"), join(vault, ".vault-chat", "rules.md"), ...(cwd === vault ? [] : [join(cwd, ".vault-chat", "project-memory.md"), join(cwd, ".vault-chat", "rules.md"), join(cwd, "AGENTS.md")])]
     .filter(existsSync)
     .map((f) => `# ${f}\n\n${readFileSync(f, "utf8").slice(0, 25_000)}`);
@@ -391,7 +417,7 @@ async function claude(cli, { cwd, vault, instructions = "", name, fork, id }) {
   const file = join(tmpdir(), `vault-chat-terminal-${id}.md`);
   writeFileSync(file, text, { mode: 0o600 });
   // A resumed session otherwise keeps the system prompt it was first recorded with (snapshot off: ours is used).
-  const args = [...(fork ? ["--resume", fork, "--fork-session", "--system-prompt-snapshot", "off"] : []), "--session-id", id, ...(name ? ["--name", oneLine(name, 60).replace(/["%]/g, "")] : []), "--append-system-prompt-file", file];
+  const args = [...(fork ? ["--resume", fork, "--fork-session", "--system-prompt-snapshot", "off"] : []), "--session-id", id, ...(name ? ["--name", oneLine(name, 60).replace(/["%]/g, "")] : []), "--append-system-prompt-file", file, ...(prompt ? [prompt] : [])];
   if (WIN && cli.endsWith(".cmd")) return run(`"${cli}"`, args.map((a) => `"${a}"`), { cwd, shell: true });
   return run(cli, args, { cwd });
 }
@@ -480,36 +506,81 @@ async function sendCopies(base) {
   if (existsSync(COPIES)) saveCopies(left);
 }
 
-async function restart() {
+const systemdEnv = () => ({ ...process.env, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}` });
+function serverUnit() {
   let port = "";
   try { port = readFileSync(join(STATE, "active-backend"), "utf8").trim(); } catch { /* none yet */ }
-  if (!/^\d+$/.test(port)) port = "8851";
+  return `vault-chat-server@${/^\d+$/.test(port) ? port : "8851"}.service`;
+}
+
+/** Why the server is down, as systemd and its log have it: a few lines for him, all of it for an agent. */
+function evidence(reason) {
+  const out = (cmd, args) => spawnSync(cmd, args, { env: systemdEnv(), encoding: "utf8", timeout: 15_000, maxBuffer: 1 << 26 }).stdout ?? "";
+  const units = [serverUnit(), "vault-chat-front.service"];
+  const shown = units.map((u) => out("systemctl", ["--user", "show", u, "-p", "Id,ActiveState,SubState,Result,ExecMainStatus,NRestarts,ActiveEnterTimestamp"]));
+  const is = Object.fromEntries(shown[0].split("\n").map((l) => l.split(/=(.*)/s)));
+  const log = out("journalctl", ["--user", ...units.flatMap((u) => ["-u", u]), "-n", "300", "--no-pager", "-o", "short-iso"]);
+  // Only the end of the log: an older error is not why.
+  const last = log.split("\n").slice(-120).filter((l) => /boot failed|fatal|uncaught|unhandled|out of memory|ENOSPC|EADDRINUSE|\b[A-Z][A-Za-z]*Error\b|\bError:/.test(l)).at(-1);
+  let free = null;
+  try { const d = statfsSync(STATE); free = (d.bavail * d.bsize) / 1e9; } catch { /* not told */ }
+  const state = is.ActiveState === "active"
+    ? "running, but it does not answer (hung)"
+    : is.ActiveState
+      ? [is.ActiveState, is.Result && is.Result !== "success" ? is.Result : "", Number(is.ExecMainStatus) ? `exit ${is.ExecMainStatus}` : "", Number(is.NRestarts) ? `restarted ${is.NRestarts} times` : ""].filter(Boolean).join(", ")
+      : "not known (systemd did not say)";
+  return {
+    short: [`  Its service: ${state}.`, free !== null && free < 1 ? `  The box's disk is full (${free.toFixed(1)} GB left).` : "", last ? `  Last error in its log: ${oneLine(last.replace(/^\S+ \S+ \S+?: /, ""), 200)}` : "  No error at the end of its log."].filter(Boolean).join("\n"),
+    full: `The terminal found: ${reason}\n\n${shown.join("\n")}\nDisk free: ${free?.toFixed(1)} GB\n\n${log}`,
+  };
+}
+
+/** Claude Code in the vault-chat project, told what broke. It works by the project's own rules (AGENTS.md). */
+async function repair(cli, vault, reason) {
+  const project = join(dirname(dirname(vault)), "projects", "vault-chat");
+  const id = randomUUID();
+  const file = join(tmpdir(), `vault-chat-server-down-${id}.txt`);
+  writeFileSync(file, evidence(reason).full, { mode: 0o600 });
+  const prompt = `The vault-chat server on this box is down and I am in a terminal. Read ${file} (its service state and log), find the cause and tell me in plain words before you change anything. Then fix it with the next small change, never a source revert, in a worktree of your own, and ship it the way AGENTS.md says. While the server is down: nothing wakes you when the ship ends, so look at ship-results yourself; a ship that touches the server first copies real data through the live server, so one must answer on 8848 before it can pass (${join(STATE, "versions")} keeps the builds before this one); and the updater (vault-chat-update.service, every 10 minutes) waits for a hung server until it is stopped. Ask me before you restart, stop or switch the server.`;
+  if ((await claude(cli, { cwd: existsSync(project) ? project : vault, vault, id, name: "Fix the vault-chat server", prompt })) === null) say("Claude Code did not start.");
+}
+
+async function restart() {
   if (!(await yes("Restart the vault-chat server? Agents still working are cut off; the server has them pick up again.", false))) return false;
-  const env = { ...process.env, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}` };
-  for (const a of [["restart", `vault-chat-server@${port}.service`], ["start", "vault-chat-front.service"]]) {
+  const env = systemdEnv();
+  for (const a of [["restart", serverUnit()], ["start", "vault-chat-front.service"]]) {
     if ((await run("systemctl", ["--user", ...a], { env })) !== 0) return say("systemctl could not restart it (its message is above)."), false;
   }
   say("Restarted. Waiting for it to answer…");
   return true;
 }
 
-/** Claude Code on the box. "up" when the server is back. */
+/** Claude Code on the box. "up" when the server is back. `reason`: why it is down (null: it is up, he chose this). */
 async function onBox(reason) {
-  say(`Using: Claude Code on the box. The vault-chat server is down (${reason}).`);
+  if (reason) {
+    say(`Using: Claude Code on the box. The vault-chat server is down (${reason}).`);
+    say(evidence(reason).short);
+  } else say("Using: Claude Code on the box, beside the vault-chat server.");
   say("You work in a copy of the chat you pick. The app does not see it until you send it in.");
   const { rows, vaults, threads } = chatsOnDisk();
   for (;;) {
-    const p = await pick(rows, { r: "restart the server" });
+    const p = await pick(rows, reason ? { r: "restart the server", f: "have Claude Code find and fix what broke it" } : {});
     if (!p) return "done";
     if (p.key === "r") {
       if (!(await restart())) continue;
       const down = await serverDown(LOOPBACK, Number(process.env.VC_TERMINAL_RESTART_MS || 90_000));
       if (!down) return "up";
-      say(`It still does not answer (${down}).`);
+      reason = down;
+      say(`It still does not answer (${down}).\n${evidence(down).short}\nA restart does not fix it: f has Claude Code look for the cause.`);
       continue;
     }
     const cli = claudeCli();
     if (!cli) return say(NO_CLAUDE), "done";
+    if (p.key === "f") {
+      await repair(cli, vaults.find((v) => existsSync(join(dirname(dirname(v)), "projects", "vault-chat"))) ?? vaults[0] ?? HOME, reason);
+      if (!(await serverDown(LOOPBACK, 0))) return "up";
+      continue;
+    }
     let { vault, thread, title, id: conv } = p.row ?? {};
     if (!p.row) {
       vault = vaults.length > 1 ? await choose("In which vault? (Enter: the first) ", vaults, vaults[0]) : vaults[0] ?? HOME;
@@ -529,9 +600,9 @@ async function onBox(reason) {
     if (code === null) say("Claude Code did not start.");
     if (!path) continue;
     saveCopies([...(readJson(COPIES) ?? []), { conv, title, path, session, from, at: Date.now() }]);
-    if (!(await serverDown(LOOPBACK, 0))) return "up";
+    if (reason && !(await serverDown(LOOPBACK, 0))) return "up";
     say(`\nSaved on the box, not in the app. To go on with it: cd '${cwd}' && claude --resume ${session}`);
-    say("When the server is back, run vault-chat on the box and it offers to send this into the chat.");
+    say(`When ${reason ? "the server is back" : "your agents are signed in again"}, run vault-chat on the box and it offers to send this into the chat.`);
     return "done";
   }
 }
@@ -574,14 +645,14 @@ async function learn(box) {
 
 async function overSsh(box, reason) {
   const host = new URL(box.url).hostname;
-  say(`Using: SSH to the box (${host}). The vault-chat server does not answer here (${reason}).`);
+  say(`Using: SSH to the box (${host}). ${reason ? `The vault-chat server does not answer here (${reason}).` : "The rest happens there."}`);
   if (!box.user) {
     box.user = await ask(`Your user name on ${host}: `);
     if (!box.user) return "done";
   }
   if (!/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(box.user) || !/^[A-Za-z0-9[][A-Za-z0-9.:\]_-]*$/.test(host)) return say("That is not a user name or an address SSH takes."), "done";
   // Its own copy of this command there; with none, plain Claude Code. No double quotes: they do not survive every Windows ssh.
-  const there = "exec $SHELL -lc 'f=~/.local/state/vault-chat-server/bin/vault-chat-terminal.mjs; [ -f $f ] && exec node $f --waited; exec claude'";
+  const there = `exec $SHELL -lc 'f=~/.local/state/vault-chat-server/bin/vault-chat-terminal.mjs; [ -f $f ] && exec node $f ${reason ? "--waited" : "--direct"}; exec claude'`;
   const t0 = Date.now();
   const code = await run("ssh", ["-t", "-o", "ConnectTimeout=10", `${box.user}@${host}`, there]);
   if (code !== 255 && code !== null) return remember(box), "done";
@@ -610,16 +681,52 @@ async function onThisComputer(reason) {
   else say(`\nTo go on with it: cd "${vault}", then claude --resume ${id}`);
 }
 
+// ------------------------------------------------------------------ the app itself does not start
+
+const RELEASES = process.env.VC_TERMINAL_RELEASES || "https://github.com/carlwilsn/vault-chat/releases";
+/** The app's updater key (src-tauri/tauri.conf.json plugins.updater.pubkey): public. */
+const PUBKEY = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU0NUUzNDIwOUY3MjA3REUKUldUZUIzS2ZJRFJlNVBhN2ZjdWZBNjRvdmpLR2hob1lzejhtMzlObE90ZUMzdGZpQWlTVHBHdnoK";
+
+/** The updater's own check of a download (minisign: Ed25519 over its BLAKE2b hash). */
+function signedByUs(bytes, signature) {
+  const second = (b64) => Buffer.from(Buffer.from(b64, "base64").toString("utf8").split("\n")[1] ?? "", "base64");
+  const pub = second(PUBKEY);
+  const sig = second(signature);
+  if (pub.length !== 42 || sig.length !== 74 || sig.toString("latin1", 0, 2) !== "ED" || !pub.subarray(2, 10).equals(sig.subarray(2, 10))) return false;
+  const key = createPublicKey({ format: "jwk", key: { kty: "OKP", crv: "Ed25519", x: pub.subarray(10).toString("base64url") } });
+  return verify(null, createHash("blake2b512").update(bytes).digest(), key, sig.subarray(10));
+}
+
+async function reinstall(version) {
+  if (version && !/^v?\d+\.\d+\.\d+$/.test(version)) return say("Give a version like 0.10.14, or none for the newest.");
+  const from = `${RELEASES}/${version ? `download/v${version.replace(/^v/, "")}` : "latest/download"}/latest.json`;
+  const r = await fetch(from, { signal: AbortSignal.timeout(30_000) });
+  if (!r.ok) return say(`No such release (${r.status}): ${from}`);
+  const release = await r.json();
+  const w = release.platforms?.["windows-x86_64"];
+  if (!w?.url?.startsWith(`${RELEASES}/`)) return say("That release has no Windows installer.");
+  say(`Downloading vault-chat ${release.version}…`);
+  const bytes = Buffer.from(await (await fetch(w.url, { signal: AbortSignal.timeout(600_000) })).arrayBuffer());
+  if (!signedByUs(bytes, w.signature)) return say("The download is not signed by vault-chat's release key: not installed.");
+  const file = join(tmpdir(), basename(new URL(w.url).pathname));
+  writeFileSync(file, bytes);
+  if (!WIN) return say(`Downloaded and checked: ${file}. It installs on Windows only.`);
+  say("Downloaded and checked. Its installer opens now; your vaults, chats and settings stay.");
+  if ((await run(file, [])) !== 0) say(`The installer did not finish. It is here: ${file}`);
+}
+
 // ------------------------------------------------------------------
 
 async function main() {
   const arg = process.argv[2];
   if (arg === "--help" || arg === "-h" || arg === "help") {
-    say("vault-chat: talk to your agents from a terminal, also when the app or its server is broken.\nJust run it: it finds what works and says which way it is using.");
+    say("vault-chat: talk to your agents from a terminal, also when the app or its server is broken.\nJust run it: it finds what works and says which way it is using.\n\nvault-chat reinstall            install the newest released app (when the app itself does not start)\nvault-chat reinstall 0.10.14    install that release");
     return;
   }
   const box = ON_BOX ? { url: LOOPBACK } : boxOf();
   if (arg === "--learn") return learn(box);
+  if (arg === "reinstall") return reinstall(process.argv[3]);
+  if (arg === "--direct" && ON_BOX) return void (await onBox(null));
   if (!box.url) {
     const a = await ask("Your box's address (https://…, as in the app's Settings, Box; Enter if you have none): ");
     if (a === null) return;
@@ -633,8 +740,13 @@ async function main() {
     if (!reason) {
       say(`Using: the vault-chat server${ON_BOX ? "" : ` on ${new URL(box.url).hostname}`}. These are the same chats as in the app.`);
       const learning = ON_BOX ? null : learn(box);
-      const end = await viaServer(box.url);
+      let end = await viaServer(box.url);
       await learning;
+      if (end === "direct") {
+        if (ON_BOX) await onBox(null);
+        else if ((end = await overSsh(box, null)) !== "done") say(`${end}.`);
+        return;
+      }
       if (end !== "lost") return;
       // It answered but did not work: past here whatever is wrong, the way that needs no server.
       reason = (await serverDown(box.url, 0)) ?? "it answers, but its chats do not";
