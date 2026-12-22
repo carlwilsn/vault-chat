@@ -286,6 +286,42 @@ describe("box sync (TypeScript cycle) on real repos", { concurrent: true }, () =
     expect(git(r.laptop, ["status", "--porcelain"])).toBe("");
   });
 
+  /** The box's branch starts over with a first commit of its own: nothing in common with the laptop's. */
+  const boxStartsOver = (r: Rig) => {
+    git(r.boxwc, ["checkout", "-q", "--orphan", "fresh"]);
+    git(r.boxwc, ["rm", "-rfq", "."]);
+    write(r.boxwc, "from-box.md", "box\n");
+    git(r.boxwc, ["add", "-A"]);
+    git(r.boxwc, ["commit", "-q", "-m", "box first commit"]);
+    git(r.boxwc, ["push", "-qf", "origin", "fresh:box"]);
+  };
+
+  it("a new vault whose box and laptop each made a first commit is joined", async () => {
+    const r = await rig("firstjoin");
+    boxStartsOver(r);
+    const rep = await r.cycle();
+    expect(rep.ok, String(rep.error)).toBe(true);
+    expect(rep.merged).toBe(true);
+    expect(read(r.laptop, "from-box.md")).toBe("box\n");
+    expect(read(r.laptop, "note.md")).toContain("line two");
+    expect(git(r.bare, ["rev-parse", "refs/heads/master"]), "join pushed").toBe(r.head());
+  });
+
+  it("two long histories with nothing in common are not joined", async () => {
+    const r = await rig("nojoin");
+    boxStartsOver(r);
+    for (let i = 0; i < 21; i++) {
+      git(r.boxwc, ["commit", "-q", "--allow-empty", "-m", `box ${i}`]);
+      git(r.laptop, ["commit", "-q", "--allow-empty", "-m", `laptop ${i}`]);
+    }
+    git(r.boxwc, ["push", "-q", "origin", "fresh:box"]);
+    const head = r.head();
+    const rep = await r.cycle();
+    expect(rep.merged).toBe(false);
+    expect(String(rep.error)).toContain("unrelated histories");
+    expect(r.head(), "master untouched").toBe(head);
+  });
+
   it("a conflict closes the gate and leaves master alone", async () => {
     const r = await rig("conflict");
     r.boxCommit([["note.md", "line one\nBOX two\nline three\n"]], "box edit");

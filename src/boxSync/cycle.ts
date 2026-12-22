@@ -606,6 +606,20 @@ async function boxUsesLfs(repo: Repo): Promise<boolean> {
   }
 }
 
+/** A new vault whose laptop and box each made a first commit (files put in on the box before the laptop's first sync,
+ *  12-22): no commit in common, and git refuses such a merge. Joined when one side is that new; two long histories with
+ *  nothing in common stay refused (a wrong box or folder, not a first sync). */
+const FIRST_SYNC_COMMITS = 20;
+async function firstJoin(repo: Repo): Promise<boolean> {
+  const base = await repo.sg(["merge-base", "HEAD", BOX_REF]);
+  if (base.code !== 1) return false;
+  for (const ref of ["HEAD", BOX_REF]) {
+    const n = await repo.sg(["rev-list", "--count", ref]);
+    if (n.code === 0 && Number(n.out.trim()) <= FIRST_SYNC_COMMITS) return true;
+  }
+  return false;
+}
+
 /** Under the lock, after local edits were committed; `refs` read after those commits. */
 async function mergeGate(repo: Repo, rc: RepoConfig, refs: Refs, project: boolean): Promise<Gate> {
   const boxo = refs.box_box;
@@ -618,8 +632,9 @@ async function mergeGate(repo: Repo, rc: RepoConfig, refs: Refs, project: boolea
     UP_TO_DATE.set(repo.vault, pair);
     return { kind: "up" };
   }
+  const join = (await firstJoin(repo)) ? ["--allow-unrelated-histories"] : [];
   // Dry run first: merge-tree merges in memory and touches neither the index nor the working tree.
-  const dry = await repo.sg(["merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", BOX_REF]);
+  const dry = await repo.sg(["merge-tree", "--write-tree", ...join, "--name-only", "--no-messages", "HEAD", BOX_REF]);
   let conflicted: string[] = [];
   if (dry.code === 1) {
     for (const l of lines(dry.out).slice(1)) {
@@ -632,7 +647,7 @@ async function mergeGate(repo: Repo, rc: RepoConfig, refs: Refs, project: boolea
   // Clean (or only the box's own zone): merge for real, in place. A file edited since our commit would block it.
   if (await worktreeDirty(repo)) await commitLocal(repo, rc, project);
   const [hn, he] = rc.identity();
-  const mergeArgs = ["merge", "--no-edit", "--no-verify", "-m", "vault-chat: merge box", BOX_REF];
+  const mergeArgs = ["merge", ...join, "--no-edit", "--no-verify", "-m", "vault-chat: merge box", BOX_REF];
   let m = (await lfsInUse(repo)) ? await repo.sgAsLong(hn, he, mergeArgs, LFS_MERGE_TIMEOUT_SECS) : await repo.sgAs(hn, he, mergeArgs);
   if (m.code !== 0 && !(await lfsInUse(repo)) && (await boxUsesLfs(repo))) {
     // The box's first file over 50 MB: its download may have outrun the short leash. Once more, long.
