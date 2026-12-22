@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { publishUpdate } from "./updateState";
+import { publishUpdate, silenceUpdate, updateSilenced } from "./updateState";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { Sparkles, X, RefreshCcw, Check } from "lucide-react";
@@ -13,7 +13,8 @@ import { isSelfTestLaunch } from "./selfTestLaunch";
 
 type Phase =
   | { kind: "idle" }
-  | { kind: "available"; update: Update }
+  /** silenced: Later was pressed for this version (src/updateState.ts); it waits, undrawn. */
+  | { kind: "available"; update: Update; silenced: boolean }
   | { kind: "downloading"; downloaded: number; total: number | null }
   | { kind: "installing" }
   | { kind: "error"; message: string };
@@ -56,6 +57,8 @@ export function UpdateBanner() {
     // keep the manual banner.
     const unattended = isRunInBackground();
 
+    const offer = (update: Update) => setPhase({ kind: "available", update, silenced: updateSilenced(update.version) });
+
     const applyUnattended = async (update: Update) => {
       try {
         if (!unattendedStaged) {
@@ -73,7 +76,7 @@ export function UpdateBanner() {
         // in case a human is watching, and reset so a later check can retry.
         console.error("[updater] unattended update failed:", e);
         unattendedStaged = false;
-        if (!cancelled) setPhase({ kind: "available", update });
+        if (!cancelled) offer(update);
       }
     };
 
@@ -82,7 +85,7 @@ export function UpdateBanner() {
         const update = await check();
         if (cancelled || !update) return;
         if (unattended) await applyUnattended(update);
-        else setPhase({ kind: "available", update });
+        else offer(update);
       } catch (e) {
         console.warn("[updater] check failed:", e);
       }
@@ -102,21 +105,26 @@ export function UpdateBanner() {
     };
   }, []);
 
+  // Later and the prompt's X: this version stays quiet for a day. (On the download card, X only hides the card.)
+  const dismiss = () => {
+    if (phase.kind !== "available") return setPhase({ kind: "idle" });
+    silenceUpdate(phase.update.version);
+    setPhase({ ...phase, silenced: true });
+  };
+
   // The banner as state the agent reads and acts on (src/updateState.ts → app/titlebar's `update`).
   publishUpdate(
     phase.kind === "available"
-      ? { state: "available", version: phase.update.version, ...(phase.update.body ? { notes: String(phase.update.body).slice(0, 400) } : {}) }
+      ? { state: "available", version: phase.update.version, ...(phase.silenced ? { silenced: true } : {}), ...(phase.update.body ? { notes: String(phase.update.body).slice(0, 400) } : {}) }
       : phase.kind === "downloading"
         ? { state: "downloading", downloaded: phase.downloaded, total: phase.total }
         : phase.kind === "error"
           ? { state: "error", message: phase.message }
           : { state: phase.kind },
-    { install: () => installRef.current?.(), dismiss: () => setPhase({ kind: "idle" }) },
+    { install: () => installRef.current?.(), dismiss },
   );
 
   if (phase.kind === "idle" || phase.kind === "error") return null;
-
-  const dismiss = () => setPhase({ kind: "idle" });
 
   const install = async () => {
     if (phase.kind !== "available") return;
@@ -144,6 +152,9 @@ export function UpdateBanner() {
     }
   };
   installRef.current = install;
+
+  // Silenced: nothing drawn, but installUpdate still works.
+  if (phase.kind === "available" && phase.silenced) return null;
 
   return (
     <NoticeCard

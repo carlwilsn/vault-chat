@@ -68,7 +68,7 @@ export function titlebarOffers(_api: Pick<PluginApi, "host">, sync: () => BoxSyn
     },
     state: {
       update: {
-        description: "The update banner (src/UpdateBanner.tsx): state idle | available (version, notes) | downloading (downloaded, total) | installing | error (message). The app checks for updates by itself.",
+        description: "The update banner (src/UpdateBanner.tsx): state idle | available (version, notes; silenced: Later was pressed, so the prompt is hidden while the update waits) | downloading (downloaded, total) | installing | error (message). The app checks for updates by itself.",
         read: () => updateNow(),
       },
       landed: {
@@ -185,7 +185,7 @@ export function titlebarOffers(_api: Pick<PluginApi, "host">, sync: () => BoxSyn
         },
       },
       installUpdate: {
-        description: "Install the update the banner offers and restart the app (its Install & restart). It closes and reopens Carl's window: only when he asks for it now.",
+        description: "Install the update the banner offers, silenced or not, and restart the app (its Install & restart). It closes and reopens Carl's window: only when he asks for it now.",
         run: async () => {
           const a = updateActions();
           if (!a || updateNow().state !== "available") throw new Error(`no update is offered now (update: ${JSON.stringify(updateNow())})`);
@@ -194,7 +194,7 @@ export function titlebarOffers(_api: Pick<PluginApi, "host">, sync: () => BoxSyn
         },
       },
       dismissUpdate: {
-        description: "Dismiss the update banner (the update stays offered at the next check).",
+        description: "Press Later on the update banner: that version is silenced for 24 hours, a newer one still shows. installUpdate still works.",
         run: async () => {
           updateActions()?.dismiss();
           return { update: updateNow() };

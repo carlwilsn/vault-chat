@@ -2,7 +2,7 @@
 // banner (src/UpdateBanner.tsx) publishes where it stands and hands over its own actions; app/titlebar offers them:
 // `update` to read, installUpdate / dismissUpdate to act, `updateChanged` to watch. (The app checks by itself; there is
 // no "check now".)
-export type UpdateSummary = { state: "idle" | "available" | "downloading" | "installing" | "error"; version?: string; notes?: string; downloaded?: number; total?: number | null; message?: string };
+export type UpdateSummary = { state: "idle" | "available" | "downloading" | "installing" | "error"; version?: string; /** Later was pressed for this version: it waits, the prompt is hidden. */ silenced?: true; notes?: string; downloaded?: number; total?: number | null; message?: string };
 type Actions = { install: () => Promise<void> | void; dismiss: () => void };
 
 const KEY = "__vcUpdateState";
@@ -24,4 +24,33 @@ export const updateActions = (): Actions | null => slot().actions;
 export function onUpdateChanged(fn: (s: UpdateSummary) => void): () => void {
   slot().fns.add(fn);
   return () => void slot().fns.delete(fn);
+}
+
+// ---------------------------------------------------------------- Later: one version, quiet for a day
+
+/** On this laptop, in localStorage, so it outlives the reloads interface updates make. */
+export const SILENCED_KEY = "vc.updateSilenced";
+export const SILENCE_MS = 24 * 60 * 60 * 1000;
+type Silenced = { version: string; at: number };
+// Only when storage would not take it: Later then holds until the page reloads.
+let unsaved: Silenced | null = null;
+
+export function silenceUpdate(version: string): void {
+  const s: Silenced = { version, at: Date.now() };
+  try {
+    localStorage.setItem(SILENCED_KEY, JSON.stringify(s));
+    unsaved = null;
+  } catch {
+    unsaved = s;
+  }
+}
+/** Later was pressed for exactly this version less than a day ago. Missing or broken storage: no. */
+export function updateSilenced(version: string): boolean {
+  try {
+    const s = unsaved ?? (JSON.parse(localStorage.getItem(SILENCED_KEY) ?? "null") as Silenced | null);
+    // abs: a clock set back must not keep it quiet for longer than a day.
+    return s?.version === version && typeof s.at === "number" && Math.abs(Date.now() - s.at) < SILENCE_MS;
+  } catch {
+    return false;
+  }
 }
