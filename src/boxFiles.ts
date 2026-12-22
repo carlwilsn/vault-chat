@@ -7,6 +7,7 @@ import { useStore } from "./store";
 import { boxLinkFor, boxPost, fetchBoxFile } from "./boxChat";
 import { boxSyncNow } from "./vaultSync";
 import { holdBoxCopy } from "./liveReload";
+import { vcText } from "./vc/blocks";
 import { isUnreadableAsText } from "./fileKind";
 
 export const BOX_PREFIX = "box:";
@@ -69,6 +70,7 @@ const onDisk = async (path: string): Promise<boolean> => {
  * (liveReload.holdBoxCopy), so a PDF or image draws from it too. Text comes back; "" for what the viewer draws from bytes.
  */
 export async function readForPane(path: string): Promise<string> {
+  path = vcText(path);
   if (isBoxPath(path)) return readTextAt(path);
   const vault = useStore.getState().vaultPath;
   const root = (vault ?? "").replace(/\\/g, "/").replace(/\/+$/, "");

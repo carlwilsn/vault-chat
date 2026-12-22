@@ -256,6 +256,7 @@ export function LiveEditor({
   initialScrollRatio,
   onScrollRatio,
   file,
+  extra,
 }: {
   value: string;
   onChange: (next: string) => void;
@@ -265,6 +266,8 @@ export function LiveEditor({
   // relative `![alt](./foo.png)` srcs against the right base directory
   // so image widgets can read the bytes off disk.
   file?: string | null;
+  /** More extensions, fixed for the editor's life (a `.vc` note's: src/vc/editor.ts). A plain note gets none. */
+  extra?: Extension;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -359,6 +362,7 @@ export function LiveEditor({
           return true;
         },
       }),
+      ...(extra ? [extra] : []),
     ],
     []
   );

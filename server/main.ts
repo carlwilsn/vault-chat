@@ -197,6 +197,13 @@ async function main(): Promise<void> {
     },
   });
 
+  // What a `.vc` note's run wrote (its results, its charts) shows where the note is open.
+  const { onVcWrote, stopVcRunner } = await import("./vc/onBox");
+  onVcWrote((root, paths) => {
+    const name = vaultRefs().find((v) => v.path === root)?.name;
+    if (name) liveEdits.note(name, paths);
+  });
+
   // A file on the laptop's screen that changes on the box's disk, whoever wrote it, shows at once (server/openFileWatch.ts).
   {
     const { OpenFileWatch, layoutFiles } = await import("./openFileWatch");
@@ -518,6 +525,7 @@ async function main(): Promise<void> {
     console.log(`[vault-chat-server] ${sig} — shutting down`);
     // pi's processes die with the server: not a crash. Their turns stay "running" for the next boot to resume once.
     engineShuttingDown();
+    stopVcRunner(); // the notes' Python ends with the server; their results are on disk
     // A stop too passes every idle session to whichever server comes next (a turn in flight still ends here, and is
     // resumed there as before); a hand-over did it already.
     if (!handedOver) await engine.handOver?.(true).catch((e) => console.error(`[vault-chat-server] could not hand the sessions over: ${(e as Error).message}`));

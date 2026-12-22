@@ -29,6 +29,8 @@ import { CHANGE_LABEL, applyDiskContent, changedRev, noteOwnWrite, pendingBoxTex
 import { flipNthTaskCheckbox, localPathFromUrl } from "../../mdPipeline";
 import { hit, shortcutHint } from "../../shortcuts";
 import { NotePre, useNoteSource } from "../../NoteWidget";
+import { isVc, vcRoot } from "../../vc/blocks";
+import { VcImg, VcPre, VcRunAll } from "../../vc/View";
 import { registerPane, emitPaneEvent } from "./panes";
 import { TileHeadActions, useFileTile } from "../../TileTitle";
 import { isWebAddress } from "../../webPane";
@@ -229,6 +231,8 @@ function publishTextViewport(
     visibleText: visible,
   });
 }
+
+const VcNotePre = (p: ComponentPropsWithoutRef<"pre">) => <VcPre {...p} plain={NotePre} />;
 
 type Props = { paneId?: string };
 const NO_CHAIN: readonly never[] = [];
@@ -500,9 +504,10 @@ function FilePane({ paneId }: Props) {
     },
     [],
   );
+  const vc = isVc(file); // a `.vc` note (src/vc/): its words are this file, with results and embeds beside them
   const markdownComponents = useMemo(
-    () => ({ a: SafeAnchor, img: NoteImage, input: renderInput, pre: NotePre }),
-    [renderInput],
+    () => ({ a: SafeAnchor, img: vc ? VcImg : NoteImage, input: renderInput, pre: vc ? VcNotePre : NotePre }),
+    [renderInput, vc],
   );
 
   // Ctrl+L in view mode opens the inline ask popover, using any text
@@ -651,7 +656,7 @@ function FilePane({ paneId }: Props) {
     );
   }
 
-  const relPath = file.split("/").slice(-3).join(" › ");
+  const relPath = vcRoot(file).split("/").slice(-3).join(" › ");
   const showActiveOutline = !tile && inSplit && isActive; // a tile shows focus without a box
   const { kind, ext } = keys!;
   // A view / edit toggle where Ctrl+E edits the type (markdown and .tex by default: rendered prose / compiled PDF vs.
@@ -748,6 +753,7 @@ function FilePane({ paneId }: Props) {
               </button>
             </span>
           )}
+          {vc && <VcRunAll file={file} content={content} />}
           {showToggle && (
             <button data-offer="app/viewer.setMode"
               onClick={(e) => {

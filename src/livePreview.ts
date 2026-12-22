@@ -12,7 +12,7 @@
 //     (pipes in code and math, alignment, escapes) and raw HTML is sanitised
 //     — it used to be set as innerHTML unfiltered, so a note's
 //     `<img onerror=…>` ran in edit mode.
-import { EditorState, StateEffect, StateField } from "@codemirror/state";
+import { EditorState, StateEffect, StateField, Facet } from "@codemirror/state";
 import type { Range } from "@codemirror/state";
 import { EditorView, Decoration, WidgetType } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
@@ -277,6 +277,10 @@ class ImageWidget extends WidgetType {
     return false;
   }
 }
+
+/** What else `![label](…)` may show (a `.vc` note's videos, PDFs, tables: src/vc/editor.ts). Empty for a plain note: an
+ *  image or a live page, as below. */
+export const embedFacet = Facet.define<(src: string, alt: string, title: string | undefined) => WidgetType | null>();
 
 /** A vault .html in image syntax: the live page a chat shows (InlineHtmlFrame's NotePageEmbed, a React root of its own
  *  in the widget). eq() keeps one frame across rebuilds (typing elsewhere, a cursor move), so the page keeps its state;
@@ -615,6 +619,7 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
   // the cursor is on its line). Not inside code, math or a rendered block.
   if (text.indexOf("![") !== -1) {
     const baseFile = state.field(currentFileField, false) ?? null;
+    const embeds = state.facet(embedFacet);
     const code = scanMath(text).code;
     const inCode = (pos: number) => code.some(([a, b]) => pos >= a && pos < b);
     const imageRe = /!\[([^\]\n]*)\]\((<[^>\n]+>|[^)\n]+?)\)/g;
@@ -631,10 +636,12 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
         const target = m[2].trim().replace(/^<|>$/g, "");
         const raw = target.replace(/\s+"[^"]*"$/, "");
         // A page beside the note (not a web address): live, as in a chat; its title is a size (`"height=640"`).
+        const own = embeds.length ? embeds[0]!(raw, m[1], /\s+"([^"]*)"$/.exec(target)?.[1]) : null;
         const widget =
-          isHtmlSrc(raw) && baseFile && !/^(https?|data|blob):/i.test(raw)
+          own ??
+          (isHtmlSrc(raw) && baseFile && !/^(https?|data|blob):/i.test(raw)
             ? new PageWidget(resolveImageSrc(baseFile, raw), m[1], /\s+"([^"]*)"$/.exec(target)?.[1])
-            : new ImageWidget(raw, m[1], baseFile);
+            : new ImageWidget(raw, m[1], baseFile));
         builder.push(Decoration.replace({ widget }).range(s, e));
       }
     }

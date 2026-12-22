@@ -1,4 +1,6 @@
 import { serverBuildRoute } from "./serverBuild";
+import { boxRunner } from "./vc/onBox";
+import { vcRoute } from "./vc/routes";
 import { globalNotes, writeGlobalNotes, noteSourceOwner } from "./notesStorage";
 import { alertsNoun } from "./model/alerts";
 import { settingsNoun } from "./model/settings";
@@ -567,6 +569,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
   if (path === "/api/v1/vault/file" && method === "POST") {
     const b = await jsonBody(req, PROJECT_FILE_CAP + 1024 * 1024);
     return projectFileWrite(res, folderVault(b?.path), b);
+  }
+
+  // The code in `.vc` notes (server/vc/): run, follow, stop. Nothing runs but by POST run.
+  if (path.startsWith("/api/v1/vc/")) {
+    const out = await vcRoute(boxRunner(cfg.stateDir), vault, method, url, () => jsonBody(req, 8 * 1024 * 1024));
+    if (out) return json(res, out.status, out.body);
   }
 
   const q = (k: string) => url.searchParams.get(k) ?? "";

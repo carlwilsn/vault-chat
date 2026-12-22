@@ -1,0 +1,567 @@
+// Runs the Python in `.vc` notes (src/vc/blocks.ts says what a .vc is). One process per note, in a sandbox, started by
+// the first run and stopped after 30 idle minutes. Code runs only through run(): Carl's Run or an agent's call. Opening,
+// saving, syncing or restyling a note never does. A run's results are saved in the note's own folder, so they are
+// there on reopen with no process alive.
+import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer as httpServer, request as httpRequest } from "node:http";
+import { connect, isIPv4, type Server, type Socket } from "node:net";
+import { lookup } from "node:dns/promises";
+import { basename, dirname, join } from "node:path";
+import { hash, matchResults, pageSignatures, parseResults, pythonBlocks, signature, type Kernel, type Names, type Output, type Result, type VcState } from "../../src/vc/blocks";
+import { findBwrap } from "../engine/sandbox-build";
+
+export type RunnerOptions = {
+  /** The folder holding kernel.py (server/vc). */
+  here: string;
+  /** Where the notes' environments live, outside every vault. */
+  stateDir: string;
+  /** Hidden from the code, besides the home and everything else the sandbox leaves out. */
+  idleMs?: number;
+  /** After the runner wrote files of a note (vault-relative to `vault`): the box's file_changed. */
+  wrote?: (vault: string, paths: string[]) => void;
+  /** Any session moved on (a run queued, output, an end). */
+  changed?: () => void;
+};
+type Job = { id: string; n: number; code: string; names: Names };
+type Live = VcState["live"][string];
+
+/** An import whose package has another name on PyPI. */
+const PACKAGE: Record<string, string> = {
+  cv2: "opencv-python-headless", sklearn: "scikit-learn", skimage: "scikit-image", PIL: "pillow", yaml: "pyyaml", bs4: "beautifulsoup4", dateutil: "python-dateutil",
+  dotenv: "python-dotenv", Bio: "biopython", serial: "pyserial", fitz: "pymupdf", docx: "python-docx", pptx: "python-pptx", OpenSSL: "pyopenssl", Crypto: "pycryptodome",
+  jwt: "pyjwt", attr: "attrs", git: "gitpython", google: "protobuf", mpl_toolkits: "matplotlib", pylab: "matplotlib", umap: "umap-learn", hdbscan: "hdbscan", igraph: "igraph", louvain: "louvain",
+  community: "python-louvain", wx: "wxpython", zmq: "pyzmq", tabulate: "tabulate", faiss: "faiss-cpu", ruamel: "ruamel.yaml", usb: "pyusb", magic: "python-magic", slugify: "python-slugify",
+};
+/** What pandas imports only when a method is called, so no import in the note names it. */
+const PANDAS_ASKS: [RegExp, string][] = [
+  [/\.(plot|hist|boxplot)\b/, "matplotlib"], [/\.(read_excel|to_excel)\b/, "openpyxl"], [/\.to_markdown\b/, "tabulate"], [/\.read_html\b/, "lxml"], [/\.(read_parquet|to_parquet)\b/, "pyarrow"], [/\.style\b/, "jinja2"],
+];
+
+const uv = () => process.env.VC_UV || "uv";
+/** NixOS keeps no libraries where a wheel looks: the newest libstdc++ and zlib in the store, for the code's process only. */
+let libs: string | null = null;
+function wheelLibs(): string {
+  if (libs !== null) return libs;
+  libs = "";
+  if (process.platform !== "linux" || !existsSync("/nix/store")) return libs;
+  const names = readdirSync("/nix/store");
+  const newest = (re: RegExp, lib: string) => names.filter((n) => re.test(n) && existsSync(join("/nix/store", n, "lib", lib))).sort((a, b) => a.slice(33).localeCompare(b.slice(33), undefined, { numeric: true })).pop();
+  return (libs = [newest(/-gcc-[\d.]+-lib$/, "libstdc++.so.6"), newest(/-zlib-[\d.]+$/, "libz.so.1")].filter(Boolean).map((n) => join("/nix/store", n!, "lib")).join(":"));
+}
+
+function run(cmd: string, args: string[], timeoutMs = 300_000): Promise<{ code: number; err: string }> {
+  return new Promise((done) => {
+    const p = spawn(cmd, args, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, NO_COLOR: "1" } });
+    let err = "";
+    const t = setTimeout(() => p.kill("SIGKILL"), timeoutMs);
+    p.stderr!.on("data", (d) => (err = (err + d).slice(-8000)));
+    p.on("error", (e) => (clearTimeout(t), done({ code: -1, err: e.message })));
+    p.on("close", (code) => (clearTimeout(t), done({ code: code ?? -1, err })));
+  });
+}
+
+// ---------------------------------------------------------------- the way out to the internet
+
+/** May the code reach this address? Public ones only: not this machine (the box's server trusts it), not the local
+ *  network, not the tailnet. The rule the app's web pages follow (src/inlineWeb.ts). */
+export function publicAddress(ip: string): boolean {
+  if (!isIPv4(ip)) return false; // IPv4 only: one rule to get right
+  const [a, b, c] = ip.split(".").map(Number) as [number, number, number, number];
+  return !(a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && (b & 0xc0) === 64) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19)) || (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113));
+}
+async function publicIp(host: string): Promise<string> {
+  const all = await lookup(host, { all: true, family: 4 });
+  const ip = all.find((x) => publicAddress(x.address))?.address;
+  if (!ip) throw new Error("not a public address");
+  return ip; // connected to by address: a second lookup cannot answer something else
+}
+/** An HTTP(S) proxy on a unix socket, the sandbox's only network (server/vc/proxy.py is its other end). */
+export function egress(sock: string): Server {
+  rmSync(sock, { force: true });
+  const s = httpServer(async (req, res) => {
+    try {
+      const u = new URL(req.url ?? "");
+      if (u.protocol !== "http:") throw new Error("only http and https");
+      const up = httpRequest({ host: await publicIp(u.hostname), port: Number(u.port) || 80, path: u.pathname + u.search, method: req.method, headers: { ...req.headers, host: u.host } }, (r) => (res.writeHead(r.statusCode ?? 502, r.headers), r.pipe(res)));
+      up.on("error", (e) => (res.headersSent ? res.destroy() : (res.writeHead(502), res.end(e.message))));
+      req.pipe(up);
+    } catch (e) {
+      res.writeHead(403);
+      res.end(`a note's code can reach public sites only: ${(e as Error).message}`);
+    }
+  });
+  s.on("connect", async (req, c: Socket, head) => {
+    c.on("error", () => {});
+    const [host, port] = String(req.url).split(":") as [string, string];
+    try {
+      const up = connect(Number(port) || 443, await publicIp(host), () => (c.write("HTTP/1.1 200 OK\r\n\r\n"), up.write(head), up.pipe(c), c.pipe(up)));
+      up.on("error", () => c.destroy());
+      c.on("close", () => up.destroy());
+    } catch {
+      c.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+    }
+  });
+  s.listen(sock);
+  return s;
+}
+
+// ---------------------------------------------------------------- one note's session
+
+class Session {
+  v = 1;
+  resultsV = 1;
+  kernel: Kernel = "off";
+  python = "";
+  note = "";
+  results: Result[];
+  live: Record<string, Live> = {};
+  private proc: ChildProcess | null = null;
+  private pid = 0;
+  private gone: (why: string) => void = () => {};
+  private queue: Job[] = [];
+  private pumping = false;
+  private ready: (() => void) | null = null;
+  private settle: { missing?: (names: string[]) => void; done?: (r: { ok: boolean; ms: number }) => void } = {};
+  /** Which run each name came from in this process: name → that block's signature. */
+  private origin = new Map<string, string>();
+  private stopping: string | null = null;
+  /** This process has pandas (some block imported it). */
+  private pandas = false;
+  private idle: ReturnType<typeof setTimeout> | null = null;
+  private net: Server | null = null;
+  private waiters = new Set<() => void>();
+  readonly env: string;
+  constructor(readonly root: string, readonly vault: string, private o: RunnerOptions, private analyze: (codes: string[]) => Promise<Analysis[]>) {
+    this.env = join(o.stateDir, "vc-env", createHash("sha256").update(root).digest("hex").slice(0, 16));
+    this.results = this.read();
+  }
+  private read(): Result[] {
+    try {
+      return parseResults(readFileSync(join(this.root, "results.jsonl"), "utf8"));
+    } catch {
+      return [];
+    }
+  }
+  /** Something others see changed. */
+  bump(): void {
+    this.v++;
+    for (const w of [...this.waiters]) w();
+    this.o.changed?.();
+  }
+  wait(after: number, ms: number): Promise<void> {
+    if (this.v > after) return Promise.resolve();
+    return new Promise((r) => {
+      const w = () => (this.waiters.delete(w), clearTimeout(t), r());
+      const t = setTimeout(w, ms);
+      this.waiters.add(w);
+    });
+  }
+  state(resultsV: number): VcState {
+    return { v: this.v, kernel: this.kernel, python: this.python, note: this.note, live: this.live, resultsV: this.resultsV, ...(resultsV === this.resultsV ? {} : { results: this.results }) };
+  }
+
+  /** Queue blocks of the note as it is now (`codes`: every block, top to bottom; `which`: the ones to run). */
+  async enqueue(codes: string[], which: number[]): Promise<string[]> {
+    if (!this.pumping) this.results = this.read(); // a sync or an undo may have changed the file since
+    const names = await this.analyze(codes);
+    const all = [...this.results, ...Object.entries(this.live).map(([id, l]) => ({ id, n: l.n, code: l.code }))].filter((r, i, l) => l.findIndex((x) => x.id === r.id) === i);
+    const of = matchResults(codes, all);
+    const ids = codes.map((c, i) => (of[i]! >= 0 ? all[of[i]!]!.id : hash(`${c}\u0000${i}\u0000${Date.now()}\u0000${Math.random()}`).slice(0, 8)));
+    // The page's order now, for results that moved; blocks gone for good give their results up (an undo re-runs).
+    this.results = this.results.filter((r) => ids.includes(r.id)).map((r) => ({ ...r, n: ids.indexOf(r.id) }));
+    this.names = names;
+    for (const i of which) {
+      if (i < 0 || i >= codes.length) continue;
+      const id = ids[i]!;
+      if (this.queue.some((j) => j.id === id)) continue;
+      this.queue.push({ id, n: i, code: codes[i]!, names: names[i]! });
+      this.live[id] = { status: "waiting", out: [], code: codes[i]!, n: i };
+    }
+    this.bump();
+    // An open page of this note starts following (an agent's run shows as it happens, not at its end).
+    this.o.wrote?.(this.vault, [`${this.root.slice(this.vault.length + 1)}/results.jsonl`]);
+    void this.pump();
+    return ids;
+  }
+  private names: Analysis[] = [];
+
+  private async pump(): Promise<void> {
+    if (this.pumping) return;
+    this.pumping = true;
+    try {
+      for (let j = this.queue.shift(); j; j = this.queue.shift()) await this.one(j);
+    } finally {
+      this.pumping = false;
+      if (this.kernel === "busy") this.kernel = "idle";
+      this.rest();
+      this.bump();
+    }
+  }
+  private say(id: string, say: string): void {
+    const l = this.live[id];
+    if (l) l.say = say;
+    this.bump();
+  }
+
+  private async one(j: Job): Promise<void> {
+    const l = (this.live[j.id] = { status: "running", since: Date.now(), out: [], code: j.code, n: j.n } as Live);
+    this.stopping = null;
+    this.kernel = this.proc ? "busy" : "starting";
+    this.bump();
+    let end = { ok: false, ms: 0 };
+    try {
+      await this.start((s) => this.say(j.id, s));
+      const imports = (this.names[j.n] as Analysis | undefined)?.imports ?? (await this.analyze([j.code]))[0]!.imports;
+      if (imports.includes("pandas")) this.pandas = true;
+      const also = this.pandas ? PANDAS_ASKS.filter(([re]) => re.test(j.code)).map(([, m]) => m) : [];
+      if (imports.length + also.length) await this.install(j.id, [...new Set([...imports, ...also])]);
+      if (this.stopping) throw new Error(this.stopping);
+      delete l.say;
+      l.since = Date.now();
+      this.kernel = "busy";
+      this.bump();
+      end = await new Promise((done) => {
+        this.settle.done = done;
+        this.tell({ op: "exec", id: j.id, n: j.n + 1, code: j.code });
+      });
+    } catch (e) {
+      l.out.push({ type: "error", name: (e as { title?: string }).title ?? "Could not run", message: String((e as Error).message ?? e), lines: [], trace: String((e as { trace?: string }).trace ?? "") });
+    }
+    this.settle = {};
+    this.explain(j, l.out);
+    // What it ran on: its code and the runs its names came from, in this process.
+    const from: Record<string, string> = {};
+    for (const u of j.names.uses) if (this.origin.has(u)) from[u] = this.origin.get(u)!;
+    const sig = signature(j.code, from);
+    for (const d of j.names.defs) this.origin.set(d, sig);
+    this.save({ id: j.id, n: j.n, code: j.code, sig, ok: end.ok, ms: end.ms, at: new Date().toISOString(), defs: j.names.defs, uses: j.names.uses, out: l.out });
+    delete this.live[j.id];
+    if (!end.ok) {
+      // What waits behind a failure was asked for with it (Run all): it does not run on half a page.
+      for (const q of this.queue) delete this.live[q.id];
+      this.queue = [];
+    }
+    this.bump();
+  }
+
+  /** A NameError about something an earlier block makes, in plain words. */
+  private explain(j: Job, out: Output[]): void {
+    const e = out.find((x) => x.type === "error");
+    if (!e || e.type !== "error" || e.name !== "NameError") return;
+    const name = /name '([^']+)' is not defined/.exec(e.message)?.[1];
+    const at = name ? this.names.findIndex((x, i) => i < j.n && x.defs.includes(name)) : -1;
+    if (at >= 0 && !this.origin.has(name!)) e.hint = `\`${name}\` is made in an earlier block that has not run since Python started. Run the blocks above first.`;
+  }
+
+  private save(r: Result): void {
+    const dir = join(this.root, "results");
+    const wrote = ["results.jsonl"];
+    let k = 0;
+    r.out = r.out.map((o) => {
+      if (o.type !== "image" || !o.data) return o;
+      const ext = o.mime === "image/png" ? "png" : o.mime === "image/jpeg" ? "jpg" : "svg";
+      const file = `results/${r.id}-${++k}.${ext}`;
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(this.root, file), Buffer.from(o.data, "base64"));
+      wrote.push(file);
+      const { data: _d, ...rest } = o;
+      return { ...rest, file };
+    });
+    this.results = [...this.results.filter((x) => x.id !== r.id), r].sort((a, b) => a.n - b.n);
+    if (!existsSync(this.root)) return; // the note was moved or deleted while it ran
+    const tmp = join(this.root, `.results.${process.pid}.tmp`);
+    writeFileSync(tmp, this.results.map((x) => JSON.stringify(x) + "\n").join(""));
+    renameSync(tmp, join(this.root, "results.jsonl"));
+    const keep = new Set(this.results.flatMap((x) => x.out.flatMap((o) => (o.type === "image" && o.file ? [basename(o.file)] : []))));
+    if (existsSync(dir)) for (const f of readdirSync(dir)) if (/^[0-9a-z]+-\d+\.(png|jpg|svg)$/.test(f) && !keep.has(f)) rmSync(join(dir, f), { force: true });
+    this.resultsV++;
+    const rel = this.root.slice(this.vault.length + 1);
+    this.o.wrote?.(this.vault, wrote.map((f) => `${rel}/${f}`));
+  }
+
+  // ---- packages
+
+  private async install(id: string, imports: string[]): Promise<void> {
+    const missing = await new Promise<string[]>((r) => {
+      this.settle.missing = r;
+      this.tell({ op: "missing", id, names: imports });
+    });
+    for (const name of missing) {
+      const pkg = PACKAGE[name] ?? name;
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(pkg)) continue;
+      this.say(id, `Installing ${pkg}…`);
+      // Wheels only: installing never runs a stranger's setup.py on the box, outside the sandbox.
+      const r = await run(uv(), ["pip", "install", "--python", join(this.env, "bin", "python"), "--only-binary", ":all:", "--compile-bytecode", "--color", "never", pkg]);
+      if (r.code !== 0) {
+        const none = /not found in the package registry|was not found|No solution found[\s\S]*(no versions|not found)/i.test(r.err) && !/no wheels|only-binary|building/i.test(r.err);
+        const wheels = /no wheels|--only-binary|building source distributions is disabled|no usable wheels/i.test(r.err);
+        const offline = /dns error|failed to fetch|connect error|timed out/i.test(r.err);
+        const why = offline ? "The box could not reach PyPI." : wheels ? `The package ${pkg} exists but has no ready-made build for this Python (${this.python}).` : none ? `There is no package called ${pkg} on PyPI. Check the spelling, or if it is your own file, put ${name}.py next to this note.` : `Installing ${pkg} failed.`;
+        throw Object.assign(new Error(why), { title: `No module named ${name}`, trace: r.err.trim() });
+      }
+      this.freeze();
+    }
+  }
+  private freeze(): void {
+    const p = spawn(uv(), ["pip", "freeze", "--python", join(this.env, "bin", "python")], { stdio: ["ignore", "pipe", "ignore"] });
+    let s = "";
+    p.stdout!.on("data", (d) => (s += d));
+    p.on("error", () => {});
+    p.on("close", (c) => {
+      if (c === 0 && s.trim() && existsSync(this.root)) writeFileSync(join(this.root, "env.txt"), s);
+    });
+  }
+
+  // ---- the process
+
+  private tell(m: object): void {
+    this.proc?.stdin?.write(JSON.stringify(m) + "\n");
+  }
+  private async start(say: (s: string) => void): Promise<void> {
+    if (this.idle) clearTimeout(this.idle);
+    if (this.proc) return;
+    say("Starting Python…");
+    const py = join(this.env, "bin", "python");
+    if (!existsSync(py)) {
+      mkdirSync(dirname(this.env), { recursive: true });
+      const r = await run(uv(), ["venv", "--no-project", "--python", process.env.VC_PYTHON ?? "python3", this.env]);
+      if (r.code !== 0) throw Object.assign(new Error("Python could not be set up on the box."), { trace: r.err.trim() });
+      const had = join(this.root, "env.txt");
+      if (existsSync(had)) {
+        say("Installing this note's packages…");
+        const i = await run(uv(), ["pip", "install", "--python", py, "--only-binary", ":all:", "--compile-bytecode", "-r", had]);
+        if (i.code !== 0) console.warn("[vc] env.txt did not install; packages will come as they are imported:", i.err.slice(-300));
+      }
+    }
+    const sock = join(this.env, "net.sock");
+    const args = sandbox({ here: this.o.here, env: this.env, vault: this.vault, cwd: dirname(this.root) });
+    if (args) this.net = egress(sock);
+    const cmd = [...(args ?? []), py, "-u", join(this.o.here, "kernel.py")];
+    const p = (this.proc = spawn(cmd[0]!, cmd.slice(1), {
+      cwd: dirname(this.root),
+      detached: true,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: { PATH: `${join(this.env, "bin")}:/usr/bin:/bin`, HOME: "/tmp", LANG: "C.UTF-8", MPLBACKEND: "module://vc_backend", MPLCONFIGDIR: "/tmp/mpl", PYTHONPATH: this.o.here, PYTHONDONTWRITEBYTECODE: "1", LD_LIBRARY_PATH: wheelLibs(), ...(args ? { VC_PROXY_SOCK: sock } : {}), ...(process.env.SSL_CERT_FILE ? { SSL_CERT_FILE: process.env.SSL_CERT_FILE } : existsSync("/etc/ssl/certs/ca-certificates.crt") ? { SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt" } : {}) },
+    }));
+    this.pid = p.pid ?? 0;
+    let buf = "", err = "";
+    p.stdout!.setEncoding("utf8").on("data", (d: string) => {
+      buf += d;
+      for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        try {
+          this.heard(JSON.parse(line));
+        } catch { /* not ours */ }
+      }
+    });
+    p.stderr!.on("data", (d) => (err = (err + d).slice(-4000)));
+    p.stdin!.on("error", () => {});
+    const gone = (this.gone = (why: string) => {
+      if (this.proc !== p) return;
+      this.proc = null;
+      this.net?.close();
+      this.kernel = "off";
+      this.origin.clear();
+      const l = Object.values(this.live).find((x) => x.status === "running");
+      if (l && this.settle.done) l.out.push({ type: "error", name: this.stopping ? "Stopped" : "Python stopped", message: this.stopping ?? why, lines: [], trace: err.trim() });
+      this.settle.done?.({ ok: false, ms: 0 });
+      this.settle.missing?.([]);
+      this.ready?.();
+      this.bump();
+    });
+    p.on("error", (e) => gone(e.message));
+    p.on("exit", (code, sig) => gone(sig === "SIGKILL" || code === 137 ? "It was ended by the box, most likely for using too much memory. Its variables are gone; the saved results stay." : `It ended (${sig ?? code}). Its variables are gone; the saved results stay.`));
+    await new Promise<void>((r, no) => {
+      const t = setTimeout(() => no(new Error("Python did not start in 30 s.")), 30_000);
+      this.ready = () => (clearTimeout(t), (this.ready = null), r());
+    });
+    if (!this.proc) throw Object.assign(new Error("Python did not start on the box."), { trace: err.trim() });
+  }
+  private heard(m: any): void {
+    if (m.ev === "ready") return (this.python = m.python), this.ready?.();
+    if (m.ev === "missing") return this.settle.missing?.(m.names);
+    if (m.ev === "done") return this.settle.done?.({ ok: m.ok, ms: m.ms });
+    const l = this.live[m.id];
+    if (m.ev !== "out" || !l) return;
+    const o = m.out as Output, last = l.out[l.out.length - 1];
+    if (o.type === "text" && last?.type === "text" && last.name === o.name) last.text += o.text;
+    else l.out.push(o);
+    this.bump();
+  }
+  private rest(): void {
+    if (this.idle) clearTimeout(this.idle);
+    this.idle = setTimeout(() => this.stop("It rested after half an hour without a run."), this.o.idleMs ?? 30 * 60_000);
+    this.idle.unref?.();
+  }
+
+  /** Stop what runs (and what waits), keep the variables. */
+  interrupt(): void {
+    for (const q of this.queue) delete this.live[q.id];
+    this.queue = [];
+    if (this.pumping) {
+      this.stopping = "you stopped it";
+      if (this.pid && this.proc) try { sigint(this.pid); } catch { /* gone */ }
+    }
+    this.bump();
+  }
+  /** End the process: the next run starts clean. Results stay. */
+  stop(why = "Python was restarted."): void {
+    for (const q of this.queue) delete this.live[q.id];
+    this.queue = [];
+    this.note = why;
+    const p = this.proc;
+    if (this.pumping) this.stopping = "Python was restarted";
+    if (p?.pid) try { process.kill(-p.pid, "SIGKILL"); } catch { /* gone */ }
+    // Gone at once, not when the exit is heard: a run asked for right after starts a new process.
+    if (p) this.gone(why);
+    else this.bump();
+  }
+}
+
+/** Ctrl+C for the code only: bwrap is the parent, python its descendant (a signal to bwrap would end them all). */
+function sigint(pid: number): void {
+  const kids = (p: number): number[] => {
+    try {
+      return readFileSync(`/proc/${p}/task/${p}/children`, "utf8").trim().split(/\s+/).filter(Boolean).map(Number);
+    } catch {
+      return [];
+    }
+  };
+  let at = pid;
+  for (let i = 0; i < 6; i++) {
+    if (readFileSync(`/proc/${at}/cmdline`, "utf8").split("\0").some((a, k) => k < 1 && /python/.test(basename(a)))) break;
+    const next = kids(at)[0];
+    if (!next) break;
+    at = next;
+  }
+  process.kill(at, "SIGINT");
+}
+
+/** The sandbox the code runs in: it sees the vault (it can read and write there, as Carl's own scripts would), its
+ *  packages and the system's libraries; not the home, the keys, other vaults, the vault's history or chats, the box's
+ *  server or the local network. Null: no bubblewrap here (not Linux): the caller says so. */
+export function sandbox(o: { here: string; env: string; vault: string; cwd: string }): string[] | null {
+  const bw = findBwrap();
+  if (!bw) {
+    if (process.env.VC_SANDBOX_UNSAFE === "1") return null;
+    throw new Error("The box has no sandbox (bubblewrap), so code is not run.");
+  }
+  const ro = ["/nix", "/usr", "/bin", "/lib", "/lib64", "/etc/ssl", "/etc/static", "/etc/profiles", "/run/current-system", "/etc/fonts", "/etc/localtime"].filter((d) => existsSync(d));
+  const hidden = [".git", ".vault-chat"].map((d) => join(o.vault, d)).filter((d) => existsSync(d) && statSync(d).isDirectory());
+  return [
+    bw, "--unshare-all", "--die-with-parent", "--new-session", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+    ...ro.flatMap((d) => ["--ro-bind", d, d]),
+    "--bind", o.vault, o.vault, ...hidden.flatMap((d) => ["--tmpfs", d]),
+    "--ro-bind", o.env, o.env, "--ro-bind", o.here, o.here,
+    "--chdir", o.cwd, "--",
+  ];
+}
+
+// ---------------------------------------------------------------- the runner
+
+type Analysis = Names & { imports: string[]; error: string | null };
+
+export class VcRunner {
+  private sessions = new Map<string, Session>();
+  private an: { p: ChildProcess; seq: number; wait: Map<number, (a: Analysis[]) => void> } | null = null;
+  private cache = new Map<string, Analysis>();
+  private subs = new Set<() => void>();
+  private o: RunnerOptions;
+  constructor(o: RunnerOptions) {
+    this.o = { ...o, changed: () => (o.changed?.(), this.subs.forEach((f) => f())) };
+  }
+  onChange(fn: () => void): () => void {
+    this.subs.add(fn);
+    return () => void this.subs.delete(fn);
+  }
+  /** The notes with a session: whether Python is up, what runs. */
+  list(vault: string): { note: string; python: Kernel; running: number }[] {
+    return [...this.sessions.values()].filter((s) => s.vault === vault).map((s) => ({ note: s.root.slice(vault.length + 1), python: s.kernel, running: Object.keys(s.live).length }));
+  }
+
+  /** `root`: the note's folder on disk (…/Name.vc), inside `vault`. */
+  session(vault: string, root: string): Session {
+    let s = this.sessions.get(root);
+    if (!s) this.sessions.set(root, (s = new Session(root, vault, this.o, (c) => this.analyze(c))));
+    return s;
+  }
+  /** Names each block makes and reads (parsed in a helper that never runs code). */
+  async analyze(codes: string[]): Promise<Analysis[]> {
+    const need = [...new Set(codes.filter((c) => !this.cache.has(c)))];
+    if (need.length) {
+      const got = await new Promise<Analysis[]>((r) => {
+        if (!this.an) {
+          const p = spawn(process.env.VC_PYTHON ?? "python3", ["-I", "-u", join(this.o.here, "kernel.py"), "--analyze"], { stdio: ["pipe", "pipe", "ignore"] });
+          const an = (this.an = { p, seq: 0, wait: new Map() });
+          let buf = "";
+          p.stdout!.setEncoding("utf8").on("data", (d: string) => {
+            buf += d;
+            for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
+              const m = JSON.parse(buf.slice(0, i)) as { id: number; out: Analysis[] };
+              buf = buf.slice(i + 1);
+              an.wait.get(m.id)?.(m.out);
+              an.wait.delete(m.id);
+            }
+          });
+          const gone = () => {
+            if (this.an === an) this.an = null;
+            for (const w of an.wait.values()) w([]);
+          };
+          p.on("error", gone);
+          p.on("close", gone);
+          p.stdin!.on("error", () => {});
+        }
+        const id = ++this.an.seq;
+        this.an.wait.set(id, r);
+        this.an.p.stdin!.write(JSON.stringify({ id, codes: need }) + "\n");
+      });
+      need.forEach((c, i) => got[i] && this.cache.set(c, got[i]!));
+      if (this.cache.size > 4000) for (const k of [...this.cache.keys()].slice(0, 1000)) this.cache.delete(k);
+    }
+    return codes.map((c) => this.cache.get(c) ?? { defs: [], uses: [], imports: [], error: "not analysed" });
+  }
+
+  /** Run blocks of a note: `codes` as the editor has them, or (an agent) the file's own; `which`: indexes, or "all". */
+  async run(vault: string, root: string, codes: string[] | null, which: number[] | "all"): Promise<{ ids: string[]; v: number }> {
+    const c = codes ?? pythonBlocks(readFileSync(join(root, "note.md"), "utf8")).map((b) => b.code);
+    const s = this.session(vault, root);
+    const ids = await s.enqueue(c, which === "all" ? c.map((_, i) => i) : which);
+    return { ids, v: s.v };
+  }
+  /** The note as an agent reads it after a run: each block's state in words, images by file. */
+  async report(vault: string, root: string): Promise<unknown> {
+    const s = this.session(vault, root);
+    while (Object.keys(s.live).length) await s.wait(s.v, 10_000);
+    const blocks = pythonBlocks(readFileSync(join(root, "note.md"), "utf8"));
+    const names = await this.analyze(blocks.map((b) => b.code));
+    const { sigs } = pageSignatures(blocks.map((b, i) => ({ code: b.code, ...names[i]! })));
+    const of = matchResults(blocks.map((b) => b.code), s.results);
+    return {
+      python: s.kernel,
+      blocks: blocks.map((b, i) => {
+        const r = s.results[of[i]!];
+        if (!r) return { block: i + 1, line: b.line, state: "never run" };
+        return { block: i + 1, line: b.line, state: r.sig !== sigs[i] ? "out of date" : r.ok ? "ok" : "failed", ms: r.ms, out: r.out.map(brief) };
+      }),
+    };
+  }
+  /** The note moved: its session ends (the next run starts one at the new place; the results went with the folder). */
+  close(root: string): void {
+    this.sessions.get(root)?.stop();
+    this.sessions.delete(root);
+  }
+  closeAll(): void {
+    for (const k of [...this.sessions.keys()]) this.close(k);
+    this.an?.p.kill();
+  }
+}
+function brief(o: Output): unknown {
+  if (o.type === "text") return o.text.length > 1500 ? `${o.text.slice(0, 700)}\n… ${o.text.length - 1400} more characters …\n${o.text.slice(-700)}` : o.text;
+  if (o.type === "image") return { image: o.file };
+  if (o.type === "table") return { table: o.shape, columns: o.columns, first: o.rows.slice(0, 5) };
+  if (o.type === "error") return { error: `${o.name}: ${o.message}`, ...(o.hint ? { hint: o.hint } : {}), lines: o.lines };
+  return { html: `${o.html.length} characters` };
+}

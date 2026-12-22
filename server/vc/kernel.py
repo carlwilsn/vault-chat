@@ -1,0 +1,350 @@
+"""The Python process behind one `.vc` note (server/vc/runner.ts starts it, sandboxed, one per note).
+
+Commands come in as JSON lines on stdin, events go out as JSON lines on the process's first stdout; the code's own
+prints never mix with them (fds 1 and 2 are replaced by pipes). `--analyze` is the other mode: it only parses code
+(ast), it never runs any. No third-party imports: the note's environment holds only what the note asked for."""
+import ast, base64, builtins, io, json, os, signal, sys, threading, time, traceback
+
+TEXT_MAX = 200_000        # characters of printed output kept per block
+BLOB_MAX = 8_000_000      # bytes of one image or HTML output
+ROWS, COLS, CELL = 200, 60, 300
+
+
+def analyze(code):
+    """What a block defines (or changes) and what it reads from outside itself, by name. Parsed, never run."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as e:
+        return {"defs": [], "uses": [], "imports": [], "error": f"{e.msg} (line {e.lineno})"}
+    defs, uses, imports = set(), set(), set()
+
+    def root(n):
+        while isinstance(n, (ast.Attribute, ast.Subscript, ast.Starred)):
+            n = n.value
+        return n.id if isinstance(n, ast.Name) else None
+
+    def bound(fn):
+        a = fn.args
+        out = {x.arg for x in a.posonlyargs + a.args + a.kwonlyargs + [y for y in (a.vararg, a.kwarg) if y]}
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+                out.add(n.id)
+            elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n is not fn:
+                out.add(n.name)
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Global):
+                out -= set(n.names)
+        return out
+
+    def visit(n, local, optional):
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            for x in n.names:
+                if local is None:
+                    defs.add((x.asname or x.name).split(".")[0])
+                top = (n.module or "") if isinstance(n, ast.ImportFrom) else x.name
+                if top and not optional and not getattr(n, "level", 0):
+                    imports.add(top.split(".")[0])
+            return
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            if not isinstance(n, ast.Lambda):
+                if local is None:
+                    defs.add(n.name)
+                for d in n.decorator_list:
+                    visit(d, local, optional)
+            for d in n.args.defaults + [d for d in n.args.kw_defaults if d]:
+                visit(d, local, optional)
+            inner = (local or set()) | bound(n)
+            for c in n.body if isinstance(n.body, list) else [n.body]:
+                visit(c, inner, optional)
+            return
+        if isinstance(n, ast.ClassDef):
+            if local is None:
+                defs.add(n.name)
+            inner = (local or set()) | {x.id for x in ast.walk(n) if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store)}
+            for c in n.decorator_list + n.bases + n.body:
+                visit(c, inner, optional)
+            return
+        if isinstance(n, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            inner = (local or set()) | {x.id for g in n.generators for x in ast.walk(g.target) if isinstance(x, ast.Name)}
+            for c in ast.iter_child_nodes(n):
+                visit(c, inner, optional)
+            return
+        if isinstance(n, ast.Try):
+            guard = optional or any(h.type is None or "Import" in ast.dump(h.type) or "ModuleNotFound" in ast.dump(h.type) or "'Exception'" in ast.dump(h.type) for h in n.handlers)
+            for c in n.body:
+                visit(c, local, guard)
+            for c in n.handlers + n.orelse + n.finalbody:
+                visit(c, local, optional)
+            return
+        if isinstance(n, ast.Name):
+            if local is not None and n.id in local:
+                return
+            if isinstance(n.ctx, ast.Load):
+                if n.id not in defs:
+                    uses.add(n.id)
+            elif local is None:
+                defs.add(n.id)
+            return
+        if isinstance(n, ast.Assign):  # the value is read before the target is bound
+            visit(n.value, local, optional)
+            for t in n.targets:
+                visit(t, local, optional)
+                if not isinstance(t, (ast.Name, ast.Tuple, ast.List)):
+                    changed(t, local)
+            return
+        if isinstance(n, ast.AugAssign):
+            r = root(n.target)
+            if r and not (local and r in local):
+                if r not in defs:
+                    uses.add(r)
+                defs.add(r)
+            visit(n.value, local, optional)
+            return
+        if isinstance(n, ast.Expr) and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Attribute):
+            visit(n.value, local, optional)  # `xs.append(1)` on a line of its own changes xs
+            changed(n.value.func.value, local)
+            return
+        for c in ast.iter_child_nodes(n):
+            visit(c, local, optional)
+
+    def changed(t, local):
+        r = root(t)
+        if r and not (local and r in local) and r not in modules:
+            if r not in defs:
+                uses.add(r)
+            defs.add(r)
+
+    modules = {(x.asname or x.name).split(".")[0] for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)) for x in n.names} | {"plt", "np", "pd", "sns"}
+    for n in tree.body:
+        visit(n, None, False)
+    known = set(dir(builtins)) | {"display"}
+    return {"defs": sorted(defs), "uses": sorted(u for u in uses if u not in known), "imports": sorted(imports), "error": None}
+
+
+def analyze_loop():
+    for line in sys.stdin:
+        m = json.loads(line)
+        print(json.dumps({"id": m["id"], "out": [analyze(c) for c in m["codes"]]}), flush=True)
+
+
+class Out:
+    """Events to the server, one writer at a time; printed text is joined up and capped per block."""
+
+    def __init__(self, fd):
+        self.f = os.fdopen(fd, "w", buffering=1, encoding="utf-8", errors="replace")
+        self.lock, self.block, self.used, self.dropped, self.buf = threading.RLock(), None, 0, 0, []
+
+    def send(self, **m):
+        with self.lock:
+            self.f.write(json.dumps(m) + "\n")
+            self.f.flush()
+
+    def text(self, name, s):
+        with self.lock:
+            room = TEXT_MAX - self.used
+            keep = s[: max(0, room)]
+            self.used += len(keep)
+            self.dropped += len(s) - len(keep)
+            if keep:
+                if self.buf and self.buf[-1][0] == name:
+                    self.buf[-1][1].append(keep)
+                else:
+                    self.buf.append((name, [keep]))
+
+    def flush(self):
+        with self.lock:
+            for name, parts in self.buf:
+                self.send(ev="out", id=self.block, out={"type": "text", "name": name, "text": "".join(parts)})
+            self.buf = []
+
+    def data(self, out):
+        self.flush()
+        self.send(ev="out", id=self.block, out=out)
+
+
+class Stream(io.TextIOBase):
+    encoding = "utf-8"
+
+    def __init__(self, out, name, fd):
+        self.out, self.name, self.fd = out, name, fd
+
+    def write(self, s):
+        self.out.text(self.name, str(s))
+        return len(s)
+
+    def writable(self):
+        return True
+
+    def fileno(self):
+        return self.fd
+
+
+def image(kind, b, **more):
+    if len(b) > BLOB_MAX:
+        return {"type": "text", "name": "stderr", "text": f"[an image of {len(b) // 1_000_000} MB was left out: the limit is {BLOB_MAX // 1_000_000} MB]\n"}
+    return {"type": "image", "mime": kind, "data": base64.b64encode(b).decode(), **more}
+
+
+def html(s):
+    if len(s) > BLOB_MAX:
+        return {"type": "text", "name": "stderr", "text": f"[an HTML output of {len(s) // 1_000_000} MB was left out: the limit is {BLOB_MAX // 1_000_000} MB]\n"}
+    return {"type": "html", "html": s}
+
+
+def table(df):
+    """A pandas / polars table as plain cells (the app draws it): the first rows and columns, and its real size."""
+    pandas = hasattr(df, "iloc")
+    if pandas and not hasattr(df, "columns"):
+        df = df.to_frame(name=df.name if df.name is not None else "")
+    n, k = df.shape
+    part = df.iloc[:ROWS, :COLS] if pandas else df[:ROWS, : min(COLS, k)]
+    cell = lambda v: (f"{v:.6g}" if isinstance(v, float) else str(v))[:CELL]
+    if pandas:
+        index = [cell(v) for v in part.index.tolist()]
+        rows = [[cell(v) for v in r] for r in part.itertuples(index=False, name=None)]
+    else:
+        index, rows = None, [[cell(v) for v in r] for r in part.rows()]
+    num = [getattr(t, "kind", "") in "iuf" and getattr(t, "kind", "") != "" if pandas else str(t).startswith(("Int", "UInt", "Float")) for t in part.dtypes]
+    return {"type": "table", "columns": [str(c) for c in part.columns], "index": index, "rows": rows, "num": num, "shape": [n, k]}
+
+
+def render(v):
+    mod = type(v).__module__.split(".")[0]
+    try:
+        if mod in ("pandas", "polars") and type(v).__name__ in ("DataFrame", "Series"):
+            return table(v if type(v).__name__ == "DataFrame" or mod == "pandas" else v.to_frame())
+        if mod == "matplotlib" and hasattr(v, "savefig"):
+            return figure(v)
+        if mod == "plotly" and hasattr(v, "to_html"):
+            return html(v.to_html(include_plotlyjs=True, full_html=False))
+        if mod == "PIL" and hasattr(v, "save"):
+            b = io.BytesIO()
+            v.convert("RGBA").save(b, format="PNG")
+            return image("image/png", b.getvalue(), w=v.width, h=v.height)
+        for name, kind in (("_repr_png_", "image/png"), ("_repr_jpeg_", "image/jpeg"), ("_repr_svg_", "image/svg+xml"), ("_repr_html_", "html")):
+            f = getattr(v, name, None)
+            r = f() if callable(f) and not isinstance(v, type) else None
+            if r:
+                return html(r) if kind == "html" else image(kind, r.encode() if isinstance(r, str) else r)
+    except Exception as e:
+        return {"type": "text", "name": "stderr", "text": f"[could not draw this {type(v).__name__}: {e}]\n{v!r}\n"}
+    s = repr(v)
+    return {"type": "text", "name": "result", "text": (s if len(s) <= TEXT_MAX else s[:TEXT_MAX] + " …") + "\n"}
+
+
+def figure(fig):
+    b = io.BytesIO()
+    fig.savefig(b, format="png", dpi=144, bbox_inches="tight")
+    png = b.getvalue()
+    w, h = int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")
+    return image("image/png", png, w=w // 2, h=h // 2)
+
+
+def figures(out):
+    plt = sys.modules.get("matplotlib.pyplot")
+    if plt:
+        for i in plt.get_fignums():
+            f = plt.figure(i)
+            if f.get_axes():
+                out.data(figure(f))
+        plt.close("all")
+
+
+def main():
+    out = Out(os.dup(1))
+    # Whatever writes to the real stdout / stderr (a C library, a subprocess) still lands in the block.
+    for fd, name in ((1, "stdout"), (2, "stderr")):
+        r, w = os.pipe()
+        os.dup2(w, fd)
+        os.close(w)
+
+        def pump(r=r, name=name):
+            while b := os.read(r, 65536):
+                out.text(name, b.decode("utf-8", "replace"))
+
+        threading.Thread(target=pump, daemon=True).start()
+    sys.stdout, sys.stderr = Stream(out, "stdout", 1), Stream(out, "stderr", 2)
+
+    def beat():
+        while True:
+            time.sleep(0.08)
+            out.flush()
+
+    threading.Thread(target=beat, daemon=True).start()
+    if os.environ.get("VC_PROXY_SOCK"):
+        import proxy  # noqa: the way to the public internet from inside the sandbox (server/vc/proxy.py)
+        proxy.start(os.environ["VC_PROXY_SOCK"])
+    ns = {"__name__": "__main__", "__builtins__": builtins, "display": lambda *vs: [out.data(render(v)) for v in vs] and None}
+    sys.modules["__main__"].__dict__.update(ns)
+    ns = sys.modules["__main__"].__dict__
+    sys._vc_show = lambda: figures(out)
+    sys.path.insert(0, os.getcwd())
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    out.send(ev="ready", python=sys.version.split()[0])
+    commands = sys.stdin
+    sys.stdin = io.StringIO("")  # input() has nobody to ask: it raises EOFError
+    while True:
+        try:
+            line = commands.readline()
+        except KeyboardInterrupt:
+            continue
+        if not line:
+            break
+        m = json.loads(line)
+        import importlib, importlib.util
+        if m["op"] == "missing":  # which of these imports are not here
+            importlib.invalidate_caches()
+            miss = []
+            for name in m["names"]:
+                try:
+                    if name not in sys.modules and importlib.util.find_spec(name) is None:
+                        miss.append(name)
+                except (ValueError, ImportError):
+                    miss.append(name)
+            out.send(ev="missing", id=m["id"], names=miss)
+            continue
+        out.block, out.used, out.dropped, out.buf = m["id"], 0, 0, []
+        t0, ok = time.time(), True
+        file = f"<block {m['n']}>"
+        try:
+            tree = ast.parse(m["code"], file)
+            last = ast.Expression(tree.body.pop().value) if tree.body and isinstance(tree.body[-1], ast.Expr) and not m["code"].rstrip().endswith(";") else None
+            exec(compile(tree, file, "exec"), ns)
+            if last is not None:
+                v = eval(compile(last, file, "eval"), ns)
+                plt = sys.modules.get("matplotlib.pyplot")
+                drawn = plt and plt.get_fignums() and any(w in repr(type(v)) + repr(v)[:300] for w in ("matplotlib", "seaborn", "BarContainer"))
+                if v is not None and not drawn:  # `df.plot()` hands back its axes: the chart is the output
+                    ns["_"] = v
+                    out.data(render(v))
+            figures(out)
+        except BaseException as e:  # noqa: BLE001 (SystemExit and KeyboardInterrupt too: the session goes on)
+            ok = False
+            out.flush()
+            try:
+                figures(out)
+            except BaseException:  # noqa: BLE001
+                pass
+            lines, src = [], m["code"].split("\n")
+            if isinstance(e, SyntaxError) and e.filename == file:
+                lines = [{"line": e.lineno or 1, "text": (e.text or "").rstrip()}]
+            else:
+                for f in traceback.extract_tb(e.__traceback__):
+                    if f.filename == file:
+                        lines.append({"line": f.lineno, "text": src[f.lineno - 1] if f.lineno and f.lineno <= len(src) else ""})
+                    elif f.filename.startswith("<block "):
+                        lines.append({"block": int(f.filename[7:-1]), "line": f.lineno, "text": ""})
+            name = "Stopped" if isinstance(e, KeyboardInterrupt) else type(e).__name__
+            msg = "you stopped it" if name == "Stopped" else (e.msg if isinstance(e, SyntaxError) else str(e))
+            tb = "" if name == "Stopped" else "".join(x for x in traceback.format_exception(e) if __file__ not in x)
+            out.data({"type": "error", "name": name, "message": msg[:4000], "lines": lines[:20], "trace": tb[-12000:]})
+        # The pipes' readers get a moment with what a subprocess wrote last.
+        time.sleep(0.02)
+        out.flush()
+        if out.dropped:
+            out.data({"type": "text", "name": "stderr", "text": f"[{out.dropped:,} more characters were printed and left out]\n"})
+        out.send(ev="done", id=m["id"], ok=ok, ms=round((time.time() - t0) * 1000))
+
+
+if __name__ == "__main__":
+    analyze_loop() if "--analyze" in sys.argv else main()

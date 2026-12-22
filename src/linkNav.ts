@@ -6,6 +6,8 @@ import { isUnreadableAsText } from "./fileKind";
 import { openUrl, isExternalHref } from "./opener";
 import { askLinkChoice } from "./LinkChoice";
 import { localPathFromUrl } from "./mdPipeline";
+import { isVc, vcRoot, vcText } from "./vc/blocks";
+import { vcResolve } from "./vc/paths";
 import { holdForSwap, releaseSwapHold, swapHeld } from "./swapHold";
 
 function resolveRelative(baseFile: string, rel: string): string {
@@ -59,12 +61,13 @@ export async function tryOpenLink(href: string | null | undefined, from?: Elemen
   if (/^([a-zA-Z]:[\/\\]|[\/\\])/.test(cleaned)) {
     target = cleaned;
   } else if (currentFile) {
-    target = resolveRelative(currentFile, cleaned);
+    target = isVc(currentFile) ? vcResolve(currentFile, cleaned, vaultPath) : resolveRelative(currentFile, cleaned);
   } else if (vaultPath) {
     target = `${vaultPath}/${cleaned}`;
   }
 
   if (!target) return true;
+  target = vcText(target);
 
   // A link that doesn't resolve where it points (a wiki link `[[Note]]` to a
   // note in another folder, a path relative to some other note) opens the
@@ -103,12 +106,13 @@ export function findVaultFileByTail(rel: string): string | null {
   let best: string | null = null;
   for (const f of useStore.getState().files) {
     if (f.is_dir) continue;
-    const p = f.path.replace(/\\/g, "/").toLowerCase();
+    const p = vcRoot(f.path.replace(/\\/g, "/")).toLowerCase();
     if (p === tail || p.endsWith("/" + tail)) {
       if (!best || f.path.length < best.length) best = f.path;
     }
   }
-  return best;
+  // `[[Name]]` names a note: Name.md, else Name.vc.
+  return best ?? (tail.endsWith(".md") ? findVaultFileByTail(`${tail.slice(0, -3)}.vc`) : null);
 }
 
 // Centralized anchor-click handler. Any click on an <a> anywhere in the

@@ -1,3 +1,4 @@
+import { collapseVc } from "./vc/blocks";
 import { create } from "zustand";
 import type { BackgroundPage, PageInput, WebDownload, WebPageSeen } from "./layoutTypes";
 import { firstPaintTheme, keepTheme, type Theme } from "./firstTheme";
@@ -792,7 +793,7 @@ export const useStore = create<State>((set) => ({
         }),
       };
     }),
-  setFiles: (f, vault) => set((s) => (vault !== undefined && vault !== s.vaultPath ? {} : { files: f })),
+  setFiles: (f, vault) => set((s) => (vault !== undefined && vault !== s.vaultPath ? {} : { files: collapseVc(f) })),
   // Cascade store cleanup after a filesystem delete. Closes panes
   // pointing at the removed paths, clears currentFile if it dies,
   // strips note anchors that reference deleted paths, and drops

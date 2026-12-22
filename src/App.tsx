@@ -59,6 +59,7 @@ import { MAIN_ID } from "./threads";
 import { afterVaultReady, bootMark } from "./bootTiming";
 import { isSecondWindow } from "./windowKind";
 import "./App.css";
+import "./vc/vc.css";
 
 // The built-in modules mounted over either layout (src/places.ts place "overlay").
 placeModule(NOTES_PLUGIN, () => notesPlugin);

@@ -13,6 +13,7 @@ import { useStore, type FileEntry } from "../../store";
 import { isUnreadableAsText } from "../../fileKind";
 import { commitFsAction } from "../../commit-controller";
 import { entryName } from "../../entryName";
+import { vcRoot, vcText } from "../../vc/blocks";
 
 export type TreeModel = {
   /** Folders opened (absolute paths). Empty: every folder closed, the default. */
@@ -336,7 +337,7 @@ export async function createEntry(kind: PendingKind, parent: string, rawName: st
   if (!raw) return null;
   const base = parent.replace(/\/$/, "");
   if (kind === "file") {
-    const path = `${base}/${/\.[^./\\]+$/.test(raw) ? raw : `${raw}.md`}`;
+    const path = vcText(`${base}/${/\.[^./\\]+$/.test(raw) ? raw : `${raw}.md`}`); // (a .vc is a folder: its words)
     await invoke("write_text_file", { path, contents: "" });
     await refreshFiles();
     if (opts.open !== false) {
@@ -361,7 +362,10 @@ export async function createEntry(kind: PendingKind, parent: string, rawName: st
 
 /** Rename an entry in place (one name: a "/" in it becomes "-"). Returns the new path, or null when nothing changed. */
 export async function renameEntry(from: string, rawName: string): Promise<string | null> {
-  const next = entryName(rawName) ?? "";
+  let next = entryName(rawName) ?? "";
+  const shown = from; // a `.vc` row's path is its words'; what is renamed is the note
+  from = vcRoot(from);
+  if (from !== shown && next && !/\.vc$/i.test(next)) next += ".vc";
   const cur = from.split("/").pop() ?? "";
   if (!next || next === cur) return null;
   const to = `${from.substring(0, from.lastIndexOf("/"))}/${next}`;
@@ -369,13 +373,13 @@ export async function renameEntry(from: string, rawName: string): Promise<string
   await moveInHideList(from, to);
   // Panes, the open file and note anchors that pointed at it (or under it) follow.
   await S().applyRenameCascade([{ from, to }]);
-  await rereadCurrent([to]);
+  await rereadCurrent([vcText(to)]);
   rewriteAfterMoves([{ from, to }]);
-  useTree.setState((s) => (s.selected.has(from) ? { selected: new Set([...s.selected].map((p) => (p === from ? to : p))), anchor: s.anchor === from ? to : s.anchor } : {}));
+  useTree.setState((s) => (s.selected.has(shown) ? { selected: new Set([...s.selected].map((p) => (p === shown ? vcText(to) : p))), anchor: s.anchor === shown ? vcText(to) : s.anchor } : {}));
   await refreshFiles();
   commit(`rename ${relOf(from)} → ${relOf(to)}`);
   tell("renamed", { from: relOf(from), to: relOf(to) });
-  return to;
+  return vcText(to);
 }
 
 /**
@@ -387,7 +391,7 @@ export async function moveEntries(sources: string[], dstDir: string): Promise<{ 
   if (!vault) return [];
   const dstClean = dstDir.replace(/\/$/, "");
   const moves: { from: string; to: string }[] = [];
-  for (const src of sources) {
+  for (const src of sources.map(vcRoot)) {
     if (!src.startsWith(vault + "/") || src === dstDir || dstDir.startsWith(src + "/")) continue;
     const base = src.split("/").pop();
     if (!base) continue;
@@ -408,10 +412,10 @@ export async function moveEntries(sources: string[], dstDir: string): Promise<{ 
   }
   if (done.length > 0) {
     await S().applyRenameCascade(done);
-    await rereadCurrent(done.map((m) => m.to));
+    await rereadCurrent(done.map((m) => vcText(m.to)));
   }
   rewriteAfterMoves(moves);
-  useTree.setState({ selected: new Set(moves.map((m) => m.to)), anchor: moves[moves.length - 1].to });
+  useTree.setState({ selected: new Set(moves.map((m) => vcText(m.to))), anchor: vcText(moves[moves.length - 1].to) });
   await refreshFiles();
   if (done.length > 0) {
     commit(done.length === 1 ? `move ${relOf(done[0].from)} → ${relOf(done[0].to)}` : `move ${done.length} items`);
@@ -425,7 +429,7 @@ export async function deleteEntries(paths: string[]): Promise<{ deleted: string[
   const vault = vaultNow();
   const deleted: string[] = [];
   const failures: { path: string; error: string }[] = [];
-  for (const p of paths) {
+  for (const p of paths.map(vcRoot)) {
     try {
       await invoke("delete_file", { path: p });
       deleted.push(p);
@@ -459,7 +463,7 @@ export async function hideEntries(paths: string[]): Promise<string[]> {
   const vault = vaultNow();
   if (!vault) return [];
   const hidden: string[] = [];
-  for (const p of paths) {
+  for (const p of paths.map(vcRoot)) {
     if (!p.startsWith(vault + "/")) continue;
     try {
       await invoke("add_to_ignore", { vault, relativePath: relOf(p, vault) });
