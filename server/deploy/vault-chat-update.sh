@@ -215,6 +215,11 @@ wait_idle() {
   done
 }
 
+# let_go <slot>: the other slot serves now, so this one owns nothing. After a hand-over it has exited and this does
+# nothing. A server that crashed is started again by systemd, on the new build: it would stand by for good, and the next
+# update, which starts that slot, would take it for a server that never stood by and mark a good build failed.
+let_go() { systemctl --user stop "$(slot_unit "$1")" 2>/dev/null || true; }
+
 # handover <from> <to>: start slot <to> (on `current`), let it read ahead and stand by, then ask <from> to hand
 # over once it is idle (it declines while work runs: ask again). 0 when <to> serves; 1 when <to> never reached
 # standby (it is stopped again; <from> served throughout); 2 when <from> stayed busy all pass (<to> is stopped again,
@@ -227,7 +232,7 @@ handover() {
   systemctl --user start --no-block "$(slot_unit "$to")" || return 1
   for i in $(seq $(( STANDBY_WAIT_S * 10 ))); do
     [ "$(cat "$STATE/standby" 2>/dev/null)" = "$to" ] && break
-    [ "$(cat "$STATE/active-backend" 2>/dev/null)" = "$to" ] && return 0
+    [ "$(cat "$STATE/active-backend" 2>/dev/null)" = "$to" ] && { let_go "$from"; return 0; }
     sleep 0.1
   done
   if [ "$(cat "$STATE/standby" 2>/dev/null)" != "$to" ]; then
@@ -259,7 +264,7 @@ handover() {
     sleep "$GAP_POLL_S"
   done
   for i in $(seq $(( HEALTH_WAIT_S * 10 ))); do
-    [ "$(cat "$STATE/active-backend" 2>/dev/null)" = "$to" ] && return 0
+    [ "$(cat "$STATE/active-backend" 2>/dev/null)" = "$to" ] && { let_go "$from"; return 0; }
     sleep 0.1
   done
   return 0  # wait_for_version decides
