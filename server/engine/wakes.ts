@@ -19,7 +19,7 @@ import type { CutWork } from "./backend";
  *  chat resumes with it. */
 /** `request`: the ship's one-line title (absent: not found when it was queued). */
 export type ShipWait = { name: string; request?: string; result: string; since: number; thread: string; agent?: { id: string; title: string } };
-export type Wake = { conv: string; at: number; reason: string; id: string; byCarl?: boolean; limit?: { tries: number }; retry?: { tries: number }; cut?: CutWork; ship?: ShipWait };
+export type Wake = { conv: string; at: number; reason: string; /** The line he sees for it (left out: the reason). */ shown?: string; id: string; byCarl?: boolean; limit?: { tries: number }; retry?: { tries: number }; cut?: CutWork; ship?: ShipWait };
 
 export function wakesPath(vault: string): string {
   return join(vault, ".vault-chat", "local", "wakes.json");

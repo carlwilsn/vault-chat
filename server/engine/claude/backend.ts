@@ -208,7 +208,7 @@ export type ClaudeBackendOptions = {
 };
 
 /** One session handed to the next server (handOver): its relay, the last line read, and its background work. */
-type HandedOver = { threadId: string; relay: string; from: number; translator: TranslatorSnapshot; envAt?: number };
+type HandedOver = { threadId: string; relay: string; from: number; translator: TranslatorSnapshot; envAt?: number; /** The dead-worker alarms already given for it (flagged): the next server does not give them again. */ flagged?: string[] };
 
 /** What survives a restart for one thread. */
 type ThreadState = {
@@ -660,7 +660,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       }
       const d = await l.session.detach();
       if (!d) continue;
-      rows.push({ threadId: l.id, relay: d.id, from: d.from, translator: l.translator.snapshot(), envAt: l.envAt });
+      rows.push({ threadId: l.id, relay: d.id, from: d.from, translator: l.translator.snapshot(), envAt: l.envAt, flagged: [...this.flagged].filter((k) => k.startsWith(`${this.threads[l.id]?.sessionId}:`)) });
       this.live.delete(l.id);
       void l.revoke?.().catch(() => undefined);
     }
@@ -1167,6 +1167,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     const openedAt = Date.now();
     // A session the last server handed over: what it knew of the process's background work.
     if (attach) translator.restore(attach.translator);
+    for (const k of attach?.flagged ?? []) this.flagged.add(k);
     const so: ConstructorParameters<typeof ClaudeSession>[0] = {
       ...(this.o.relay ? { relay: this.o.relay } : {}),
       ...(attach ? { attach: { id: attach.relay, from: attach.from } } : {}),
@@ -1619,7 +1620,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
   /**
    * No silent dead worker (report 37, lever 4): every 15 s, each worker this process knows of is weighed (workers.ts
    * stallOf); one that stopped waiting on background work that ended, stopped right after a refusal, or went quiet
-   * is said once in its chat (a quiet line) and wakes it (the engine's durable wake), so the chat resumes it within
+   * wakes its chat, once, across server updates too (the engine's durable wake, whose line is the one he sees), so the chat resumes it within
    * about a minute instead of whenever someone looks.
    */
   watchWorkers(now = Date.now()): void {
@@ -1639,7 +1640,6 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         this.flagged.add(key);
         this.refused.delete(w.id);
         this.log(`worker ${w.id} of ${threadId} ${why}: waking its chat`);
-        this.writeUserEntry(t, `Worker ${why} (box:jobs status {id: "${w.id}"}): ${w.title}`.slice(0, 300), { v: 1, clientId: `worker-${randomUUID()}`, via: "wake" }, []);
         this.ev({ kind: "workerStalled", threadId, worker: { id: w.id, title: w.title }, why });
       }
     }

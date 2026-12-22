@@ -612,8 +612,10 @@ export class ClaudeTranslator {
       if (p) kids.set(p, (kids.get(p) ?? 0) + 1);
     }
     // A worker that reported while its own background work runs is waiting on it, whatever its summary says (the
-    // CLI's wording for that has changed between versions): kept as interim until a later notice for it.
-    for (const [id, v] of this.views) if (v.status === "completed" && (kids.get(id) ?? 0) > 0) this.views.set(id, { ...v, status: "interim" });
+    // CLI's wording for that has changed between versions): kept as interim until a later notice for it. Not one it says
+    // "finished" (it says so only with none left): its live list can lag behind that by a moment, and a report taken for
+    // interim then was called a dead worker a minute later (12-22).
+    for (const [id, v] of this.views) if (v.status === "completed" && !v.final && (kids.get(id) ?? 0) > 0) this.views.set(id, { ...v, status: "interim" });
     return [...this.views]
       .filter(([id]) => !this.silent.has(id))
       .map(([id, view]) => ({ id, title: this.tasks.get(id) || id, view, children: kids.get(id) ?? 0 }));
@@ -627,7 +629,7 @@ export class ClaudeTranslator {
     // ambient check: a task that ended is over whatever its notice is flagged as.
     if (finalNotice(status, summary)) this.running.delete(taskId);
     const kind = noticeKind(status, summary, m.reason);
-    if (taskId && kind) this.views.set(taskId, { status: kind === "interim" ? "interim" : kind === "finished" ? "completed" : kind === "failed" ? "failed" : "stopped", at: Date.now(), ...(m.reason ? { reason: String(m.reason) } : {}) });
+    if (taskId && kind) this.views.set(taskId, { status: kind === "interim" ? "interim" : kind === "finished" ? "completed" : kind === "failed" ? "failed" : "stopped", at: Date.now(), ...(m.reason ? { reason: String(m.reason) } : {}), ...(kind === "finished" && /\bfinished\s*$/.test(summary) ? { final: true } : {}) });
     if (kind === "finished") this.workerViews(); // its own background work still running: interim, not done
     if (m.ambient || m.skip_transcript || this.silent.has(taskId)) return [];
     const text = workerNoticeText(this.tasks.get(taskId) ?? "", status, summary, m.reason);

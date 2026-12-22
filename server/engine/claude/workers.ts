@@ -34,7 +34,7 @@ export type TranscriptFacts = {
 };
 
 /** What this process saw of the task: its notices, in order; null for a task it never saw start. */
-export type TaskView = { status: "running" | "interim" | "completed" | "failed" | "stopped"; at: number; reason?: string } | null;
+export type TaskView = { status: "running" | "interim" | "completed" | "failed" | "stopped"; at: number; reason?: string; /** Claude Code said in words that it finished, with nothing of its own running. */ final?: boolean } | null;
 
 const clip = (s: string, n: number) => s.replace(/\s+/g, " ").trim().slice(0, n);
 

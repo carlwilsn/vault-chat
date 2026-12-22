@@ -177,4 +177,18 @@ describe("the translator's view of a worker's own background work", () => {
     expect(cut.commands).toEqual([{ id: "m1", title: "gates finish" }]);
     expect(t.takeRunning().workers).toEqual([]);
   });
+  it("a worker Claude Code says finished is finished, though its live list still names a child for a moment (12-22)", () => {
+    const t = new ClaudeTranslator();
+    t.step(sys({ subtype: "task_started", task_id: "w1", description: "Ship the fix", task_type: "local_agent" }) as any);
+    t.step(sys({ subtype: "background_tasks_changed", tasks: [{ task_id: "b1", task_type: "local_bash", description: "a build", parent_task_id: "w1" }] }) as any);
+    t.step(sys({ subtype: "task_notification", task_id: "w1", status: "completed", summary: 'Agent "Ship the fix" finished' }) as any);
+    t.step(sys({ subtype: "background_tasks_changed", tasks: [] }) as any);
+    const [w] = t.workerViews();
+    expect(w).toMatchObject({ children: 0, view: { status: "completed" } });
+    expect(stallOf(w!, facts(finished), at(30) + 10 * 60_000)).toBeNull();
+    // Words that do not say which: a child still running means it waits, as before.
+    t.step(sys({ subtype: "background_tasks_changed", tasks: [{ task_id: "b2", task_type: "local_bash", description: "a build", parent_task_id: "w1" }] }) as any);
+    t.step(sys({ subtype: "task_notification", task_id: "w1", status: "completed", summary: "some new wording" }) as any);
+    expect(t.workerViews()[0]).toMatchObject({ children: 1, view: { status: "interim" } });
+  });
 });

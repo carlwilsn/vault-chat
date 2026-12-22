@@ -9,7 +9,7 @@
 // of a long command when A hands over.
 import { describe, it, expect, afterAll } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmp, cleanup, makeVault, makeKeyStore, startServer, waitFor, freePort, type Running } from "./helpers";
 import { fakeAnthropic, chatText, lastToolResult, type FakeApi } from "./claudeFakeApi";
@@ -160,6 +160,72 @@ describe.skipIf(process.platform !== "linux")("a hand-over with a background wor
       const row = rows.find((x) => x.id === sent.convId);
       return !!row && !row.running;
     }, 60_000, 200);
+  }, 240_000);
+
+  it("a stalled worker wakes its chat once, with one line, and the next server does not say it again; a finished one is never said", async () => {
+    const h = tmp();
+    const stopped: Running[] = [];
+    const sapi = await fakeAnthropic("Done.");
+    try {
+      const vault = makeVault(join(h, "vault"));
+      const secrets = await makeKeyStore(join(h, "secrets"), { "service.claude-code": "sk-ant-oat01-canary-not-real" });
+      mkdirSync(join(h, "state"), { recursive: true });
+      const pub = await freePort();
+      const start = async () => {
+        const port = await freePort();
+        const s = await startServer({ home: h, vault, secrets, anthropic: sapi.url, extra: { VC_PORT: String(pub), VC_BACKEND_PORT: String(port), VC_WORKER_WATCH_MS: "300" } });
+        stopped.push(s);
+        return { s, url: `http://127.0.0.1:${port}` };
+      };
+      const idle = (url: string) => waitFor(async () => (await (await fetch(url + "/api/v1/health")).json()).busy.runs === 0, 60_000, 100);
+      const alarms = (s: Running) => s.logs().split("\n").filter((l) => /worker w\w+ of .*waking its chat/.test(l));
+      const a = await start();
+      const sent = await (await fetch(a.url + "/message", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "Hello." }) })).json();
+      await waitFor(async () => ((await (await fetch(`${a.url}/api/v2/conversations/${sent.convId}/checkpoint`)).json()).picture?.items ?? []).some((x: any) => x.kind === "assistant"), 60_000, 100);
+      await idle(a.url);
+      await a.s.stop();
+
+      // What the last server knew of two workers of that session, both quiet for an hour: one stopped to wait on its
+      // own background work, which is gone; the other said it finished.
+      const find = (dir: string, name: RegExp): string[] => readdirSync(dir, { recursive: true }).map(String).filter((f) => name.test(f)).map((f) => join(dir, f));
+      const file = find(join(h, "state"), /(^|\/)handover\.json$/)[0]!;
+      const handed = JSON.parse(readFileSync(file, "utf8"));
+      expect(handed.sessions).toHaveLength(1);
+      const session = find(join(h, "state", "claude", "config", "projects"), /^[^/]+\/[0-9a-f-]{36}\.jsonl$/)[0]!.replace(/\.jsonl$/, "");
+      const ago = Date.now() - 3_600_000;
+      mkdirSync(join(session, "subagents"), { recursive: true });
+      for (const id of ["wstalled", "wfinished"]) {
+        const f = join(session, "subagents", `agent-${id}.jsonl`);
+        writeFileSync(f, JSON.stringify({ type: "assistant", timestamp: new Date(ago).toISOString(), message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "My report." }] } }) + "\n");
+        utimesSync(f, ago / 1000, ago / 1000);
+      }
+      handed.sessions[0].translator.tasks.push(["wstalled", "the stalled one"], ["wfinished", "the finished one"]);
+      handed.sessions[0].translator.views.push(["wstalled", { status: "interim", at: ago }], ["wfinished", { status: "completed", at: ago, final: true }]);
+      writeFileSync(file, JSON.stringify(handed));
+
+      const lines = async (url: string) => ((await (await fetch(`${url}/api/v2/conversations/${sent.convId}/checkpoint`)).json()).picture.items as any[]).filter((x) => /stopped to wait on its own background work/.test(JSON.stringify(x)));
+      const b = await start();
+      await waitFor(() => alarms(b.s).length > 0, 60_000, 100).catch((e) => { throw new Error(`${e.message}\n${b.s.logs().slice(-3000)}`); });
+      await waitFor(async () => (await lines(b.url)).length > 0, 60_000, 100);
+      await new Promise((r) => setTimeout(r, 3000));
+      await idle(b.url);
+      expect(alarms(b.s)).toHaveLength(1);
+      expect(alarms(b.s)[0]).toContain("wstalled");
+      const said = await lines(b.url);
+      expect(said).toHaveLength(1);
+      expect(said[0].text).toMatch(/^Worker "the stalled one" stopped to wait/);
+      await b.s.stop();
+
+      const c = await start();
+      await waitFor(() => /took over cc-[\w-]+ from the last server/.test(c.s.logs()), 30_000, 100).catch((e) => { throw new Error(`${e.message}\n${c.s.logs().slice(-3000)}`); });
+      await new Promise((r) => setTimeout(r, 4000));
+      expect(alarms(c.s)).toEqual([]);
+      expect(await lines(c.url)).toHaveLength(1);
+    } finally {
+      for (const s of stopped) await s.stop().catch(() => {});
+      await sapi.close().catch(() => {});
+      cleanup(h);
+    }
   }, 240_000);
 
   it("a stop passes an idle session on too: the next server to start takes up its background shell, still running", async () => {

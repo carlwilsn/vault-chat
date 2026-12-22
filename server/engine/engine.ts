@@ -2849,8 +2849,8 @@ export class Engine {
       }
       try {
         if (e.kind === "workerStalled") {
-          // Durable and at once: a turn in the chat that resumes the worker (the line itself is the backend's).
-          addWake(this.d.vault, { conv: convId, at: Date.now(), reason: stalledText(e.worker, e.why) });
+          // Durable and at once: a turn in the chat that resumes the worker, with one line for him.
+          addWake(this.d.vault, { conv: convId, at: Date.now(), reason: stalledText(e.worker, e.why), shown: `Worker "${e.worker.title.slice(0, 80)}" ${e.why}`.slice(0, 300) });
         } else {
           // The box's own wait for the result: one per result file, fired when it lands (tickWakes).
           removeWakes(this.d.vault, (w) => w.ship?.result === e.result);
@@ -3654,7 +3654,7 @@ export class Engine {
       await this.run(w.conv, AUTO_RETRY_TEXT, "resume", { byCarl: !!w.byCarl, shown: AUTO_RETRY_SHOWN, ownTurn: true, retryTries: w.retry.tries }).catch((e) => this.log(`retry failed: ${e}`));
       return;
     }
-    await this.run(w.conv, `Wake: ${w.reason}`, "wake", { byCarl: !!w.byCarl, pushWorkId: w.id, ownTurn: true, completion: { kind: "wake", id: w.id } }).catch((e) => this.log(`wake failed: ${e}`));
+    await this.run(w.conv, `Wake: ${w.reason}`, "wake", { ...(w.shown ? { shown: w.shown } : {}), byCarl: !!w.byCarl, pushWorkId: w.id, ownTurn: true, completion: { kind: "wake", id: w.id } }).catch((e) => this.log(`wake failed: ${e}`));
   }
 
   // ---------------------------------------------------------------- the work list (reports/19-stateless, 20-design-review)
