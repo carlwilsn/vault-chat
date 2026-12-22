@@ -8,8 +8,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { readForPane } from "./boxFiles";
-import { dropPage, dropWeb, resizeColumns } from "./layoutOps";
-import { chatsListShown } from "./chatDock";
+import { domMeasure, dropPage, dropWeb, onSashMoved, resizeColumns } from "./layoutOps";
 import { useStore } from "./store";
 import { MarkdownView } from "./MarkdownView";
 import { SettingsPane } from "./SettingsPane";
@@ -330,7 +329,37 @@ const COLLAPSE_PX = 16;
 const SNAP_PX = 6;
 
 /** line: the divider's name (data-line); lines: the Split values it moves. */
-type Divider = { axis: "x" | "y"; line: string; lines: (keyof Split)[]; at: number; from: number; to: number; a: Slot[]; b: Slot[]; /** where it can move between (three columns: the next lines) */ lo?: number; hi?: number };
+type Divider = { axis: "x" | "y"; line: string; lines: (keyof Split)[]; at: number; from: number; to: number; a: Slot[]; b: Slot[]; /** where it can move between (three columns: the next lines) */ lo?: number; hi?: number; /** the area's own edge, moving that side panel's width (its sash), not a line of the split */ panel?: "files" | "chat" };
+/** The area's left edge beside the open file tree, its right edge beside the docked chat. */
+const panelEdge = (panel: "files" | "chat"): Divider => ({ axis: "x", line: panel, lines: [], at: panel === "files" ? 0 : 1, from: 0, to: 1, a: [], b: [], panel });
+type Corner = { x: number; y: number; ds: Divider[] };
+/** The corners: every point where a vertical and a horizontal line meet (a cross, a T, a tile line's end on a side
+ *  panel's edge), worked out from the lines as they are drawn, so an arrangement needs no case of its own. A corner
+ *  moves every line through it; lines less than SNAP_PX apart (they line up when let go) are one corner. w, h: the
+ *  area in px. */
+function cornersOf(ds: Divider[], w: number, h: number): Corner[] {
+  const out: Corner[] = [];
+  const on = (v: number, d: Divider) => v >= d.from - 0.001 && v <= d.to + 0.001;
+  for (const v of ds.filter((d) => d.axis === "x"))
+    for (const y of ds.filter((d) => d.axis === "y")) {
+      if (!on(y.at, v) || !on(v.at, y)) continue;
+      const c = out.find((o) => Math.abs(o.x - v.at) * w < SNAP_PX && Math.abs(o.y - y.at) * h < SNAP_PX);
+      if (!c) out.push({ x: v.at, y: y.at, ds: [v, y] });
+      else for (const d of [v, y]) if (!c.ds.includes(d)) c.ds.push(d);
+    }
+  return out;
+}
+/** Two corners closer than their 14 px squares: each keeps its own side of the middle between them. */
+function cornerClip(c: Corner, all: Corner[], w: number, h: number): string | undefined {
+  const cut = [0, 0, 0, 0]; // top, right, bottom, left
+  for (const o of all) {
+    const dx = (o.x - c.x) * w, dy = (o.y - c.y) * h;
+    if (o === c || Math.abs(dx) >= 14 || Math.abs(dy) >= 14) continue;
+    const [side, gap] = Math.abs(dy) >= Math.abs(dx) ? [dy < 0 ? 0 : 2, Math.abs(dy)] : [dx < 0 ? 3 : 1, Math.abs(dx)];
+    cut[side] = Math.max(cut[side]!, 7 - gap / 2);
+  }
+  return cut.some((v) => v > 0) ? `inset(${cut.map((v) => `${v}px`).join(" ")})` : undefined;
+}
 const four = (slots: Slot[]) => slots.length === 4 && slots.every((s) => s.rect.w === 1 && s.rect.h === 1);
 /** The dividers of the arrangement. Vertical: one full-height line where a spot spans both rows (or four quarters
  *  whose sides' lines are apart), else each row's own (x top, xb bottom: Carl 11-24 "the right wall moves solo").
@@ -395,46 +424,55 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
   const slots = useTiles((t) => t.slots);
   const split = useTiles((t) => t.split);
   const [dragging, setDragging] = useState<string | null>(null);
-  // A junction hovered: its lines light up.
-  const [hotJoint, setHotJoint] = useState<string | null>(null);
-  // The docked chat (Ctrl+Shift+B) beside the tiles: its edge is the area's right edge (Carl 12-09: its crossings with
-  // the tiles' lines are corners too). Drawn over the layout (its sash would take the press), so kept to the area's box.
-  const docked = useStore((s) => !s.rightCollapsed && !s.popoutOpen && !chatsListShown(s));
+  // A corner hovered (its key): its lines light up.
+  const [hotCorner, setHotCorner] = useState<string | null>(null);
+  // The file tree and the docked chat (Ctrl+Shift+B) beside the tiles: their edges are lines too (Carl 12-09).
+  const files = useStore((s) => !s.leftCollapsed);
+  const chat = useStore((s) => !s.rightCollapsed && !s.popoutOpen);
   const [box, setBox] = useState<DOMRect | null>(null);
   useEffect(() => {
     const el = areaRef.current;
-    if (!docked || !el || typeof ResizeObserver === "undefined") return setBox(null);
+    if (!el) return;
     const read = () => setBox(el.getBoundingClientRect());
     read();
-    const ro = new ResizeObserver(read);
-    ro.observe(el);
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(read);
+    ro?.observe(el);
+    // Moved but not resized (one side panel wider, the other narrower by as much): no ResizeObserver call.
+    const offSash = onSashMoved(read);
     window.addEventListener("resize", read);
     return () => {
-      ro.disconnect();
+      ro?.disconnect();
+      offSash();
       window.removeEventListener("resize", read);
     };
-  }, [docked, areaRef]);
+  }, [files, chat, areaRef]);
   if (slots.length < 2) return null;
-  // One drag moves one divider, or (a junction: where a vertical and a horizontal one meet) several at once.
-  // dock: a corner on the docked chat's edge: the chat's width follows the pointer too (resize {chat}, as its sash).
-  const start = (e: React.PointerEvent, ds: Divider[], dock = false) => {
+  // One drag moves one divider, or (a corner) every line through it: the tiles' own, and a side panel's edge (its
+  // width follows the pointer: resize {leftPanel} / {chat}, as its sash).
+  const start = (e: React.PointerEvent, all: Divider[]) => {
     const area = areaRef.current;
-    if (e.button !== 0 || !area || !ds.length) return;
+    if (e.button !== 0 || !area) return;
+    const ds = all.filter((d) => !d.panel);
+    const panel = all.find((d) => d.panel)?.panel;
     e.preventDefault();
     e.stopPropagation();
-    const el = e.currentTarget as HTMLElement;
+    // Held by the page, not the handle: lines that meet or part mid-drag change which corners there are, and a handle
+    // that goes would take the drag with it.
+    const el = document.body;
     el.setPointerCapture(e.pointerId);
     const r = area.getBoundingClientRect();
     const each = ds.map((d) => {
       const size = d.axis === "x" ? r.width : r.height;
       return { d, size, min: (d.axis === "x" ? MIN_W : MIN_H) / size, aEmpty: d.a.every((s) => !s.content), bEmpty: d.b.every((s) => !s.content), f: d.at, lo: d.lo ?? 0, hi: d.hi ?? 1 };
     });
-    setDragging(ds.map((d) => d.line).join(","));
-    document.body.style.cursor = ds.length > 1 || dock ? "move" : ds[0]!.axis === "x" ? "col-resize" : "row-resize";
-    // The chat's right edge stays put; the tiles keep at least 340 px (resizeColumns' own floor, so they never collapse).
-    const chatRight = dock ? (document.querySelector('[data-el="chat-dock"]')?.getBoundingClientRect().right ?? 0) : 0;
+    setDragging(all.map((d) => d.line).join(","));
+    document.body.style.cursor = all.length > 1 ? "move" : ds[0]!.axis === "x" ? "col-resize" : "row-resize";
+    // The panel's outer edge stays put; the tiles keep at least 340 px (resizeColumns' own floor, so they never collapse).
+    const chatRight = panel === "chat" ? (document.querySelector('[data-el="chat-dock"]')?.getBoundingClientRect().right ?? 0) : 0;
+    const filesLeft = panel === "files" ? r.left - (domMeasure().sizes?.leftPanel ?? 0) : 0;
     const move = (ev: PointerEvent) => {
-      if (dock && chatRight) resizeColumns({ chat: Math.max(300, chatRight - Math.max(r.left + 340, ev.clientX)) });
+      if (chatRight) resizeColumns({ chat: Math.max(300, chatRight - Math.max(r.left + 340, ev.clientX)) });
+      if (panel === "files") resizeColumns({ leftPanel: Math.min(r.right - 340, ev.clientX) - filesLeft });
       const next: Partial<Split> = {};
       for (const o of each) {
         const raw = o.d.axis === "x" ? (ev.clientX - r.left) / r.width : (ev.clientY - r.top) / r.height;
@@ -455,13 +493,15 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
       el.removeEventListener("pointercancel", up);
       document.body.style.cursor = "";
       setDragging(null);
+      setHotCorner(null);
       // Lines that stay: where they were let go. Then at most one collapse (the spots change under the others).
       const keep: Partial<Split> = {};
       let collapse: (() => void) | null = null;
       for (const o of each) {
         if (!collapse && o.aEmpty && o.f === o.lo) collapse = () => collapseSpots(o.d.a.map((s) => s.id), o.d.b.map((s) => s.id), o.d.axis, o.d.lines);
         else if (!collapse && o.bEmpty && o.f === o.hi) collapse = () => collapseSpots(o.d.b.map((s) => s.id), o.d.a.map((s) => s.id), o.d.axis, o.d.lines);
-        else for (const l of o.d.lines) keep[l] = o.f;
+        // A second one at its limit (a corner dragged over two empty spots) stays, at a tile's minimum.
+        else for (const l of o.d.lines) keep[l] = o.f === o.lo ? o.lo + o.min : o.f === o.hi ? o.hi - o.min : o.f;
       }
       // Four quarters: a row's (or side's) line let go within SNAP_PX of the other's lines up with it (a perfect
       // cross again).
@@ -481,48 +521,32 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
     el.addEventListener("pointercancel", up);
   };
   const ds = dividersOf(slots, split);
-  // The corner grab: only at a true cross (four quarters, both rows' lines and both sides' lines meeting at one
-  // point, Carl 11-24); it moves all four. Offset lines have no joint: each edge (a T too) moves on its own.
-  const joints: { x: number; y: number; ds: Divider[] }[] = [];
-  const ns = normSplit(slots, split);
-  if (four(slots) && ns.x === ns.xb && ns.left === ns.right && ds.length === 4) joints.push({ x: ns.x, y: ns.left, ds });
-  // Where a horizontal line reaches the docked chat's edge: the same 14 px corner, moving that line and the chat's width.
-  const dockJoints = box ? ds.filter((d) => d.axis === "y" && d.to === 1) : [];
+  const w = box?.width ?? 0, h = box?.height ?? 0;
+  const corners = w && h ? cornersOf([...ds, ...(files ? [panelEdge("files")] : []), ...(chat ? [panelEdge("chat")] : [])], w, h) : [];
+  const keyOfCorner = (c: Corner) => c.ds.map((d) => d.line).join(",");
+  const lit = (dragging ?? corners.map(keyOfCorner).find((k) => k === hotCorner))?.split(",");
+  // A corner's grab: an invisible 14 px square over the lines, with the move cursor.
+  const grab = (c: Corner, panel: Divider["panel"]) => (
+    <div
+      key={keyOfCorner(c)}
+      data-el="tile-divider-joint"
+      data-dock={panel === "chat" ? "1" : undefined}
+      data-offer="box:workspace.resize"
+      data-lines={keyOfCorner(c)}
+      onPointerDown={(e) => start(e, c.ds)}
+      onPointerEnter={() => setHotCorner(keyOfCorner(c))}
+      onPointerLeave={() => setHotCorner(null)}
+      className={cn("w-3.5 h-3.5 -ml-[7px] -mt-[7px] cursor-move", panel ? "fixed z-[29]" : "absolute z-40")}
+      style={{ ...(panel ? { left: box!.left + c.x * w, top: box!.top + c.y * h } : { left: `${c.x * 100}%`, top: `${c.y * 100}%` }), clipPath: cornerClip(c, corners, w, h) }}
+    />
+  );
+  const panelOf = (c: Corner) => c.ds.find((d) => d.panel)?.panel;
   return (
     <>
-      {box &&
-        dockJoints.length > 0 &&
-        createPortal(
-          dockJoints.map((d) => (
-            <div
-              key={`dj${d.line}`}
-              data-el="tile-divider-joint"
-              data-dock="1"
-              data-offer="box:workspace.resize"
-              data-lines={d.lines.join(",")}
-              onPointerDown={(e) => start(e, [d], true)}
-              onPointerEnter={() => setHotJoint(d.line)}
-              onPointerLeave={() => setHotJoint(null)}
-              className="fixed z-[29] w-3.5 h-3.5 -ml-[7px] -mt-[7px] cursor-move"
-              style={{ left: box.right, top: box.top + d.at * box.height }}
-            />
-          )),
-          document.body,
-        )}
-      {joints.map((j) => (
-        <div
-          key={`j${j.ds.map((d) => d.line).join("")}`}
-          data-el="tile-divider-joint"
-          data-offer="box:workspace.resize"
-          data-lines={j.ds.map((d) => d.line).join(",")}
-          onPointerDown={(e) => start(e, j.ds)}
-          onPointerEnter={() => setHotJoint(j.ds.map((d) => d.line).join(","))}
-          onPointerLeave={() => setHotJoint(null)}
-          // Invisible too: a 14 px square at the meeting point, over the lines, with the move cursor.
-          className="absolute z-40 w-3.5 h-3.5 -ml-[7px] -mt-[7px] cursor-move"
-          style={{ left: `${j.x * 100}%`, top: `${j.y * 100}%` }}
-        />
-      ))}
+      {/* On a side panel's edge: drawn over the layout, whose own sash would take the press (and which cuts off what
+          reaches out of the tiles). */}
+      {box && createPortal(corners.filter(panelOf).map((c) => grab(c, panelOf(c))), document.body)}
+      {corners.filter((c) => !panelOf(c)).map((c) => grab(c, undefined))}
       {ds.map((d) => {
         const x = d.axis === "x";
         return (
@@ -531,7 +555,7 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
             data-el="tile-divider"
             data-offer="box:workspace.resize"
             data-line={d.line}
-            data-active={(dragging ?? hotJoint)?.split(",").includes(d.line) ? "1" : undefined}
+            data-active={lit?.includes(d.line) ? "1" : undefined}
             onPointerDown={(e) => start(e, [d])}
             // At rest never drawn (Carl 11-24: "I don't ever want to see the dividers"): an invisible grab zone with the
             // resize cursor, the tiles' own borders the lines. Hovered or dragged (or its junction): the accent line,

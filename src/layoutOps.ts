@@ -211,7 +211,7 @@ export function resizePaneSplit(sizes: number[]): boolean {
 export function sashMoved(): void {
   for (const f of [...sashFns]) f();
 }
-function onSashMoved(fn: () => void): () => void {
+export function onSashMoved(fn: () => void): () => void {
   sashFns.add(fn);
   return () => void sashFns.delete(fn);
 }
