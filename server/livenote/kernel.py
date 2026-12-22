@@ -213,6 +213,13 @@ def table(df):
     else:
         index, rows = None, [[cell(v) for v in r] for r in part.rows()]
     columns = [str(c) for c in part.columns]
+    midnight = " 00:00:00"  # a column of days is dates, as pandas itself prints it
+    for cells in ([[r, i] for r in rows] for i in range(len(columns))):
+        if all(r[i].endswith(midnight) or r[i] == "NaT" for r, i in cells):
+            for r, i in cells:
+                r[i] = r[i].removesuffix(midnight)
+    if index and all(v.endswith(midnight) for v in index):
+        index = [v.removesuffix(midnight) for v in index]
     for i in range(len(columns)):  # 1 under 1.25 is 1.00: a column of numbers has one precision
         real = [r[i] for r in rows if "." in r[i] and "e" not in r[i]]
         if real and all(_number(r[i]) for r in rows):

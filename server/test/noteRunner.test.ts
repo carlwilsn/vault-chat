@@ -15,8 +15,9 @@ const V = mkdtempSync(join(tmpdir(), "vc-run-")), N = join(V, "T.md"), F = join(
 mkdirSync(join(V, ".git"));
 writeFileSync(join(V, ".git", "config"), "secret");
 writeFileSync(join(V, "d.txt"), "hello");
+const W = mkdtempSync(join(tmpdir(), "vc-other-")); // another vault of this box
 const wrote: string[] = [];
-const runner = new NoteRunner({ here: resolve(__dirname, "../livenote"), stateDir: mkdtempSync(join(tmpdir(), "vc-state-")), wrote: (_v, p) => wrote.push(...p) });
+const runner = new NoteRunner({ here: resolve(__dirname, "../livenote"), stateDir: mkdtempSync(join(tmpdir(), "vc-state-")), wrote: (_v, p) => wrote.push(...p), vaults: () => [V, W] });
 afterAll(() => runner.closeAll());
 const note = (...codes: string[]) => writeFileSync(N, codes.map((c) => `words\n\n\`\`\`python run\n${c}\n\`\`\`\n`).join("\n"));
 const go = async (which: number[] | "all" = "all") => { await runner.run(V, N, null, which); return ((await runner.report(V, N)) as { blocks: any[] }).blocks; };
@@ -83,6 +84,10 @@ describe.skipIf(!can)("a note's code", () => {
     cpSync(join(V, "sub", "M2.md"), join(V, "Copy.md"));
     expect(await runner.find(V, join(V, "Copy.md"), codes)).toBe(true);
     expect(existsSync(join(V, "sub", "M2.files", "results.jsonl"))).toBe(true);
+    // moved to another vault: the results are brought there, the first vault keeps its own
+    renameSync(join(V, "Copy.md"), join(W, "Copy.md"));
+    expect(await runner.find(W, join(W, "Copy.md"), codes)).toBe(true);
+    expect(existsSync(join(W, "Copy.files", "results.jsonl"))).toBe(true);
     // a note whose code nobody ran takes nothing
     writeFileSync(join(V, "New.md"), "```python run\nother()\n```\n");
     expect(await runner.find(V, join(V, "New.md"), ["other()"])).toBe(false);

@@ -232,9 +232,10 @@ export function pageSignatures(blocks: (Names & { code: string })[]): { sigs: st
   return { sigs, deps };
 }
 
-/** How much of this note's code a set of saved results knows, 0 to 1. */
+/** How much of this note's code a set of saved results knows, 0 to 1. A block of nothing but imports says nothing about
+ *  whose it is: half the notes there are begin with it. */
 export function knows(codes: string[], results: { code: string }[]): number {
-  const have = new Set(results.map((r) => r.code.trim())), mine = codes.filter((c) => c.trim());
+  const have = new Set(results.map((r) => r.code.trim())), mine = codes.filter((c) => c.split("\n").some((l) => l.trim() && !/^\s*(?:import\b|from\b|#)/.test(l)));
   return mine.length ? mine.filter((c) => have.has(c.trim())).length / mine.length : 0;
 }
 

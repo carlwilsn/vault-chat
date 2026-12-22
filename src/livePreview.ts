@@ -223,7 +223,13 @@ class ImageWidget extends WidgetType {
     let gen = 0;
     const load = () => {
       const mine = ++gen;
-      imageBlobUrl(resolved).then(
+      // Not where the link points (something else than the app moved the note): the vault's file of that name, as in the view.
+      const elsewhere = async (err: unknown) => {
+        const { findVaultFileByTail } = await import("./linkNav"); // (the store with it: only when it is needed)
+        const byName = findVaultFileByTail(localPathFromUrl(this.src));
+        return byName && byName !== resolved ? imageBlobUrl(byName) : Promise.reject<string>(err);
+      };
+      imageBlobUrl(resolved).catch(elsewhere).then(
         (url) => {
           if (mine !== gen) return;
           img.src = url;

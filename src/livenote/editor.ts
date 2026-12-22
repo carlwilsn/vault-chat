@@ -117,9 +117,12 @@ function look(state: EditorState): Val {
       const l = doc.line(i), m = l.text.includes("![") ? IMAGE.exec(l.text) : null;
       if (m && beside(placeOf(m[1]))) asides.push(l.from);
     }
-  // (up to the end of the line before `end`: a wrapper takes a line that starts right at its end)
+  // Up to the last words before `end` (the empty lines before the next heading are the page's), and one short of a line
+  // that starts there: a wrapper takes that one too.
   const wrap = (from: number, end: number, attributes: Record<string, string>) => {
-    const to = end === doc.length ? end : end - 1;
+    let last = end === doc.length ? doc.lines : doc.lineAt(end).number - 1;
+    while (last > 1 && !doc.line(last).length) last--;
+    const to = doc.line(last).to;
     if (to > from) wraps.push(BlockWrapper.create({ tagName: "div", attributes }).range(from, to));
   };
   if (asides.length || ids.size) {
@@ -163,7 +166,7 @@ const noteField = StateField.define<Val>({
     const m = (p: number) => tr.changes.mapPos(p, 1);
     return { ...v, blocks: v.blocks.map((b) => ({ ...b, from: m(b.from), to: m(b.to) })), deco: v.deco.map(tr.changes), wraps: v.wraps.map(tr.changes) };
   },
-  provide: (f) => [EditorView.decorations.from(f, (v) => v.deco), Prec.high(EditorView.blockWrappers.from(f, (v) => v.wraps))],
+  provide: (f) => [EditorView.decorations.from(f, (v) => v.deco), Prec.low(EditorView.blockWrappers.from(f, (v) => v.wraps))] /* (the lowest is the outermost: a code panel stands inside its section) */,
 });
 /** A line that can open or end something: a fence, an image, a heading, the style, a rule, a table. */
 const SPECIAL = /[`~]|!\[|<!--|-->|^\s*(?:#|[-*_=|])|[{};]/;

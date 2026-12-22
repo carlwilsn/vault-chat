@@ -36,6 +36,7 @@ test("results left behind by a move are known by the code they came from", () =>
   assert.equal(knows(["a=1", "b=2", " "], [{ code: "a=1" }, { code: "b=2\n" }]), 1);
   assert.equal(knows(["a=1", "c"], [{ code: "a=1" }]), 0.5);
   assert.equal(knows([], [{ code: "" }]), 0);
+  assert.equal(knows(["import pandas as pd\n# load"], [{ code: "import pandas as pd\n# load" }]), 0, "imports are anyone's");
 });
 
 test("results follow their block: by code, then by place; never to another block", () => {
