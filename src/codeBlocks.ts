@@ -67,7 +67,7 @@ class NameWidget extends WidgetType {
     b.title = "Change the language";
     b.setAttribute("data-offer", "app/viewer.type");
     b.addEventListener("mousedown", (e) => (e.preventDefault(), e.stopPropagation()));
-    b.addEventListener("click", (e) => (e.preventDefault(), rename(view, b, this.info)));
+    b.addEventListener("click", (e) => (e.preventDefault(), rename(view, b, this.info))); // data-offer="app/viewer.type"
     const host = document.createElement("span"); // (the editor watches its own line: only what is inside this changes)
     host.append(b);
     return host;
@@ -77,7 +77,8 @@ class NameWidget extends WidgetType {
   }
 }
 function rename(view: EditorView, b: HTMLElement, info: string): void {
-  const i = document.createElement("input");
+  const i = document.createElement("input"); // data-offer="app/viewer.type"
+  i.setAttribute("data-offer", "app/viewer.type");
   i.className = "cm-cb-name cm-cb-naming";
   i.value = info;
   i.spellcheck = false;

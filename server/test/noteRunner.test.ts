@@ -1,7 +1,7 @@
-// The runner of `.vc` notes (server/livenote/runner.ts) with the box's real Python in its real sandbox. No package is
+// The runner of notes (server/livenote/runner.ts) with the box's real Python in its real sandbox. No package is
 // installed here (the ship box may be offline): the standard library is enough for every rule but uv's.
 import { afterAll, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -11,23 +11,22 @@ import { findBwrap } from "../engine/sandbox-build";
 
 const has = (c: string) => { try { execFileSync(c, ["--version"], { stdio: "ignore" }); return true; } catch { return false; } };
 const can = !!findBwrap() && has("python3") && has("uv");
-const V = mkdtempSync(join(tmpdir(), "vc-run-")), N = join(V, "T.vc");
-mkdirSync(N);
+const V = mkdtempSync(join(tmpdir(), "vc-run-")), N = join(V, "T.md"), F = join(V, "T.files");
 mkdirSync(join(V, ".git"));
 writeFileSync(join(V, ".git", "config"), "secret");
 writeFileSync(join(V, "d.txt"), "hello");
 const wrote: string[] = [];
-const runner = new NoteRunner({ here: resolve(__dirname, "../vc"), stateDir: mkdtempSync(join(tmpdir(), "vc-state-")), wrote: (_v, p) => wrote.push(...p) });
+const runner = new NoteRunner({ here: resolve(__dirname, "../livenote"), stateDir: mkdtempSync(join(tmpdir(), "vc-state-")), wrote: (_v, p) => wrote.push(...p) });
 afterAll(() => runner.closeAll());
-const note = (...codes: string[]) => writeFileSync(join(N, "note.md"), codes.map((c) => `words\n\n\`\`\`python\n${c}\n\`\`\`\n`).join("\n"));
+const note = (...codes: string[]) => writeFileSync(N, codes.map((c) => `words\n\n\`\`\`python run\n${c}\n\`\`\`\n`).join("\n"));
 const go = async (which: number[] | "all" = "all") => { await runner.run(V, N, null, which); return ((await runner.report(V, N)) as { blocks: any[] }).blocks; };
 
-describe.skipIf(!can)("a .vc note's code", () => {
-  it("runs in the folder the note is in, saves results in the note, says what is out of date", async () => {
+describe.skipIf(!can)("a note's code", () => {
+  it("runs in the folder the note is in, saves results beside the note, says what is out of date", async () => {
     note("a = open('d.txt').read()\nprint(a)", "print(a * 2)", "print('alone')");
     expect((await go()).map((b) => [b.state, b.out])).toEqual([["ok", ["hello\n"]], ["ok", ["hellohello\n"]], ["ok", ["alone\n"]]]);
-    expect(readFileSync(join(N, "results.jsonl"), "utf8").trim().split("\n")).toHaveLength(3);
-    expect(wrote).toContain("T.vc/results.jsonl");
+    expect(readFileSync(join(F, "results.jsonl"), "utf8").trim().split("\n")).toHaveLength(3);
+    expect(wrote).toContain("T.files/results.jsonl");
     note("a = 'bye'\nprint(a)", "print(a * 2)", "print('alone')");
     expect(((await runner.report(V, N)) as any).blocks.map((b: any) => b.state)).toEqual(["out of date", "out of date", "ok"]);
     expect((await go([0])).map((b) => b.state), "nothing below runs by itself").toEqual(["ok", "out of date", "ok"]);
@@ -61,11 +60,36 @@ describe.skipIf(!can)("a .vc note's code", () => {
   it("a flood of output is cut", async () => {
     note("for i in range(300000): print('spam', i)");
     await go();
-    expect(readFileSync(join(N, "results.jsonl"), "utf8").length).toBeLessThan(260_000);
+    expect(readFileSync(join(F, "results.jsonl"), "utf8").length).toBeLessThan(260_000);
   });
-  it("the routes take only a .vc note inside the vault", async () => {
+  it("a note moved, copied or renamed by anything finds its results again; its Python goes on under a new name", async () => {
+    const note1 = join(V, "M.md"), words = "```python run\nm = 41\nprint('kept')\n```\n\n```python run\nprint(m + 1)\n```\n";
+    writeFileSync(note1, words);
+    await runner.run(V, note1, null, [0]);
+    await runner.report(V, note1);
+    mkdirSync(join(V, "sub"));
+    const codes = ["m = 41\nprint('kept')", "print(m + 1)"];
+    // renamed: the same process, its variables with it
+    renameSync(note1, join(V, "M2.md"));
+    expect(await runner.find(V, join(V, "M2.md"), codes)).toBe(true);
+    expect(existsSync(join(V, "M.files"))).toBe(false);
+    await runner.run(V, join(V, "M2.md"), null, [1]);
+    expect(((await runner.report(V, join(V, "M2.md"))) as any).blocks[1].out).toEqual(["42\n"]);
+    // moved to a folder
+    renameSync(join(V, "M2.md"), join(V, "sub", "M2.md"));
+    expect(await runner.find(V, join(V, "sub", "M2.md"), codes)).toBe(true);
+    expect(existsSync(join(V, "sub", "M2.files", "results.jsonl"))).toBe(true);
+    // copied: both have them
+    cpSync(join(V, "sub", "M2.md"), join(V, "Copy.md"));
+    expect(await runner.find(V, join(V, "Copy.md"), codes)).toBe(true);
+    expect(existsSync(join(V, "sub", "M2.files", "results.jsonl"))).toBe(true);
+    // a note whose code nobody ran takes nothing
+    writeFileSync(join(V, "New.md"), "```python run\nother()\n```\n");
+    expect(await runner.find(V, join(V, "New.md"), ["other()"])).toBe(false);
+  });
+  it("the routes take only a note inside the vault", async () => {
     const r = (n: string) => pythonRoute(runner, V, "POST", new URL("http://x/api/v1/python/run"), async () => ({ note: n, which: [] }));
-    expect((await r("../x.vc"))!.status).toBe(404);
+    expect((await r("../x.md"))!.status).toBe(404);
     expect((await r("d.txt"))!.status).toBe(404);
     expect(await pythonRoute(runner, V, "GET", new URL("http://x/other"), async () => ({}))).toBeNull();
   });

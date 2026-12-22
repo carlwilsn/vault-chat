@@ -136,29 +136,16 @@ test("a vault page in image syntax is the live page widget, its src resolved aga
   assert.ok(same);
 });
 
-test("live editor: a fenced code block renders as the viewer and the chat show it, its source when the cursor is in it", () => {
-  const long = "mean(ratio <= obs)                             # 0.26: 26% of fake datasets look like ours";
-  const doc = "Before\n\n```r\nf <- function(l) {\n  z <- rpois(5, l)\n}\n" + long + "\n```\n\n- item\n\n  ```r\n  g <- function() {\n    TRUE\n  }\n  ```\n\nAfter\n";
-  const widgets = (cursor: number) => {
-    const state = EditorState.create({ doc, selection: EditorSelection.cursor(cursor), extensions: [markdown({ extensions: [Table, DisplayMath] }), currentFileField] });
-    const tree = ensureSyntaxTree(state, state.doc.length, 10_000)!;
-    const out: Array<{ text: string; src: string }> = [];
-    buildDecorations(state, tree).between(0, doc.length, (from, to, value) => {
-      const w = (value.spec as { widget?: { kind?: string; src?: string } }).widget;
-      if (w?.kind === "code") out.push({ text: doc.slice(from, to), src: w.src! });
-    });
+test("live editor: a fenced block's ``` lines are never shown, cursor in it or not; its opening line only while he writes it", () => {
+  const doc = "Before\n\n```r\nf <- 1\n```\n\n- item\n\n  ```python run\n  if a:\n    b\n  ```\n\nAfter\n";
+  const seen = (cursor: number) => {
+    const gone = decorate(doc, cursor).filter((d) => d.to > d.from && !d.cls && (d.widget === "NameWidget" || d.widget === null));
+    let out = doc;
+    for (const d of gone.sort((a, b) => b.from - a.from)) out = out.slice(0, d.from) + out.slice(d.to);
     return out;
   };
-  const both = widgets(0);
-  assert.equal(both.length, 2, "both blocks render");
-  assert.ok(both[0].text.startsWith("```r") && both[0].text.endsWith("```"), "the whole block, fences included");
-  assert.ok(both[1].src.includes("\ng <- function() {\n  TRUE\n}\n"), "a list item's indent goes, the code's own stays");
-  const html = markdownHtml(both[0].src, "note");
-  assert.match(html, /<pre><code class="hljs language-r">/, "highlighted as the viewer's and the chat's");
-  assert.match(html, /hljs-comment/);
-  assert.ok(html.includes("look like ours"), "the long line is one line");
-  // The cursor inside the first block: its source, the other stays rendered.
-  const inside = widgets(doc.indexOf("rpois"));
-  assert.equal(inside.length, 1);
-  assert.ok(inside[0].text.includes("g <- function()"));
+  for (const at of [0, doc.indexOf("f <-"), doc.indexOf("    b"), doc.length]) assert.ok(!seen(at).includes("```"), `no ticks, cursor at ${at}`);
+  assert.match(seen(0), /\nif a:\n {2}b\n/, "a list item's indent goes, the code's own stays");
+  assert.ok(seen(doc.indexOf("```r") + 4).includes("```r"), "the line he is writing is text");
+  assert.equal(decorate(doc, 0).filter((d) => d.widget === "NameWidget").length, 2);
 });

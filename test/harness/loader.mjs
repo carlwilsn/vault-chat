@@ -1,6 +1,7 @@
 // Node module hooks so the webview's TypeScript modules can be imported under
 // `node --test` (no Vite, no DOM):
 // - `foo?url` (Vite asset-URL imports) resolve to a stub string module;
+// - `foo.py?raw` (the box's Python files as text; tsx may drop the query) resolves to an empty string;
 // - `*.css` imports resolve to an empty module;
 // - `pdfjs-dist` (needs DOMMatrix/canvas at import time) resolves to a stub —
 //   the harness tests never render PDFs.
@@ -9,6 +10,7 @@ const stub = (src) => ({ url: "data:text/javascript," + encodeURIComponent(src +
 
 export async function resolve(specifier, context, next) {
   if (specifier.endsWith("?url")) return stub("export default 'stub-url';");
+  if (/\.py(\?raw)?$/.test(specifier)) return stub("export default '';");
   if (specifier.endsWith(".css")) return stub("export default '';");
   if (specifier === "pdfjs-dist" || specifier.startsWith("pdfjs-dist/")) {
     return stub(

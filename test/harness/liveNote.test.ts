@@ -1,20 +1,41 @@
-// A `.vc` note's pure part (src/livenote/blocks.ts, paths.ts): its blocks, which saved result belongs to which block, what is
+// A living note's pure part (src/livenote/blocks.ts, paths.ts): its blocks, which saved result belongs to which block, what is
 // out of date, and how a folder shows as one file.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { collapseVc, isVc, matchResults, pageSignatures, parseResults, pythonBlocks, vcRoot, vcText } from "../../src/livenote/blocks.ts";
+import { collapseVc, isVc, knows, matchResults, noteStyle, pageSignatures, parseResults, placeOf, pythonBlocks, vcRoot, vcText } from "../../src/livenote/blocks.ts";
 import { vcResolve } from "../../src/livenote/paths.ts";
 
 const code = (t: string) => pythonBlocks(t).map((b) => b.code);
 
-test("blocks: closed python fences only, with their offsets", () => {
-  const t = "a\n```python\nx = 1\n```\n~~~py\ny\n~~~\n```js\nz\n```\n````md\n```python\nno\n```\n````\n```python\nopen";
+test("blocks: only a closed python fence that says run, with its offsets", () => {
+  const t = "a\n```python run\nx = 1\n```\n~~~py run\ny\n~~~\n```js run\nz\n```\n```python\nplain\n```\n````md\n```python run\nno\n```\n````\n```python run\nopen";
   assert.deepEqual(code(t), ["x = 1", "y"]);
-  for (const b of pythonBlocks(t)) assert.equal(t.slice(b.codeFrom, b.codeTo), b.code);
-  assert.deepEqual(code("```python\n```\n"), [""]);
-  assert.deepEqual(code("```python\r\nx\r\n```\r\n"), ["x"]);
-  assert.deepEqual(code("```python title\nx\n```"), ["x"]);
-  assert.deepEqual(code("```pythonista\nx\n```"), []);
+  for (const b of pythonBlocks(t)) assert.equal(t.slice(b.from, b.to).split("\n").slice(1, -1).join("\n"), b.code);
+  assert.deepEqual(code("```python run\n```\n"), [""]);
+  assert.deepEqual(code("```python run\r\nx\r\n```\r\n"), ["x"]);
+  assert.deepEqual(code("```python running\nx\n```\n```python title=run\nx\n```\n```pythonrun\nx\n```"), [], "nothing else counts as asking");
+  assert.deepEqual(code("- item\n  ```python run\n  if x:\n    y\n  ```\n> ```py run\n> z\n> ```"), ["if x:\n  y", "z"], "in a list or a quote, without its marks");
+});
+
+test("where a thing stands: a side or the middle, and a width; any other title stays a title", () => {
+  assert.deepEqual(placeOf("right 45%"), { side: "right", width: 45 });
+  assert.deepEqual(placeOf("left"), { side: "left" });
+  assert.deepEqual(placeOf("center 60 height=300"), { side: "center", width: 60 });
+  for (const t of ["", null, "height=480", "The right way", "left behind", "rightmost"]) assert.equal(placeOf(t), null);
+  assert.deepEqual(pythonBlocks("```python run right 45%\nx\n```")[0]!.place, { side: "right", width: 45 });
+});
+
+test("the page's look is one comment at a line's start; other comments are only comments", () => {
+  const t = "# A\n\n<!-- style\npage { background: #fff }\n-->\nwords";
+  const s = noteStyle(t)!;
+  assert.equal(t.slice(s.from, s.to), "<!-- style\npage { background: #fff }\n-->");
+  for (const x of ["<!-- styles are nice -->", "<!-- todo -->", "text <!-- style page{} -->", "<!-- style page{}"]) assert.equal(noteStyle(x), null, x);
+});
+
+test("results left behind by a move are known by the code they came from", () => {
+  assert.equal(knows(["a=1", "b=2", " "], [{ code: "a=1" }, { code: "b=2\n" }]), 1);
+  assert.equal(knows(["a=1", "c"], [{ code: "a=1" }]), 0.5);
+  assert.equal(knows([], [{ code: "" }]), 0);
 });
 
 test("results follow their block: by code, then by place; never to another block", () => {
@@ -34,6 +55,12 @@ test("out of date: what reads a changed name, through others; undoing makes it c
   const one = pageSignatures(B("a=1")).sigs, two = pageSignatures(B("a=2")).sigs;
   assert.deepEqual(one.map((s, i) => s === two[i]), [false, false, false, true]);
   assert.deepEqual(pageSignatures(B("a=1")).sigs, one);
+});
+
+test("a note's own Name.files is not a row; any other folder of that name is", () => {
+  const f = (path: string, is_dir = false) => ({ path, name: path.split("/").pop()!, is_dir, depth: path.split("/").length - 2 });
+  const l = [f("/v/A.files", true), f("/v/A.files/results.jsonl"), f("/v/A.files/results", true), f("/v/A.files/results/x.png"), f("/v/B.files", true), f("/v/B.files/a.txt"), f("/v/C.files", true), f("/v/C.files/results.jsonl"), f("/v/A.md"), f("/v/B.md")];
+  assert.deepEqual(collapseVc(l).map((x) => x.path), ["/v/B.files", "/v/B.files/a.txt", "/v/C.files", "/v/C.files/results.jsonl", "/v/A.md", "/v/B.md"]);
 });
 
 test("a .vc folder is one row, opening its words; a plain folder and half a .vc stay as they are", () => {

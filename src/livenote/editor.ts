@@ -185,7 +185,7 @@ const placer = ViewPlugin.define((view) => {
     b.dataset.offer = "app/viewer.type";
     b.innerHTML = `<svg viewBox="0 0 16 13" width="16" height="13" fill="none" stroke="currentColor"><path d="${ICON[side]}"/></svg>`;
     b.addEventListener("mousedown", (e) => (e.preventDefault(), e.stopPropagation()));
-    b.addEventListener("click", (e) => (e.preventDefault(), e.stopPropagation(), on && put(on, side)));
+    b.addEventListener("click", (e) => (e.preventDefault(), e.stopPropagation(), on && put(on, side))); // data-offer="app/viewer.type"
   }
   const find = (el: HTMLElement): { from: number; to: number; now: Place | null; write: (p: Place | null) => string } | null => {
     const { state } = view, block = el.closest<HTMLElement>("[data-ln-block]");

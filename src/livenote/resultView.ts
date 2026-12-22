@@ -40,7 +40,7 @@ export function mountControls(host: HTMLElement, session: NoteSession, index: ()
   host.replaceChildren(say, run);
   let rev = "?", tick: ReturnType<typeof setInterval> | undefined;
   run.addEventListener("mousedown", (e) => (e.preventDefault(), e.stopPropagation())); // the cursor stays where he types
-  run.addEventListener("click", (e) => {
+  run.addEventListener("click", (e) => { // data-offer="box:python.run"
     e.preventDefault();
     e.stopPropagation();
     const i = index();
