@@ -286,3 +286,33 @@ test("a file over 50 MB: no chip while its bytes reach the box (Git LFS); one on
   assert.doesNotMatch(a.detail, /too large|kept out of git/);
   assert.deepEqual(vs.boxLacks({ big_files: [rec], big_upload_error: null } as any), []);
 });
+
+test("a vault moved off this laptop is let go: no loop, no log written into it (which made the folder again), no alert", async () => {
+  const S = await import("../../src/vaultSync.ts");
+  const at = "C:/Users/carl/vc/vaults/moved", late = "C:/Users/carl/vc/vaults/moved-later";
+  boxOf[at] = { box: BOX, vault: "moved" };
+  boxOf[late] = { box: BOX, vault: "moved-later" };
+  const there = new Set([late]);
+  fake.setHandler("path_exists", ({ path: p }: any) => ![at, late].includes(p) || there.has(p));
+  let broken = false;
+  fake.setHandler("vault_box_sync", ({ vault }: any) => (vault === late && broken ? { ...okReport, ok: false, error: "this vault is not a git repository", error_kind: "git" } : vault === offline ? unreachable : okReport));
+  const before = fake.calls.length;
+  await S.ensureVaultSyncLoop(at);
+  await S.ensureVaultSyncLoop(late);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(!S.activeSyncVaults().includes(at), "gone at start: no loop");
+  assert.ok(!S.trackedVaults().includes(at), "and never started at launch again");
+  assert.ok(S.activeSyncVaults().includes(late));
+  // Moved away while the app runs.
+  there.clear();
+  broken = true;
+  S.stopVaultSyncLoop(late);
+  there.add(late);
+  await S.ensureVaultSyncLoop(late);
+  there.clear();
+  for (let i = 0; i < 40 && S.activeSyncVaults().includes(late); i++) await new Promise((r) => setTimeout(r, 25));
+  assert.ok(!S.activeSyncVaults().includes(late));
+  assert.ok(!S.trackedVaults().includes(late));
+  const wrote = fake.calls.slice(before).filter((c: any) => c.cmd === "append_sync_log" && JSON.stringify(c.args).includes("/vaults/moved"));
+  assert.deepEqual(wrote, []);
+});

@@ -333,6 +333,13 @@ export function untrackVault(vault: string): void {
   }
 }
 
+/** The vault's folder is not on this laptop any more (archived, moved away). Only a clear "no" counts: a question that
+ *  fails, or a file of the box's, is not a missing folder. */
+async function folderGone(vault: string): Promise<boolean> {
+  if (vault.startsWith("box:")) return false;
+  return (await invoke<boolean>("path_exists", { path: vault }).catch(() => true)) === false;
+}
+
 export function ensureVaultSyncLoop(vault: string): Promise<void> {
   trackVault(vault);
   return serializeStart(vault, async () => {
@@ -349,6 +356,9 @@ export function startVaultSyncLoop(vault: string): Promise<void> {
 
 async function doStartVaultSyncLoop(vault: string): Promise<void> {
   stopVaultSyncLoop(vault);
+  // The vault-chat folder's own file names the box for any vaults/<name>, there or not: without this a vault moved away
+  // failed every cycle, alerted, and its sync log made the folder again (an empty vault in the picker).
+  if (await folderGone(vault)) return untrackVault(vault);
   // Vault open: projects move out of .vault-chat/ into agent-projects/ (hidden
   // by default) before the first sync commits, so the move rides that commit.
   await prepareVaultProjects(vault);
@@ -1049,6 +1059,12 @@ function startBoxSyncLoop(vault: string, cfg: BoxConfig): void {
         // sync.json lost its box: fall back to the ordinary loop.
         boxConfigCache.delete(vault);
         void startVaultSyncLoop(vault);
+        return;
+      }
+      if (r.error && (await folderGone(vault))) {
+        // Moved away while the app runs: nothing to sync, nothing to log into it, no alert.
+        stopVaultSyncLoop(vault);
+        untrackVault(vault);
         return;
       }
       const tailscale = await tailscaleAfter(r);
