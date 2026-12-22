@@ -33,6 +33,9 @@ if ([8848, 8857].includes(port)) throw new Error("never the live ports");
 const sh = (cmd, args, opts = {}) => { const r = spawnSync(cmd, args, { stdio: "inherit", ...opts }); if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// The box's main vault, by the server's own env file (that one line only).
+const MAIN = /^VC_VAULT=.*\/([A-Za-z0-9._-]+)\/?\s*$/m.exec(readFileSync(join(HOME, ".config/vault-chat-server.env"), "utf8"))?.[1] ?? "school2";
+
 // ---- the copy
 const runs = join(HOME, "agent-work/vault-chat/host-ship-runs");
 const capture = readdirSync(runs).map((d) => join(runs, d, "real-capture")).filter((d) => existsSync(join(d, "manifest.json"))).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
@@ -42,7 +45,7 @@ const tree = join(run, "tree");
 mkdirSync(run, { recursive: true });
 console.log(`[bench] ${label}: copy of ${capture} -> ${run}`);
 sh("cp", ["-a", join(capture, "tree"), tree]);
-for (const v of ["school2", "vault-chat"]) {
+for (const v of [MAIN, "vault-chat"]) {
   const dst = join(tree, "vc/vaults", v);
   mkdirSync(dst, { recursive: true });
   sh("rsync", ["-a", "--max-size=30m", "--exclude=.git", "--exclude=.vault-chat", "--exclude=boards", `${HOME}/vc/vaults/${v}/`, `${dst}/`]);
@@ -85,7 +88,7 @@ const bw = [
 ];
 const env = {
   PATH: "/etc/profiles/per-user/carlwilsn/bin:/run/current-system/sw/bin", HOME, TMPDIR: "/tmp", LANG: "C.UTF-8",
-  VC_MASTER: `${HOME}/vc`, VC_STATE_DIR: `${HOME}/.local/state/vault-chat-server`, VC_VAULT: `${HOME}/vc/vaults/school2`, VC_VAULT_NAME: "school2",
+  VC_MASTER: `${HOME}/vc`, VC_STATE_DIR: `${HOME}/.local/state/vault-chat-server`, VC_VAULT: `${HOME}/vc/vaults/${MAIN}`, VC_VAULT_NAME: MAIN,
   VC_HOST: "127.0.0.1", VC_PORT: String(port), VC_VOICE_PIPELINE_PORT: String(port + 1), VC_VOICE_PIPELINE: "off", VC_VOICE_BRAIN: "off",
   VC_SYNC: "0", VC_HEADLESS_WARM: "0", VC_TAILSCALE: "", VC_LOCALSTORAGE: "/tmp/ls.json", VC_TOKEN_FILE: "/tmp/token", VC_PUSH_SUBS: "/tmp/push.json",
 };
@@ -116,7 +119,7 @@ try {
   if (!health?.engine?.claude?.signedIn) throw new Error("engine not signed in: " + JSON.stringify(health?.engine?.claude ?? health).slice(0, 400));
   console.log(`[bench] server ${health.rev?.slice(0, 8)} up, model ${health.engine?.model ?? "?"}`);
 
-  const vault = join(tree, "vc/vaults/school2");
+  const vault = join(tree, "vc/vaults", MAIN);
   const file = (rel) => { try { return readFileSync(join(vault, rel), "utf8"); } catch { return null; } };
   const turnsFile = join(state, "logs/turns.jsonl");
   const turnsOf = (conv) => (existsSync(turnsFile) ? readFileSync(turnsFile, "utf8").split("\n") : []).flatMap((l) => { try { const r = JSON.parse(l); return r.ev === "turn" && conv.startsWith(r.conv) ? [r] : []; } catch { return []; } });
