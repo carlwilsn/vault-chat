@@ -209,7 +209,7 @@ export async function fetchBoxFile(link: Link, rel: string, convId?: string): Pr
   return out;
 }
 
-async function httpPost(link: Link, path: string, payload: Record<string, unknown>, retry: readonly number[] = ONE_RETRY_MS): Promise<{ ok: boolean; error?: string; data?: Record<string, unknown>; network?: boolean }> {
+async function httpPost(link: Link, path: string, payload: Record<string, unknown>, retry: readonly number[] = ONE_RETRY_MS): Promise<{ ok: boolean; error?: string; data?: Record<string, unknown>; network?: boolean; status?: number }> {
   let r: HttpResult;
   try {
     const body = JSON.stringify(payload);
@@ -224,7 +224,7 @@ async function httpPost(link: Link, path: string, payload: Record<string, unknow
     /* non-JSON body */
   }
   if (r.status < 200 || r.status >= 300 || d.error || d.ok === false) {
-    return { ok: false, error: String(d.error || `HTTP ${r.status}${r.body ? `: ${r.body.slice(0, 200)}` : ""}`), data: d };
+    return { ok: false, error: String(d.error || `HTTP ${r.status}${r.body ? `: ${r.body.slice(0, 200)}` : ""}`), data: d, status: r.status };
   }
   return { ok: true, data: d };
 }
@@ -1372,7 +1372,9 @@ export async function boxSend(opts: { text: string; contextPreamble?: string; at
   sess.addOutgoing(convId, { id: clientId, text: shown, attachments: opts.attachments, ...(kind === "steer" ? { steer: true } : {}) });
   const refused = (r: { network?: boolean; error?: string }, what: string) =>
     r.network ? `⚠️ ${BOX_UNREACHABLE}: ${r.error}. The ${what} was NOT delivered.` : `⚠️ The box refused the ${what}: ${r.error}`;
-  try { await saveBeforeSend(vault); }
+  // Set when the box may not have his latest edit: the message goes all the same, and both he and the agent are told.
+  let behind: string | null;
+  try { behind = await saveBeforeSend(vault); }
   catch (e) {
     sess.failOutgoing(convId, clientId, `⚠️ Edited files are not ready on the box: ${String((e as Error).message ?? e)}. The message was NOT sent.`);
     return true;
@@ -1394,7 +1396,7 @@ export async function boxSend(opts: { text: string; contextPreamble?: string; at
     }
     files.push(up.path);
   }
-  const ctx = (opts.contextPreamble ?? "").trim();
+  const ctx = [(opts.contextPreamble ?? "").trim(), behind && `[File sync: ${behind}]`].filter(Boolean).join("\n\n");
   const base: Record<string, unknown> = {
     convId,
     clientId,
@@ -1414,7 +1416,7 @@ export async function boxSend(opts: { text: string; contextPreamble?: string; at
   if (!r.ok) {
     sess.failOutgoing(convId, clientId, refused(r, kind === "answer" ? "answer" : "message"));
     if (r.network) sess.kick();
-  }
+  } else if (behind) sess.notice(convId, `⚠️ Message sent. ${behind}`);
   return true;
 }
 

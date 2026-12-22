@@ -286,6 +286,37 @@ describe("box sync (TypeScript cycle) on real repos", { concurrent: true }, () =
     expect(git(r.laptop, ["status", "--porcelain"])).toBe("");
   });
 
+  /** The bridge, with `then` run once right after a push to the box has returned (the app's own commit landing there). */
+  const afterPush = (then: () => void): Git => {
+    let done = false;
+    return {
+      ...nodeGit,
+      async run(cwd, args, o) {
+        const out = await nodeGit.run(cwd, args, o);
+        if (!done && args.includes("push") && args.includes("box")) {
+          done = true;
+          then();
+        }
+        return out;
+      },
+    };
+  };
+
+  it("a commit landing right after the push is not taken for one the box has: the next cycle sends it (12-22)", async () => {
+    const r = await rig("pushrace");
+    r.laptopCommit([["a.md", "one\n"]], "edit a.md");
+    const pushed = r.head();
+    const rep = await boxSyncCycle(afterPush(() => r.laptopCommit([["a.md", "two\n"]], "edit a.md")), s(r.laptop));
+    expect(rep.ok, String(rep.error)).toBe(true);
+    expect(r.head(), "the edit landed during the cycle").not.toBe(pushed);
+    expect(git(r.bare, ["rev-parse", "refs/heads/master"])).toBe(pushed);
+    expect(git(r.laptop, ["rev-parse", "refs/remotes/box/master"]), "recorded: what was pushed").toBe(pushed);
+    expect(rep.changes_waiting, "the edit still waits").toBe(1);
+    const next = await r.cycle();
+    expect(next.ok, String(next.error)).toBe(true);
+    expect(git(r.bare, ["rev-parse", "refs/heads/master"]), "sent by the very next cycle").toBe(r.head());
+  });
+
   /** The box's branch starts over with a first commit of its own: nothing in common with the laptop's. */
   const boxStartsOver = (r: Rig) => {
     git(r.boxwc, ["checkout", "-q", "--orphan", "fresh"]);

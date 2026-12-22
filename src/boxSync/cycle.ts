@@ -916,9 +916,10 @@ export async function waitGithubBackup(vault: string): Promise<void> {
 
 // ---------- the cycle ----------
 
-/** One full sync cycle. */
-export function boxSyncCycle(git: Git, vault: string): Promise<BoxSyncReport> {
-  return cycle(git, vault, true);
+/** One full sync cycle. `force`: push even when our record says the box has this branch (a send whose files the box
+ *  does not show: the record is what is in doubt). */
+export function boxSyncCycle(git: Git, vault: string, o: { force?: boolean } = {}): Promise<BoxSyncReport> {
+  return cycle(git, vault, true, o.force);
 }
 
 /** The box just published an edit: commit, fetch, merge, and stop there (the pushes wait for the next full cycle). */
@@ -926,7 +927,7 @@ export function boxPullCycle(git: Git, vault: string): Promise<BoxSyncReport> {
   return cycle(git, vault, false);
 }
 
-async function cycle(git: Git, vault: string, push: boolean): Promise<BoxSyncReport> {
+async function cycle(git: Git, vault: string, push: boolean, force = false): Promise<BoxSyncReport> {
   const r = emptyReport();
   const cfg = await boxConfig(git, vault);
   if (!cfg) {
@@ -1040,7 +1041,11 @@ async function cycle(git: Git, vault: string, push: boolean): Promise<BoxSyncRep
 
   // 4. Push the branch, and only it: when the box is behind, and every few minutes anyway.
   const last = LAST_PUSH.get(vault);
-  const verifyDue = last === undefined || Date.now() - last >= PUSH_VERIFY_EVERY_MS;
+  const verifyDue = force || last === undefined || Date.now() - last >= PUSH_VERIFY_EVERY_MS;
+  // The one commit this cycle sends and records as the box's: the app commits edits at any moment (commit-controller.ts),
+  // so the branch read again after the push may name a commit the box never got.
+  const head = `refs/heads/${cfg.branch}`;
+  const sending = boxHasMaster && !verifyDue ? "" : await repo.run(["rev-parse", "--verify", "-q", head]).then((p) => (p.code === 0 ? p.out.trim() : ""), () => "");
   // 4a. Files over 50 MB staged since the last upload: their bytes go to the box's LFS store first, and the commits
   // pointing at them wait until they have.
   const owed = (await loadState(repo)).lfs_owed;
@@ -1070,14 +1075,15 @@ async function cycle(git: Git, vault: string, push: boolean): Promise<BoxSyncRep
     r.changes_waiting = 0;
   } else {
     LAST_PUSH.set(vault, Date.now());
-    const spec = `refs/heads/${cfg.branch}:refs/heads/${cfg.branch}`;
     try {
-      const p = await repo.sgNet(["push", "--porcelain", BOX_REMOTE, spec]);
+      // An empty source would delete the box's branch.
+      if (!sending) throw new Error(`git push box ${cfg.branch}: no commit to send`);
+      const p = await repo.sgNet(["push", "--porcelain", BOX_REMOTE, `${sending}:${head}`]);
       if (p.code === 0) {
-        await repo.run(["update-ref", `refs/remotes/box/${cfg.branch}`, `refs/heads/${cfg.branch}`]).catch(() => null);
+        await repo.run(["update-ref", `refs/remotes/box/${cfg.branch}`, sending]).catch(() => null);
         if (r.error === null) r.ok = true;
-        // The branch is now box/<branch>: nothing waits.
-        r.changes_waiting = 0;
+        // Not always 0: an edit committed during the push waits for the next cycle.
+        r.changes_waiting = await changesWaiting(repo);
       } else {
         fail(fullErr(p.out, p.err, p.code, `git push box ${cfg.branch}`));
         r.changes_waiting = await changesWaiting(repo);

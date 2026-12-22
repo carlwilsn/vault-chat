@@ -743,11 +743,11 @@ export async function boxSyncNow(vault: string, o: { pull?: boolean } = {}): Pro
   if (k) await k(o);
 }
 
-/** A send depends on this full cycle, not the scheduler's best-effort kick.
- * Serialized with ordinary cycles; never resolves successfully on a conflict/offline report. */
-export async function pushEditorWrites(vault: string): Promise<void> {
-  const report = await oneCycleAtATime(vault, () => runBoxCycle(vault, false));
-  if (!report.ok || report.error || report.conflict) throw new Error(report.error || "File sync is not complete (resolve the sync conflict before sending)");
+/** A send depends on this full cycle, not the scheduler's best-effort kick. Serialized with ordinary cycles; its
+ * report says what happened (a conflict, an unreachable box). `force`: push even when the laptop thinks the box has
+ * it all (the shell's own cycle has no such switch and runs an ordinary one). */
+export function pushEditorWrites(vault: string, force = false): Promise<BoxSyncReport> {
+  return oneCycleAtATime(vault, () => runBoxCycle(vault, false, force));
 }
 
 /** One box cycle: the bundle's own (src/boxSync) when the installed shell has the git bridge, else the shell's
@@ -765,7 +765,7 @@ function sayCycle(cycle: "bundle" | "shell", why: string, error?: string): void 
   cycleSaid = key;
   vlog("app.boxSync", { cycle, why, ...(error ? { error: error.slice(0, 300) } : {}) });
 }
-async function runBoxCycle(vault: string, pull: boolean): Promise<BoxSyncReport> {
+async function runBoxCycle(vault: string, pull: boolean, force = false): Promise<BoxSyncReport> {
   const native = () => invoke<BoxSyncReport>("vault_box_sync", { vault, pull });
   let forced = false;
   try { forced = localStorage.getItem("vc-box-sync") === "native"; } catch { /* no storage */ }
@@ -773,7 +773,7 @@ async function runBoxCycle(vault: string, pull: boolean): Promise<BoxSyncReport>
   if (tsCycleOff) return native();
   if (!(await shellHasGitBridge())) { sayCycle("shell", "no git bridge"); return native(); }
   try {
-    const r = await (pull ? boxPullCycle(tauriGit, vault) : boxSyncCycle(tauriGit, vault));
+    const r = await (pull ? boxPullCycle(tauriGit, vault) : boxSyncCycle(tauriGit, vault, { force }));
     sayCycle("bundle", "ran");
     return r;
   } catch (e) {
