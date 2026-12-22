@@ -672,7 +672,8 @@ async fn conversation_delete(vault: String, id: String) -> Result<(), String> {
             .append(true)
             .open(&p)
             .map_err(|e| format!("open {}: {}", p.display(), e))?;
-        writeln!(f, "{}", line).map_err(|e| e.to_string())?;
+        // One write, newline included: writeln! makes two, and deletes made together then share a line.
+        f.write_all(format!("{line}\n").as_bytes()).map_err(|e| e.to_string())?;
         // [phase 2] Box mode: the tombstone (append-only, merge=union) is the
         // whole request. The box's own writer removes the file when it sees it,
         // so the laptop never deletes a conversation file the box may be
@@ -732,7 +733,8 @@ async fn schedule_tombstone_add(vault: String, id: String) -> Result<(), String>
             .append(true)
             .open(&p)
             .map_err(|e| format!("open {}: {}", p.display(), e))?;
-        writeln!(f, "{}", line).map_err(|e| e.to_string())?;
+        // One write, newline included: writeln! makes two, and deletes made together then share a line.
+        f.write_all(format!("{line}\n").as_bytes()).map_err(|e| e.to_string())?;
         Ok(())
     })
     .await

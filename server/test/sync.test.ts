@@ -71,6 +71,24 @@ describe("box sync loop", () => {
     expect(existsSync(join(box, ".vault-chat", "conversations", "old.jsonl"))).toBe(true);
   });
 
+  it("an empty vault whose hub cannot be read is a failure, not 'no commits yet'", async () => {
+    const wc = join(root, "empty");
+    sh(root, "git", ["init", "-q", "-b", "box", wc]);
+    const fresh = new BoxSync(wc, bare, 60_000, async () => {}, 0);
+    try {
+      // Nothing pushed yet: fine.
+      await fresh.runOnce();
+      expect(fresh.status.ok, String(fresh.status.lastError)).toBe(true);
+      const gone = new BoxSync(wc, join(root, "gone.git"), 60_000, async () => {}, 0);
+      await gone.runOnce();
+      gone.stop();
+      expect(gone.status.ok).toBe(false);
+      expect(gone.status.lastError).toMatch(/gone\.git/);
+    } finally {
+      fresh.stop();
+    }
+  });
+
   it("fast-forwards box to master once master contains it, and never merges", async () => {
     await sync.runOnce(); // publish box
     cloneLaptop();

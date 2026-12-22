@@ -17,6 +17,7 @@ import {
   BOX_REF,
   NO_SYNC_MARK,
   MASTER_FILE,
+  classifyError,
   githubProblem,
   githubSteps,
   isLfsHook,
@@ -330,6 +331,76 @@ describe("box sync (TypeScript cycle) on real repos", { concurrent: true }, () =
     rep = await r.cycle();
     expect(rep.merged && rep.conflict === null, JSON.stringify(rep)).toBe(true);
     expect(read(r.laptop, "later.md")).toBe("later\n");
+  });
+
+  it("a mission-zone conflict in a file with a non-ASCII name still resolves to the box", async () => {
+    const r = await rig("zone-utf8");
+    const zone = ".vault-chat/supervisor/café plan.md";
+    // The box deletes nothing and both sides hold a different version: add/add, named in octal quotes without -z.
+    r.boxCommit([[zone, "box\n"], ["naïve note.md", "box note\n"]], "box zone");
+    r.laptopCommit([[zone, "laptop\n"]], "stale zone");
+    const rep = await r.cycle();
+    expect(rep.conflict, JSON.stringify(rep)).toBeNull();
+    expect(rep.ok && rep.merged, JSON.stringify(rep)).toBe(true);
+    expect(read(r.laptop, zone)).toBe("box\n");
+    expect(rep.merged_paths).toContain("naïve note.md");
+  });
+
+  it("a conflict names a non-ASCII file as it is, not in git's quotes", async () => {
+    const r = await rig("conflict-utf8");
+    r.boxCommit([["résumé.md", "box\n"]], "box");
+    r.laptopCommit([["résumé.md", "laptop\n"]], "laptop");
+    expect((await r.cycle()).conflict?.files).toEqual(["résumé.md"]);
+  });
+
+  it("an ignored file with a non-ASCII name leaves the index too", async () => {
+    const r = await rig("untrack-utf8");
+    write(r.laptop, "café.tmpx", "x\n");
+    git(r.laptop, ["add", "-A"]);
+    git(r.laptop, ["commit", "-q", "-m", "tracked"]);
+    write(r.laptop, ".gitignore", `${read(r.laptop, ".gitignore")}*.tmpx\n`);
+    const rep = await r.cycle();
+    expect(rep.ok, String(rep.error)).toBe(true);
+    expect(git(r.laptop, ["-c", "core.quotePath=false", "ls-files"])).not.toContain("café.tmpx");
+    expect(read(r.laptop, "café.tmpx"), "the file itself stays").toBe("x\n");
+  });
+
+  it("a push or fetch that runs out of time gets longer the next time, and the leash goes back once it works", async () => {
+    const r = await rig("slow-net");
+    const seen: Record<string, number[]> = { fetch: [], push: [] };
+    const need: Record<string, number> = { fetch: 200, push: 400 };
+    // A link so slow that each transfer needs `need` seconds.
+    const slow: Git = {
+      ...nodeGit,
+      run(cwd, args, o = {}) {
+        const op = args.find((a) => a === "fetch" || a === "push");
+        if (op) {
+          seen[op]!.push(o.timeoutSecs ?? 0);
+          if ((o.timeoutSecs ?? 0) < need[op]!) return Promise.reject(new Error(`git timed out after ${o.timeoutSecs}s: git ${op}`));
+        }
+        return nodeGit.run(cwd, args, o);
+      },
+    };
+    r.laptopCommit([["backlog.md", "a long offline spell\n"]], "backlog");
+    let rep = await boxSyncCycle(slow, s(r.laptop));
+    for (let i = 0; i < 5 && !rep.ok; i++) rep = await boxSyncCycle(slow, s(r.laptop));
+    expect(rep.ok, JSON.stringify(rep)).toBe(true);
+    expect(git(r.bare, ["rev-parse", "refs/heads/master"])).toBe(r.head());
+    expect(seen.fetch!.slice(0, 2)).toEqual([120, 240]);
+    expect(seen.push).toEqual([120, 240, 480]);
+    seen.push = [];
+    need.fetch = need.push = 0;
+    r.laptopCommit([["next.md", "next\n"]], "next");
+    await boxSyncCycle(slow, s(r.laptop));
+    expect(seen.push).toEqual([120]);
+  });
+
+  it("a number in a file's name is not a gateway error", () => {
+    expect(classifyError("git add -A failed (exit 128):\nerror: open(\"IMG_5040.png\"): Permission denied")).toBe("git");
+    expect(classifyError("git merge box/box failed (exit 1):\nerror: 502 files would be overwritten")).toBe("git");
+    expect(classifyError("fatal: unable to access 'https://b/': The requested URL returned error: 502")).toBe("unreachable");
+    expect(classifyError("error: RPC failed; HTTP 504 curl 22 The requested URL returned error: 504")).toBe("unreachable");
+    expect(classifyError("error: RPC failed; curl 56 Recv failure: Connection was reset\nfatal: early EOF")).toBe("unreachable");
   });
 
   it("the mission zone is never written by the laptop", async () => {
