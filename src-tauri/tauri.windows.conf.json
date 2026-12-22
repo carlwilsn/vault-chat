@@ -3,7 +3,8 @@
     "resources": [
       "binaries/tectonic.exe",
       "binaries/node.exe",
-      "binaries/vault-chat-server.mjs"
+      "binaries/vault-chat-server.mjs",
+      "binaries/vault-chat-terminal.mjs"
     ]
   }
 }

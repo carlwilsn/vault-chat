@@ -218,17 +218,21 @@ npm install
 npm link
 ```
 
-~1 min. `npm link` puts `vault-chat` on your `PATH` via npm's global bin folder, so the command works from any terminal. Unlink later with `npm unlink -g vault-chat`.
+~1 min. `npm link` puts `vault-chat-dev` on your `PATH` via npm's global bin folder, so the command works from any terminal. Unlink later with `npm unlink -g vault-chat`.
 
-> **Don't move the cloned folder after this step.** `npm link` points the global `vault-chat` command back at `bin/vault-chat.js` inside this folder — move it and the command breaks. If you need to relocate it, `npm unlink -g vault-chat`, move the folder, `cd` in, and re-run `npm link`.
+> **Don't move the cloned folder after this step.** `npm link` points the global `vault-chat-dev` command back at `bin/vault-chat-dev.js` inside this folder — move it and the command breaks. If you need to relocate it, `npm unlink -g vault-chat`, move the folder, `cd` in, and re-run `npm link`.
 
 ### 3. Launch
 
-Just type `vault-chat` anywhere from your terminal and the app will open.
+Just type `vault-chat-dev` anywhere from your terminal and the app will open.
 
 ![vault-chat command in terminal](assets/vault-command.png)
 
 The launcher just runs `npm run tauri dev` in the foreground under a shorter name — you'll see cargo's output live. **First run takes ~10–15 min** while Rust compiles everything; subsequent runs are ~2 seconds because cargo caches incrementally.
+
+## When the app is broken: `vault-chat` in a terminal
+
+The Windows app puts a `vault-chat` command on your `PATH` each time it starts (on the box it is `~/.local/bin/vault-chat`). It talks to your agents without the app: through the server when that answers, else with Claude Code on the box over SSH, else with Claude Code on this computer's copy of a vault. It says which one it is using.
 
 ## License
 

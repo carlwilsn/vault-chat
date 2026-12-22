@@ -30,4 +30,6 @@ if (!existsSync(built)) {
 }
 mkdirSync(outDir, { recursive: true });
 copyFileSync(built, out);
+// The `vault-chat` terminal command (src-tauri/src/terminal_command.rs puts it on PATH).
+copyFileSync(resolve(repoRoot, "server", "deploy", "vault-chat-terminal.mjs"), resolve(outDir, "vault-chat-terminal.mjs"));
 console.log(`server bundle at ${out} (${(statSync(out).size / 1e6).toFixed(1)} MB)`);

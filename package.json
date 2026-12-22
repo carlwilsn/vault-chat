@@ -7,7 +7,8 @@
   "license": "MIT",
   "type": "module",
   "bin": {
-    "vault-chat": "./bin/vault-chat.js"
+    "vault-chat": "./bin/vault-chat.js",
+    "vault-chat-dev": "./bin/vault-chat-dev.js"
   },
   "scripts": {
     "dev": "vite",

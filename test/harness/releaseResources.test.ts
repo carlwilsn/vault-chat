@@ -37,7 +37,7 @@ test("the shared config asks for nothing platform-specific", () => {
 });
 
 test("each platform asks for the binaries its own build makes", () => {
-  assert.deepEqual(windows, ["binaries/tectonic.exe", "binaries/node.exe", "binaries/vault-chat-server.mjs"]);
+  assert.deepEqual(windows, ["binaries/tectonic.exe", "binaries/node.exe", "binaries/vault-chat-server.mjs", "binaries/vault-chat-terminal.mjs"]);
   assert.deepEqual(linux, ["binaries/tectonic", "binaries/node", "binaries/vault-chat-server.mjs"]);
   // The names the downloaders really write (scripts/download-node.mjs,
   // scripts/download-tectonic.mjs): .exe on Windows, bare on Linux.

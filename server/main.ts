@@ -17,6 +17,7 @@ import { registerCommands } from "./commands";
 import { loadKeyStore, hasKey, keyValue, saveKeys, keyNames, CLAUDE_CODE_KEY } from "./keys";
 import { hostname, userInfo } from "node:os";
 import { setLegacySource, signal, signalLog, convLog, setSharedClock, setFeedVaults, prereadConvLog } from "./convlog/log";
+import { installTerminalCommand } from "./terminalCommand";
 import { endOwnProcesses, promote, runsAsOwnUnit, takeOwnership } from "./owner";
 import { enableRelays } from "./engine/claude/relay";
 import type { FileLocalStorage } from "./shims/globals";
@@ -509,6 +510,8 @@ async function main(): Promise<void> {
   console.log(`[vault-chat-server] listening on http://${cfg.host}:${cfg.port}`);
   // Behind the front: every request comes here from now on.
   if (cfg.backend) promote(cfg.stateDir, cfg.port);
+  // The way in when a later server does not start: written only by one that did.
+  installTerminalCommand(cfg.stateDir);
 
   let stopping = false;
   // `handedOver`: the hand-over already passed the idle sessions to the next server (SIGUSR2 below).

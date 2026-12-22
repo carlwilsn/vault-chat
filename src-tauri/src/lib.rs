@@ -16,6 +16,8 @@ mod app_windows;
 mod self_test;
 mod core_loader;
 mod safety;
+#[cfg(any(windows, test))]
+mod terminal_command;
 
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -5976,6 +5978,12 @@ pub fn run() {
                 if let Some(cli) = claude_cli::adopt(&dir) {
                     println!("[claude] using the CLI this app fetched: {}", cli.display());
                 }
+            }
+
+            // The `vault-chat` terminal command: on PATH from the app's start, whatever the page does.
+            #[cfg(windows)]
+            if let (Ok(resources), Ok(state)) = (app.path().resource_dir(), app.path().app_local_data_dir()) {
+                terminal_command::start(resources, state);
             }
 
             // Time every main-thread stall in the first minutes (app-log.txt's

@@ -35,6 +35,8 @@ on:
       # ship (a scripts-only fix to the Tectonic download once started no run).
       - "scripts/download-*.mjs"
       - "scripts/pack-server-into-app.mjs"
+      # The `vault-chat` terminal command: the laptop gets it only with the installer.
+      - "server/deploy/vault-chat-terminal.mjs"
       - ".github/workflows/ship.yml"
   workflow_dispatch:
 

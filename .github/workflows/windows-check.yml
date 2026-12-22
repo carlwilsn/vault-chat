@@ -105,6 +105,11 @@ jobs:
         shell: bash
         run: node preview/tools/windows-app.mjs --exe src-tauri/target/debug/vault-chat.exe --out "$PROOF/app"
 
+      - name: The vault-chat terminal command
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: node preview/tools/windows-terminal.mjs
+
       # Judged against the same scenarios on Linux (the verdict job): a scenario failing only here is a Windows bug.
       - name: Every harness scenario in Edge
         id: scenarios
