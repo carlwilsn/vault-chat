@@ -719,7 +719,7 @@ export function takeMigration(): unknown {
  * viewer exactly (else nothing changes: false). `how` names where it came from (restoredFrom);
  * `from`, an older layout migrated, goes to the box with the next layout (takeMigration).
  */
-export async function restoreTiles(saved: SavedTiles, d: { vault: string; read: (abs: string) => Promise<string>; how: "swap" | "box" | "legacy"; from?: unknown }): Promise<boolean> {
+export async function restoreTiles(saved: SavedTiles, d: { vault: string; read: (abs: string) => Promise<string>; how: "swap" | "box" | "legacy"; from?: unknown; /** the box's chat list was not read: a chat missing from ours may be there */ unsure?: boolean }): Promise<boolean> {
   const rows = Array.isArray(saved?.tiles) ? saved.tiles.slice(0, 4) : [];
   const rects = rows.map((r) => (r.spot === "full" ? FULL : (SPOTS as Record<string, Rect>)[r.spot] ?? null));
   if (!rows.length || rects.some((r) => !r)) return false;
@@ -731,8 +731,9 @@ export async function restoreTiles(saved: SavedTiles, d: { vault: string; read: 
   // Each spot's content, read first (nothing changes until all is in hand).
   const got: ({ file: string; text: string } | { chat: string } | null)[] = [];
   for (const r of rows) {
-    // A chat deleted since leaves its spot empty (the list not in yet: kept).
-    if (r.chat) got.push(r.chat === "main" || !chats.size || chats.has(r.chat) ? { chat: r.chat } : null);
+    // A chat deleted since leaves its spot empty (the list not in yet: kept). A new chat with nothing sent is in the
+    // list by now (src/unsentChats.ts).
+    if (r.chat) got.push(r.chat === "main" || !chats.size || d.unsure || chats.has(r.chat) ? { chat: r.chat } : null);
     else if (r.file) {
       const f = abs(r.file);
       try {
@@ -878,8 +879,8 @@ function reconcile(s: Snap, prev: Snap): void {
       const to = s.active;
       // Loaded late: the composer's module reaches back into the app (a static import here is a cycle).
       void import("./plugins/composer/draft").then(({ useDraft }) => {
-        drafts.set(from, useDraft.getState());
-        useDraft.setState(drafts.get(to) ?? EMPTY_DRAFT);
+        parkedDrafts.set(from, useDraft.getState());
+        useDraft.setState(parkedDrafts.get(to) ?? EMPTY_DRAFT);
       });
     }
     // The docked chat panel shows the active chat (Carl 11-26): no tile opens for it. Only a new chat started for a
@@ -887,7 +888,8 @@ function reconcile(s: Snap, prev: Snap): void {
     if (pendingNew) ensureChatTile(s.active);
   }
 }
-const drafts = new Map<string, Draft>();
+/** The docked composer's drafts of the chats it is not showing (src/unsentChats.ts carries them across a load). */
+export const parkedDrafts = new Map<string, Draft>();
 const EMPTY_DRAFT: Draft = { input: "", mentions: [], images: [], files: [], picks: [], attachError: null, sending: 0 };
 
 let started = false;

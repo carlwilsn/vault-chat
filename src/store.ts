@@ -1435,10 +1435,14 @@ export const useStore = create<State>((set) => ({
       useStore.setState({ conversationsLoaded: true });
       return;
     }
+    // New chats with nothing sent, kept over the load: the box's list never names them.
+    const kept = await import("./unsentChats").catch(() => null);
+    if (useStore.getState().vaultPath !== vault || bc.boxChatOn()) return;
     const saved = savedActiveConvId(vault);
+    const list = saved ? [] : [mainPlaceholder()];
     useStore.setState({
       boxChat: useStore.getState().boxChat?.on ? useStore.getState().boxChat : { on: true, reachable: null, reason: "" },
-      conversations: saved ? [] : [mainPlaceholder()],
+      conversations: kept ? kept.withChats(list, kept.carriedChats(saved ?? MAIN_ID)) : list,
       activeConversationId: saved ?? MAIN_ID,
       conversationsLoaded: true,
       messages: [],

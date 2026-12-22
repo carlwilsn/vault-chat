@@ -42,11 +42,13 @@ export async function restoreKeptTiles(get: () => Promise<{ layout?: unknown } |
     const l = (r?.layout ?? null) as (Partial<HostLayout> & { tiles?: unknown; tileSplit?: SavedTiles["tileSplit"] }) | null;
     if (!l || restoredFrom()) return "nothing kept";
     // The chats first (a chat tile names one).
-    const listed = () => useStore.getState().conversationsLoaded && useStore.getState().conversations.length > 0;
-    for (let i = 0; i < 80 && !listed(); i++) await new Promise((res) => setTimeout(res, 100));
+    const { chatsKnown } = await import("./unsentChats");
+    const ids = Array.isArray(l.tiles) ? (l.tiles as SavedTiles["tiles"]).flatMap((t) => (t.chat && t.chat !== "main" ? [t.chat] : [])) : [];
+    const known = await chatsKnown(ids, 8_000);
+    if (restoredFrom()) return `already put back (${restoredFrom()})`;
     const read = readForPane;
     if (Array.isArray(l.tiles)) {
-      const ok = await restoreTiles({ tiles: l.tiles as SavedTiles["tiles"], tileSplit: l.tileSplit }, { vault, read, how: "box" });
+      const ok = await restoreTiles({ tiles: l.tiles as SavedTiles["tiles"], tileSplit: l.tileSplit }, { vault, read, how: "box", unsure: !known });
       // The docked chat panel as kept (a layout from before it: restoreChatDock decides).
       restoreChatDock(typeof l.chatPanel?.open === "boolean" ? l.chatPanel.open : undefined);
       return ok ? "tiles put back" : "the kept tiles did not fit";

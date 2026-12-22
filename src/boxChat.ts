@@ -387,6 +387,7 @@ class BoxChatSession {
       const which = isSecondWindow ? { window: windowNo } : {};
       setWindowBoxPost((body) => httpPost(this.link, "/api/v2/layout", body, []));
       let offL = () => {};
+      let offU = () => {};
       let gone = false;
       let kept: { windows?: unknown } | null = null;
       void restoreKeptTiles(async () => (kept = await httpGet(this.link, `/api/v2/layout${isSecondWindow ? `?window=${windowNo}` : ""}`, 8_000)), this.vault)
@@ -398,12 +399,13 @@ class BoxChatSession {
         })
         .finally(() => {
           if (gone) return;
+          void import("./unsentChats").then((m) => void (gone || (offU = m.keepUnsent()))).catch(() => {});
           offL = pushLayoutChanges((layout, migratedFrom) => {
             if (windowClosing()) return;
             void httpPost(this.link, "/api/v2/layout", { layout, ...which, ...(migratedFrom !== undefined ? { migratedFrom } : {}) }, []).catch(() => {});
           }, undefined, true);
         });
-      this.unsubHistory = () => (offH(), (gone = true), offL());
+      this.unsubHistory = () => (offH(), (gone = true), offL(), offU());
     }
     let lastActive = useStore.getState().activeConversationId;
     this.unsub = useStore.subscribe((s) => {
@@ -649,6 +651,8 @@ class BoxChatSession {
   private cachedIds = new Set<string>();
   /** The screen was filled from the cache: the box's list is still to be read (resync clears it). */
   private reconcile = false;
+  /** The box's own list was read since this start: a chat it lacks is not on the box. */
+  listRead = false;
 
   private async resync(): Promise<void> {
     const r = await httpGet(this.link, "/api/v2/conversations", 20_000);
@@ -674,6 +678,7 @@ class BoxChatSession {
     const reload = [...this.pics.keys()];
     this.pics.clear();
     this.projectAll();
+    this.listRead = true;
     this.restoreOrStartFresh();
     const active = useStore.getState().activeConversationId;
     await Promise.all([...new Set([...reload, ...(active ? [active] : [])])].filter((id) => this.rows.has(id)).map((id) => this.load(id)));
@@ -682,8 +687,9 @@ class BoxChatSession {
   private checkedRestore = false;
   /**
    * The app reopened on the chat Carl was last in (src/store.ts savedActiveConvId). Once the box's list
-   * is here: if that chat is gone (deleted, never sent, or an older chat that is not continued), a new
-   * chat under Main instead. Main itself always stands.
+   * is here: if that chat is gone (deleted, or an older chat that is not continued), a new
+   * chat under Main instead. Main itself always stands, and so does a new chat with nothing sent yet that this window
+   * carried over (src/unsentChats.ts: in the list, never on the box).
    */
   private restoreOrStartFresh(): void {
     if (this.checkedRestore) return;
@@ -691,6 +697,7 @@ class BoxChatSession {
     const id = useStore.getState().activeConversationId;
     if (!id || id === MAIN_ID) return;
     const row = this.rows.get(id) as Deletable | undefined;
+    if (!row && !this.deletedIds.has(id) && useStore.getState().conversations.some((c) => c.id === id)) return;
     const gone = !row || row.deleted || threadKindOf({ id, kind: (row as { kind?: unknown }).kind }) === "older";
     if (!gone) return;
     vlog("box.feed", { state: "restore-gone", convId: id });
