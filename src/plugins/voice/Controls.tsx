@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Keyboard } from "lucide-react";
 import { useStore } from "../../store";
 import { moveVoiceTo, toggleVoice, voiceBarLevels } from "../../voiceCall";
@@ -13,6 +13,20 @@ const LEVEL_DECAY = 0.85;
 /** The voice's glyph (Carl 12-09): four 2 px bars, 2 px apart, these heights. Still in every chat's line; the title
  *  bar's (in place of the mic) moves with the voice. */
 const GLYPH = [3, 7, 10, 6];
+/** CSS px as whole screen pixels, rounded down. At 125% display scale a 2 px bar is 2.5 screen pixels, which the browser
+ *  drew as 2 or 3 depending on where the tile sat: the same glyph thin in one chat and thick in the next (Carl 12-22).
+ *  Whole-pixel bars and gaps draw the same everywhere. */
+export const wholePx = (px: number, dpr: number): number => Math.max(1, Math.floor(px * dpr + 1e-6)) / dpr;
+const onResize = (f: () => void) => {
+  window.addEventListener("resize", f); // also fires when the display scale or page zoom changes
+  return () => window.removeEventListener("resize", f);
+};
+const dprNow = () => window.devicePixelRatio || 1;
+/** px(n): n in whole screen pixels; px.gap: what keeps the bars 4 px apart, start to start. */
+function useWholePx(): ((px: number) => number) & { gap: number } {
+  const dpr = useSyncExternalStore(onResize, dprNow, dprNow);
+  return useMemo(() => Object.assign((px: number) => wholePx(px, dpr), { gap: Math.round(4 * dpr) / dpr - wholePx(2, dpr) }), [dpr]);
+}
 /** The moving bars at rest: the glyph's shape (each bar's share of the tallest). */
 const GLYPH_REST = GLYPH.map((h) => h / GLYPH[2]!);
 
@@ -146,7 +160,7 @@ export function VoiceMicGroup() {
         {/* The voice's four bars: moving with the voice while a call is live (his mic, or the reply while it speaks), still
             when off, connecting or muted (dimmed, with a slash). */}
         {voiceMode && !connecting && !muted ? (
-          <VoiceBars count={4} height={GLYPH[2]!} barClass="w-[2px] rounded-full" gapClass="gap-[2px]" colorClass="bg-current" rest={GLYPH_REST} />
+          <VoiceBars count={4} height={GLYPH[2]!} barClass="rounded-full" colorClass="bg-current" rest={GLYPH_REST} />
         ) : (
           <span className={`relative flex items-center ${voiceMode && muted ? "opacity-40" : ""}`}>
             <VoiceGlyph className="bg-current" />
@@ -206,17 +220,18 @@ export function InlineVoiceWaves() {
   if (!voiceMode) return null;
   return (
     <span data-el="voice-waves" className="flex items-center h-7 px-1">
-      {connecting ? <span className="text-[10.5px] text-muted-foreground animate-pulse">Connecting…</span> : <VoiceBars count={4} height={GLYPH[2]!} barClass="w-[2px] rounded-full" colorClass="bg-foreground" rest={GLYPH_REST} />}
+      {connecting ? <span className="text-[10.5px] text-muted-foreground animate-pulse">Connecting…</span> : <VoiceBars count={4} height={GLYPH[2]!} barClass="rounded-full" colorClass="bg-foreground" rest={GLYPH_REST} />}
     </span>
   );
 }
 
 /** The waves at rest (no audio): the bars' floor height, in `colorClass`. */
 function FlatBars({ count = 4, height = GLYPH[2]!, colorClass }: { count?: number; height?: number; colorClass: string }) {
+  const px = useWholePx();
   return (
-    <div className="flex items-center gap-[2px]" style={{ height: height + 2 }}>
+    <div className="flex items-center" style={{ height: height + 2, gap: px.gap }}>
       {Array.from({ length: count }).map((_, i) => (
-        <div key={i} className={`w-[2px] rounded-sm ${colorClass}`} style={{ height: `${height}px`, transformOrigin: "center", transform: "scaleY(0.3)" }} />
+        <div key={i} className={`shrink-0 rounded-sm ${colorClass}`} style={{ width: px(2), height: px(height), transformOrigin: "center", transform: "scaleY(0.3)" }} />
       ))}
     </div>
   );
@@ -225,12 +240,12 @@ function FlatBars({ count = 4, height = GLYPH[2]!, colorClass }: { count?: numbe
 function VoiceBars({
   count = 4,
   height = GLYPH[2]!,
-  barClass = "w-[2px] rounded-sm",
-  gapClass = "gap-[2px]",
+  barClass = "rounded-sm",
   colorClass = "bg-primary",
   rest,
-}: { count?: number; height?: number; barClass?: string; gapClass?: string; colorClass?: string; rest?: number[] } = {}) {
+}: { count?: number; height?: number; barClass?: string; colorClass?: string; rest?: number[] } = {}) {
   const n = count;
+  const px = useWholePx();
   const barRefs = useRef<(HTMLDivElement | null)[]>([]);
   const smoothed = useRef<number[]>(new Array(n).fill(0));
 
@@ -262,16 +277,17 @@ function VoiceBars({
   // symmetrically up and down from a central baseline, like an
   // oscilloscope.
   return (
-    <div className={`flex items-center ${gapClass}`} style={{ height: height + 2 }} data-el="voice-waves">
+    <div className="flex items-center" style={{ height: height + 2, gap: px.gap }} data-el="voice-waves">
       {Array.from({ length: n }).map((_, i) => (
         <div
           key={i}
           ref={(el) => {
             barRefs.current[i] = el;
           }}
-          className={`${barClass} ${colorClass}`}
+          className={`shrink-0 ${barClass} ${colorClass}`}
           style={{
-            height: `${height}px`,
+            width: px(2),
+            height: px(height),
             transformOrigin: "center",
             transform: `scaleY(${rest?.[i] ?? 0.3})`,
           }}
@@ -283,10 +299,11 @@ function VoiceBars({
 
 /** The voice's glyph, still: GLYPH's four bars in `className`'s colour. */
 function VoiceGlyph({ className }: { className: string }) {
+  const px = useWholePx();
   return (
-    <span className="flex items-center gap-[2px]" style={{ height: GLYPH[2]! + 2 }} aria-hidden>
+    <span className="flex items-center" style={{ height: GLYPH[2]! + 2, gap: px.gap }} aria-hidden>
       {GLYPH.map((h, i) => (
-        <span key={i} className={`block w-[2px] rounded-full transition-colors duration-150 ${className}`} style={{ height: h }} />
+        <span key={i} className={`block shrink-0 rounded-full transition-colors duration-150 ${className}`} style={{ width: px(2), height: px(h) }} />
       ))}
     </span>
   );
