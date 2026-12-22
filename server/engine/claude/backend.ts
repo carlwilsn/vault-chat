@@ -287,6 +287,19 @@ export function imageUrls(images: string[] | undefined): string[] {
   return out;
 }
 
+/** A queued ship request's one-line title (its second line); the watcher may have taken it already. */
+export function shipRequestTitle(req: string, result: string): string {
+  for (const f of [req, result.replace(/\.result$/, ".taken")]) {
+    try {
+      const title = readFileSync(f, "utf8").split("\n")[1]?.trim();
+      if (title) return title.slice(0, 200);
+    } catch {
+      /* not there */
+    }
+  }
+  return "";
+}
+
 export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
   readonly name = "claude";
 
@@ -1645,7 +1658,8 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     const name = m[2]!;
     const result = join(dirname(dirname(m[1]!)), "ship-results", `${name}.result`);
     const title = agentId ? (this.live.get(threadId)?.translator.workerViews().find((w) => w.id === agentId)?.title ?? agentId) : "";
-    this.ev({ kind: "shipSubmitted", threadId, name, result, since: Date.now(), ...(agentId ? { agentId, title } : {}) });
+    const request = shipRequestTitle(m[1]!, result);
+    this.ev({ kind: "shipSubmitted", threadId, name, ...(request ? { request } : {}), result, since: Date.now(), ...(agentId ? { agentId, title } : {}) });
     return (
       `vault-chat: the box now waits for ${result} and wakes ${agentId ? "your chat, which resumes you with it," : "you"} the moment it lands. ` +
       `Do not wait for it yourself (no wait loop, Monitor or StartJob): finish what else this change needs, then end your turn with one line saying it is submitted.`

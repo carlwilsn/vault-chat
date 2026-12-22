@@ -17,7 +17,8 @@ import type { CutWork } from "./backend";
 /** `ship`: the box's own wait for a ship result (engine.ts shipWake): it fires when `result` is written after `since`
  *  (or at `at`, the give-up time), and wakes the chat that submitted it; `agent`: the worker that did, which the
  *  chat resumes with it. */
-export type ShipWait = { name: string; result: string; since: number; thread: string; agent?: { id: string; title: string } };
+/** `request`: the ship's one-line title (absent: not found when it was queued). */
+export type ShipWait = { name: string; request?: string; result: string; since: number; thread: string; agent?: { id: string; title: string } };
 export type Wake = { conv: string; at: number; reason: string; id: string; byCarl?: boolean; limit?: { tries: number }; retry?: { tries: number }; cut?: CutWork; ship?: ShipWait };
 
 export function wakesPath(vault: string): string {

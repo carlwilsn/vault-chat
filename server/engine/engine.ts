@@ -267,6 +267,14 @@ export function shipText(s: ShipWait, body: string | null): string {
   return `${head}\nYour worker "${s.agent.title.slice(0, 80)}" submitted it and is not waiting for it. Resume it now: SendMessage {to: "${s.agent.id}", message: ${JSON.stringify(msg)}} (load SendMessage with ToolSearch {query: "select:SendMessage"} if you do not have it). Its report arrives as usual: do not wait for it. Then end your turn with at most one short line.`;
 }
 
+/** The line Carl sees for it: how the ship ended, by its title (its name, when the title is not known). */
+export function shipShown(s: ShipWait, body: string | null): string {
+  const what = s.request || s.name;
+  if (body === null) return `No ship result after ${Math.round(SHIP_WAIT_MS / 3_600_000)} h: ${what}`;
+  if (!/^exit=0$/m.test(body)) return `Ship failed: ${what}`;
+  return /SLOW CHECKS FAILED AFTER ACCEPTANCE/.test(body) ? `Shipped to main, but its slow checks failed: ${what}` : `Shipped to main: ${what}`;
+}
+
 /** What the chat is told when one of its workers stopped, was refused or went quiet (claude/workers.ts stallOf). */
 export function stalledText(w: { id: string; title: string }, why: string): string {
   return `Your worker "${w.title.slice(0, 80)}" (${w.id}) ${why}. Check it (box:jobs status {id: "${w.id}"}) and resume it now: SendMessage {to: "${w.id}", message: "You stopped before finishing: re-check where you are (and what you were waiting on) and continue your task."}; if it cannot go on (a real block only Carl can lift), tell Carl in one line instead.`;
@@ -2846,7 +2854,7 @@ export class Engine {
         } else {
           // The box's own wait for the result: one per result file, fired when it lands (tickWakes).
           removeWakes(this.d.vault, (w) => w.ship?.result === e.result);
-          const ship: ShipWait = { name: e.name, result: e.result, since: e.since, thread: e.threadId, ...(e.agentId ? { agent: { id: e.agentId, title: e.title || e.agentId } } : {}) };
+          const ship: ShipWait = { name: e.name, ...(e.request ? { request: e.request } : {}), result: e.result, since: e.since, thread: e.threadId, ...(e.agentId ? { agent: { id: e.agentId, title: e.title || e.agentId } } : {}) };
           addWake(this.d.vault, { conv: convId, at: e.since + SHIP_WAIT_MS, reason: `ship ${e.name}`, ship });
           this.log(`waiting for ship result ${e.result} for ${convId}${e.agentId ? ` (worker ${e.agentId})` : ""}`);
         }
@@ -3639,7 +3647,7 @@ export class Engine {
           body = "";
         }
       }
-      await this.run(w.conv, shipText(w.ship, body), "wake", { byCarl: !!w.byCarl, shown: `Ship result for ${w.ship.name}${body === null ? ": none after the wait" : " is in"}`, ownTurn: true }).catch((e) => this.log(`ship wake failed: ${e}`));
+      await this.run(w.conv, shipText(w.ship, body), "wake", { byCarl: !!w.byCarl, shown: shipShown(w.ship, body), ownTurn: true }).catch((e) => this.log(`ship wake failed: ${e}`));
       return;
     }
     if (w.retry) {

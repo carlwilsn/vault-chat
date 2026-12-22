@@ -52,7 +52,7 @@ export type BackendEvent =
   | { kind: "workerStalled"; threadId: string; worker: { id: string; title: string }; why: string }
   /** This thread (or its worker `agentId`) queued a ship request: the engine waits for `result` (a durable ship wake)
    *  and wakes the conversation when it lands, so no one sits in a wait loop. */
-  | { kind: "shipSubmitted"; threadId: string; name: string; result: string; since: number; agentId?: string; title?: string }
+  | { kind: "shipSubmitted"; threadId: string; name: string; request?: string; result: string; since: number; agentId?: string; title?: string }
   /**
    * The API refused this box's sign-in. Raised the moment it is known — which is
    * on the runtime's first RETRY, because a runtime retries a 401 (measured: 8
