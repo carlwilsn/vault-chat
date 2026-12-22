@@ -1,12 +1,12 @@
-// The runner of `.vc` notes (server/vc/runner.ts) with the box's real Python in its real sandbox. No package is
+// The runner of `.vc` notes (server/livenote/runner.ts) with the box's real Python in its real sandbox. No package is
 // installed here (the ship box may be offline): the standard library is enough for every rule but uv's.
 import { afterAll, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
-import { publicAddress, VcRunner } from "../vc/runner";
-import { vcRoute } from "../vc/routes";
+import { publicAddress, NoteRunner } from "../livenote/runner";
+import { pythonRoute } from "../livenote/routes";
 import { findBwrap } from "../engine/sandbox-build";
 
 const has = (c: string) => { try { execFileSync(c, ["--version"], { stdio: "ignore" }); return true; } catch { return false; } };
@@ -17,7 +17,7 @@ mkdirSync(join(V, ".git"));
 writeFileSync(join(V, ".git", "config"), "secret");
 writeFileSync(join(V, "d.txt"), "hello");
 const wrote: string[] = [];
-const runner = new VcRunner({ here: resolve(__dirname, "../vc"), stateDir: mkdtempSync(join(tmpdir(), "vc-state-")), wrote: (_v, p) => wrote.push(...p) });
+const runner = new NoteRunner({ here: resolve(__dirname, "../vc"), stateDir: mkdtempSync(join(tmpdir(), "vc-state-")), wrote: (_v, p) => wrote.push(...p) });
 afterAll(() => runner.closeAll());
 const note = (...codes: string[]) => writeFileSync(join(N, "note.md"), codes.map((c) => `words\n\n\`\`\`python\n${c}\n\`\`\`\n`).join("\n"));
 const go = async (which: number[] | "all" = "all") => { await runner.run(V, N, null, which); return ((await runner.report(V, N)) as { blocks: any[] }).blocks; };
@@ -64,10 +64,10 @@ describe.skipIf(!can)("a .vc note's code", () => {
     expect(readFileSync(join(N, "results.jsonl"), "utf8").length).toBeLessThan(260_000);
   });
   it("the routes take only a .vc note inside the vault", async () => {
-    const r = (n: string) => vcRoute(runner, V, "POST", new URL("http://x/api/v1/vc/run"), async () => ({ note: n, which: [] }));
+    const r = (n: string) => pythonRoute(runner, V, "POST", new URL("http://x/api/v1/python/run"), async () => ({ note: n, which: [] }));
     expect((await r("../x.vc"))!.status).toBe(404);
     expect((await r("d.txt"))!.status).toBe(404);
-    expect(await vcRoute(runner, V, "GET", new URL("http://x/other"), async () => ({}))).toBeNull();
+    expect(await pythonRoute(runner, V, "GET", new URL("http://x/other"), async () => ({}))).toBeNull();
   });
 });
 

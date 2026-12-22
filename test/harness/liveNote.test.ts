@@ -1,9 +1,9 @@
-// A `.vc` note's pure part (src/vc/blocks.ts, paths.ts): its blocks, which saved result belongs to which block, what is
+// A `.vc` note's pure part (src/livenote/blocks.ts, paths.ts): its blocks, which saved result belongs to which block, what is
 // out of date, and how a folder shows as one file.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { collapseVc, isVc, matchResults, pageSignatures, parseResults, pythonBlocks, vcRoot, vcText } from "../../src/vc/blocks.ts";
-import { vcResolve } from "../../src/vc/paths.ts";
+import { collapseVc, isVc, matchResults, pageSignatures, parseResults, pythonBlocks, vcRoot, vcText } from "../../src/livenote/blocks.ts";
+import { vcResolve } from "../../src/livenote/paths.ts";
 
 const code = (t: string) => pythonBlocks(t).map((b) => b.code);
 

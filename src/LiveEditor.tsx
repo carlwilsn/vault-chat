@@ -29,7 +29,8 @@ import { reportScroll } from "./scrollTarget";
 import { cmKey } from "./shortcuts";
 import { decodeTarget, landLines } from "./viewTarget";
 // The in-place preview (math, tables, images, rules, …) lives in livePreview.ts.
-import { currentFileField, livePreviewField, setCurrentFileEffect } from "./livePreview";
+import { currentFileField, fencesIn, livePreviewField, setCurrentFileEffect } from "./livePreview";
+import { codeBlocks } from "./codeBlocks";
 
 async function savePastedImageToDisk(
   blob: Blob,
@@ -157,17 +158,52 @@ const liveTheme = EditorView.theme({
     display: "inline-block",
     width: "1ch",
   },
-  ".cm-fenced-line": {
-    fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
-    fontSize: "0.9em",
-    background: "hsl(var(--muted) / 0.5)",
+  // Code blocks (src/codeBlocks.ts): the viewer's panel (App.css `.prose-md pre`), edited in place.
+  // The box is drawn 0.6em inside the wrapper, whose padding the editor measures (a margin it would not).
+  ".cm-cb-panel": { position: "relative", isolation: "isolate", padding: "calc(0.6em + 1rem + 12px) 1px", cursor: "text", minHeight: "calc(1.2em + 2rem + 44px)" },
+  ".cm-cb-panel::before": {
+    content: '""',
+    position: "absolute",
+    inset: "0.6em 0",
+    zIndex: "-1",
+    background: "hsl(var(--muted) / 0.6)",
+    border: "1px solid hsl(var(--border) / 0.6)",
+    borderRadius: "0.5rem",
   },
-  ".cm-fence-collapsed": {
-    fontSize: "0 !important",
-    lineHeight: "0 !important",
-    padding: "0 !important",
-    height: "0 !important",
-    overflow: "hidden",
+  ".cm-cb-scroll": { overflowX: "auto", padding: "0 calc(1rem + 12px)" },
+  ".cm-line.cm-cb": {
+    fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+    fontSize: "11.7px",
+    fontStyle: "normal",
+    whiteSpace: "pre",
+    width: "max-content",
+    minWidth: "100%",
+  },
+  ".cm-cb-panel .cm-quote": { borderLeft: "0", paddingLeft: "0", color: "inherit" },
+  ".cm-line.cm-cb-tail": { background: "hsl(var(--muted) / 0.6)", padding: "0 calc(1rem + 12px)", minWidth: "0", width: "auto" },
+  ".cm-line.cm-cb-fence": { height: "0", lineHeight: "0", fontSize: "0" },
+  ".cm-cb-name": {
+    position: "absolute",
+    top: "calc(0.6em + 7px)",
+    right: "10px",
+    font: "11px/16px Inter, system-ui, sans-serif",
+    color: "hsl(var(--muted-foreground))",
+    background: "none",
+    border: "0",
+    padding: "0 2px",
+    cursor: "pointer",
+    opacity: "0",
+    transition: "opacity 0.12s",
+  },
+  ".cm-cb-panel:hover .cm-cb-name, .cm-cb-name:focus-visible": { opacity: "1" },
+  ".cm-cb-name:hover": { color: "hsl(var(--foreground))" },
+  ".cm-cb-name.cm-cb-naming": {
+    opacity: "1",
+    color: "hsl(var(--foreground))",
+    cursor: "text",
+    outline: "none",
+    textAlign: "right",
+    borderBottom: "1px solid hsl(var(--border))",
   },
   ".cm-hr-widget": {
     display: "inline-block",
@@ -206,8 +242,6 @@ const liveTheme = EditorView.theme({
   ".cm-tex-sub": { color: "hsl(var(--tex-sub))", fontStyle: "normal" },
   ".cm-tex-num": { color: "hsl(var(--tex-num))", fontStyle: "normal" },
   ".cm-tex-esc": { color: "hsl(var(--tex-esc))", fontStyle: "normal" },
-  // A rendered code block (pre styles: App.css, shared with the viewer). Spacing is the wrapper's padding (see below).
-  ".cm-code-block": { display: "block", padding: "0.6em 0" },
   ".cm-html-block": {
     display: "block",
     padding: "0.25em 0",
@@ -266,7 +300,7 @@ export function LiveEditor({
   // relative `![alt](./foo.png)` srcs against the right base directory
   // so image widgets can read the bytes off disk.
   file?: string | null;
-  /** More extensions, fixed for the editor's life (a `.vc` note's: src/vc/editor.ts). A plain note gets none. */
+  /** More extensions, fixed for the editor's life (what a note can do: src/livenote/editor.ts). */
   extra?: Extension;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -317,6 +351,7 @@ export function LiveEditor({
       markdown({ extensions: [Table, DisplayMath] }),
       currentFileField,
       livePreviewField,
+      codeBlocks(fencesIn),
       liveTheme,
       EditorView.lineWrapping,
       EditorView.updateListener.of((u) => {

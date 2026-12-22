@@ -1,17 +1,20 @@
-// A `.vc` note (Carl's "one place to think and work"): a folder `Name.vc/` the app shows as one file.
+// What an ordinary note (`Name.md`) can do besides hold words, all of it written in plain markdown any other app reads:
 //
-//   Name.vc/note.md        the words: plain markdown, the only thing his typing and an agent's edits touch
-//   Name.vc/style.css      how the page looks (optional; the agent writes it, the words never change)
-//   Name.vc/results.jsonl  what each ```python block gave when it last ran, one line per block
-//   Name.vc/results/*.png  the charts those lines name
-//   Name.vc/env.txt        the packages the note's Python has (server/vc/runner.ts keeps it)
-//   Name.vc/assets/        pasted or attached images
+//   ```python run            a code block that runs: only a block that says `run` ever does
+//   ```python run right 45%  … with its output at the right and the words that follow beside it
+//   ![label](file "left")    an image, chart, video, PDF, page … placed left, right or center, with a width
+//   <!-- style … -->         how the page looks: ordinary CSS (src/livenote/style.ts); the words never change
 //
-// Why a folder: a move, a rename, a copy or a git merge by anything (the tree, Explorer, OneDrive, git, an agent's mv)
-// keeps it whole, a re-run leaves the words' diff empty, and note.md opens in any editor.
+//   Name.files/              made by the first run: results.jsonl (what each block gave, one line per block),
+//                            results/*.png (its charts), env.txt (its Python packages)
 //
-// This file is the pure part both sides share (the app, the box's runner): which blocks a note has, which saved result
-// belongs to which block, and which results are out of date. No React, no CodeMirror, no imports.
+// Everything that cannot be made again is in the note itself, so it survives whatever moves the file. Results can be made
+// again by a run, so they stand beside it; the app moves them with the note, and finds them when something else moved it.
+//
+// `Name.vc/` (a folder shown as one file: note.md, results.jsonl, …) is the same engine in another package, kept only
+// to compare the two (the benchmark's A to G).
+//
+// This file is the pure part both sides share (the app, the box's runner). No React, no CodeMirror, no imports.
 
 export const VC_NOTE = "note.md";
 const norm = (p: string) => p.replace(/\\/g, "/");
@@ -22,9 +25,22 @@ export const vcRoot = (path: string): string => (isVc(path) ? path.slice(0, -(VC
 /** `…/Name.vc` → `…/Name.vc/note.md` (any other path as it is): what opens. */
 export const vcText = (path: string): string => (/[^/\\]\.vc$/i.test(path) ? `${path}/${VC_NOTE}` : path);
 
+const MD = /\.(md|markdown)$/i;
+export const isNote = (path: string | null | undefined): boolean => !!path && MD.test(path);
+/** The folder a note's results are in: `Name.files` beside `Name.md`, a `.vc` itself. */
+export const dataRoot = (path: string): string => (isVc(path) ? vcRoot(path) : path.replace(MD, "") + ".files");
+/** The words' file of a note named `Name.md` or `Name.vc`. */
+export const wordsOf = vcText;
+
 /** The vault's listing with each `.vc` folder as one file: its row is the folder's, its path the words' (so opening,
  *  saving, live reload and links work on note.md as on any note), and nothing under it is listed. */
 export function collapseVc<T extends { path: string; name: string; is_dir: boolean }>(files: T[]): T[] {
+  if (files.some((f) => f.is_dir && f.name.endsWith(".files"))) {
+    // A note's own Name.files is part of the note, not a row.
+    const names = new Set(files.map((f) => norm(f.path)));
+    const own = files.filter((f) => f.is_dir && f.name.endsWith(".files") && names.has(norm(f.path).slice(0, -6) + ".md") && names.has(norm(f.path) + "/results.jsonl")).map((f) => norm(f.path) + "/");
+    if (own.length) files = files.filter((f) => !own.some((o) => (norm(f.path) + "/").startsWith(o)));
+  }
   if (!files.some((f) => f.is_dir && /\.vc$/i.test(f.name))) return files;
   const whole = new Set(files.filter((f) => !f.is_dir && isVc(f.path)).map((f) => vcRoot(norm(f.path))));
   const out: T[] = [];
@@ -55,52 +71,75 @@ function sortRows<T extends { path: string; name: string; is_dir: boolean }>(row
 
 // ---------------------------------------------------------------- blocks
 
+/** Where something stands on the page: a side with the words beside it, or the middle; and its width in percent. */
+export type Place = { side: "left" | "right" | "center"; width?: number };
+/** `right`, `left 40%`, `center 60%` (an image's title, or what follows `run`). Null: any other text. */
+export function placeOf(text: string | null | undefined): Place | null {
+  const m = /^\s*(left|right|center)(?:\s+(\d{1,3})%?)?\s*$/i.exec((text ?? "").replace(/(^|\s)height=\d+(px)?(?=\s|$)/i, " "));
+  if (!m) return null;
+  const w = m[2] ? Math.min(100, Math.max(10, Number(m[2]))) : undefined;
+  return { side: m[1]!.toLowerCase() as Place["side"], ...(w ? { width: w } : {}) };
+}
+export const placeWords = (p: Place | null): string => (p ? `${p.side}${p.width ? ` ${p.width}%` : ""}` : "");
+
+const RUN = /^(?:python3?|py)[ \t]+run\b[ \t]*(.*)$/i;
+/** A fence's first line (after its marks): does it run, and where does its output stand. */
+export function runInfo(info: string): { place: Place | null } | null {
+  const m = RUN.exec(info.trim());
+  return m ? { place: placeOf(m[1]) } : null;
+}
 export type Block = {
-  /** Offsets of the whole block (its fences too) and of its code. */
-  from: number; to: number; codeFrom: number; codeTo: number;
+  /** Offsets of the whole block, its fence lines too. */
+  from: number; to: number;
   /** 1-based line of the opening fence. */
   line: number;
   code: string;
+  place: Place | null;
 };
-const OPEN = /^ {0,3}(`{3,}|~{3,})[ \t]*(?:python|py|python3)\b([^`]*)$/i;
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+const FENCE = /^([ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}|~{3,})(.*)$/;
 
-/** The note's runnable blocks: closed ```python fences at the top level of the text. */
+/** The note's runnable blocks: closed ```python run fences, in a list or a quote too. */
 export function pythonBlocks(text: string): Block[] {
   const out: Block[] = [];
-  if (text.indexOf("```") < 0 && text.indexOf("~~~") < 0) return out;
+  if (!/(?:```|~~~)[ \t]*py(?:thon3?)?[ \t]+run\b/i.test(text)) return out;
   let at = 0, n = 0;
-  let open: { mark: string; from: number; codeFrom: number; line: number; py: boolean } | null = null;
+  let open: { pre: string; mark: string; from: number; line: number; run: ReturnType<typeof runInfo>; code: string[] } | null = null;
+  const bare = (l: string, pre: string) => {
+    let i = 0;
+    while (i < pre.length && i < l.length && (l[i] === pre[i] || (/[ \t]/.test(l[i]!) && /[ \t]/.test(pre[i]!)))) i++;
+    return l.slice(i);
+  };
   while (at <= text.length) {
     let end = text.indexOf("\n", at);
     if (end < 0) end = text.length;
     n++;
-    const c = text.charCodeAt(at);
-    if (c === 96 || c === 126 || c === 32) {
-      const line = text.slice(at, end).replace(/\r$/, "");
-      const f = FENCE.exec(line);
-      if (f) {
-        if (!open) open = { mark: f[1]!, from: at, codeFrom: Math.min(end + 1, text.length), line: n, py: OPEN.test(line) };
-        else if (f[1]![0] === open.mark[0] && f[1]!.length >= open.mark.length && line.trim() === f[1]) {
-          if (open.py) {
-            let codeTo = Math.max(open.codeFrom, at - 1);
-            if (codeTo > open.codeFrom && text[codeTo - 1] === "\r") codeTo--;
-            out.push({ from: open.from, to: end, codeFrom: open.codeFrom, codeTo, line: open.line, code: text.slice(open.codeFrom, codeTo).replace(/\r\n/g, "\n") });
-          }
-          open = null;
-        }
-      }
-    }
+    const line = text.slice(at, text[end - 1] === "\r" ? end - 1 : end), f = FENCE.exec(line);
+    if (open) {
+      if (f && f[2]![0] === open.mark[0] && f[2]!.length >= open.mark.length && !f[3]!.trim()) {
+        if (open.run) out.push({ from: open.from, to: end, line: open.line, code: open.code.join("\n"), place: open.run.place });
+        open = null;
+      } else if (open.run) open.code.push(bare(line, open.pre));
+    } else if (f && !(f[2]![0] === "`" && f[3]!.includes("`"))) open = { pre: f[1]!.replace(/[^>\s]/g, " "), mark: f[2]!, from: at, line: n, run: runInfo(f[3]!), code: [] };
     at = end + 1;
   }
   return out;
+}
+
+/** The page's look, written in the note itself: `<!-- style … -->` at the start of a line. Its CSS, and where it is. */
+export function noteStyle(text: string): { css: string; from: number; to: number } | null {
+  let i = text.indexOf("<!-- style");
+  while (i > 0 && text[i - 1] !== "\n") i = text.indexOf("<!-- style", i + 1);
+  const end = i < 0 ? -1 : text.indexOf("-->", i);
+  if (end < 0 || !/\s/.test(text[i + 10] ?? "")) return null;
+  return { css: text.slice(i + 10, end), from: i, to: end + 3 };
 }
 
 // ---------------------------------------------------------------- results
 
 export type Output =
   | { type: "text"; name: "stdout" | "stderr" | "result"; text: string }
-  | { type: "image"; mime: string; file?: string; data?: string; w?: number; h?: number }
+  /** `narrow`: the same chart drawn again for a small place, its words as big as in the wide one. */
+  | { type: "image"; mime: string; file?: string; data?: string; w?: number; h?: number; narrow?: { file?: string; data?: string; w: number; h: number } }
   | { type: "table"; columns: string[]; index: string[] | null; rows: string[][]; num: boolean[]; shape: [number, number] }
   | { type: "html"; html: string }
   | { type: "error"; name: string; message: string; lines: { line: number; text: string; block?: number }[]; trace: string; hint?: string };
@@ -193,6 +232,12 @@ export function pageSignatures(blocks: (Names & { code: string })[]): { sigs: st
   return { sigs, deps };
 }
 
+/** How much of this note's code a set of saved results knows, 0 to 1. */
+export function knows(codes: string[], results: { code: string }[]): number {
+  const have = new Set(results.map((r) => r.code.trim())), mine = codes.filter((c) => c.trim());
+  return mine.length ? mine.filter((c) => have.has(c.trim())).length / mine.length : 0;
+}
+
 export type Kernel = "off" | "starting" | "idle" | "busy";
-/** What the box says about a note's session (GET /api/v1/vc/state). `live`: blocks running or waiting, by result id. */
-export type VcState = { v: number; kernel: Kernel; python?: string; note?: string; live: Record<string, { status: "waiting" | "running"; say?: string; since?: number; out: Output[]; code: string; n: number }>; results?: Result[]; resultsV: number };
+/** What the box says about a note's session (GET /api/v1/python/state). `live`: blocks running or waiting, by result id. */
+export type RunState = { v: number; kernel: Kernel; python?: string; note?: string; live: Record<string, { status: "waiting" | "running"; say?: string; since?: number; out: Output[]; code: string; n: number }>; results?: Result[]; resultsV: number };

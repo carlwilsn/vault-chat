@@ -1,31 +1,33 @@
-// Runs the Python in `.vc` notes (src/vc/blocks.ts says what a .vc is). One process per note, in a sandbox, started by
+// Runs the ```python run blocks of notes (src/livenote/blocks.ts says what a note can hold). One process per note, in a sandbox, started by
 // the first run and stopped after 30 idle minutes. Code runs only through run(): Carl's Run or an agent's call. Opening,
-// saving, syncing or restyling a note never does. A run's results are saved in the note's own folder, so they are
-// there on reopen with no process alive.
+// saving, syncing or restyling a note never does. A run's results are saved beside the note (Name.files), so they
+// are there on reopen with no process alive.
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { createServer as httpServer, request as httpRequest } from "node:http";
 import { connect, isIPv4, type Server, type Socket } from "node:net";
 import { lookup } from "node:dns/promises";
 import { basename, dirname, join } from "node:path";
-import { hash, matchResults, pageSignatures, parseResults, pythonBlocks, signature, type Kernel, type Names, type Output, type Result, type VcState } from "../../src/vc/blocks";
+import { dataRoot, hash, knows, wordsOf, matchResults, pageSignatures, parseResults, pythonBlocks, signature, type Kernel, type Names, type Output, type Result, type RunState } from "../../src/livenote/blocks";
 import { findBwrap } from "../engine/sandbox-build";
 
 export type RunnerOptions = {
-  /** The folder holding kernel.py (server/vc). */
+  /** The folder holding kernel.py (server/livenote). */
   here: string;
   /** Where the notes' environments live, outside every vault. */
   stateDir: string;
-  /** Hidden from the code, besides the home and everything else the sandbox leaves out. */
   idleMs?: number;
   /** After the runner wrote files of a note (vault-relative to `vault`): the box's file_changed. */
   wrote?: (vault: string, paths: string[]) => void;
+  /** The other vaults on this box: where a note may have been moved or copied from (find). */
+  vaults?: () => string[];
   /** Any session moved on (a run queued, output, an end). */
   changed?: () => void;
 };
 type Job = { id: string; n: number; code: string; names: Names };
-type Live = VcState["live"][string];
+type Live = RunState["live"][string];
 
 /** An import whose package has another name on PyPI. */
 const PACKAGE: Record<string, string> = {
@@ -49,6 +51,16 @@ function wheelLibs(): string {
   const names = readdirSync("/nix/store");
   const newest = (re: RegExp, lib: string) => names.filter((n) => re.test(n) && existsSync(join("/nix/store", n, "lib", lib))).sort((a, b) => a.slice(33).localeCompare(b.slice(33), undefined, { numeric: true })).pop();
   return (libs = [newest(/-gcc-[\d.]+-lib$/, "libstdc++.so.6"), newest(/-zlib-[\d.]+$/, "libz.so.1")].filter(Boolean).map((n) => join("/nix/store", n!, "lib")).join(":"));
+}
+
+/** The app's typeface, for charts: Inter where the system has it. */
+let font: string | null = null;
+function chartFont(): string {
+  if (font !== null) return font;
+  font = "";
+  const dirs = existsSync("/nix/store") ? readdirSync("/nix/store").filter((n) => /-inter-[\d.]+$/.test(n)).map((n) => join("/nix/store", n, "share/fonts/truetype")) : ["/usr/share/fonts/truetype/inter", "/usr/share/fonts/inter"];
+  for (const d of dirs) if (existsSync(d)) font = readdirSync(d).filter((f) => /^Inter(Variable|-Regular)\.ttf$/.test(f)).map((f) => join(d, f))[0] ?? font;
+  return font;
 }
 
 function run(cmd: string, args: string[], timeoutMs = 300_000): Promise<{ code: number; err: string }> {
@@ -77,7 +89,7 @@ async function publicIp(host: string): Promise<string> {
   if (!ip) throw new Error("not a public address");
   return ip; // connected to by address: a second lookup cannot answer something else
 }
-/** An HTTP(S) proxy on a unix socket, the sandbox's only network (server/vc/proxy.py is its other end). */
+/** An HTTP(S) proxy on a unix socket, the sandbox's only network (server/livenote/proxy.py is its other end). */
 export function egress(sock: string): Server {
   rmSync(sock, { force: true });
   const s = httpServer(async (req, res) => {
@@ -109,6 +121,14 @@ export function egress(sock: string): Server {
 
 // ---------------------------------------------------------------- one note's session
 
+function savedResults(dir: string): Result[] {
+  try {
+    return parseResults(readFileSync(join(dir, "results.jsonl"), "utf8"));
+  } catch {
+    return [];
+  }
+}
+
 class Session {
   v = 1;
   resultsV = 1;
@@ -133,16 +153,24 @@ class Session {
   private net: Server | null = null;
   private waiters = new Set<() => void>();
   readonly env: string;
-  constructor(readonly root: string, readonly vault: string, private o: RunnerOptions, private analyze: (codes: string[]) => Promise<Analysis[]>) {
-    this.env = join(o.stateDir, "vc-env", createHash("sha256").update(root).digest("hex").slice(0, 16));
+  /** The folder of its results. */
+  root: string;
+  /** `path`: the note, Name.md (or a Name.vc folder). */
+  constructor(public path: string, readonly vault: string, private o: RunnerOptions, private analyze: (codes: string[]) => Promise<Analysis[]>) {
+    this.root = dataRoot(wordsOf(path));
+    this.env = join(o.stateDir, "note-env", createHash("sha256").update(path).digest("hex").slice(0, 16));
     this.results = this.read();
   }
+  /** The file is another one now (the note was renamed, its results came to it). */
+  reread(path = this.path): void {
+    this.path = path;
+    this.root = dataRoot(wordsOf(path));
+    this.results = this.read();
+    this.resultsV++;
+    this.bump();
+  }
   private read(): Result[] {
-    try {
-      return parseResults(readFileSync(join(this.root, "results.jsonl"), "utf8"));
-    } catch {
-      return [];
-    }
+    return savedResults(this.root);
   }
   /** Something others see changed. */
   bump(): void {
@@ -158,7 +186,7 @@ class Session {
       this.waiters.add(w);
     });
   }
-  state(resultsV: number): VcState {
+  state(resultsV: number): RunState {
     return { v: this.v, kernel: this.kernel, python: this.python, note: this.note, live: this.live, resultsV: this.resultsV, ...(resultsV === this.resultsV ? {} : { results: this.results }) };
   }
 
@@ -258,24 +286,29 @@ class Session {
   private save(r: Result): void {
     const dir = join(this.root, "results");
     const wrote = ["results.jsonl"];
+    if (!existsSync(wordsOf(this.path))) return void (this.results = [...this.results.filter((x) => x.id !== r.id), r]); // moved or deleted while it ran
     let k = 0;
     r.out = r.out.map((o) => {
       if (o.type !== "image" || !o.data) return o;
       const ext = o.mime === "image/png" ? "png" : o.mime === "image/jpeg" ? "jpg" : "svg";
-      const file = `results/${r.id}-${++k}.${ext}`;
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(this.root, file), Buffer.from(o.data, "base64"));
-      wrote.push(file);
-      const { data: _d, ...rest } = o;
-      return { ...rest, file };
+      const put = (data: string, name: string): string => {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(this.root, name), Buffer.from(data, "base64"));
+        wrote.push(name);
+        return name;
+      };
+      const { data, narrow, ...rest } = o;
+      const file = put(data, `results/${r.id}-${++k}.${ext}`);
+      return { ...rest, file, ...(narrow?.data ? { narrow: { w: narrow.w, h: narrow.h, file: put(narrow.data, `results/${r.id}-${k}n.${ext}`) } } : {}) };
     });
     this.results = [...this.results.filter((x) => x.id !== r.id), r].sort((a, b) => a.n - b.n);
-    if (!existsSync(this.root)) return; // the note was moved or deleted while it ran
+    if (!existsSync(wordsOf(this.path))) return; // the note was moved or deleted while it ran
+    mkdirSync(this.root, { recursive: true });
     const tmp = join(this.root, `.results.${process.pid}.tmp`);
     writeFileSync(tmp, this.results.map((x) => JSON.stringify(x) + "\n").join(""));
     renameSync(tmp, join(this.root, "results.jsonl"));
-    const keep = new Set(this.results.flatMap((x) => x.out.flatMap((o) => (o.type === "image" && o.file ? [basename(o.file)] : []))));
-    if (existsSync(dir)) for (const f of readdirSync(dir)) if (/^[0-9a-z]+-\d+\.(png|jpg|svg)$/.test(f) && !keep.has(f)) rmSync(join(dir, f), { force: true });
+    const keep = new Set(this.results.flatMap((x) => x.out.flatMap((o) => (o.type === "image" && o.file ? [basename(o.file), ...(o.narrow?.file ? [basename(o.narrow.file)] : [])] : []))));
+    if (existsSync(dir)) for (const f of readdirSync(dir)) if (/^[0-9a-z]+-\d+n?\.(png|jpg|svg)$/.test(f) && !keep.has(f)) rmSync(join(dir, f), { force: true });
     this.resultsV++;
     const rel = this.root.slice(this.vault.length + 1);
     this.o.wrote?.(this.vault, wrote.map((f) => `${rel}/${f}`));
@@ -310,7 +343,7 @@ class Session {
     p.stdout!.on("data", (d) => (s += d));
     p.on("error", () => {});
     p.on("close", (c) => {
-      if (c === 0 && s.trim() && existsSync(this.root)) writeFileSync(join(this.root, "env.txt"), s);
+      if (c === 0 && s.trim() && existsSync(wordsOf(this.path))) (mkdirSync(this.root, { recursive: true }), writeFileSync(join(this.root, "env.txt"), s));
     });
   }
 
@@ -332,18 +365,18 @@ class Session {
       if (existsSync(had)) {
         say("Installing this note's packages…");
         const i = await run(uv(), ["pip", "install", "--python", py, "--only-binary", ":all:", "--compile-bytecode", "-r", had]);
-        if (i.code !== 0) console.warn("[vc] env.txt did not install; packages will come as they are imported:", i.err.slice(-300));
+        if (i.code !== 0) console.warn("[note] env.txt did not install; packages will come as they are imported:", i.err.slice(-300));
       }
     }
     const sock = join(this.env, "net.sock");
-    const args = sandbox({ here: this.o.here, env: this.env, vault: this.vault, cwd: dirname(this.root) });
+    const args = sandbox({ here: this.o.here, env: this.env, vault: this.vault, cwd: dirname(this.path) });
     if (args) this.net = egress(sock);
     const cmd = [...(args ?? []), py, "-u", join(this.o.here, "kernel.py")];
     const p = (this.proc = spawn(cmd[0]!, cmd.slice(1), {
-      cwd: dirname(this.root),
+      cwd: dirname(this.path),
       detached: true,
       stdio: ["pipe", "pipe", "pipe"],
-      env: { PATH: `${join(this.env, "bin")}:/usr/bin:/bin`, HOME: "/tmp", LANG: "C.UTF-8", MPLBACKEND: "module://vc_backend", MPLCONFIGDIR: "/tmp/mpl", PYTHONPATH: this.o.here, PYTHONDONTWRITEBYTECODE: "1", LD_LIBRARY_PATH: wheelLibs(), ...(args ? { VC_PROXY_SOCK: sock } : {}), ...(process.env.SSL_CERT_FILE ? { SSL_CERT_FILE: process.env.SSL_CERT_FILE } : existsSync("/etc/ssl/certs/ca-certificates.crt") ? { SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt" } : {}) },
+      env: { PATH: `${join(this.env, "bin")}:/usr/bin:/bin`, HOME: "/tmp", LANG: "C.UTF-8", MPLBACKEND: "module://note_backend", MPLCONFIGDIR: "/tmp/mpl", PYTHONPATH: this.o.here, PYTHONDONTWRITEBYTECODE: "1", LD_LIBRARY_PATH: wheelLibs(), NOTE_FONT: chartFont(), ...(args ? { NOTE_PROXY_SOCK: sock } : {}), ...(process.env.SSL_CERT_FILE ? { SSL_CERT_FILE: process.env.SSL_CERT_FILE } : existsSync("/etc/ssl/certs/ca-certificates.crt") ? { SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt" } : {}) },
     }));
     this.pid = p.pid ?? 0;
     let buf = "", err = "";
@@ -464,7 +497,7 @@ export function sandbox(o: { here: string; env: string; vault: string; cwd: stri
 
 type Analysis = Names & { imports: string[]; error: string | null };
 
-export class VcRunner {
+export class NoteRunner {
   private sessions = new Map<string, Session>();
   private an: { p: ChildProcess; seq: number; wait: Map<number, (a: Analysis[]) => void> } | null = null;
   private cache = new Map<string, Analysis>();
@@ -479,12 +512,22 @@ export class VcRunner {
   }
   /** The notes with a session: whether Python is up, what runs. */
   list(vault: string): { note: string; python: Kernel; running: number }[] {
-    return [...this.sessions.values()].filter((s) => s.vault === vault).map((s) => ({ note: s.root.slice(vault.length + 1), python: s.kernel, running: Object.keys(s.live).length }));
+    return [...this.sessions.values()].filter((s) => s.vault === vault).map((s) => ({ note: s.path.slice(vault.length + 1), python: s.kernel, running: Object.keys(s.live).length }));
   }
 
-  /** `root`: the note's folder on disk (…/Name.vc), inside `vault`. */
+  /** `root`: the note on disk (…/Name.md), inside `vault`. */
   session(vault: string, root: string): Session {
     let s = this.sessions.get(root);
+    if (!s) {
+      // Renamed in its folder with its Python up: the same process goes on, its variables with it.
+      const ids = new Set(savedResults(dataRoot(wordsOf(root))).map((r) => r.id));
+      const was = [...this.sessions.values()].find((x) => x.kernel !== "off" && dirname(x.path) === dirname(root) && !existsSync(wordsOf(x.path)) && !existsSync(x.root) && x.results.some((r) => ids.has(r.id)));
+      if (was) {
+        this.sessions.delete(was.path);
+        was.reread(root);
+        this.sessions.set(root, (s = was));
+      }
+    }
     if (!s) this.sessions.set(root, (s = new Session(root, vault, this.o, (c) => this.analyze(c))));
     return s;
   }
@@ -526,7 +569,7 @@ export class VcRunner {
 
   /** Run blocks of a note: `codes` as the editor has them, or (an agent) the file's own; `which`: indexes, or "all". */
   async run(vault: string, root: string, codes: string[] | null, which: number[] | "all"): Promise<{ ids: string[]; v: number }> {
-    const c = codes ?? pythonBlocks(readFileSync(join(root, "note.md"), "utf8")).map((b) => b.code);
+    const c = codes ?? pythonBlocks(readFileSync(wordsOf(root), "utf8")).map((b) => b.code);
     const s = this.session(vault, root);
     const ids = await s.enqueue(c, which === "all" ? c.map((_, i) => i) : which);
     return { ids, v: s.v };
@@ -535,7 +578,7 @@ export class VcRunner {
   async report(vault: string, root: string): Promise<unknown> {
     const s = this.session(vault, root);
     while (Object.keys(s.live).length) await s.wait(s.v, 10_000);
-    const blocks = pythonBlocks(readFileSync(join(root, "note.md"), "utf8"));
+    const blocks = pythonBlocks(readFileSync(wordsOf(root), "utf8"));
     const names = await this.analyze(blocks.map((b) => b.code));
     const { sigs } = pageSignatures(blocks.map((b, i) => ({ code: b.code, ...names[i]! })));
     const of = matchResults(blocks.map((b) => b.code), s.results);
@@ -547,6 +590,46 @@ export class VcRunner {
         return { block: i + 1, line: b.line, state: r.sig !== sigs[i] ? "out of date" : r.ok ? "ok" : "failed", ms: r.ms, out: r.out.map(brief) };
       }),
     };
+  }
+  /** Results left behind when something else than the app moved, renamed or copied this note: the ones that know its code,
+   *  in this vault or another one here. The old note is gone: they move; it is still there: they are copied. */
+  async find(vault: string, note: string, codes: string[]): Promise<boolean> {
+    const mine = dataRoot(wordsOf(note));
+    if (mine === note || !codes.some((c) => c.trim()) || knows(codes, savedResults(mine)) > 0) return false;
+    type Left = { dir: string; gone: boolean; score: number; at: number };
+    let best = null as Left | null;
+    for (const v of [vault, ...(this.o.vaults?.() ?? []).filter((x) => x !== vault)]) {
+      const todo = [v];
+      for (let n = 0; todo.length && n < 30_000; n++) {
+        const dir = todo.pop()!;
+        const kids = await readdir(dir, { withFileTypes: true }).catch(() => []);
+        for (const k of kids) {
+          if (!k.isDirectory() || k.name.startsWith(".") || k.name === "node_modules") continue;
+          const p = join(dir, k.name);
+          if (!k.name.endsWith(".files") || !existsSync(join(p, "results.jsonl"))) {
+            todo.push(p);
+            continue;
+          }
+          if (p === mine) continue;
+          const c = { dir: p, gone: v === vault && !existsSync(`${p.slice(0, -6)}.md`), score: knows(codes, savedResults(p)), at: statSync(join(p, "results.jsonl")).mtimeMs };
+          if (c.score >= 0.5 && (!best || (c.gone !== best.gone ? c.gone : c.score !== best.score ? c.score > best.score : c.at > best.at))) best = c;
+        }
+      }
+      if (best) break;
+    }
+    if (!best || !existsSync(wordsOf(note))) return false;
+    // (what stood here knew none of this code: another note's, whose name this one took)
+    rmSync(join(mine, "results.jsonl"), { force: true });
+    rmSync(join(mine, "results"), { recursive: true, force: true });
+    if (best.gone && !existsSync(mine)) renameSync(best.dir, mine);
+    else {
+      cpSync(best.dir, mine, { recursive: true });
+      if (best.gone) rmSync(best.dir, { recursive: true, force: true });
+    }
+    const s = this.session(vault, note);
+    s.reread();
+    this.o.wrote?.(vault, [`${mine.slice(vault.length + 1)}/results.jsonl`]);
+    return true;
   }
   /** The note moved: its session ends (the next run starts one at the new place; the results went with the folder). */
   close(root: string): void {

@@ -6,7 +6,7 @@
 //
 // The source editor (Ctrl+E on an editable type: the live editor for markdown, Monaco otherwise) is the pane's, not a
 // viewer: SourceEditor.
-import { Component, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
+import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AlertTriangle } from "lucide-react";
 import type { FileKind } from "../../fileKind";
@@ -36,9 +36,8 @@ import {
   type ViewerHandle,
   type ViewerMode,
 } from "../../viewerRegistry";
-import { isVc } from "../../vc/blocks";
-import { vcEditor } from "../../vc/editor";
-import { VcPage, VcProvider } from "../../vc/View";
+import { liveNoteEditor } from "../../livenote/editor";
+import { NotePage, NoteCode } from "../../livenote/View";
 import { enableViewer } from "./prefs";
 import { noteScroll } from "./scroll";
 import { registerZoom } from "./zoom";
@@ -83,15 +82,13 @@ function MarkdownViewer({ file, content, md }: ViewerProps) {
       </div>
     </div>
   );
-  // A `.vc` note: the same page, with its results, its embeds and its own style (src/vc/).
-  return isVc(file) ? (
-    <VcPage file={file}>
-      <VcProvider file={file} content={content}>
+  // What the note can do besides hold words (src/livenote/): its code, its embeds, its own style.
+  return (
+    <NotePage content={content}>
+      <NoteCode file={file} content={content}>
         {page}
-      </VcProvider>
-    </VcPage>
-  ) : (
-    page
+      </NoteCode>
+    </NotePage>
   );
 }
 const NotebookViewer = ({ content, file }: ViewerProps) => <NotebookView content={content} path={file} />;
@@ -105,23 +102,16 @@ const VideoViewer = ({ file }: ViewerProps) => <VideoView path={file} />;
 const UnsupportedViewer = ({ file }: ViewerProps) => <UnsupportedView path={file} />;
 const HighlightViewer = ({ content, ext, file }: ViewerProps) => <CodeView content={content} ext={ext} path={file} />;
 
+const LIVE_NOTE = liveNoteEditor();
 /** The source editor (the pane's edit mode, and the code viewer): the live editor for markdown, Monaco otherwise. */
 export function SourceEditor({ file, content, ext, type, onChange, md }: ViewerProps) {
-  const vc = useMemo(() => (isVc(file) ? vcEditor(file) : null), [file]);
-  if (vc) {
-    return (
-      <VcPage file={file}>
-        <div className="flex-1 min-h-0">
-          <LiveEditor key={file} extra={vc} value={content} onChange={onChange} initialScrollRatio={md.scrollRatioRef.current} onScrollRatio={md.onEditorScrollRatio} file={file} />
-        </div>
-      </VcPage>
-    );
-  }
   if (type === "markdown") {
     return (
-      <div className="flex-1 min-h-0">
-        <LiveEditor value={content} onChange={onChange} initialScrollRatio={md.scrollRatioRef.current} onScrollRatio={md.onEditorScrollRatio} file={file} />
-      </div>
+      <NotePage content={content}>
+        <div className="flex-1 min-h-0">
+          <LiveEditor extra={LIVE_NOTE} value={content} onChange={onChange} initialScrollRatio={md.scrollRatioRef.current} onScrollRatio={md.onEditorScrollRatio} file={file} />
+        </div>
+      </NotePage>
     );
   }
   return (

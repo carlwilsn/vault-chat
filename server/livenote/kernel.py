@@ -1,4 +1,4 @@
-"""The Python process behind one `.vc` note (server/vc/runner.ts starts it, sandboxed, one per note).
+"""The Python process behind one note (server/livenote/runner.ts starts it, sandboxed, one per note).
 
 Commands come in as JSON lines on stdin, events go out as JSON lines on the process's first stdout; the code's own
 prints never mix with them (fds 1 and 2 are replaced by pipes). `--analyze` is the other mode: it only parses code
@@ -191,6 +191,14 @@ def html(s):
     return {"type": "html", "html": s}
 
 
+def _number(s):
+    try:
+        float(s)
+        return "e" not in s
+    except ValueError:
+        return False
+
+
 def table(df):
     """A pandas / polars table as plain cells (the app draws it): the first rows and columns, and its real size."""
     pandas = hasattr(df, "iloc")
@@ -204,8 +212,16 @@ def table(df):
         rows = [[cell(v) for v in r] for r in part.itertuples(index=False, name=None)]
     else:
         index, rows = None, [[cell(v) for v in r] for r in part.rows()]
+    columns = [str(c) for c in part.columns]
+    for i in range(len(columns)):  # 1 under 1.25 is 1.00: a column of numbers has one precision
+        real = [r[i] for r in rows if "." in r[i] and "e" not in r[i]]
+        if real and all(_number(r[i]) for r in rows):
+            d = max(len(v.split(".")[1]) for v in real)
+            for r in rows:
+                if r[i] not in ("nan", "inf", "-inf"):
+                    r[i] = f"{float(r[i]):.{d}f}"
     num = [getattr(t, "kind", "") in "iuf" and getattr(t, "kind", "") != "" if pandas else str(t).startswith(("Int", "UInt", "Float")) for t in part.dtypes]
-    return {"type": "table", "columns": [str(c) for c in part.columns], "index": index, "rows": rows, "num": num, "shape": [n, k]}
+    return {"type": "table", "columns": columns, "index": index, "rows": rows, "num": num, "shape": [n, k]}
 
 
 def render(v):
@@ -234,10 +250,56 @@ def render(v):
 
 def figure(fig):
     b = io.BytesIO()
-    fig.savefig(b, format="png", dpi=144, bbox_inches="tight")
+    fig.savefig(b, format="png", dpi=192, bbox_inches="tight")
     png = b.getvalue()
-    w, h = int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")
-    return image("image/png", png, w=w // 2, h=h // 2)
+    w, h = size(png)
+    out = image("image/png", png, w=w // 2, h=h // 2)
+    # The same chart for a small place (beside words): drawn smaller, so its own words stay readable there.
+    try:
+        inches = fig.get_size_inches().copy()
+        if out["type"] == "image" and inches[0] > 5:
+            fig.set_size_inches(inches[0] * 0.56, inches[1] * 0.8)
+            n = io.BytesIO()
+            fig.savefig(n, format="png", dpi=192, bbox_inches="tight")
+            fig.set_size_inches(inches)
+            w, h = size(n.getvalue())
+            out["narrow"] = {"data": base64.b64encode(n.getvalue()).decode(), "w": w // 2, "h": h // 2}
+    except Exception:  # noqa: BLE001 (the wide one is enough)
+        pass
+    return out
+
+
+def size(png):
+    return int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")
+
+
+# How a chart looks when the code does not say: the page's own type size, thin lines, no box around it.
+MATPLOTLIBRC = """
+figure.figsize: 7.4, 3.5
+figure.autolayout: True
+figure.facecolor: none
+axes.facecolor: none
+savefig.facecolor: none
+font.family: sans-serif
+font.sans-serif: Inter Variable, Inter, Helvetica, Arial, Liberation Sans, DejaVu Sans
+font.size: 9.5
+axes.titlesize: 10.5
+axes.titlelocation: left
+axes.spines.top: False
+axes.spines.right: False
+axes.edgecolor: "#8a8a8a"
+axes.labelcolor: "#6b6b6b"
+axes.linewidth: 0.7
+xtick.color: "#8a8a8a"
+ytick.color: "#8a8a8a"
+xtick.labelcolor: "#6b6b6b"
+ytick.labelcolor: "#6b6b6b"
+xtick.major.width: 0.7
+ytick.major.width: 0.7
+lines.linewidth: 1.6
+legend.frameon: False
+axes.prop_cycle: cycler("color", ["2f6db5", "d1693a", "3f8f5f", "8a63b0", "b8892b", "5a6470"])
+"""
 
 
 def figures(out):
@@ -271,13 +333,25 @@ def main():
             out.flush()
 
     threading.Thread(target=beat, daemon=True).start()
-    if os.environ.get("VC_PROXY_SOCK"):
-        import proxy  # noqa: the way to the public internet from inside the sandbox (server/vc/proxy.py)
-        proxy.start(os.environ["VC_PROXY_SOCK"])
+    try:  # a runaway block gets a MemoryError, not the box's memory
+        import resource
+        room = int(os.environ.get("NOTE_MEMORY_MB", "3072")) << 20
+        resource.setrlimit(resource.RLIMIT_DATA, (room, room))
+    except (ImportError, ValueError, OSError):
+        pass
+    try:
+        os.makedirs(os.environ["MPLCONFIGDIR"], exist_ok=True)
+        with open(os.path.join(os.environ["MPLCONFIGDIR"], "matplotlibrc"), "w") as f:
+            f.write(MATPLOTLIBRC)
+    except (KeyError, OSError):
+        pass
+    if os.environ.get("NOTE_PROXY_SOCK"):
+        import proxy  # noqa: the way to the public internet from inside the sandbox (server/livenote/proxy.py)
+        proxy.start(os.environ["NOTE_PROXY_SOCK"])
     ns = {"__name__": "__main__", "__builtins__": builtins, "display": lambda *vs: [out.data(render(v)) for v in vs] and None}
     sys.modules["__main__"].__dict__.update(ns)
     ns = sys.modules["__main__"].__dict__
-    sys._vc_show = lambda: figures(out)
+    sys._note_show = lambda: figures(out)
     sys.path.insert(0, os.getcwd())
     signal.signal(signal.SIGINT, signal.default_int_handler)
     out.send(ev="ready", python=sys.version.split()[0])

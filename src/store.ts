@@ -1,4 +1,4 @@
-import { collapseVc } from "./vc/blocks";
+import { collapseVc } from "./livenote/blocks";
 import { create } from "zustand";
 import type { BackgroundPage, PageInput, WebDownload, WebPageSeen } from "./layoutTypes";
 import { firstPaintTheme, keepTheme, type Theme } from "./firstTheme";

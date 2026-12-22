@@ -1,4 +1,4 @@
-// The real desktop frontend over a REAL folder (preview/vc-bridge.ts, reached through the dev server's /__realbox
+// The real desktop frontend over a REAL folder (preview/disk-bridge.ts, reached through the dev server's /__realbox
 // proxy): file commands act on disk, and a change made by anyone but this page arrives as the box sends it
 // (/poll file_changed, then the box's copy of the file). ?file=<vault path> opens one; &mode=edit in the editor.
 import { EditorView } from "@codemirror/view";
@@ -17,7 +17,7 @@ async function disk(cmd: string, args: Record<string, unknown>): Promise<unknown
   return j.ok;
 }
 /** The box's routes the bridge really serves; every other one is the preview's fake box. */
-const REAL = /^(?:\/vaults\/[^/]+)?(\/api\/v1\/(?:vc\/|side|vault\/file).*)$/;
+const REAL = /^(?:\/vaults\/[^/]+)?(\/api\/v1\/(?:python\/|side|vault\/file).*)$/;
 const boxCall = (cmd: "box_get_json" | "box_post_json", method: string) => async (a: Record<string, any>) => {
   const u = new URL(String(a.url));
   const m = REAL.exec(u.pathname + u.search);
@@ -44,9 +44,9 @@ async function follow(): Promise<void> {
 export const diskScenarios: Scenario[] = [
   {
     id: "disk",
-    title: "The app over a real folder (vc-bridge)",
+    title: "The app over a real folder (disk-bridge)",
     group: "Files · live",
-    notes: "Needs preview/vc-bridge.ts running and VC_REALBOX pointing at it, base=disk.",
+    notes: "Needs preview/disk-bridge.ts running and VC_REALBOX pointing at it, base=disk.",
     clock: new Date().toISOString(),
     theme: (new URLSearchParams(globalThis.location?.search ?? "").get("theme") as "light") ?? "light",
     surfaces: [],

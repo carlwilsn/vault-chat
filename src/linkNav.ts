@@ -6,8 +6,8 @@ import { isUnreadableAsText } from "./fileKind";
 import { openUrl, isExternalHref } from "./opener";
 import { askLinkChoice } from "./LinkChoice";
 import { localPathFromUrl } from "./mdPipeline";
-import { isVc, vcRoot, vcText } from "./vc/blocks";
-import { vcResolve } from "./vc/paths";
+import { isVc, vcRoot, vcText } from "./livenote/blocks";
+import { vcResolve } from "./livenote/paths";
 import { holdForSwap, releaseSwapHold, swapHeld } from "./swapHold";
 
 function resolveRelative(baseFile: string, rel: string): string {

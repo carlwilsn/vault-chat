@@ -29,8 +29,8 @@ import { CHANGE_LABEL, applyDiskContent, changedRev, noteOwnWrite, pendingBoxTex
 import { flipNthTaskCheckbox, localPathFromUrl } from "../../mdPipeline";
 import { hit, shortcutHint } from "../../shortcuts";
 import { NotePre, useNoteSource } from "../../NoteWidget";
-import { isVc, vcRoot } from "../../vc/blocks";
-import { VcImg, VcPre, VcRunAll } from "../../vc/View";
+import { isNote, vcRoot } from "../../livenote/blocks";
+import { EmbedImg, CodePre, NoteRunAll } from "../../livenote/View";
 import { registerPane, emitPaneEvent } from "./panes";
 import { TileHeadActions, useFileTile } from "../../TileTitle";
 import { isWebAddress } from "../../webPane";
@@ -232,7 +232,9 @@ function publishTextViewport(
   });
 }
 
-const VcNotePre = (p: ComponentPropsWithoutRef<"pre">) => <VcPre {...p} plain={NotePre} />;
+// What a note can do (src/livenote/) over the viewer's own image and code block.
+const NoteEmbedImg = (p: ComponentPropsWithoutRef<"img">) => <EmbedImg {...p} plain={NoteImage} />;
+const NoteCodePre = (p: ComponentPropsWithoutRef<"pre">) => <CodePre {...p} plain={NotePre} />;
 
 type Props = { paneId?: string };
 const NO_CHAIN: readonly never[] = [];
@@ -504,10 +506,9 @@ function FilePane({ paneId }: Props) {
     },
     [],
   );
-  const vc = isVc(file); // a `.vc` note (src/vc/): its words are this file, with results and embeds beside them
   const markdownComponents = useMemo(
-    () => ({ a: SafeAnchor, img: vc ? VcImg : NoteImage, input: renderInput, pre: vc ? VcNotePre : NotePre }),
-    [renderInput, vc],
+    () => ({ a: SafeAnchor, img: NoteEmbedImg, input: renderInput, pre: NoteCodePre }),
+    [renderInput],
   );
 
   // Ctrl+L in view mode opens the inline ask popover, using any text
@@ -753,7 +754,7 @@ function FilePane({ paneId }: Props) {
               </button>
             </span>
           )}
-          {vc && <VcRunAll file={file} content={content} />}
+          {isNote(file) && <NoteRunAll file={file} content={content} />}
           {showToggle && (
             <button data-offer="app/viewer.setMode"
               onClick={(e) => {

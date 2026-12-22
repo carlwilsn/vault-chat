@@ -4,13 +4,14 @@
 //   ../x                  as written from note.md, so another editor opening note.md finds it too
 //   /x                    from the vault's root
 //   anything else         beside the note
-import { vcRoot } from "./blocks";
+import { isVc, vcRoot } from "./blocks";
 
 export function vcResolve(noteText: string, rel: string, vault: string | null): string {
   const r = rel.replace(/\\/g, "/");
   const root = vcRoot(noteText).replace(/\\/g, "/");
   if (/^[a-zA-Z]:\//.test(r)) return r;
   if (r.startsWith("/")) return vault && !r.startsWith(vault.replace(/\\/g, "/") + "/") ? join(vault.replace(/\\/g, "/"), r.slice(1)) : r;
+  if (!isVc(noteText)) return join(root.slice(0, root.lastIndexOf("/")), r); // an ordinary note: the standard rule
   if (/^(\.\/)?(assets|results)\//.test(r) || r.startsWith("../")) return join(root, r);
   return join(root.slice(0, root.lastIndexOf("/")), r);
 }

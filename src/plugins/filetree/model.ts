@@ -13,7 +13,7 @@ import { useStore, type FileEntry } from "../../store";
 import { isUnreadableAsText } from "../../fileKind";
 import { commitFsAction } from "../../commit-controller";
 import { entryName } from "../../entryName";
-import { vcRoot, vcText } from "../../vc/blocks";
+import { dataRoot, isNote, isVc, vcRoot, vcText } from "../../livenote/blocks";
 
 export type TreeModel = {
   /** Folders opened (absolute paths). Empty: every folder closed, the default. */
@@ -297,6 +297,17 @@ const commit = (msg: string) => {
   if (vault) commitFsAction(vault, msg).catch(() => {});
 };
 
+/** A note's results (Name.files, src/livenote/blocks.ts) go where the note goes, and with it when it is deleted. */
+async function withResults(path: string, act: (dir: string) => Promise<unknown>): Promise<void> {
+  if (!isNote(path) || isVc(path)) return;
+  const dir = dataRoot(path);
+  try {
+    if (await invoke<boolean>("path_exists", { path: `${dir}/results.jsonl` })) await act(dir);
+  } catch (e) {
+    console.error("[tree] the note's results did not follow:", e); // the box finds them by their code (server/livenote find)
+  }
+}
+
 /** Re-read the open file after a rename or move, so the editor shows it under its new path. */
 async function rereadCurrent(paths: string[]): Promise<void> {
   const cur = S().currentFile;
@@ -370,6 +381,7 @@ export async function renameEntry(from: string, rawName: string): Promise<string
   if (!next || next === cur) return null;
   const to = `${from.substring(0, from.lastIndexOf("/"))}/${next}`;
   await invoke("rename_path", { from, to });
+  if (isNote(to)) await withResults(from, (dir) => invoke("rename_path", { from: dir, to: dataRoot(to) }));
   await moveInHideList(from, to);
   // Panes, the open file and note anchors that pointed at it (or under it) follow.
   await S().applyRenameCascade([{ from, to }]);
@@ -403,6 +415,7 @@ export async function moveEntries(sources: string[], dstDir: string): Promise<{ 
   for (const m of moves) {
     try {
       await invoke("rename_path", { from: m.from, to: m.to });
+      await withResults(m.from, (dir) => invoke("rename_path", { from: dir, to: dataRoot(m.to) }));
     } catch (e) {
       console.error("[move] rename failed:", m, e);
       continue;
@@ -432,6 +445,7 @@ export async function deleteEntries(paths: string[]): Promise<{ deleted: string[
   for (const p of paths.map(vcRoot)) {
     try {
       await invoke("delete_file", { path: p });
+      await withResults(p, (dir) => invoke("delete_file", { path: dir }));
       deleted.push(p);
     } catch (e) {
       console.error("[delete]", p, e);

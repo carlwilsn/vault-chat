@@ -1,18 +1,18 @@
-// What the app knows of a `.vc` note's Python: each block's result (from the note's own results.jsonl, so they are there
-// with no box and no process), what runs now (the box's runner, server/vc/), and which results are out of date. One per
+// What the app knows of a note's Python: each block's result (from the results.jsonl kept with it, so they are there
+// with no box and no process), what runs now (the box's runner, server/livenote/), and which results are out of date. One per
 // note, whatever shows it (the editor, the view, two tiles). Nothing here runs code but run(), which Run and Run all call.
 import { invoke } from "@tauri-apps/api/core";
 import { boxGet, boxLinkFor, boxPost, fetchBoxFile } from "../boxChat";
 import { onFileChanged } from "../changedFiles";
 import { useStore } from "../store";
-import { matchResults, pageSignatures, parseResults, vcRoot, type Kernel, type Names, type Output, type Result, type VcState } from "./blocks";
+import { dataRoot, isVc, knows, matchResults, pageSignatures, parseResults, type Kernel, type Names, type Result, type RunState } from "./blocks";
 
-type Live = VcState["live"][string];
+type Live = RunState["live"][string];
 /** One block as shown. `why`: its result is out of date, and which kind. */
 export type Row = { result: Result | null; live: Live | null; why: "edited" | "above" | null; rev: string };
 
 const norm = (p: string) => p.replace(/\\/g, "/");
-export class VcSession {
+export class NoteSession {
   readonly root: string;
   kernel: Kernel = "off";
   /** Why the last ask of the box failed (shown under the block that asked). */
@@ -20,7 +20,7 @@ export class VcSession {
   rows: Row[] = [];
   private codes: string[] = [];
   private results: Result[] = [];
-  private live: VcState["live"] = {};
+  private live: RunState["live"] = {};
   private asked = new Set<number>();
   private names = new Map<string, Names>();
   private wanted = new Set<string>();
@@ -33,7 +33,7 @@ export class VcSession {
   private namesTimer: ReturnType<typeof setTimeout> | undefined;
   private pictures = new Map<string, string>();
   constructor(readonly file: string) {
-    this.root = vcRoot(norm(file));
+    this.root = dataRoot(norm(file));
     this.offs.push(onFileChanged(`${this.root}/results.jsonl`, () => void this.refresh()));
     void this.load();
   }
@@ -54,9 +54,23 @@ export class VcSession {
     if (codes.length === this.codes.length && codes.every((c, i) => c === this.codes[i])) return;
     this.codes = codes;
     this.build();
+    if (this.loaded) this.lookFor();
   }
-  get count(): number {
-    return this.codes.length;
+  /** Nothing saved here knows this code: the note may have been moved, renamed or copied by something other than the app
+   *  (Explorer, OneDrive, a shell, git). The box looks for the results it left behind and brings them. Runs nothing. */
+  private lookFor(): void {
+    if (this.sought || !this.codes.some((c) => c.trim()) || knows(this.codes, this.results) > 0) return;
+    this.sought = true;
+    void this.post("find", { codes: this.codes }).then((r) => {
+      if (r.ok && r.data?.found) void this.follow();
+    });
+  }
+  private sought = false;
+  /** The nth block with this very code. */
+  indexOf(code: string, nth: number): number {
+    let i = -1;
+    for (let k = 0; k <= nth; k++) if ((i = this.codes.indexOf(code, i + 1)) < 0) return -1;
+    return i;
   }
   get busy(): boolean {
     return this.asked.size > 0 || Object.keys(this.live).length > 0;
@@ -106,14 +120,18 @@ export class VcSession {
 
   // ---- the box
 
-  private rel(): string {
+  private rel(p = this.root): string {
     const v = norm(useStore.getState().vaultPath ?? "");
-    return this.root.startsWith(v + "/") ? this.root.slice(v.length + 1) : this.root;
+    return p.startsWith(v + "/") ? p.slice(v.length + 1) : p;
+  }
+  /** The note as the box names it: Name.md (or Name.vc). */
+  private get note(): string {
+    return this.rel(isVc(this.file) ? this.root : norm(this.file));
   }
   private async post(op: string, payload: Record<string, unknown>) {
     const link = await boxLinkFor(useStore.getState().vaultPath);
     if (!link) return { ok: false, error: "Code runs on the box, and this app is not connected to it." } as Awaited<ReturnType<typeof boxPost>>;
-    const r = await boxPost(link, `/api/v1/vc/${op}`, { note: this.rel(), ...payload });
+    const r = await boxPost(link, `/api/v1/python/${op}`, { note: this.note, ...payload });
     return r.network ? { ...r, error: "Code runs on the box, and it cannot be reached right now." } : r;
   }
   /** Run these blocks (indexes), or all of them, on the text as it is here, saved or not. */
@@ -143,7 +161,7 @@ export class VcSession {
       for (let first = true; ; first = false) {
         const link = await boxLinkFor(useStore.getState().vaultPath);
         if (!link) return;
-        const s = (await boxGet(link, `/api/v1/vc/state?note=${encodeURIComponent(this.rel())}&after=${first ? -1 : this.v}&resultsV=${this.resultsV}&wait=${first ? 0 : 20000}`, 35_000)) as VcState;
+        const s = (await boxGet(link, `/api/v1/python/state?note=${encodeURIComponent(this.note)}&after=${first ? -1 : this.v}&resultsV=${this.resultsV}&wait=${first ? 0 : 20000}`, 35_000)) as RunState;
         this.keepPictures(s);
         this.v = s.v;
         this.kernel = s.kernel;
@@ -166,18 +184,20 @@ export class VcSession {
     }
   }
   /** A chart that just came over the wire stays on screen as it is when its file name replaces its bytes. */
-  private keepPictures(s: VcState): void {
+  private keepPictures(s: RunState): void {
     for (const r of s.results ?? []) {
       const was = this.live[r.id]?.out.filter((o) => o.type === "image") ?? [];
       r.out.filter((o) => o.type === "image").forEach((o, i) => {
         const b = was[i];
-        if (o.type === "image" && o.file && b?.type === "image" && b.data) this.pictures.set(`${o.file}@${r.at}`, `data:${b.mime};base64,${b.data}`);
+        if (o.type !== "image" || b?.type !== "image") return;
+        if (o.file && b.data) this.pictures.set(`${o.file}@${r.at}`, `data:${b.mime};base64,${b.data}`);
+        if (o.narrow?.file && b.narrow?.data) this.pictures.set(`${o.narrow.file}@${r.at}`, `data:${b.mime};base64,${b.narrow.data}`);
       });
     }
     if (this.pictures.size > 200) for (const k of [...this.pictures.keys()].slice(0, 100)) this.pictures.delete(k);
   }
   /** Where an image output's picture is: the bytes that came with it, this disk's copy, else the box's. */
-  async picture(o: Extract<Output, { type: "image" }>, at: string): Promise<string> {
+  async picture(o: { mime: string; file?: string; data?: string }, at: string): Promise<string> {
     if (o.data) return `data:${o.mime};base64,${o.data}`;
     const k = `${o.file}@${at}`;
     const had = this.pictures.get(k);
@@ -200,7 +220,9 @@ export class VcSession {
       this.results = parseResults(await invoke<string>("read_text_file", { path: `${this.root}/results.jsonl` }));
     } catch { /* never run */ }
     this.loaded = true;
-    if (this.codes.length) this.build();
+    if (!this.codes.length) return;
+    this.build();
+    this.lookFor();
   }
   /** results.jsonl changed underneath (an agent ran it, a sync): the box's word if it answers, else the file. */
   private async refresh(): Promise<void> {
@@ -210,11 +232,11 @@ export class VcSession {
   }
 }
 
-const open = new Map<string, { s: VcSession; n: number; t?: ReturnType<typeof setTimeout> }>();
+const open = new Map<string, { s: NoteSession; n: number; t?: ReturnType<typeof setTimeout> }>();
 /** The note's session, held while something shows it (and a moment longer: the editor and the view swap places). */
-export function holdSession(file: string): { session: VcSession; release: () => void } {
+export function holdSession(file: string): { session: NoteSession; release: () => void } {
   let e = open.get(file);
-  if (!e) open.set(file, (e = { s: new VcSession(file), n: 0 }));
+  if (!e) open.set(file, (e = { s: new NoteSession(file), n: 0 }));
   e.n++;
   clearTimeout(e.t);
   let held = true;
@@ -227,4 +249,4 @@ export function holdSession(file: string): { session: VcSession; release: () => 
     },
   };
 }
-export const sessionOf = (file: string): VcSession | null => open.get(file)?.s ?? null;
+export const sessionOf = (file: string): NoteSession | null => open.get(file)?.s ?? null;

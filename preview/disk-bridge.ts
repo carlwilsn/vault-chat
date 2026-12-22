@@ -2,7 +2,7 @@
 // normally lives in the page's memory; with this, its file commands act on a real directory, so a real agent, a shell or
 // a Python process can work on the same files. Nothing here is imported by the app.
 //
-//   node --import tsx preview/vc-bridge.ts --vault <dir> [--port 18990]
+//   node --import tsx preview/disk-bridge.ts --vault <dir> [--port 18990]
 //   VC_REALBOX=http://127.0.0.1:18990 VC_PREVIEW_BASES='{"disk":{"vaultName":"notes","dirs":[]}}' node preview/serve.mjs --port 18991
 //
 // Served: the vault's file commands (server/commands/fs.ts, the box's own ports, plus the few desktop ones), files as
@@ -11,8 +11,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, watch, writeFileSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { fsCommands } from "../server/commands/fs";
-import { VcRunner } from "../server/vc/runner";
-import { vcRoute } from "../server/vc/routes";
+import { NoteRunner } from "../server/livenote/runner";
+import { pythonRoute } from "../server/livenote/routes";
 
 const arg = (k: string, d?: string) => {
   const i = process.argv.indexOf(`--${k}`);
@@ -92,9 +92,9 @@ const json = (res: ServerResponse, status: number, v: unknown) => {
 const MIME: Record<string, string> = { ".mp4": "video/mp4", ".webm": "video/webm", ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".mp3": "audio/mpeg" };
 
 /** The box's own runner and routes, not a stand-in: what server/http.ts serves, on this folder. */
-const runner = new VcRunner({
-  here: resolve(import.meta.dirname, "../server/vc"),
-  stateDir: resolve(arg("state", join(VAULT, "..", "vc-bridge-state"))!),
+const runner = new NoteRunner({
+  here: resolve(import.meta.dirname, "../server/livenote"),
+  stateDir: resolve(arg("state", join(VAULT, "..", "disk-bridge-state"))!),
   wrote: (_v, paths) => {
     for (const rel of paths) {
       own.set(rel, Date.now()); // announced once, here
@@ -149,12 +149,12 @@ createServer(async (req, res) => {
       const b = readFileSync(p);
       return json(res, 200, { path: relative(VAULT, p), size: b.length, mtimeMs: statSync(p).mtimeMs, base64: b.toString("base64") });
     }
-    if (url.pathname === "/caps") return json(res, 200, ["/api/v1/vault/file", "/api/v1/vc/", ...(ASK ? ["/api/v1/side"] : [])]);
+    if (url.pathname === "/caps") return json(res, 200, ["/api/v1/vault/file", "/api/v1/python/", ...(ASK ? ["/api/v1/side"] : [])]);
     if (url.pathname.startsWith("/api/v1/side")) return await side(req, res, url);
-    const vc = await vcRoute(runner, VAULT, req.method ?? "GET", url, () => body(req));
+    const vc = await pythonRoute(runner, VAULT, req.method ?? "GET", url, () => body(req));
     if (vc) return json(res, vc.status, vc.body);
     json(res, 404, { error: `the bridge has no ${url.pathname}` });
   } catch (e) {
     json(res, 500, { error: typeof e === "string" ? e : String((e as Error)?.message ?? e) });
   }
-}).listen(PORT, "127.0.0.1", () => console.log(`[vc-bridge] http://127.0.0.1:${PORT}  ${VAULT}`));
+}).listen(PORT, "127.0.0.1", () => console.log(`[disk-bridge] http://127.0.0.1:${PORT}  ${VAULT}`));

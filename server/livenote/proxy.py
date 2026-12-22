@@ -1,5 +1,5 @@
 """Inside a note's sandbox there is no network but this: 127.0.0.1:3128, handed byte for byte to the server's proxy over a
-unix socket, which reaches public addresses only (server/vc/runner.ts egress)."""
+unix socket, which reaches public addresses only (server/livenote/runner.ts egress)."""
 import os, socket, threading
 
 

@@ -1,11 +1,12 @@
-// What `![label](…)` shows in a `.vc` note besides an image: a YouTube video, a PDF, a video or sound file, a table file,
+// What `![label](…)` shows in a note besides an image: a YouTube video, a PDF, a video or sound file, a table file,
 // a live HTML page, another note, any text file. The same element in the editor and in the view, used the same way in
 // both: scrolling a PDF or pressing Play never needs a mode. Each loads when it comes near the screen.
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { onFileChanged } from "../changedFiles";
 import { localPathFromUrl, safeUrl } from "../mdPipeline";
 import { useStore } from "../store";
-import { vcText } from "./blocks";
+import { placeOf, vcText } from "./blocks";
+import { applyPlace } from "./place";
 import { vcResolve } from "./paths";
 import { tableNode } from "./resultView";
 
@@ -40,7 +41,7 @@ export function embedKind(src: string): EmbedKind {
   return kind ?? "text";
 }
 /** `"height=640"` or `"640"` in the title. */
-const wanted = (title: string | undefined, d: number) => Math.min(1600, Math.max(80, Number(/(?:^|height=|\s)(\d{2,4})(?:px)?\b/.exec(title ?? "")?.[1]) || d));
+const wanted = (title: string | undefined, d: number) => Math.min(1600, Math.max(80, Number(/(?:^|height=)(\d{2,4})(?:px)?\b(?!%)/.exec(title ?? "")?.[1]) || d));
 export const embedHeight = (kind: EmbedKind, title?: string): number => (kind === "image" ? 260 : kind === "audio" ? 56 : kind === "youtube" ? 409 : wanted(title, kind === "pdf" ? 560 : kind === "table" ? 300 : 360));
 
 const node = (tag: string, cls: string, text?: string) => {
@@ -55,8 +56,9 @@ export function mountEmbed(host: HTMLElement, o: { src: string; alt: string; tit
   const kind = embedKind(o.src);
   const offs: (() => void)[] = [];
   let gone = false;
-  host.classList.add("vc-embed", `vc-embed-${kind}`);
+  host.classList.add("ln-embed", `ln-embed-${kind}`);
   host.dataset.src = o.src;
+  applyPlace(host, placeOf(o.title));
   if (kind !== "image") host.style.minHeight = `${embedHeight(kind, o.title)}px`;
   const vault = useStore.getState().vaultPath;
   const [clean, frag] = (() => {
@@ -66,7 +68,7 @@ export function mountEmbed(host: HTMLElement, o: { src: string; alt: string; tit
   const path = vcResolve(o.file, localPathFromUrl(clean), vault);
   const missing = () => {
     host.style.minHeight = "";
-    host.replaceChildren(node("span", "vc-note vc-missing", `Not found: ${o.src}`));
+    host.replaceChildren(node("span", "ln-note ln-missing", `Not found: ${o.src}`));
     resized();
   };
   const react = async (make: () => Promise<import("react").ReactNode>) => {
@@ -90,7 +92,7 @@ export function mountEmbed(host: HTMLElement, o: { src: string; alt: string; tit
       f.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation allow-popups");
       host.replaceChildren(f);
     } else if (kind === "web") {
-      const a = node("a", "vc-link", o.alt || o.src) as HTMLAnchorElement;
+      const a = node("a", "ln-link", o.alt || o.src) as HTMLAnchorElement;
       a.href = safeUrl(o.src, "href") ?? "#";
       host.style.minHeight = "";
       host.replaceChildren(a);
@@ -135,7 +137,7 @@ export function mountEmbed(host: HTMLElement, o: { src: string; alt: string; tit
       if (!(await exists(path))) return missing();
       await react(async () => {
         const [{ createElement }, { PdfView }] = await Promise.all([import("react"), import("../PdfView")]);
-        return createElement("div", { className: "vc-pdf", style: { height: wanted(o.title, 560) } }, createElement(PdfView, { path, relPath: o.alt || path.split("/").pop() }));
+        return createElement("div", { className: "ln-pdf", style: { height: wanted(o.title, 560) } }, createElement(PdfView, { path, relPath: o.alt || path.split("/").pop() }));
       });
       const page = /(?:^|&)page=(\d+)/.exec(frag)?.[1];
       if (page) useStore.getState().requestScrollAnchor(path, `page=${page}`);
@@ -149,7 +151,7 @@ export function mountEmbed(host: HTMLElement, o: { src: string; alt: string; tit
         try {
           const [{ markdownHtml }, text] = await Promise.all([import("../mdHtml"), invoke<string>("read_text_file", { path: vcText(path) })]);
           if (gone) return;
-          const box = node("div", "vc-note-embed prose-md");
+          const box = node("div", "ln-note-embed prose-md");
           box.style.maxHeight = `${wanted(o.title, 360)}px`;
           box.innerHTML = markdownHtml(text.replace(/^---\n[\s\S]*?\n---\n/, ""), "note"); // the viewer's own sanitised pipeline
           host.style.minHeight = "";
@@ -172,8 +174,8 @@ export function mountEmbed(host: HTMLElement, o: { src: string; alt: string; tit
             (t.firstChild as HTMLElement).style.maxHeight = `${wanted(o.title, 300)}px`;
             host.replaceChildren(t);
           } else {
-            const pre = node("pre", "vc-text", text.length > 50_000 ? `${text.slice(0, 50_000)}\n…` : text);
-            host.replaceChildren(node("div", "vc-note", path.split("/").pop()), pre);
+            const pre = node("pre", "ln-text", text.length > 50_000 ? `${text.slice(0, 50_000)}\n…` : text);
+            host.replaceChildren(node("div", "ln-note", path.split("/").pop()), pre);
           }
           resized();
         } catch {
@@ -184,7 +186,7 @@ export function mountEmbed(host: HTMLElement, o: { src: string; alt: string; tit
       await draw();
     }
   };
-  const start = () => void show().then(resized, (e) => (console.warn("[vc] embed failed:", o.src, e), missing()));
+  const start = () => void show().then(resized, (e) => (console.warn("[note] embed failed:", o.src, e), missing()));
   if (typeof IntersectionObserver === "undefined") start();
   else {
     const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && (io.disconnect(), start()), { rootMargin: "500px 0px" });

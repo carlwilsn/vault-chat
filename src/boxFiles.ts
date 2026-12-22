@@ -7,7 +7,7 @@ import { useStore } from "./store";
 import { boxLinkFor, boxPost, fetchBoxFile } from "./boxChat";
 import { boxSyncNow } from "./vaultSync";
 import { holdBoxCopy } from "./liveReload";
-import { vcText } from "./vc/blocks";
+import { vcText } from "./livenote/blocks";
 import { isUnreadableAsText } from "./fileKind";
 
 export const BOX_PREFIX = "box:";

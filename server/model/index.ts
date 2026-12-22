@@ -2,7 +2,7 @@
 // and its changes, answered by the box with or without a device. The app's controls and the agent's tools both call
 // these actions; a parity test (server/test/model.test.ts) keeps every UI action of a moved noun reachable here.
 //
-// Moved: settings, notes, alerts, pages, workspace, history, jobs, chats, vc. The agent reaches a noun through PluginRead / PluginAct {plugin: "box:<noun>"} (server/boxOffers.ts
+// Moved: settings, notes, alerts, pages, workspace, history, jobs, chats, python. The agent reaches a noun through PluginRead / PluginAct {plugin: "box:<noun>"} (server/boxOffers.ts
 // turns each noun into a box offer); the noun's own tool is gone once it is here.
 import type { JsonSchema } from "../boxOffers";
 import { alertsNoun } from "./alerts";
@@ -12,7 +12,7 @@ import { jobsNoun, type JobsCtl } from "./jobs";
 import { notesNoun } from "./notes";
 import { pagesNoun } from "./pages";
 import { settingsNoun } from "./settings";
-import { vcNoun } from "./vc";
+import { pythonNoun } from "./python";
 import { workspaceNoun } from "./workspace";
 
 export type ActResult = { ok: boolean; text: string };
@@ -45,7 +45,7 @@ export type NounCtx = {
 };
 
 /** Every moved noun. */
-export const nouns = (ctx: NounCtx): Noun[] => [settingsNoun, notesNoun(ctx.vault), alertsNoun(ctx.vault), pagesNoun(ctx.vault), workspaceNoun(ctx), historyNoun(ctx), vcNoun(ctx.vault), ...(ctx.jobs ? [jobsNoun(ctx.jobs)] : []), ...(ctx.chats ? [chatsNoun(ctx.chats)] : [])];
+export const nouns = (ctx: NounCtx): Noun[] => [settingsNoun, notesNoun(ctx.vault), alertsNoun(ctx.vault), pagesNoun(ctx.vault), workspaceNoun(ctx), historyNoun(ctx), pythonNoun(ctx.vault), ...(ctx.jobs ? [jobsNoun(ctx.jobs)] : []), ...(ctx.chats ? [chatsNoun(ctx.chats)] : [])];
 
 export const noun = (id: string, ctx: NounCtx): Noun | null => nouns(ctx).find((n) => n.id === id) ?? null;
 
