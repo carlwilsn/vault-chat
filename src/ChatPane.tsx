@@ -24,6 +24,7 @@ import { MessageBubble } from "./plugins/chat-rows/rows";
 import { PlaceMount, type PluginFallbackInfo } from "./PluginMount";
 import { placeModule } from "./places";
 import { ComposerSlot } from "./ComposerPanel";
+import { chatPlaceOf, scrollToPlace, type ChatPlace } from "./plugins/chat/follow";
 
 // The built-in module(s) of the places below (src/places.ts).
 placeModule(CHAT_PLUGIN, () => chatPlugin.transcript, "transcript");
@@ -32,7 +33,7 @@ placeModule(CHAT_PLUGIN, () => chatPlugin.transcript, "transcript");
 export { MessageBubble };
 
 /** The one moved pane of the main window (ChatPaneHost), its element, and its transcript's last scroll. */
-const chatHost: { active: boolean; el: HTMLDivElement | null; scroll: { top: number; atBottom: boolean } | null } = { active: false, el: null, scroll: null };
+const chatHost: { active: boolean; el: HTMLDivElement | null; scroll: ChatPlace | null } = { active: false, el: null, scroll: null };
 
 function hostElement(): HTMLDivElement {
   if (chatHost.el) return chatHost.el;
@@ -43,7 +44,7 @@ function hostElement(): HTMLDivElement {
   el.addEventListener("scroll", (e) => {
     const t = e.target as HTMLElement;
     if (t instanceof HTMLElement && t.dataset.el === "chat-scroll" && t.isConnected && t.clientHeight > 0) {
-      chatHost.scroll = { top: t.scrollTop, atBottom: t.scrollHeight - t.scrollTop - t.clientHeight < 40 };
+      chatHost.scroll = chatPlaceOf(t);
     }
   }, true);
   chatHost.el = el;
@@ -71,9 +72,12 @@ function ChatPaneSlot() {
     const scroller = el.querySelector<HTMLElement>('[data-el="chat-scroll"]');
     const saved = chatHost.scroll;
     if (scroller && saved) {
-      scroller.scrollTop = saved.atBottom ? scroller.scrollHeight : saved.top;
+      // Following still? The transcript knows (his last move may have come after the place kept).
+      const atBottom = scroller.dataset.follow ? scroller.dataset.follow === "1" : saved.atBottom;
+      if (atBottom) scroller.scrollTop = scroller.scrollHeight;
+      else if (!scrollToPlace(scroller, saved)) scroller.scrollTop = saved.top;
       // Rows rewrap to the new width over the next frame: one at the bottom stays there.
-      if (saved.atBottom) requestAnimationFrame(() => { if (scroller.isConnected) scroller.scrollTop = scroller.scrollHeight; });
+      if (atBottom) requestAnimationFrame(() => { if (scroller.isConnected) scroller.scrollTop = scroller.scrollHeight; });
     }
     return () => {
       if (el.parentNode === slot) slot.removeChild(el);

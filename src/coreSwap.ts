@@ -31,6 +31,8 @@ import { isWebAddress } from "./webPane";
 import { domMeasure, keepColumns, resizeColumns } from "./layoutOps";
 import { restoreChatDock } from "./chatDock";
 import { restoreTiles, snapshotTiles, tilesFromLegacy, type SavedTiles } from "./tiles";
+import { CHAT_REVEAL_EVENT } from "./chatRows";
+import { chatPlaceOf, scrollToPlace, type ChatPlace } from "./plugins/chat/follow";
 import { focusNow, scrollsNow, setFocus, setScrolls, type FocusAt, type ScrollAt } from "./domPlace";
 
 /** index.html reads this key by name before any script loads: keep the two in step. */
@@ -53,7 +55,9 @@ export type SwapState = {
   theme?: Theme;
   vault: string | null;
   conv: string | null;
-  scroll: { top: number; atBottom: boolean } | null;
+  scroll: ChatPlace | null;
+  /** Where each chat tile was, by its chat. */
+  chatScrolls?: (ChatPlace & { chat: string })[];
   draft: { input: string; mentions: unknown[]; images: unknown[]; files: unknown[] } | null;
   panes: { file: string; mode: Pane["mode"]; content: string | null }[];
   split: SplitDirection;
@@ -97,7 +101,37 @@ const ss = (): Storage | null => {
   }
 };
 
-const chatScroller = (): HTMLElement | null => (typeof document !== "undefined" ? (document.querySelector('[data-el="chat-scroll"]') as HTMLElement | null) : null);
+/** The docked chat's scroller (a chat tile's carries its chat: data-chat). */
+const chatScroller = (): HTMLElement | null => (typeof document !== "undefined" ? (document.querySelector('[data-el="chat-scroll"]:not([data-chat])') as HTMLElement | null) : null);
+const tileScrollers = (): HTMLElement[] => (typeof document !== "undefined" ? [...document.querySelectorAll<HTMLElement>('[data-el="chat-scroll"][data-chat]')] : []);
+
+/** Put a chat view back where it was; its row may take some frames to be drawn (until `ms`; Carl's own move ends it). */
+async function placeChat(find: () => HTMLElement | null, at: ChatPlace, frame: () => Promise<void>, ms = SCROLL_TRY_MS): Promise<boolean> {
+  const end = Date.now() + ms;
+  let moved = false;
+  const stop = () => void (moved = true);
+  const evs = ["wheel", "pointerdown", "keydown", "touchstart"] as const;
+  for (const e of evs) document.addEventListener(e, stop, { capture: true });
+  try {
+    for (;;) {
+      const el = find();
+      if (el && (at.atBottom || !at.row)) {
+        el.scrollTop = at.atBottom ? el.scrollHeight : at.top;
+        return true;
+      }
+      if (!moved && el && scrollToPlace(el, at)) return true;
+      if (moved || Date.now() > end) {
+        if (!el || moved) return false;
+        el.scrollTop = at.top;
+        return true;
+      }
+      el?.dispatchEvent(new CustomEvent(CHAT_REVEAL_EVENT, { detail: { index: at.row!.index } }));
+      await frame();
+    }
+  } finally {
+    for (const e of evs) document.removeEventListener(e, stop, { capture: true });
+  }
+}
 
 /** What the window shows now (pure over the store and the DOM; the composer's draft is passed in). */
 export function swapStateNow(draft: SwapState["draft"], now = Date.now()): SwapState {
@@ -109,7 +143,8 @@ export function swapStateNow(draft: SwapState["draft"], now = Date.now()): SwapS
     theme: isTheme(s.theme) ? s.theme : "graphite",
     vault: s.vaultPath,
     conv: s.activeConversationId,
-    scroll: el ? { top: el.scrollTop, atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < 40 } : null,
+    scroll: el ? chatPlaceOf(el) : null,
+    chatScrolls: tileScrollers().map((t) => ({ chat: t.dataset.chat!, ...chatPlaceOf(t) })).filter((t) => !t.atBottom),
     draft,
     panes: s.panes.map((p) => ({ file: p.file, mode: p.mode, content: keepText ? p.content : null })),
     split: s.splitDirection,
@@ -371,11 +406,11 @@ export async function restoreSwapState(st: SwapState, d: RestoreDeps): Promise<s
   }
   if (st.scroll) {
     await d.frame();
-    const el = chatScroller();
-    if (el) {
-      el.scrollTop = st.scroll.atBottom ? el.scrollHeight : st.scroll.top;
-      done.push("scroll");
-    }
+    if (chatScroller() && (await placeChat(chatScroller, st.scroll, d.frame))) done.push("scroll");
+  }
+  if (st.chatScrolls?.length) {
+    const n = (await Promise.all(st.chatScrolls.map((c) => placeChat(() => tileScrollers().find((t) => t.dataset.chat === c.chat) ?? null, c, d.frame)))).filter(Boolean).length;
+    done.push(`chat tiles ${n}/${st.chatScrolls.length}`);
   }
   // Every other scrolled box (the file in the viewer, the tree): what is laid out within the wait goes back before
   // the screen shows; a slower one (a long file still loading) keeps being tried for a moment after.

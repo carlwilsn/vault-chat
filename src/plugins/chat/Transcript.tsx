@@ -31,6 +31,7 @@ import { ChatHeaderSlot } from "../../ChatHeader";
 import { DockHeader } from "./Header";
 import { isPopout } from "../../windowKind";
 import { emitChatEvent, paneScrolled, setPaneScroll } from "./model";
+import { NEAR_BOTTOM, follows, type Place } from "./follow";
 import { scopedState, useChatScope, useScopedStore } from "../../chatScope";
 import { Composer } from "../composer/Composer";
 import { openChatInTileOf } from "../../tiles";
@@ -134,8 +135,36 @@ export function Transcript() {
   const scrollRef = useRef<HTMLDivElement>(null);
   // Track whether the user is pinned near the bottom. If they scroll up
   // mid-stream, stop auto-scrolling so they can read older messages in
-  // peace. Re-pins automatically when they scroll back to the bottom.
+  // peace. Only scrolling back to the bottom or Jump to latest re-pins
+  // (./follow.ts): never a new message, not even his own.
   const pinnedToBottomRef = useRef(true);
+  const placeRef = useRef<Place>({ top: 0, max: 0 });
+  // Something new came in below since he scrolled up: Jump to latest shows until he is back down.
+  const arrivedRef = useRef(false);
+  const pin = (on: boolean) => {
+    pinnedToBottomRef.current = on;
+    // Following, the pane places the scroll itself: the browser's own anchoring would read as the reader moving up.
+    const el = scrollRef.current;
+    if (el && el.dataset.follow !== (on ? "1" : "0")) {
+      el.dataset.follow = on ? "1" : "0";
+      el.style.overflowAnchor = on ? "none" : "auto";
+    }
+    if (on) arrivedRef.current = false;
+  };
+  /** Where the scroller is now, and whether that means the reader let go of the bottom or took hold of it. */
+  const readPlace = (el: HTMLElement) => {
+    const now = { top: el.scrollTop, max: el.scrollHeight - el.clientHeight };
+    pin(follows(pinnedToBottomRef.current, placeRef.current, now));
+    placeRef.current = now;
+  };
+  const showJump = () => {
+    const { top, max } = placeRef.current;
+    setShowJumpToLatest(!pinnedToBottomRef.current && max - top >= NEAR_BOTTOM && (arrivedRef.current || busy || streamingText.length > 0));
+  };
+  const toEnd = (el: HTMLElement) => {
+    el.scrollTop = el.scrollHeight;
+    placeRef.current = { top: el.scrollTop, max: el.scrollHeight - el.clientHeight };
+  };
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const jumpShownRef = useRef(false);
   jumpShownRef.current = showJumpToLatest;
@@ -146,6 +175,7 @@ export function Transcript() {
   const [chatWindow, setChatWindow] = useState({ conv: activeConversationId, count: CHAT_WINDOW });
   const shownCount = chatWindow.conv === activeConversationId ? chatWindow.count : CHAT_WINDOW;
   const windowStartRef = useRef(0);
+  const windowConvRef = useRef(activeConversationId);
   const heightBeforeOlderRef = useRef<number | null>(null);
   useLayoutEffect(() => {
     // Older messages went in above: keep what was on screen where it was.
@@ -155,38 +185,60 @@ export function Transcript() {
     heightBeforeOlderRef.current = null;
     el.scrollTop += el.scrollHeight - before;
   });
-  // The agent's scrollTo (app/chat-rows) asks for a row above the window: draw from it down.
-  useEffect(() => {
-    const onReveal = (e: Event) => {
-      if (foreignRef.current) return;
-      const at = Number((e as CustomEvent<{ index?: number }>).detail?.index);
-      const msgs = useStore.getState().messages;
-      if (!Number.isInteger(at) || at < 0 || at >= msgs.length) return;
-      let n = 0;
-      for (let i = msgs.length - 1; i >= at; i--) if (!msgs[i]!.hidden && !msgs[i]!.waiting) n++;
-      setChatWindow((w) => ({ conv: useStore.getState().activeConversationId, count: Math.max(n, w.conv === useStore.getState().activeConversationId ? w.count : CHAT_WINDOW) }));
-    };
-    window.addEventListener(CHAT_REVEAL_EVENT, onReveal);
-    return () => window.removeEventListener(CHAT_REVEAL_EVENT, onReveal);
-  }, []);
-
   // Every turn runs on the box: no box, nothing to chat with; the box out of
   // reach, the composer is off (with the reason) and the feed retries
   // (src/chatGate.ts: the composer reads the same).
   const { starting, noBox, boxDown, downWhy } = useChatGate();
 
+  // The agent's scrollTo (app/chat-rows) asks for a row above the window: draw from it down. A core swap asks each
+  // chat view for the row that was at its top, on its own scroller (src/coreSwap.ts).
   useEffect(() => {
+    const own = scrollRef.current;
+    const onReveal = (e: Event) => {
+      if (foreignRef.current && e.currentTarget !== own) return;
+      const at = Number((e as CustomEvent<{ index?: number }>).detail?.index);
+      const st = scopedState(useStore.getState(), scopeRef.current);
+      const msgs = st.messages;
+      if (!Number.isInteger(at) || at < 0 || at >= msgs.length) return;
+      let n = 0;
+      for (let i = msgs.length - 1; i >= at; i--) if (!msgs[i]!.hidden && !msgs[i]!.waiting) n++;
+      const conv = st.activeConversationId;
+      setChatWindow((w) => ({ conv, count: Math.max(n, w.conv === conv ? w.count : CHAT_WINDOW) }));
+    };
+    window.addEventListener(CHAT_REVEAL_EVENT, onReveal);
+    own?.addEventListener(CHAT_REVEAL_EVENT, onReveal);
+    return () => {
+      window.removeEventListener(CHAT_REVEAL_EVENT, onReveal);
+      own?.removeEventListener(CHAT_REVEAL_EVENT, onReveal);
+    };
+  }, [starting, noBox]);
+
+  const shownChatRef = useRef({ conv: activeConversationId, count: messages.length });
+  useLayoutEffect(() => {
     const el = scrollRef.current;
+    const was = shownChatRef.current;
+    shownChatRef.current = { conv: activeConversationId, count: messages.length };
     if (!el) return;
-    if (pinnedToBottomRef.current) {
-      // streamingText flushes ~5 Hz. Smooth-scrolling on top of every
-      // flush stacks animations and fights the layout grow, which reads
-      // as stutter. Snap instantly during stream — the eye sees a
-      // smooth flow because tokens land in quick succession.
-      el.scrollTop = el.scrollHeight;
+    if (was.conv !== activeConversationId) {
+      // Another chat opens at its newest message.
+      heldScrollRef.current = null;
+      pin(true);
+      setShowJumpToLatest(false);
+    } else if (el.clientHeight) {
+      // A wheel tick whose scroll event is still on its way counts already.
+      readPlace(el);
+      if (!pinnedToBottomRef.current) {
+        if (messages.length > was.count || streamingText || streamingReasoning || liveTools.length || caption) arrivedRef.current = true;
+        showJump();
+      }
     }
+    // streamingText flushes ~5 Hz. Smooth-scrolling on top of every
+    // flush stacks animations and fights the layout grow, which reads
+    // as stutter. Snap instantly during stream — the eye sees a
+    // smooth flow because tokens land in quick succession.
+    if (pinnedToBottomRef.current) toEnd(el);
     // A call's captions grow word by word with no new message: the thread follows them too.
-  }, [messages, streamingText, liveTools, caption]);
+  }, [activeConversationId, messages, streamingText, streamingReasoning, liveTools, caption]);
 
   // The thread's box shrinks when something appears above the composer (the
   // pinned plan, the subagent strip): stay at the bottom if we were there.
@@ -194,18 +246,12 @@ export function Transcript() {
     const el = scrollRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      if (pinnedToBottomRef.current) el.scrollTop = el.scrollHeight;
+      if (pinnedToBottomRef.current) toEnd(el);
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
-
-  // When the user sends a new message, re-pin so their own turn scrolls
-  // into view even if they had scrolled away during the previous stream.
-  useEffect(() => {
-    pinnedToBottomRef.current = true;
-    setShowJumpToLatest(false);
-  }, [messages.length]);
+    // (The thread is not drawn while the box starts or there is none.)
+  }, [starting, noBox]);
 
   // Pasting an image adds a thumbnail row above the composer, which resizes the thread box
   // (twice: once when the row appears, once when the picture decodes). The thread must stay
@@ -225,8 +271,9 @@ export function Transcript() {
       heldScrollRef.current = null;
       return false;
     }
-    pinnedToBottomRef.current = h.pinned;
+    pin(h.pinned);
     el.scrollTop = h.pinned ? el.scrollHeight : h.top;
+    placeRef.current = { top: el.scrollTop, max: el.scrollHeight - el.clientHeight };
     return true;
   };
   if (!foreign) {
@@ -239,10 +286,8 @@ export function Transcript() {
     if (!el) return;
     paneScrolled();
     if (restoreHeldScroll()) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const atBottom = distanceFromBottom < 40;
-    pinnedToBottomRef.current = atBottom;
-    setShowJumpToLatest(!atBottom && (busy || streamingText.length > 0));
+    readPlace(el);
+    showJump();
     if (el.scrollTop < 400 && windowStartRef.current > 0 && heightBeforeOlderRef.current == null) {
       heightBeforeOlderRef.current = el.scrollHeight;
       setChatWindow({ conv: activeConversationId, count: shownCount + CHAT_WINDOW });
@@ -253,7 +298,7 @@ export function Transcript() {
   const jumpToLatest = () => {
     const el = scrollRef.current;
     if (!el) return;
-    pinnedToBottomRef.current = true;
+    pin(true);
     setShowJumpToLatest(false);
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
     emitChatEvent("jumped");
@@ -269,14 +314,14 @@ export function Transcript() {
       state: () => {
         const el = scrollRef.current;
         const total = visible();
-        const shown = Math.min(total, scrollLive.current.shownCount);
+        const shown = useStore.getState().messages.slice(windowStartRef.current).filter((m) => !m.hidden && !m.waiting).length;
         return { atBottom: el ? el.scrollHeight - el.scrollTop - el.clientHeight < 40 : true, shown, total, older: total - shown, jump: jumpShownRef.current };
       },
       toBottom: () => {
         const el = scrollRef.current;
-        pinnedToBottomRef.current = true;
+        pin(true);
         setShowJumpToLatest(false);
-        if (el) el.scrollTop = el.scrollHeight;
+        if (el) toEnd(el);
       },
       older: (n, top) => {
         const el = scrollRef.current;
@@ -288,7 +333,7 @@ export function Transcript() {
           setChatWindow({ conv, count });
         }
         if (top) {
-          pinnedToBottomRef.current = false;
+          pin(false);
           requestAnimationFrame(() => {
             if (scrollRef.current) scrollRef.current.scrollTop = 0;
           });
@@ -347,7 +392,10 @@ export function Transcript() {
     if (messages[i]!.hidden || messages[i]!.waiting) continue;
     if (++n > shownCount) { windowStart = i + 1; break; }
   }
+  // Scrolled up, the rows above him stay drawn as new ones join below: the window moves on once he is back down.
+  if (!pinnedToBottomRef.current && windowConvRef.current === activeConversationId) windowStart = Math.min(windowStart, windowStartRef.current);
   windowStartRef.current = windowStart;
+  windowConvRef.current = activeConversationId;
 
   return (
     <RowChat.Provider value={activeConversationId ?? ""}>
@@ -358,10 +406,20 @@ export function Transcript() {
       <div
         className="flex-1 min-h-0 overflow-auto px-3 py-4 pb-8 relative"
         data-el="chat-scroll"
+        // As it opens, following; pin() changes both from then on (constants here, so React never writes them again).
+        data-follow="1"
+        style={{ overflowAnchor: "none" }}
+        data-chat={scope ?? undefined}
         ref={scrollRef}
         onScroll={onScroll}
-        onWheel={() => { heldScrollRef.current = null; }}
+        onWheel={(e) => {
+          heldScrollRef.current = null;
+          // Already at the end (the content shrank to it): no scroll event will say he wants to follow again.
+          const el = scrollRef.current;
+          if (e.deltaY > 0 && el && el.scrollHeight - el.clientHeight - el.scrollTop < 1) pin(true);
+        }}
         onTouchStart={() => { heldScrollRef.current = null; }}
+        onPointerDown={() => { heldScrollRef.current = null; }}
       >
         <div className="max-w-[820px] mx-auto space-y-4">
         {messages.length === 0 && !streamingText && boxDown && (
