@@ -1,0 +1,160 @@
+// The preview's local bridge to a REAL folder (dev only; the scenario is `disk`, scenarios/disk.ts). The preview's vault
+// normally lives in the page's memory; with this, its file commands act on a real directory, so a real agent, a shell or
+// a Python process can work on the same files. Nothing here is imported by the app.
+//
+//   node --import tsx preview/vc-bridge.ts --vault <dir> [--port 18990]
+//   VC_REALBOX=http://127.0.0.1:18990 VC_PREVIEW_BASES='{"disk":{"vaultName":"notes","dirs":[]}}' node preview/serve.mjs --port 18991
+//
+// Served: the vault's file commands (server/commands/fs.ts, the box's own ports, plus the few desktop ones), files as
+// bytes, a long poll of changes made by anyone but the page (as the box's file_changed), and the box's `.vc` routes.
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, watch, writeFileSync } from "node:fs";
+import { dirname, extname, join, relative, resolve } from "node:path";
+import { fsCommands } from "../server/commands/fs";
+import { VcRunner } from "../server/vc/runner";
+import { vcRoute } from "../server/vc/routes";
+
+const arg = (k: string, d?: string) => {
+  const i = process.argv.indexOf(`--${k}`);
+  return i >= 0 ? process.argv[i + 1]! : d;
+};
+const VAULT = resolve(arg("vault") ?? ".");
+const PORT = Number(arg("port", "18990"));
+if ([8848, 8857, 1497, 1498, 1499].includes(PORT)) throw new Error("that port is in use by the live box");
+mkdirSync(VAULT, { recursive: true });
+/** The vault's path as the page knows it (preview/runtime/boot.ts vaultPathFor). */
+const PAGE = arg("page", "/home/carl/vaults/notes")!;
+
+const toDisk = (p: unknown) => {
+  const s = String(p ?? "");
+  if (s !== PAGE && !s.startsWith(PAGE + "/")) throw `outside the test vault: ${s}`;
+  const d = resolve(VAULT + s.slice(PAGE.length));
+  if (d !== VAULT && !d.startsWith(VAULT + "/")) throw `outside the test vault: ${s}`;
+  return d;
+};
+const toPage = <T,>(v: T): T => {
+  if (typeof v === "string") return (v.startsWith(VAULT) ? PAGE + v.slice(VAULT.length) : v) as T;
+  if (Array.isArray(v) && typeof v[0] !== "number") return v.map(toPage) as T;
+  if (v && typeof v === "object" && !Array.isArray(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "text" ? x : toPage(x)])) as T;
+  return v;
+};
+
+/** The page's own writes, so the watch does not echo them back. */
+const own = new Map<string, number>();
+const changed: { n: number; rel: string }[] = [];
+let n = 0;
+const waiters = new Set<() => void>();
+watch(VAULT, { recursive: true }, (_e, f) => {
+  const rel = String(f ?? "").replace(/\\/g, "/");
+  if (!rel || rel.startsWith(".git") || Date.now() - (own.get(rel) ?? 0) < 400) return;
+  if (changed.length && changed[changed.length - 1]!.rel === rel && !waiters.size) return;
+  changed.push({ n: ++n, rel });
+  for (const w of [...waiters]) w();
+});
+
+const desktop: Record<string, (a: any) => unknown> = {
+  path_exists: ({ path }) => existsSync(path),
+  create_dir: ({ path }) => void mkdirSync(path, { recursive: true }),
+  rename_path: ({ from, to }) => {
+    if (existsSync(to)) throw `already exists: ${to}`;
+    mkdirSync(dirname(to), { recursive: true });
+    renameSync(from, to);
+    return null;
+  },
+  copy_path: ({ from, to }) => void cpSync(from, to, { recursive: true }),
+  write_binary_file_unique: ({ dir, name, bytes }) => {
+    mkdirSync(dir, { recursive: true });
+    let p = join(dir, name);
+    for (let i = 1; existsSync(p); i++) p = join(dir, name.replace(/(\.[^.]*)?$/, (e: string) => `-${i}${e}`));
+    writeFileSync(p, Buffer.from(bytes));
+    return p;
+  },
+};
+const PATHS = ["path", "from", "to", "dir", "vault", "cwd"];
+function disk(cmd: string, args: Record<string, any>): unknown {
+  const a = { ...args };
+  for (const k of PATHS) if (typeof a[k] === "string") a[k] = toDisk(a[k]);
+  for (const k of ["path", "from", "to"]) if (a[k] && /^(write|delete|edit|rename|copy)/.test(cmd)) own.set(relative(VAULT, a[k]), Date.now());
+  const fn = desktop[cmd] ?? fsCommands[cmd];
+  if (!fn) throw `not a file command: ${cmd}`;
+  return toPage(fn(a as never)) ?? null;
+}
+
+const body = async (req: IncomingMessage) => {
+  const c: Buffer[] = [];
+  for await (const x of req) c.push(x as Buffer);
+  return c.length ? JSON.parse(Buffer.concat(c).toString("utf8")) : {};
+};
+const json = (res: ServerResponse, status: number, v: unknown) => {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(v));
+};
+const MIME: Record<string, string> = { ".mp4": "video/mp4", ".webm": "video/webm", ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".mp3": "audio/mpeg" };
+
+/** The box's own runner and routes, not a stand-in: what server/http.ts serves, on this folder. */
+const runner = new VcRunner({
+  here: resolve(import.meta.dirname, "../server/vc"),
+  stateDir: resolve(arg("state", join(VAULT, "..", "vc-bridge-state"))!),
+  wrote: (_v, paths) => {
+    for (const rel of paths) {
+      own.set(rel, Date.now()); // announced once, here
+      changed.push({ n: ++n, rel });
+    }
+    for (const w of [...waiters]) w();
+  },
+});
+for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => (runner.closeAll(), process.exit(0)));
+
+/** Ctrl+K's side thread. This test instance is signed in to no model, so a request is put in --ask <dir>/<id>.json and
+ *  whoever answers it (an agent beside the preview) writes <id>.answer.json: {text, proposals: [{newText, …}]}. */
+const ASK = arg("ask");
+let asks = 0;
+async function side(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  if (!ASK) return json(res, 503, { error: "no model is signed in on this test instance" });
+  if (req.method === "POST" && url.pathname === "/api/v1/side") {
+    const id = `ask${++asks}-${Date.now()}`;
+    mkdirSync(ASK, { recursive: true });
+    writeFileSync(join(ASK, `${id}.json`), JSON.stringify(await body(req), null, 1));
+    return json(res, 200, { id, v: 0 });
+  }
+  const id = url.pathname.split("/")[4]!;
+  if (req.method === "POST") return json(res, 200, { ok: true });
+  const f = join(ASK, `${id}.answer.json`);
+  for (const t = Date.now(); !existsSync(f) && Date.now() - t < 20_000; ) await new Promise((r) => setTimeout(r, 100));
+  if (!existsSync(f)) return json(res, 200, { text: "", v: 0, done: false });
+  json(res, 200, { v: 1, done: true, error: null, ...JSON.parse(readFileSync(f, "utf8")) });
+}
+
+createServer(async (req, res) => {
+  const url = new URL(req.url ?? "/", "http://x");
+  try {
+    if (url.pathname === "/disk") {
+      const { cmd, args } = await body(req);
+      return json(res, 200, { ok: disk(cmd, args) });
+    }
+    if (url.pathname === "/raw") {
+      const p = toDisk(url.searchParams.get("path"));
+      res.writeHead(200, { "content-type": MIME[extname(p).toLowerCase()] ?? "application/octet-stream" });
+      return void res.end(readFileSync(p));
+    }
+    if (url.pathname === "/watch") {
+      const after = Number(url.searchParams.get("after") ?? -1);
+      if (after < 0) return json(res, 200, { n, paths: [] });
+      if (n <= after) await new Promise<void>((r) => { const w = () => (waiters.delete(w), r()); waiters.add(w); setTimeout(w, 20_000); });
+      return json(res, 200, { n, paths: [...new Set(changed.filter((c) => c.n > after).map((c) => c.rel))] });
+    }
+    if (url.pathname === "/api/v1/vault/file" && req.method === "GET") {
+      const p = resolve(VAULT, url.searchParams.get("path") ?? "");
+      if (!p.startsWith(VAULT + "/") || !existsSync(p)) return json(res, 404, { error: "no such file" });
+      const b = readFileSync(p);
+      return json(res, 200, { path: relative(VAULT, p), size: b.length, mtimeMs: statSync(p).mtimeMs, base64: b.toString("base64") });
+    }
+    if (url.pathname === "/caps") return json(res, 200, ["/api/v1/vault/file", "/api/v1/vc/", ...(ASK ? ["/api/v1/side"] : [])]);
+    if (url.pathname.startsWith("/api/v1/side")) return await side(req, res, url);
+    const vc = await vcRoute(runner, VAULT, req.method ?? "GET", url, () => body(req));
+    if (vc) return json(res, vc.status, vc.body);
+    json(res, 404, { error: `the bridge has no ${url.pathname}` });
+  } catch (e) {
+    json(res, 500, { error: typeof e === "string" ? e : String((e as Error)?.message ?? e) });
+  }
+}).listen(PORT, "127.0.0.1", () => console.log(`[vc-bridge] http://127.0.0.1:${PORT}  ${VAULT}`));

@@ -13,6 +13,7 @@ import { retryScenarios } from "./retry";
 import { markdownScenarios } from "./markdown";
 import { noteWidgetScenarios } from "./noteWidgets";
 import { visualScenarios } from "./visual";
+import { diskScenarios } from "./disk";
 import { liveEditScenarios } from "./liveEdit";
 import { backgroundScenarios } from "./background";
 import { projectFolderScenarios } from "./projectFolders";
@@ -942,4 +943,5 @@ export const scenarios: Scenario[] = [
   ...backgroundScenarios,
   ...projectFolderScenarios,
   ...masterScenarios,
+  ...diskScenarios,
 ];
