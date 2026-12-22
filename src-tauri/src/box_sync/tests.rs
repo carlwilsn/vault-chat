@@ -729,6 +729,30 @@ fn idle_cycle_skips_the_push_and_still_merges() {
     r.done();
 }
 
+/// A commit landing while the push is under way (the box's own hook makes it here) is not taken for one the box has.
+#[cfg(unix)]
+#[test]
+fn a_commit_during_the_push_is_sent_by_the_next_cycle() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = rig("pushrace");
+    let body = format!(
+        "#!/bin/sh\nrm -f \"$0\"\nunset $(git rev-parse --local-env-vars)\ncd '{}' && echo two > a.md && git add a.md && git commit -q -m 'edit a.md'\n",
+        s(&r.laptop)
+    );
+    write(&r.bare, "hooks/post-receive", &body);
+    std::fs::set_permissions(r.bare.join("hooks/post-receive"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    write(&r.laptop, "a.md", "one\n");
+    let rep = r.cycle();
+    assert!(rep.ok, "{:?}", rep.error);
+    let pushed = git(&r.bare, &["rev-parse", "refs/heads/master"]);
+    assert_ne!(r.head(), pushed, "the edit landed during the push");
+    assert_eq!(git(&r.laptop, &["rev-parse", "refs/remotes/box/master"]), pushed);
+    assert_eq!(rep.changes_waiting, 1);
+    assert!(r.cycle().ok);
+    assert_eq!(git(&r.bare, &["rev-parse", "refs/heads/master"]), r.head());
+    r.done();
+}
+
 /// Timing of real cycles on a scratch copy of a vault (never a real one):
 /// `VC_BENCH_VAULT=<copy> VC_BENCH_BOXWC=<clone of its box bare on branch box>
 /// cargo test --lib bench_box_sync -- --ignored --nocapture`. Prints the

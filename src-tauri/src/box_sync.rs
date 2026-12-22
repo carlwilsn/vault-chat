@@ -2046,6 +2046,13 @@ fn cycle(vault: &str, push: bool) -> BoxSyncReport {
             .map(|t| t.elapsed() >= PUSH_VERIFY_EVERY)
             .unwrap_or(true)
     };
+    // The one commit this cycle sends and records as the box's: the app commits edits at any moment, so the branch
+    // read again after the push may name a commit the box never got.
+    let head = format!("refs/heads/{}", cfg.branch);
+    let sending = match run_git(vault, &["rev-parse", "--verify", "-q", &head]) {
+        Ok((o, _, 0)) => o.trim().to_string(),
+        _ => String::new(),
+    };
     // 4a. Files over 50 MB staged since the last upload: their bytes go to the box's LFS store first, and the
     // commits pointing at them wait until they have (never a pointer on the box without its bytes).
     let owed = load_state(vault).lfs_owed;
@@ -2084,15 +2091,20 @@ fn cycle(vault: &str, push: bool) -> BoxSyncReport {
             let mut g = LAST_PUSH.lock().unwrap_or_else(|p| p.into_inner());
             g.get_or_insert_with(HashMap::new).insert(vault.to_string(), Instant::now());
         }
-        let spec = format!("refs/heads/{0}:refs/heads/{0}", cfg.branch);
-        match sg_net(vault, &["push", "--porcelain", BOX_REMOTE, &spec]) {
+        // An empty source would delete the box's branch.
+        let pushed = if sending.is_empty() {
+            Err(format!("git push box {}: no commit to send", cfg.branch))
+        } else {
+            sg_net(vault, &["push", "--porcelain", BOX_REMOTE, &format!("{sending}:{head}")])
+        };
+        match pushed {
             Ok((_, _, 0)) => {
-                let _ = run_git(vault, &["update-ref", &format!("refs/remotes/box/{}", cfg.branch), &format!("refs/heads/{}", cfg.branch)]);
+                let _ = run_git(vault, &["update-ref", &format!("refs/remotes/box/{}", cfg.branch), &sending]);
                 if r.error.is_none() {
                     r.ok = true;
                 }
-                // master is now box/master: nothing waits.
-                r.changes_waiting = 0;
+                // Not always 0: an edit committed during the push waits for the next cycle.
+                r.changes_waiting = changes_waiting(vault);
             }
             Ok((o, e, c)) => {
                 fail(&mut r, full_err(&o, &e, c, &format!("git push box {}", cfg.branch)));
