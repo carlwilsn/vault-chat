@@ -9,7 +9,7 @@ import { useTiles } from "./tiles";
 import { toggleChatsList } from "./chatDock";
 import { shortcutHint } from "./shortcuts";
 import { isPopout } from "./sync";
-import { newChatHere, newChatInTile } from "./chat-controller";
+import { newChatHere, newChatInTile, placeOfChat } from "./chat-controller";
 import { UsagePopover } from "./UsagePopover";
 import { chatModelsNow } from "./chatModels";
 import type { Conversation } from "./conversations";
@@ -41,6 +41,9 @@ export function ChatFooterTools({ ready, archived }: { ready: boolean; archived:
   useLayoutEffect(() => setDomScope(rootRef.current?.closest<HTMLElement>("[data-chat-tile]")?.dataset.chatTile ?? null), []);
   const scope = useChatScope() ?? domScope;
   const tileId = useTiles((t) => (scope ? (t.slots.find((s) => s.content?.type === "chat" && s.content.chatId === scope)?.id ?? null) : null));
+  // Where its New chat goes when dragged out to a tile (src/tileDrag.ts): the same place as a click.
+  const activeId = useScopedStore((s) => s.activeConversationId);
+  const place = placeOfChat(scope ?? activeId ?? "main");
   // The chat list overlay, as Ctrl+Shift+C (one path, src/chatDock.ts).
   const toggleChatsPanel = () => toggleChatsList();
   return (
@@ -63,6 +66,7 @@ export function ChatFooterTools({ ready, archived }: { ready: boolean; archived:
           }}
           disabled={!ready}
           data-el="new-chat"
+          data-place={place === "main" ? "main" : `project-${place}`}
           className="flex items-center gap-1 hover:text-foreground transition-colors disabled:opacity-40"
           title="New chat — a fresh conversation in this project (or the vault's main). Nothing is wiped: this one stays in the list."
         >

@@ -201,8 +201,8 @@ export function pressToDrag(e: { clientX: number; clientY: number; pointerId: nu
 export function startChatRowDrag(titleOf: (id: string) => string): () => void {
   const down = (e: PointerEvent) => {
     const t = e.target as Element | null;
-    // "+ New chat", a project's "+", a project's row: dragged out, a new chat there (a click stays a click).
-    const plus = t?.closest?.<HTMLElement>('[data-el="chats-new-chat"], [data-el="place-new-chat"][data-place]');
+    // "+ New chat" (the list's, or the one under every composer), a project's "+", a project's row: dragged out, a new chat there (a click stays a click).
+    const plus = t?.closest?.<HTMLElement>('[data-el="chats-new-chat"], [data-el="place-new-chat"][data-place], [data-el="new-chat"][data-place]:not(:disabled)');
     const project = !plus && !t?.closest?.('[data-el="project-menu-list"]') ? t?.closest?.<HTMLElement>('[data-el="thread-project"][data-thread]') : null;
     if (plus || project) {
       const thread = plus?.dataset.place ?? project?.dataset.thread ?? "";
