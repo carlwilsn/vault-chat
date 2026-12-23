@@ -33,8 +33,8 @@ if (cmd === "wait") {
   rmSync(at("idle", who), { force: true });
   console.log("NOTHING YET. Run wait again.");
 } else {
-  const id = a[0], input = /^(say|delete|looking|looked-up|opened|found|nothing)$/.test(cmd) ? "" : readFileSync(0, "utf8"), n = (i) => { const v = Number(a[i]); if (!Number.isInteger(v)) throw new Error("line numbers, please"); return v; };
-  const m = cmd === "say" ? { op: "say", text: a.slice(1).join(" ") } : cmd === "looking" ? { op: "looking", text: a.slice(1).join(" ") } : cmd === "looked-up" ? { op: "known" } : cmd === "nothing" ? { op: "nothing" }
+  const id = a[0], input = /^(say|delete|looking|looked-up|opened|found|unused|nothing)$/.test(cmd) ? "" : readFileSync(0, "utf8"), n = (i) => { const v = Number(a[i]); if (!Number.isInteger(v)) throw new Error("line numbers, please"); return v; };
+  const m = cmd === "say" ? { op: "say", text: a.slice(1).join(" ") } : cmd === "looking" ? { op: "looking", text: a.slice(1).join(" ") } : cmd === "looked-up" ? { op: "known" } : cmd === "nothing" ? { op: "nothing" } : cmd === "unused" ? { op: "unused", url: a[1], text: a.slice(2).join(" ") }
     : cmd === "opened" || cmd === "found" ? { op: "looked", how: cmd === "opened" ? "opened" : "search", url: a[1], text: a.slice(2).join(" ") }
     : cmd === "python" ? { op: "python", code: input }
     : cmd === "insert" ? { op: "put", edit: { action: "insert", newText: input, afterLine: n(1) } }
