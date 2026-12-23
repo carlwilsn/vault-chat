@@ -12,6 +12,7 @@ import { holdSession, type NoteSession } from "./session";
 import { isMark, mountValue } from "./values";
 import { longestWord, scopeCss } from "./style";
 import { useStore } from "../store";
+import { NoteAnswers, Question, Waits } from "./Questions";
 
 type Ctx = { file: string; session: NoteSession | null };
 const CodeContext = createContext<Ctx | null>(null);
@@ -29,7 +30,7 @@ export function NoteCode({ file, content, children }: { file: string; content: s
   }, [file, runs]);
   useLayoutEffect(() => session?.setCodes(blocks.map((b) => b.code), blocks.map((b) => b.live)), [session, blocks]);
   const ctx = useMemo(() => ({ file, session: session?.file === file ? session : null }), [session, file]);
-  return <CodeContext.Provider value={ctx}>{children}</CodeContext.Provider>;
+  return <CodeContext.Provider value={ctx}><NoteAnswers file={file} content={content}>{children}</NoteAnswers></CodeContext.Provider>;
 }
 
 const textOf = (n: any): string => (n?.type === "text" ? String(n.value ?? "") : (n?.children ?? []).map(textOf).join(""));
@@ -38,6 +39,7 @@ const textOf = (n: any): string => (n?.type === "text" ? String(n.value ?? "") :
 export function CodePre({ node, children, plain: Plain }: ComponentPropsWithoutRef<"pre"> & { node?: any; plain: ComponentType<any> }) {
   const ctx = useContext(CodeContext);
   const cls = ([] as string[]).concat(node?.children?.[0]?.properties?.className ?? []);
+  if (cls.includes("ln-question")) return <Question id={String(node.children[0].properties.dataAsk ?? "")} body={textOf(node)} />;
   const pre = <Plain node={node}>{children}</Plain>;
   if (!ctx?.session || !cls.includes("ln-run-code")) return pre;
   const at = cls.find((c) => c.startsWith("ln-at-"));
@@ -69,6 +71,11 @@ function Running({ session, code, place, children }: { session: NoteSession; cod
       <div ref={out} data-ln-block className="not-prose" />
     </>
   );
+}
+/** The viewer's `div`: a part of the note that waits for an answer; any other as it is. */
+export function NoteDiv({ node, ...p }: ComponentPropsWithoutRef<"div"> & { node?: any }) {
+  const when = node?.properties?.dataLnWhen;
+  return typeof when === "string" ? <Waits when={when}>{p.children}</Waits> : <div {...p} />;
 }
 /** {{rate:.2f}} in the words (src/livenote/values.ts). */
 export function NoteValue({ value, children }: { value?: unknown; children?: ReactNode }) {

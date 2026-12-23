@@ -30,7 +30,7 @@ import { flipNthTaskCheckbox, localPathFromUrl } from "../../mdPipeline";
 import { hit, shortcutHint } from "../../shortcuts";
 import { NotePre, useNoteSource } from "../../NoteWidget";
 import { isNote, vcRoot } from "../../livenote/blocks";
-import { EmbedImg, CodePre, NoteValue, NoteRunAll } from "../../livenote/View";
+import { EmbedImg, CodePre, NoteDiv, NoteValue, NoteRunAll } from "../../livenote/View";
 import { registerPane, emitPaneEvent } from "./panes";
 import { TileHeadActions, useFileTile } from "../../TileTitle";
 import { isWebAddress } from "../../webPane";
@@ -518,7 +518,7 @@ function FilePane({ paneId }: Props) {
     [],
   );
   const markdownComponents = useMemo(
-    () => ({ a: SafeAnchor, img: NoteEmbedImg, input: renderInput, pre: NoteCodePre, data: NoteValue }),
+    () => ({ a: SafeAnchor, img: NoteEmbedImg, input: renderInput, pre: NoteCodePre, div: NoteDiv, data: NoteValue }),
     [renderInput],
   );
 

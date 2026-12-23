@@ -3,6 +3,7 @@
 // A note with none of these comes out exactly as before.
 import { noteStyle, placeOf, runInfo } from "./blocks";
 import { VALUE } from "./format";
+import { GATE } from "./questions";
 import { proseNumbers, urlKey } from "./trust";
 import { sectionsIn } from "./style";
 
@@ -14,6 +15,10 @@ export function remarkRun() {
       const run = runInfo(`${n.lang} ${n.meta}`), p = run?.place;
       if (run) n.data = { ...n.data, hProperties: { className: ["language-python", "ln-run-code", ...(p ? [`ln-at-${p.side}${p.width ? `-${p.width}` : ""}`] : [])] } };
     }
+    if (n.type === "code" && n.lang === "ask" && n.meta) n.data = { ...n.data, hProperties: { className: ["ln-question"], dataAsk: n.meta.trim() } };
+    // <!-- open after y9 -->: an empty mark, that rehypeNotePage gathers what follows into (a comment itself is dropped).
+    const g = n.type === "html" ? GATE.exec(n.value!.trim()) : null;
+    if (g) Object.assign(n, { type: "paragraph", children: [], value: undefined, data: { hName: "div", hProperties: { dataLnOpen: g[1] ?? "" } } });
     n.children?.forEach(walk);
   };
   return (tree: Node) => walk(tree);
@@ -71,6 +76,18 @@ function values(n: Node, runs: boolean): void {
     });
   });
 }
+/** What stands after an `open after` mark, up to the next one, in one element that waits (Questions.tsx). */
+function gates(list: Node[]): Node[] {
+  const out: Node[] = [];
+  let into: Node[] | null = null;
+  for (const n of list) {
+    const when = n.type === "element" ? n.properties?.dataLnOpen : undefined;
+    if (typeof when !== "string") (into ?? out).push(n);
+    else if (!when) into = null;
+    else out.push({ type: "element", tagName: "div", properties: { dataLnWhen: when }, children: (into = []) });
+  }
+  return out;
+}
 export function rehypeNotePage() {
   return (tree: Node, file: { value?: unknown }) => {
     const kids = tree.children;
@@ -78,7 +95,7 @@ export function rehypeNotePage() {
     values(tree, /^[ \t>]*(?:`{3,}|~{3,})python3? run/m.test(String(file?.value ?? "")));
     if (kids.some((n) => n.type === "element" && aside(n))) tree.children = group(kids);
     const ids = new Set(sectionsIn(noteStyle(String(file?.value ?? ""))?.css ?? ""));
-    if (!ids.size) return;
+    if (!ids.size) return void (tree.children = gates(tree.children!));
     const wrap = (list: Node[]): Node[] => {
       const out: Node[] = [];
       for (let i = 0; i < list.length; i++) {
@@ -94,6 +111,6 @@ export function rehypeNotePage() {
       }
       return out;
     };
-    tree.children = wrap(tree.children!);
+    tree.children = gates(wrap(tree.children!));
   };
 }

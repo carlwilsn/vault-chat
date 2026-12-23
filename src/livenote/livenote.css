@@ -97,3 +97,30 @@ span.ln-placed { display: block; }
 .ln-mark { font-size: 0.72em; color: hsl(var(--muted-foreground)); margin-left: 0.3em; white-space: nowrap; font-style: normal; font-weight: 400; }
 .ln-mark-none { margin: 0; }
 .ln-mark.ln-unsaid { color: hsl(var(--destructive)); white-space: normal; margin-right: 0.3em; }
+
+/* A question in the reading view, and what its answer opens (Questions.tsx): thin rules, no boxes. */
+.ln-ask-box { border-top: 1px solid hsl(var(--border)); border-bottom: 1px solid hsl(var(--border)); margin: 1.6em 0; padding: 0.9em 0 1em; min-height: 40px; }
+.ln-ask-box > div:first-child > :first-child { margin-top: 0; }
+.ln-ask-form { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+.ln-ask-form input, .ln-ask-form textarea { font: inherit; color: inherit; background: none; border: 0; border-bottom: 1.5px solid hsl(var(--foreground) / 0.55); border-radius: 0; padding: 4px 2px; width: 7em; outline: none; }
+.ln-ask-form input[data-kind="formula"] { width: min(24em, 100%); font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 0.92em; }
+.ln-ask-form textarea { flex: 1 1 100%; width: 100%; resize: vertical; }
+.ln-ask-form :is(input, textarea):focus { border-bottom-color: hsl(var(--foreground)); }
+.ln-ask-form button, .ln-ask-mark button { font-size: 0.92em; padding: 4px 14px; border: 1px solid hsl(var(--foreground) / 0.8); border-radius: 6px; cursor: pointer; background: none; color: inherit; }
+.ln-ask-form button:hover, .ln-ask-mark button:hover { background: hsl(var(--foreground) / 0.06); }
+.ln-ask-form .ln-quiet, .ln-quiet { border: 0; padding: 4px 0; font-size: 0.86em; color: hsl(var(--muted-foreground)); background: none; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 0.5px; }
+.ln-quiet:hover { color: hsl(var(--foreground)); }
+.ln-ask-picks { display: flex; flex-direction: column; margin-top: 8px; }
+.ln-ask-picks button { text-align: left; font: inherit; line-height: 1.5; color: inherit; background: none; border: 0; border-top: 1px solid hsl(var(--border) / 0.7); padding: 9px 2px 9px 22px; position: relative; cursor: pointer; }
+.ln-ask-picks button::before { content: "\25CB"; position: absolute; left: 0; color: hsl(var(--muted-foreground)); }
+.ln-ask-picks button:hover:enabled { background: hsl(var(--foreground) / 0.04); }
+.ln-ask-picks button:disabled { cursor: default; color: hsl(var(--muted-foreground)); }
+.ln-ask-picks button[data-is] { color: hsl(var(--foreground)); }
+.ln-ask-picks button[data-is]::before { content: "\2713"; color: hsl(var(--foreground)); }
+.ln-ask-picks button[data-mine]:not([data-is])::before { content: "\00D7"; }
+.ln-ask-picks button[data-mine] { font-weight: 550; }
+.ln-ask-said { margin: 8px 0 0; } .ln-ask-said span { color: hsl(var(--muted-foreground)); }
+.ln-ask-say { margin-top: 10px; } .ln-ask-say > :first-child > :first-child { margin-top: 0; } .ln-ask-say p { margin-top: 0.4em; margin-bottom: 0.4em; }
+.ln-ask-mark { display: flex; gap: 10px; }
+.ln-opened { animation: ln-open 0.35s ease-out; } @keyframes ln-open { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ln-opened { animation: none; } }
