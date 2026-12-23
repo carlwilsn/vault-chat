@@ -57,7 +57,7 @@ test("every app part builds offers (its factory runs), and every part listed in 
 async function boxActions(): Promise<Map<string, Set<string>>> {
   const { boxOffers } = await import("../../server/boxOffers.ts");
   const ctl = new Proxy({}, { get: () => () => ({}) });
-  const all = boxOffers({ vault: makeTempVault("vc-parity-box-"), stateDir: makeTempVault("vc-parity-state-"), jobs: ctl as never, chats: ctl as never });
+  const all = boxOffers({ vault: makeTempVault("vc-parity-box-"), stateDir: makeTempVault("vc-parity-state-"), jobs: ctl as never, chats: ctl as never, apps: ctl as never });
   for (const o of all) {
     watched.set(o.id, typeof o.watch === "function");
     stated.set(o.id, Object.keys(o.state ?? {}).length > 0);

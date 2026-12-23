@@ -1,0 +1,28 @@
+<!doctype html>
+<script type="application/json" id="app">
+{"name":"To do","about":"A short list of things to do","state":"todo.json","icon":"M5 12.5l4.5 4.5L19 7"}
+</script>
+<script id="actions">
+actions({
+  fresh: () => ({ items: [] }),
+  do: {
+    add: { about: "Add a thing to do", args: { text: "text" }, run(s, a, c) { s.items.push({ id: c.id(), text: a.text, done: false }); } },
+    drop: { about: "Take one off the list", args: { id: "text" }, run(s, a) { const i = s.items.findIndex((x) => x.id === a.id); if (i < 0) throw new Error("that one is not on the list"); return `${s.items.splice(i, 1)[0].text} taken off`; } },
+    tick: { about: "Mark one done, or not", args: { id: "text", done: "yes/no" }, run(s, a) { s.items.find((x) => x.id === a.id).done = a.done; } },
+    move: { about: "Put one at another place in the list", args: { id: "text", to: "number" }, run(s, a) { const i = s.items.findIndex((x) => x.id === a.id); s.items.splice(a.to, 0, ...s.items.splice(i, 1)); } },
+    clear: { about: "Take the done ones off the list", args: {}, run(s) { const n = s.items.length; s.items = s.items.filter((x) => !x.done); return `${n - s.items.length} cleared`; } },
+  },
+  read: { glance: { about: "What is left", args: {}, run: (s) => { const l = s.items.filter((x) => !x.done); return l.length ? `${l.length} left. Next: ${l[0].text}` : "Nothing left"; } } },
+});
+</script>
+<style>.done span{color:var(--soft);text-decoration:line-through}</style>
+<script>
+view((s) => html`
+  <form do="add" class="row"><input name="text" placeholder="Add something" class="grow" required><button class="main">Add</button></form>
+  ${s.items.length ? html`<p class="soft">${s.items.filter((x) => x.done).length} of ${s.items.length} done</p>` : ""}
+  <ul class="list" sort="move">${s.items.map((x) => html`
+    <li key="${x.id}" class="${x.done ? "done" : ""}"><input type="checkbox" name="done" do="tick" with="${{ id: x.id }}" ${x.done ? raw("checked") : ""}> <span class="grow">${x.text}</span><button class="bare" do="drop" with="${{ id: x.id }}" title="Take it off">×</button></li>`)}
+  </ul>
+  ${s.items.length ? "" : html`<p class="none">Nothing to do.</p>`}
+  ${s.items.some((x) => x.done) ? html`<button do="clear" class="bare">Clear the done ones</button>` : ""}`);
+</script>

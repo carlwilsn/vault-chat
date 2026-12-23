@@ -54,6 +54,26 @@ function ink(bg: string): string {
   if (!c) return "";
   return 0.299 * Number(c[1]) + 0.587 * Number(c[2]) + 0.114 * Number(c[3]) > 140 ? "#1f1f1f" : "#ececec";
 }
+/** A sheet darker or lighter than the app around it: what the app draws on it (code, tables, borders, the Ctrl+K box) takes
+ *  its colours from the sheet instead of from the app's theme. Weak rules, ahead of the note's own, which win. */
+const TOKENS: Record<"dark" | "light", [string, string][]> = {
+  dark: [["keyword,.hljs-type,.hljs-doctag,.hljs-template-tag", "#ff7b72"], ["title,.hljs-title.function_,.hljs-title.class_", "#d2a8ff"], ["attr,.hljs-number,.hljs-literal,.hljs-operator,.hljs-variable,.hljs-meta,.hljs-selector-class,.hljs-attribute", "#79c0ff"], ["string,.hljs-regexp,.hljs-meta .hljs-string", "#a5d6ff"], ["built_in,.hljs-symbol", "#ffa657"], ["comment,.hljs-code,.hljs-formula", "#9aa4af"], ["name,.hljs-quote,.hljs-selector-tag", "#7ee787"]],
+  light: [["keyword,.hljs-type,.hljs-doctag,.hljs-template-tag", "#d73a49"], ["title,.hljs-title.function_,.hljs-title.class_", "#6f42c1"], ["attr,.hljs-number,.hljs-literal,.hljs-operator,.hljs-variable,.hljs-meta,.hljs-selector-class,.hljs-attribute", "#005cc5"], ["string,.hljs-regexp,.hljs-meta .hljs-string", "#032f62"], ["built_in,.hljs-symbol", "#c24e00"], ["comment,.hljs-code,.hljs-formula", "#5f6a74"], ["name,.hljs-quote,.hljs-selector-tag", "#1f7a36"]],
+};
+function onPaper(paper: string, scope: string): string {
+  const c = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)/.exec(resolved(paper));
+  if (!c) return "";
+  const rgb = [Number(c[1]), Number(c[2]), Number(c[3])], light = ink(paper) === "#1f1f1f";
+  const mix = (p: number) => {
+    const [r, g, b] = rgb.map((v) => (v + ((light ? 0 : 255) - v) * p) / 255) as [number, number, number];
+    const hi = Math.max(r, g, b), lo = Math.min(r, g, b), l = (hi + lo) / 2, d = hi - lo, sat = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
+    const h = !d ? 0 : hi === r ? ((g - b) / d + 6) % 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return `${Math.round(h * 60)} ${Math.round(sat * 100)}% ${(l * 100).toFixed(1)}%`;
+  };
+  const at = `:where(html${light ? ':not([data-theme="light"])' : '[data-theme="light"]'}) ${scope}`, words = light ? "0 0% 12%" : "0 0% 92%";
+  const set: Record<string, string> = { foreground: words, card: mix(light ? 0.02 : 0.06), "card-foreground": words, popover: mix(light ? 0.02 : 0.06), "popover-foreground": words, primary: words, "primary-foreground": mix(0), secondary: mix(0.12), "secondary-foreground": words, accent: mix(0.12), "accent-foreground": words, muted: mix(light ? 0.07 : 0.13), "muted-foreground": mix(0.62), border: mix(light ? 0.16 : 0.28), input: mix(light ? 0.16 : 0.28) };
+  return `${at} :is([data-look-scroll], .cm-editor){${Object.entries(set).map(([k, v]) => `--${k}:${v}`).join(";")}}\n${at} :where(.hljs, pre code, .cm-cb){color:inherit}\n` + TOKENS[light ? "light" : "dark"].map(([k, v]) => `${at} :where(.hljs-${k}){color:${v}}\n`).join("");
+}
 function resolved(color: string): string {
   const e = document.createElement("i");
   e.style.color = color;
@@ -74,6 +94,7 @@ function rules(list: CSSRuleList, scope: string): string {
           const words = all.filter((d) => !d.startsWith("background"));
           if (paper && !r.style.color) words.push(`color:${ink(paper)}`);
           if (back.length) out += `${scope} :is([data-look-scroll], .cm-editor){${back.join(";")}${paper ? `;--ln-paper:${paper}` : ""}}\n`;
+          if (paper) out = onPaper(paper, scope) + out;
           if (words.length) out += `${scope} :is(.prose-md:not(.ln-note-embed), .cm-content){${words.join(";")}}\n`;
           continue;
         }

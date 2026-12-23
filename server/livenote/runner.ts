@@ -4,13 +4,17 @@
 // are there on reopen with no process alive.
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statfsSync, statSync } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { createServer as httpServer, request as httpRequest } from "node:http";
+import { createServer as httpServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { connect, isIPv4, type Server, type Socket } from "node:net";
 import { lookup } from "node:dns/promises";
-import { basename, dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, relative } from "node:path";
+import { isLink, ownDir, putFile, within } from "./within";
 import { dataRoot, hash, knows, wordsOf, matchResults, pageSignatures, parseResults, pythonBlocks, signature, type Kernel, type Names, type Output, type Result, type RunState } from "../../src/livenote/blocks";
+import { given, numbersIn, telling } from "../../src/livenote/trust";
 import { findBwrap } from "../engine/sandbox-build";
 
 export type RunnerOptions = {
@@ -19,14 +23,22 @@ export type RunnerOptions = {
   /** Where the notes' environments live, outside every vault. */
   stateDir: string;
   idleMs?: number;
+  /** What one run may write (5 GB), how long one may go with nobody looking (12 h), and how often that is checked. */
+  diskBytes?: number; awayMs?: number; guardMs?: number;
   /** After the runner wrote files of a note (vault-relative to `vault`): the box's file_changed. */
   wrote?: (vault: string, paths: string[]) => void;
   /** The other vaults on this box: where a note may have been moved or copied from (find). */
   vaults?: () => string[];
   /** Any session moved on (a run queued, output, an end). */
   changed?: () => void;
+  /** May note code reach any public site? Off unless said: only the services connected by name (services). */
+  net?: () => boolean;
+  /** The connected services: `api("weather")` in a note goes to that host, its key added here, outside the sandbox. */
+  services?: () => Record<string, Service>;
 };
-type Job = { id: string; n: number; code: string; names: Names };
+/** `notes`: the notes (vault paths) that may use it; "*": all. `value` never leaves this process but to `host`. */
+export type Service = { host: string; header?: string; value?: string; notes: string[] | "*" };
+type Job = { id: string; n: number; code: string; names: Names; shared?: Record<string, unknown>; from?: Record<string, string> };
 type Live = RunState["live"][string];
 
 /** An import whose package has another name on PyPI. */
@@ -90,11 +102,14 @@ async function publicIp(host: string): Promise<string> {
   return ip; // connected to by address: a second lookup cannot answer something else
 }
 /** An HTTP(S) proxy on a unix socket, the sandbox's only network (server/livenote/proxy.py is its other end). */
-export function egress(sock: string): Server {
+export function egress(sock: string, open: () => boolean = () => false, service: (name: string) => Service | string = () => "no such service", go: typeof httpsRequest = httpsRequest): Server {
   rmSync(sock, { force: true });
   const s = httpServer(async (req, res) => {
     try {
       const u = new URL(req.url ?? "");
+      const named = /^([a-z0-9-]+)\.service$/.exec(u.hostname)?.[1];
+      if (named) return await toService(service(named), named, u, req, res, go);
+      if (!open()) throw new Error("the internet is off for notes");
       if (u.protocol !== "http:") throw new Error("only http and https");
       const up = httpRequest({ host: await publicIp(u.hostname), port: Number(u.port) || 80, path: u.pathname + u.search, method: req.method, headers: { ...req.headers, host: u.host } }, (r) => (res.writeHead(r.statusCode ?? 502, r.headers), r.pipe(res)));
       up.on("error", (e) => (res.headersSent ? res.destroy() : (res.writeHead(502), res.end(e.message))));
@@ -108,6 +123,7 @@ export function egress(sock: string): Server {
     c.on("error", () => {});
     const [host, port] = String(req.url).split(":") as [string, string];
     try {
+      if (!open()) throw new Error("the internet is off for notes");
       const up = connect(Number(port) || 443, await publicIp(host), () => (c.write("HTTP/1.1 200 OK\r\n\r\n"), up.write(head), up.pipe(c), c.pipe(up)));
       up.on("error", () => c.destroy());
       c.on("close", () => up.destroy());
@@ -119,10 +135,46 @@ export function egress(sock: string): Server {
   return s;
 }
 
+const ANSWER_MAX = 20_000_000;
+/** One call to a connected service: to its own host only, over https, the key put in here and taken out of the answer
+ *  (some services echo a request back), so neither the code, a saved result nor a log ever holds it. */
+async function toService(s: Service | string, name: string, u: URL, req: IncomingMessage, res: ServerResponse, go: typeof httpsRequest): Promise<void> {
+  if (typeof s === "string") return void (res.writeHead(403), res.end(s));
+  const { host: _h, authorization: _a, cookie: _c, "proxy-connection": _p, "accept-encoding": _e, ...headers } = req.headers;
+  const up = go({ host: await publicIp(s.host), servername: s.host, port: 443, path: u.pathname + u.search, method: req.method, headers: { ...headers, host: s.host, ...(s.header && s.value ? { [s.header]: s.value } : {}) } }, (r) => {
+    const parts: Buffer[] = [];
+    let n = 0;
+    r.on("data", (d: Buffer) => ((n += d.length) > ANSWER_MAX ? r.destroy(new Error("the answer is over 20 MB")) : parts.push(d)));
+    r.on("error", (e) => (res.writeHead(502), res.end(`${name}: ${e.message}`)));
+    r.on("end", () => {
+      // A redirect would carry the key to another host: it is handed back, not followed.
+      res.writeHead(r.statusCode === undefined || (r.statusCode >= 300 && r.statusCode < 400) ? 502 : r.statusCode, { "content-type": r.headers["content-type"] ?? "text/plain" });
+      res.end(without(Buffer.concat(parts).toString("utf8"), s.value));
+    });
+  });
+  up.on("error", (e) => (res.headersSent ? res.destroy() : (res.writeHead(502), res.end(`${name}: ${without(e.message, s.value)}`))));
+  req.pipe(up);
+}
+/** `text` with every form of the key blacked out: as it is, its bare token ("Bearer x"), url-encoded, base64. */
+export function without(text: string, value: string | undefined): string {
+  if (!value) return text;
+  const forms = [value, ...value.split(/\s+/).filter((x) => x.length >= 8)];
+  for (const f of new Set(forms.flatMap((x) => [x, encodeURIComponent(x), JSON.stringify(x).slice(1, -1), Buffer.from(x).toString("base64")]))) if (f.length >= 6) text = text.split(f).join("[key]");
+  return text;
+}
+
 // ---------------------------------------------------------------- one note's session
 
+/** What a file a block read holds now: its content, or for a big one its size and time. */
+function fileSig(p: string): string {
+  try {
+    const st = statSync(p);
+    return st.size > 20e6 ? `${st.size}:${st.mtimeMs}` : createHash("sha1").update(readFileSync(p)).digest("hex").slice(0, 12);
+  } catch { return "gone"; }
+}
 function savedResults(dir: string): Result[] {
   try {
+    if (isLink(dir) || isLink(join(dir, "results.jsonl"))) return [];
     return parseResults(readFileSync(join(dir, "results.jsonl"), "utf8"));
   } catch {
     return [];
@@ -152,13 +204,19 @@ class Session {
   private idle: ReturnType<typeof setTimeout> | null = null;
   private net: Server | null = null;
   private waiters = new Set<() => void>();
+  /** The page's blocks when it last ran, and when somebody last looked. */
+  private page: string[] = [];
+  private seen = Date.now();
   readonly env: string;
   /** The folder of its results. */
   root: string;
+  /** Where its way out stands (a scratch run has its own beside the note's). */
+  readonly sockDir: string;
   /** `path`: the note, Name.md (or a Name.vc folder). */
-  constructor(public path: string, readonly vault: string, private o: RunnerOptions, private analyze: (codes: string[]) => Promise<Analysis[]>) {
+  constructor(public path: string, readonly vault: string, private o: RunnerOptions, private analyze: (codes: string[]) => Promise<Analysis[]>, /** Tries code beside the note: nothing it gives is kept. */ private scratch = false) {
     this.root = dataRoot(wordsOf(path));
     this.env = join(o.stateDir, "note-env", createHash("sha256").update(path).digest("hex").slice(0, 16));
+    this.sockDir = scratch ? mkdtempSync(join(tmpdir(), "note-try-")) : this.env;
     this.results = this.read();
   }
   /** The file is another one now (the note was renamed, its results came to it). */
@@ -179,6 +237,7 @@ class Session {
     this.o.changed?.();
   }
   wait(after: number, ms: number): Promise<void> {
+    this.seen = Date.now();
     if (this.v > after) return Promise.resolve();
     return new Promise((r) => {
       const w = () => (this.waiters.delete(w), clearTimeout(t), r());
@@ -191,7 +250,7 @@ class Session {
   }
 
   /** Queue blocks of the note as it is now (`codes`: every block, top to bottom; `which`: the ones to run). */
-  async enqueue(codes: string[], which: number[]): Promise<string[]> {
+  async enqueue(codes: string[], which: number[], above = false): Promise<string[]> {
     if (!this.pumping) this.results = this.read(); // a sync or an undo may have changed the file since
     const names = await this.analyze(codes);
     const all = [...this.results, ...Object.entries(this.live).map(([id, l]) => ({ id, n: l.n, code: l.code }))].filter((r, i, l) => l.findIndex((x) => x.id === r.id) === i);
@@ -200,6 +259,8 @@ class Session {
     // The page's order now, for results that moved; blocks gone for good give their results up (an undo re-runs).
     this.results = this.results.filter((r) => ids.includes(r.id)).map((r) => ({ ...r, n: ids.indexOf(r.id) }));
     this.names = names;
+    this.page = codes;
+    if (above) which = this.withAbove(codes, names, which);
     for (const i of which) {
       if (i < 0 || i >= codes.length) continue;
       const id = ids[i]!;
@@ -209,11 +270,21 @@ class Session {
     }
     this.bump();
     // An open page of this note starts following (an agent's run shows as it happens, not at its end).
-    this.o.wrote?.(this.vault, [`${this.root.slice(this.vault.length + 1)}/results.jsonl`]);
+    if (!this.scratch) this.o.wrote?.(this.vault, [`${this.root.slice(this.vault.length + 1)}/results.jsonl`]);
     void this.pump();
     return ids;
   }
   private names: Analysis[] = [];
+  /** These blocks and, before them, the ones above that make a name they read and have not run as they stand now. */
+  private withAbove(codes: string[], names: Analysis[], which: number[]): number[] {
+    const { sigs } = pageSignatures(codes.map((code, i) => ({ code, ...names[i]! }))), all = new Set(which), todo = [...which];
+    for (let i = todo.pop(); i !== undefined; i = todo.pop()) for (const u of names[i]?.uses ?? []) {
+      let k = i - 1;
+      while (k >= 0 && !names[k]!.defs.includes(u)) k--;
+      if (k >= 0 && !all.has(k) && this.origin.get(u) !== sigs[k]) all.add(k), todo.push(k);
+    }
+    return [...all].sort((a, b) => a - b);
+  }
 
   private async pump(): Promise<void> {
     if (this.pumping) return;
@@ -234,6 +305,7 @@ class Session {
   }
 
   private async one(j: Job): Promise<void> {
+    this.job = j;
     const l = (this.live[j.id] = { status: "running", since: Date.now(), out: [], code: j.code, n: j.n } as Live);
     this.stopping = null;
     this.kernel = this.proc ? "busy" : "starting";
@@ -250,10 +322,12 @@ class Session {
       l.since = Date.now();
       this.kernel = "busy";
       this.bump();
+      const guard = this.guard();
       end = await new Promise((done) => {
         this.settle.done = done;
         this.tell({ op: "exec", id: j.id, n: j.n + 1, code: j.code });
       });
+      guard();
     } catch (e) {
       l.out.push({ type: "error", name: (e as { title?: string }).title ?? "Could not run", message: String((e as Error).message ?? e), lines: [], trace: String((e as { trace?: string }).trace ?? "") });
     }
@@ -264,7 +338,9 @@ class Session {
     for (const u of j.names.uses) if (this.origin.has(u)) from[u] = this.origin.get(u)!;
     const sig = signature(j.code, from);
     for (const d of j.names.defs) this.origin.set(d, sig);
-    this.save({ id: j.id, n: j.n, code: j.code, sig, ok: end.ok, ms: end.ms, at: new Date().toISOString(), defs: j.names.defs, uses: j.names.uses, out: l.out });
+    if (end.ok) this.share(j);
+    this.save({ id: j.id, n: j.n, code: j.code, sig, ok: end.ok, ms: end.ms, at: new Date().toISOString(), defs: j.names.defs, uses: j.names.uses, ...(j.from ? { from: j.from } : {}), ...(end.ok && j.shared ? { gives: Object.keys(j.shared) } : {}), out: l.out });
+    this.job = null;
     delete this.live[j.id];
     if (!end.ok) {
       // What waits behind a failure was asked for with it (Run all): it does not run on half a page.
@@ -272,6 +348,31 @@ class Session {
       this.queue = [];
     }
     this.bump();
+  }
+
+  /** While a block runs. Time alone never ends it: a long honest run is fine, and the page says how long it has been. What
+   *  ends it: filling the disk, or half a day with nobody looking. */
+  private guard(): () => void {
+    const pid = this.pid, wrote = new Map<number, number>(), most = this.o.diskBytes ?? 5e9, away = this.o.awayMs ?? 12 * 3600_000;
+    let from = -1;
+    const look = () => {
+      const up = new Map<number, number>();
+      for (const d of readdirSync("/proc")) if (/^\d+$/.test(d)) try { up.set(+d, +/^.*\) \S (\d+)/s.exec(readFileSync(`/proc/${d}/stat`, "utf8"))![1]!); } catch { /* ended */ }
+      const ours = (p: number): boolean => { for (let n = 0; p > 1 && n < 50; n++) { if (p === pid) return true; p = up.get(p) ?? 0; } return false; };
+      for (const p of up.keys()) if (ours(p)) try { const x = readFileSync(`/proc/${p}/io`, "utf8"); wrote.set(p, +/^write_bytes: (\d+)/m.exec(x)![1]! - +/^cancelled_write_bytes: (\d+)/m.exec(x)![1]!); } catch { /* ended */ }
+      const sum = [...wrote.values()].reduce((a, b) => a + b, 0);
+      if (from < 0) from = sum;
+      const d = statfsSync(this.vault), free = d.bavail * d.bsize;
+      if (sum - from > most) this.stop(`It wrote more than ${Math.round(most / 1e8) / 10} GB in one run, so it was stopped before it filled the disk.`);
+      else if (free < 1e9 && sum - from > 1e8) this.stop("The disk is nearly full, so it was stopped.");
+      else if (Date.now() - this.seen > away) this.stop("It ran for half a day with nobody looking, so it was stopped.");
+    };
+    if (process.platform !== "linux") return () => {};
+    this.seen = Date.now();
+    look();
+    const t = setInterval(() => { try { look(); } catch (e) { console.warn("[note] guard:", e); } }, this.o.guardMs ?? 3000);
+    t.unref?.();
+    return () => clearInterval(t);
   }
 
   /** A NameError about something an earlier block makes, in plain words. */
@@ -283,7 +384,35 @@ class Session {
     if (at >= 0 && !this.origin.has(name!)) e.hint = `\`${name}\` is made in an earlier block that has not run since Python started. Run the blocks above first.`;
   }
 
+  private job: Job | null = null;
+  /** What this note shares with others (share() in its code), beside its results. A name no block on the page shares any
+   *  more goes; while a block with share( in it has no good run to go by, what it may have shared stays. */
+  private share(j: Job): void {
+    const values = j.shared ?? {}, others = matchResults(this.page, this.results).flatMap((k, i) => (i === j.n || !/\bshare\s*\(/.test(this.page[i]!) ? [] : [this.results[k]]));
+    const kept = others.some((r) => !r?.gives) ? null : new Set([...others.flatMap((r) => r!.gives!), ...Object.keys(values)]);
+    if (this.scratch || !existsSync(wordsOf(this.path))) return;
+    const f = join(this.root, "shared.json");
+    let had: Record<string, unknown> = {};
+    if (!j.shared && !existsSync(f)) return;
+    ownDir(this.root);
+    if (isLink(f)) rmSync(f);
+    try { had = JSON.parse(readFileSync(f, "utf8")); } catch { /* the first */ }
+    const next = JSON.stringify(Object.fromEntries(Object.entries({ ...had, ...values }).filter(([k]) => !kept || kept.has(k)).sort(([a], [b]) => (a < b ? -1 : 1))));
+    if (next === JSON.stringify(had)) return;
+    putFile(`${f}.tmp`, next);
+    renameSync(`${f}.tmp`, f);
+    this.o.wrote?.(this.vault, [`${this.root.slice(this.vault.length + 1)}/shared.json`]);
+  }
+
   private save(r: Result): void {
+    const old = this.results.find((x) => x.id === r.id);
+    if (old && !r.ok) r.was = old.was; // (a failure says nothing: what the last good run said still stands)
+    else if (old) {
+      const say = (x: Result) => numbersIn(x.out.flatMap((o) => (o.type === "text" ? [o.text] : o.type === "table" ? o.rows.flat() : []))).filter(telling), now = say(r);
+      const was = [...new Set([...say(old), ...(old.was ?? [])])].filter((n) => !given(n, now) && !now.some((x) => given(x, [n]))).slice(0, 300);
+      if (was.length) r.was = was;
+    }
+    if (this.scratch) return void (this.results = [...this.results.filter((x) => x.id !== r.id), r]);
     const dir = join(this.root, "results");
     const wrote = ["results.jsonl"];
     if (!existsSync(wordsOf(this.path))) return void (this.results = [...this.results.filter((x) => x.id !== r.id), r]); // moved or deleted while it ran
@@ -292,8 +421,9 @@ class Session {
       if (o.type !== "image" || !o.data) return o;
       const ext = o.mime === "image/png" ? "png" : o.mime === "image/jpeg" ? "jpg" : "svg";
       const put = (data: string, name: string): string => {
-        mkdirSync(dir, { recursive: true });
-        writeFileSync(join(this.root, name), Buffer.from(data, "base64"));
+        ownDir(this.root);
+        ownDir(dir);
+        putFile(join(this.root, name), Buffer.from(data, "base64"));
         wrote.push(name);
         return name;
       };
@@ -303,12 +433,12 @@ class Session {
     });
     this.results = [...this.results.filter((x) => x.id !== r.id), r].sort((a, b) => a.n - b.n);
     if (!existsSync(wordsOf(this.path))) return; // the note was moved or deleted while it ran
-    mkdirSync(this.root, { recursive: true });
+    ownDir(this.root);
     const tmp = join(this.root, `.results.${process.pid}.tmp`);
-    writeFileSync(tmp, this.results.map((x) => JSON.stringify(x) + "\n").join(""));
+    putFile(tmp, this.results.map((x) => JSON.stringify(x) + "\n").join(""));
     renameSync(tmp, join(this.root, "results.jsonl"));
     const keep = new Set(this.results.flatMap((x) => x.out.flatMap((o) => (o.type === "image" && o.file ? [basename(o.file), ...(o.narrow?.file ? [basename(o.narrow.file)] : [])] : []))));
-    if (existsSync(dir)) for (const f of readdirSync(dir)) if (/^[0-9a-z]+-\d+n?\.(png|jpg|svg)$/.test(f) && !keep.has(f)) rmSync(join(dir, f), { force: true });
+    if (existsSync(dir) && !isLink(dir)) for (const f of readdirSync(dir)) if (/^[0-9a-z]+-\d+n?\.(png|jpg|svg)$/.test(f) && !keep.has(f)) rmSync(join(dir, f), { force: true });
     this.resultsV++;
     const rel = this.root.slice(this.vault.length + 1);
     this.o.wrote?.(this.vault, wrote.map((f) => `${rel}/${f}`));
@@ -343,7 +473,7 @@ class Session {
     p.stdout!.on("data", (d) => (s += d));
     p.on("error", () => {});
     p.on("close", (c) => {
-      if (c === 0 && s.trim() && existsSync(wordsOf(this.path))) (mkdirSync(this.root, { recursive: true }), writeFileSync(join(this.root, "env.txt"), s));
+      if (c === 0 && s.trim() && existsSync(wordsOf(this.path))) (ownDir(this.root), putFile(join(this.root, "env.txt"), s));
     });
   }
 
@@ -368,15 +498,18 @@ class Session {
         if (i.code !== 0) console.warn("[note] env.txt did not install; packages will come as they are imported:", i.err.slice(-300));
       }
     }
-    const sock = join(this.env, "net.sock");
-    const args = sandbox({ here: this.o.here, env: this.env, vault: this.vault, cwd: dirname(this.path) });
-    if (args) this.net = egress(sock);
+    const sock = join(this.sockDir, "net.sock");
+    const args = sandbox({ here: this.o.here, env: this.env, vault: this.vault, cwd: dirname(this.path), also: this.scratch ? this.sockDir : undefined, readonly: this.scratch });
+    if (args) this.net = egress(sock, () => !!this.o.net?.(), (name) => {
+      const s = this.o.services?.()[name], me = this.path.slice(this.vault.length + 1);
+      return !s ? `No service called ${name} is connected.` : s.notes !== "*" && !s.notes.includes(me) ? `This note is not allowed to use ${name}.` : s;
+    });
     const cmd = [...(args ?? []), py, "-u", join(this.o.here, "kernel.py")];
     const p = (this.proc = spawn(cmd[0]!, cmd.slice(1), {
       cwd: dirname(this.path),
       detached: true,
       stdio: ["pipe", "pipe", "pipe"],
-      env: { PATH: `${join(this.env, "bin")}:/usr/bin:/bin`, HOME: "/tmp", LANG: "C.UTF-8", MPLBACKEND: "module://note_backend", MPLCONFIGDIR: "/tmp/mpl", PYTHONPATH: this.o.here, PYTHONDONTWRITEBYTECODE: "1", LD_LIBRARY_PATH: wheelLibs(), NOTE_FONT: chartFont(), ...(args ? { NOTE_PROXY_SOCK: sock } : {}), ...(process.env.SSL_CERT_FILE ? { SSL_CERT_FILE: process.env.SSL_CERT_FILE } : existsSync("/etc/ssl/certs/ca-certificates.crt") ? { SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt" } : {}) },
+      env: { PATH: `${join(this.env, "bin")}:/usr/bin:/bin`, HOME: "/tmp", LANG: "C.UTF-8", MPLBACKEND: "module://note_backend", MPLCONFIGDIR: "/tmp/mpl", PYTHONPATH: this.o.here, PYTHONDONTWRITEBYTECODE: "1", LD_LIBRARY_PATH: wheelLibs(), NOTE_FONT: chartFont(), NOTE_VAULT: this.vault, ...(args ? { NOTE_PROXY_SOCK: sock } : {}), ...(process.env.SSL_CERT_FILE ? { SSL_CERT_FILE: process.env.SSL_CERT_FILE } : existsSync("/etc/ssl/certs/ca-certificates.crt") ? { SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt" } : {}) },
     }));
     this.pid = p.pid ?? 0;
     let buf = "", err = "";
@@ -417,6 +550,12 @@ class Session {
     if (m.ev === "ready") return (this.python = m.python), this.ready?.();
     if (m.ev === "missing") return this.settle.missing?.(m.names);
     if (m.ev === "done") return this.settle.done?.({ ok: m.ok, ms: m.ms });
+    if (m.ev === "share" && this.job?.id === m.id) return void (this.job!.shared = { ...this.job!.shared, ...m.values });
+    if (m.ev === "read" && this.job?.id === m.id) {
+      for (const p of (m.files as string[]).slice(0, 200)) if (typeof p === "string" && within(this.vault, p)) this.job!.from = { ...this.job!.from, [relative(this.vault, p)]: fileSig(p) };
+      return;
+    }
+    if (m.ev === "used" && this.job?.id === m.id) return void (this.job!.from = { ...this.job!.from, [m.note]: hash(m.text) });
     const l = this.live[m.id];
     if (m.ev !== "out" || !l) return;
     const o = m.out as Output, last = l.out[l.out.length - 1];
@@ -446,7 +585,7 @@ class Session {
     this.queue = [];
     this.note = why;
     const p = this.proc;
-    if (this.pumping) this.stopping = "Python was restarted";
+    if (this.pumping) this.stopping = why;
     if (p?.pid) try { process.kill(-p.pid, "SIGKILL"); } catch { /* gone */ }
     // Gone at once, not when the exit is heard: a run asked for right after starts a new process.
     if (p) this.gone(why);
@@ -476,7 +615,7 @@ function sigint(pid: number): void {
 /** The sandbox the code runs in: it sees the vault (it can read and write there, as Carl's own scripts would), its
  *  packages and the system's libraries; not the home, the keys, other vaults, the vault's history or chats, the box's
  *  server or the local network. Null: no bubblewrap here (not Linux): the caller says so. */
-export function sandbox(o: { here: string; env: string; vault: string; cwd: string }): string[] | null {
+export function sandbox(o: { here: string; env: string; vault: string; cwd: string; /** One more folder it sees. */ also?: string; /** The vault cannot be written (a scratch run). */ readonly?: boolean }): string[] | null {
   const bw = findBwrap();
   if (!bw) {
     if (process.env.VC_SANDBOX_UNSAFE === "1") return null;
@@ -485,9 +624,9 @@ export function sandbox(o: { here: string; env: string; vault: string; cwd: stri
   const ro = ["/nix", "/usr", "/bin", "/lib", "/lib64", "/etc/ssl", "/etc/static", "/etc/profiles", "/run/current-system", "/etc/fonts", "/etc/localtime"].filter((d) => existsSync(d));
   const hidden = [".git", ".vault-chat"].map((d) => join(o.vault, d)).filter((d) => existsSync(d) && statSync(d).isDirectory());
   return [
-    bw, "--unshare-all", "--die-with-parent", "--new-session", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+    bw, "--unshare-all", "--die-with-parent", "--new-session", "--proc", "/proc", "--dev", "/dev", "--size", "2000000000", "--tmpfs", "/tmp",
     ...ro.flatMap((d) => ["--ro-bind", d, d]),
-    "--bind", o.vault, o.vault, ...hidden.flatMap((d) => ["--tmpfs", d]),
+    o.readonly ? "--ro-bind" : "--bind", o.vault, o.vault, ...(o.also ? ["--ro-bind", o.also, o.also] : []), ...hidden.flatMap((d) => ["--tmpfs", d]),
     "--ro-bind", o.env, o.env, "--ro-bind", o.here, o.here,
     "--chdir", o.cwd, "--",
   ];
@@ -568,10 +707,10 @@ export class NoteRunner {
   }
 
   /** Run blocks of a note: `codes` as the editor has them, or (an agent) the file's own; `which`: indexes, or "all". */
-  async run(vault: string, root: string, codes: string[] | null, which: number[] | "all"): Promise<{ ids: string[]; v: number }> {
+  async run(vault: string, root: string, codes: string[] | null, which: number[] | "all", above = false): Promise<{ ids: string[]; v: number }> {
     const c = codes ?? pythonBlocks(readFileSync(wordsOf(root), "utf8")).map((b) => b.code);
     const s = this.session(vault, root);
-    const ids = await s.enqueue(c, which === "all" ? c.map((_, i) => i) : which);
+    const ids = await s.enqueue(c, which === "all" ? c.map((_, i) => i) : which, above);
     return { ids, v: s.v };
   }
   /** The note as an agent reads it after a run: each block's state in words, images by file. */
@@ -590,6 +729,78 @@ export class NoteRunner {
         return { block: i + 1, line: b.line, state: r.sig !== sigs[i] ? "out of date" : r.ok ? "ok" : "failed", ms: r.ms, out: r.out.map(brief) };
       }),
     };
+  }
+  /** Code tried beside a note (an agent finding its answer): the note's own blocks first, then it, in a process of its
+   *  own that is ended after. Nothing is saved and the note's variables are untouched. */
+  async try(vault: string, note: string, codes: string[], code: string, ms = 60_000): Promise<unknown> {
+    const s = new Session(note, vault, { ...this.o, wrote: undefined, changed: undefined }, (c) => this.analyze(c), true);
+    s.results = [];
+    const end = setTimeout(() => s.stop(`It took over ${ms / 1000} s.`), ms);
+    try {
+      await s.enqueue([...codes, code], [...codes.keys(), codes.length]);
+      while (Object.keys(s.live).length) await s.wait(s.v, 10_000);
+      const r = s.results.find((x) => x.n === codes.length), bad = s.results.find((x) => !x.ok);
+      return r ? { ok: r.ok, ms: r.ms, out: r.out.map(brief) } : { ok: false, error: `block ${(bad?.n ?? 0) + 1} of the note failed first`, out: bad?.out.map(brief) };
+    } finally {
+      clearTimeout(end);
+      s.stop();
+      rmSync(s.sockDir, { recursive: true, force: true });
+    }
+  }
+
+  // ---- notes that stand on other notes (use("Prices") in one, share(…) in the other)
+
+  /** Every note here that used another, and what it had from it. */
+  private async links(vault: string): Promise<Map<string, Record<string, string>>> {
+    const out = new Map<string, Record<string, string>>(), todo = [vault];
+    for (let n = 0; todo.length && n < 30_000; n++) {
+      const dir = todo.pop()!;
+      for (const k of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+        if (!k.isDirectory() || k.name.startsWith(".") || k.name === "node_modules") continue;
+        const p = join(dir, k.name);
+        if (!k.name.endsWith(".files")) { todo.push(p); continue; }
+        const from = Object.assign({}, ...savedResults(p).map((r) => r.from ?? {})) as Record<string, string>;
+        if (Object.keys(from).length && existsSync(`${p.slice(0, -6)}.md`)) out.set(`${p.slice(vault.length + 1, -6)}.md`, from);
+      }
+    }
+    return out;
+  }
+  private sharedNow(vault: string, note: string): string {
+    if (!/\.md$/i.test(note) || existsSync(join(vault, note)) && !existsSync(join(dataRoot(join(vault, note)), "shared.json"))) return within(vault, join(vault, note)) ? fileSig(join(vault, note)) : "";
+    const f = join(dataRoot(join(vault, note)), "shared.json");
+    if (!within(vault, f) || isLink(f)) return "";
+    try { return hash(readFileSync(f, "utf8")); } catch { return ""; }
+  }
+  /** What this note stands on and what stands on it, nearest first; `stale`: something under it changed since it ran. */
+  async network(vault: string, note: string): Promise<{ uses: { note: string; stale: boolean }[]; usedBy: { note: string; stale: boolean }[] }> {
+    const all = await this.links(vault), me = note.slice(vault.length + 1);
+    const memo = new Map<string, boolean>();
+    const stale = (n: string): boolean => {
+      if (memo.has(n)) return memo.get(n)!;
+      memo.set(n, false); // (a circle ends here)
+      const v = Object.entries(all.get(n) ?? {}).some(([o, h]) => this.sharedNow(vault, o) !== h || stale(o));
+      memo.set(n, v);
+      return v;
+    };
+    const usedBy: string[] = [];
+    for (let at = [me]; at.length; ) {
+      at = [...all].filter(([n, f]) => n !== me && !usedBy.includes(n) && at.some((x) => x in f)).map(([n]) => n);
+      usedBy.push(...at);
+    }
+    return { uses: Object.entries(all.get(me) ?? {}).map(([n, h]) => ({ note: n, stale: this.sharedNow(vault, n) !== h || stale(n) })), usedBy: usedBy.map((n) => ({ note: n, stale: stale(n) })) };
+  }
+  /** Run again every note that stands on this one and is out of date, each after what it stands on. */
+  async update(vault: string, note: string): Promise<{ ran: string[]; failed: string[] }> {
+    const ran: string[] = [], failed: string[] = [];
+    for (;;) {
+      const all = await this.links(vault), { usedBy } = await this.network(vault, note);
+      const next = usedBy.find((n) => n.stale && !ran.includes(n.note) && !failed.includes(n.note) && !Object.keys(all.get(n.note)!).some((o) => usedBy.some((x) => x.note === o && x.stale && !failed.includes(o) && !ran.includes(o))));
+      if (!next) return { ran, failed };
+      const p = join(vault, next.note);
+      await this.run(vault, p, null, "all");
+      const r = (await this.report(vault, p)) as { blocks: { state: string }[] };
+      (r.blocks.some((b) => b.state === "failed") ? failed : ran).push(next.note);
+    }
   }
   /** Results left behind when something else than the app moved, renamed or copied this note: the ones that know its code,
    *  in this vault or another one here. The old note is gone: they move; it is still there: they are copied. */
@@ -619,6 +830,7 @@ export class NoteRunner {
     }
     if (!best || !existsSync(wordsOf(note))) return false;
     // (what stood here knew none of this code: another note's, whose name this one took)
+    if (isLink(mine)) rmSync(mine);
     rmSync(join(mine, "results.jsonl"), { force: true });
     rmSync(join(mine, "results"), { recursive: true, force: true });
     if (best.gone && !existsSync(mine)) renameSync(best.dir, mine);

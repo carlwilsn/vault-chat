@@ -108,6 +108,8 @@ export const SHORTCUTS = [
       "src/TileArea.tsx",
       "src/tileDrag.ts",
       "src/ui.tsx",
+      "src/apps/AppMenu.tsx",
+      "src/apps/base.ts",
     ],
   },
 
@@ -121,6 +123,9 @@ export const SHORTCUTS = [
   { id: "code.out", keys: ["Mod+Enter"], label: "Write on below", group: "Editing", where: "a note's code block (Enter on its second empty last line does it too)", files: ["src/codeBlocks.ts"] },
   { id: "code.keys", keys: ["Enter", "Backspace", "Delete", "Mod+/", "Mod+A"], label: "Edit code", group: "Editing", where: "a note's code block: new line, join lines, comment, select the code", files: ["src/codeBlocks.ts"] },
   { id: "code.language", keys: ["Enter", "Esc"], label: "Set / keep language", group: "Editing", where: "a code block's language box", files: ["src/codeBlocks.ts"] },
+  { id: "app.ask", keys: ["Mod+K"], label: "Ask this app", group: "Editing", where: "inside an app", files: ["src/apps/base.ts"] },
+  { id: "app.undo", keys: ["Mod+Z"], label: "Undo in this app", group: "Editing", where: "inside an app, no field with the cursor", files: ["src/apps/base.ts"] },
+  { id: "app.send", keys: ["Enter", "Mod+Enter"], label: "Send a form", group: "Editing", where: "inside an app: a field, the question box (Mod+Enter in a field of several lines)", files: ["src/apps/base.ts"] },
   { id: "edit.mode", keys: ["Mod+E"], label: "Edit / view", group: "Editing", where: "an open file", files: ["src/App.tsx"] },
   { id: "edit.marquee", keys: ["Mod+M"], label: "Capture a region", group: "Editing", where: "a PDF, HTML page or image", files: ["src/plugins/viewer/Pane.tsx"] },
   { id: "edit.confirm", keys: ["Enter"], label: "Confirm a name", group: "Editing", where: "rename, new project, a key", files: ["src/plugins/filetree/Tree.tsx", "src/plugins/chats/ChatsList.tsx", "src/NewProjectForm.tsx", "src/plugins/vaults/Picker.tsx", "src/ProjectChip.tsx", "src/plugins/settings/Pane.tsx", "src/SearchPicker.tsx", "src/ClaudeCodeSignIn.tsx"] },

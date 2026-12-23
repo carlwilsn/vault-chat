@@ -1,0 +1,92 @@
+<!doctype html>
+<script type="application/json" id="app">
+{"name":"Doom","about":"Doom, with the free Freedoom levels","state":"saves.json","files":["doom.wasm","freedoom1.wad"],"icon":"M12 3a8 8 0 0 0-8 8c0 3 1.5 4.5 3 5.5V20h10v-3.5c1.5-1 3-2.5 3-5.5a8 8 0 0 0-8-8zM8.5 11h.01M15.5 11h.01M10 20v-3M14 20v-3","fill":true,"height":460}
+</script>
+<script id="actions">
+const DOES = ["forward", "back", "left", "right", "step left", "step right", "fire", "use", "run", "map", "menu"];
+actions({
+  fresh: () => ({ saves: {}, keys: { w: "forward", s: "back", a: "step left", d: "step right", e: "use", f: "fire" } }),
+  do: {
+    save: { about: "Keep a saved game (the game does this itself)", args: { slot: "number", data: "text: base64" }, run(s, a, c) { let name = ""; for (const ch of a.data.slice(0, 32).match(/.{4}/g) ?? []) for (let n = [...ch].reduce((v, x) => v * 64 + "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".indexOf(x), 0), i = 16; i >= 0; i -= 8) name += String.fromCharCode((n >> i) & 255); s.saves[a.slot] = { name: name.split("\0")[0], at: c.now, data: a.data }; } },
+    forget: { about: "Delete a saved game", args: { slot: "number" }, run(s, a) { delete s.saves[a.slot]; } },
+    key: { about: "What a letter key does in the game; the arrows, Ctrl (fire) and Space (use) always work", args: { key: "text: one letter", does: `text?: ${DOES.join(", ")}; left out: nothing` }, run(s, a) { if (a.does && !DOES.includes(a.does)) throw new Error(`a key can be: ${DOES.join(", ")}`); const k = a.key.toLowerCase().slice(0, 1); if (a.does) s.keys[k] = a.does; else delete s.keys[k]; } },
+  },
+  read: {
+    saves: { about: "The saved games and the keys", args: {}, run: (s) => ({ saves: Object.entries(s.saves).map(([slot, x]) => ({ slot: +slot, name: x.name, at: when(x.at) })), keys: s.keys }) },
+    glance: { about: "The last saved game", args: {}, run(s) { const l = Object.values(s.saves).sort((a, b) => b.at - a.at)[0]; return l ? `Last saved: ${l.name}` : "No saved game yet"; } },
+  },
+});
+</script>
+<style>
+#app{background:#000;color:#ddd}
+#screen{flex:1;min-height:0;display:grid;place-items:center;position:relative}
+canvas{display:block;image-rendering:pixelated;outline:0;cursor:pointer}
+#play{position:absolute;inset:0;margin:auto;width:max-content;height:max-content;background:#000c;border-color:#fff6;color:#fff;padding:9px 18px;font-size:15px}
+#foot{padding:6px 14px 8px;font-size:12px;color:#999;text-align:center;text-wrap:balance}
+</style>
+<script>
+let game = null, loading = false;
+view((s, ui) => html`<div id="screen"><canvas id="c" keep tabindex="0" width="640" height="400"></canvas><button id="play" ${ui.on ? raw("hidden") : ""}>Play</button></div>
+  <div id="foot"><span id="how" keep>Arrows or WASD to move, F or Ctrl to fire, E or Space to open doors, Esc for the menu. No sound.</span></div>`);
+const el = (id) => document.getElementById(id), note = (t) => { el("play").hidden = !t; if (t) el("play").textContent = t; };
+function fit() { const b = el("screen").getBoundingClientRect(), w = Math.min(b.width, (b.height * 4) / 3); el("c").style.width = `${w}px`; el("c").style.height = `${(w * 3) / 4}px`; }
+after(fit); on("resize", fit);
+const b64 = (u) => { let s = ""; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode(...u.subarray(i, i + 32768)); return btoa(s); };
+const un64 = (t) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
+// Doom's clock stands still while the game is out of sight, and runs on within a step (its screen wipe waits for it).
+let past = 0, from = 0, inStep = false;
+const clock = () => past + (inStep ? performance.now() - from : 0);
+async function start() {
+  if (game || loading) return;
+  loading = true; note("Loading, 33 MB");
+  try {
+    const [code, wad] = await Promise.all([app.bytes("doom.wasm"), app.bytes("freedoom1.wad")]);
+    const g = el("c").getContext("2d"); let mem, img, pix;
+    const said = (p, n) => new TextDecoder().decode(new Uint8Array(mem.buffer, p, n));
+    let last = "";
+    const { instance } = await WebAssembly.instantiate(code, {
+      loading: {
+        onGameInit(w, h) { el("c").width = w; el("c").height = h; img = g.createImageData(w, h); pix = new Uint32Array(img.data.buffer); },
+        wadSizes(n, all) { const d = new DataView(mem.buffer); d.setInt32(n, 1, true); d.setUint32(all, wad.byteLength, true); },
+        readWads(to, sizes) { new Uint8Array(mem.buffer, to, wad.byteLength).set(new Uint8Array(wad)); new DataView(mem.buffer).setInt32(sizes, wad.byteLength, true); },
+      },
+      ui: { drawFrame(p) { const f = new Uint32Array(mem.buffer, p, pix.length); for (let i = 0; i < f.length; i++) { const v = f[i]; pix[i] = 0xff000000 | ((v & 255) << 16) | (v & 0xff00) | ((v >> 16) & 255); } g.putImageData(img, 0, 0); } },
+      runtimeControl: { timeInMilliseconds: () => BigInt(Math.trunc(clock())) },
+      console: { onInfoMessage() {}, onErrorMessage(p, n) { last = said(p, n); } },
+      gameSaving: {
+        sizeOfSaveGame: (i) => (app.state.saves[i] ? un64(app.state.saves[i].data).length : 0),
+        readSaveGame(i, to) { const b = un64(app.state.saves[i].data); new Uint8Array(mem.buffer, to, b.length).set(b); return b.length; },
+        writeSaveGame(i, p, n) { app.do("save", { slot: i, data: b64(new Uint8Array(mem.buffer, p, n).slice()) }).catch((e) => say(`Not saved: ${e.message}`)); return n; },
+      },
+    });
+    mem = instance.exports.memory;
+    const step = (f) => { from = performance.now(); inStep = true; try { f(); } catch (e) { throw new Error(last || e.message); } finally { past = clock(); inStep = false; } };
+    step(() => instance.exports.initGame());
+    game = { x: instance.exports, step, frames: 0 }; window.game = game;
+    set({ on: true }); note(""); el("c").focus();
+    let due = 0;
+    frame((dt) => { due += dt; past += Math.min(dt, 100); if (due < 1000 / 36) return; due = Math.min(due - 1000 / 35, 30); step(() => game.x.tickGame()); game.frames++; });
+  } catch (e) { note("Play"); say(/there is no/.test(e.message) ? "Doom’s two files are not beside this app: doom.wasm and freedoom1.wad" : `Doom did not start: ${e.message}`, { ms: 9000 }); }
+  loading = false;
+}
+const FIXED = { ArrowLeft: "LEFTARROW", ArrowRight: "RIGHTARROW", ArrowUp: "UPARROW", ArrowDown: "DOWNARROW", Control: "FIRE", " ": "USE", Shift: "SHIFT", Tab: "TAB", Escape: "ESCAPE", Enter: "ENTER", Backspace: "BACKSPACE", Alt: "ALT" };
+const NAMED = { forward: "UPARROW", back: "DOWNARROW", left: "LEFTARROW", right: "RIGHTARROW", "step left": "STRAFE_L", "step right": "STRAFE_R", fire: "FIRE", use: "USE", run: "SHIFT", map: "TAB", menu: "ESCAPE" };
+let entered = 0;
+const press = (e, down) => {
+  if (!game || e.metaKey) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key, out = [], own = FIXED[k] ?? NAMED[app.state.keys[k]];
+  if (own) out.push(game.x[`KEY_${own}`].value);
+  // A letter is also itself, for a saved game's name (Esc, Enter, Enter, then it is typed). In the menus before that a
+  // letter with a job does only the job: Doom takes "s" there as a jump to Save.
+  if (down && !e.repeat) entered = k === "Escape" ? 0 : k === "Enter" ? entered + 1 : entered;
+  if (k.length === 1 && k !== " " && (!own || entered >= 2 || !down)) out.push(k.charCodeAt(0));
+  if (/^F\d+$/.test(k) || !out.length) return;
+  e.preventDefault(); e.stopPropagation();
+  for (const c of out) down ? game.x.reportKeyDown(c) : game.x.reportKeyUp(c);
+};
+on("keydown", "#c", (_, e) => press(e, true)); on("keyup", "#c", (_, e) => press(e, false));
+on("blur", "#c", () => { if (game) for (const n of Object.keys(FIXED)) game.x.reportKeyUp(game.x[`KEY_${FIXED[n]}`].value); });
+on("click", "#play", start); on("click", "#c", () => el("c").focus());
+// In a tile it starts by itself; in a note it waits to be asked (it is 33 MB).
+set({ on: null }); if (app.where !== "note") start();
+</script>

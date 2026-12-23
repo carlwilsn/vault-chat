@@ -1,0 +1,44 @@
+import { expect, test } from "vitest";
+import { answered, given, guessesOf, linksIn, lostClashes, lostGuesses, numbersIn, setNumbers, telling, twice, unheld } from "./trust";
+const code = (c: string) => `\`\`\`python run\n${c}\n\`\`\``;
+test("a guess stays a guess through a rewrite", () => {
+  const was = `A motel is [$127](guess "one room").\n${code("motel = 127  # guess\nrate = 55")}`;
+  expect(lostGuesses(was, "A motel is $127 a night.")).toHaveLength(1);
+  expect(lostGuesses(was, "About $127, a guess.")).toEqual([]);
+  expect(lostGuesses(was, "A motel is [$127](https://a.b/c).")).toEqual([]);
+  expect(lostGuesses(was, "It is $1,127 in all, 127.5 of it here.")).toEqual([]);
+  expect(lostGuesses(was, code("motel = 140"))).toHaveLength(1);
+  expect(lostGuesses(was, code("motel = 140  # guess"))).toEqual([]);
+});
+test("a result names the guesses it stands on, through names made above", () => {
+  expect(guessesOf(["motel = 127  # guess\ngas = 215", "trip = gas + motel", "print(trip)\nprint('motel')", "print(gas)"])).toEqual([["motel"], ["motel"], ["motel"], []]);
+});
+test("links, without the code's and the punctuation", () => {
+  expect(linksIn(`See [a](https://a.b/c_(d)/), https://x.y/z. ${"\n"}${code("u = 'https://no.no'")}`)).toEqual(["https://a.b/c_(d)", "https://x.y/z"]);
+});
+test("a typed number is followed when it says something", () => {
+  expect(["8.33", "0.02", "2026", "1,800", "214", "0.114"].map(telling)).toEqual([true, false, false, false, true, true]);
+  expect([given("8.33", numbersIn(["rate 8.333"])), given("8.33", ["8.9"]), given("22,941", ["22941"])]).toEqual([true, false, true]);
+});
+test("words written for other values say which", () => {
+  expect(unheld("level=0.95, B=2000", { level: 0.95, B: 2000 })).toBeNull();
+  expect(unheld("level=0.95", { level: 0.99 })).toBe("level is 0.99 now, not 0.95");
+});
+test("one number, one place: a guess typed beside the code that holds it is told", () => {
+  const codes = ["room = 90   # guess: per night\ncar = 180  # guess: whole weekend\ntotal = car + room * 2"];
+  expect(setNumbers(codes).get("room")).toEqual({ value: 90, guess: true, why: "per night" });
+  expect(setNumbers([...codes, "room = car / 2"]).has("room")).toBe(false);
+  expect(twice('Count on [$90 a night](guess "no price found").', codes)).toHaveLength(1);
+  expect(twice("Count on {{room}} a night, [5 to 6 hours](guess).", codes)).toEqual([]);
+});
+test("a sourced number that may answer a guess names it", () => {
+  const codes = ["room = 90   # guess: per night\ncar = 180  # guess: whole weekend"];
+  expect(answered("A small car is [$43 a day](https://k.com/x), $129 for three.", codes)).toEqual(["car = 180 (whole weekend)"]);
+  expect(answered("A small car is {{car}}, from [$43 a day](https://k.com/x).", codes)).toEqual([]);
+  expect(answered("It is [235 miles](https://k.com/x).", codes)).toEqual([]);
+});
+test("a source that disagrees is not left out", () => {
+  const was = 'Hertz says [20](https://h.com/a), another desk [21](https://h.com/b "disagrees").';
+  expect(lostClashes(was, "Hertz says [20](https://h.com/a).")).toEqual(["https://h.com/b"]);
+  expect(lostClashes(was, "Settled: [21](https://h.com/b), the desk said.")).toEqual([]);
+});

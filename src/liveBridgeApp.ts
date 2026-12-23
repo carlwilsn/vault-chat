@@ -4,6 +4,7 @@ import { installLiveBridge, type LiveHost } from "./liveBridge";
 import { invoke } from "@tauri-apps/api/core";
 import { boxLinkFor, vaultPath } from "./boxChat";
 import { useStore } from "./store";
+import { noteChanged, onFileChanged } from "./changedFiles";
 import { ONE_RETRY_MS, withRetry } from "./boxRetry";
 import { installPageTheme } from "./pageTheme";
 import { chatFollower, type ChatSnapshot } from "./pageChat";
@@ -45,6 +46,14 @@ export const appLiveHost: LiveHost = {
       const link = await boxLinkFor(vault);
       return link ? fetchBoxFile(link, path).catch(() => null) : null;
     }
+  },
+  async writeFile(path, text) {
+    const at = `${(useStore.getState().vaultPath ?? "").replace(/[\\/]+$/, "")}/${path}`;
+    await invoke("write_text_file", { path: at, contents: text });
+    noteChanged(at);
+  },
+  onFile(path, fn) {
+    return onFileChanged(`${(useStore.getState().vaultPath ?? "").replace(/[\\/]+$/, "")}/${path}`, fn);
   },
   spoken(conv) {
     const id = conv ?? useStore.getState().activeConversationId;

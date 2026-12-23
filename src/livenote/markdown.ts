@@ -2,6 +2,8 @@
 // says so on its <code>, and what stands beside a placed chart or image, or belongs to a styled section, is one element.
 // A note with none of these comes out exactly as before.
 import { noteStyle, placeOf, runInfo } from "./blocks";
+import { VALUE } from "./format";
+import { proseNumbers, urlKey } from "./trust";
 import { sectionsIn } from "./style";
 
 type Node = { type: string; tagName?: string; value?: string; lang?: string | null; meta?: string | null; properties?: Record<string, unknown>; children?: Node[]; data?: Record<string, unknown> };
@@ -44,10 +46,36 @@ function group(list: Node[]): Node[] {
   }
   return out;
 }
+/** {{name:.2f}} in the words: a <data> element the viewer fills (src/livenote/values.ts). Never in code or math. */
+const data = (value: string, text = ""): Node => ({ type: "element", tagName: "data", properties: { value }, children: text ? [{ type: "text", value: text }] : [] });
+/** And what the words before it can be trusted for (trust.ts): a mark after a link, a guess, a number a result once said. */
+function values(n: Node, runs: boolean): void {
+  if (n.tagName === "code" || n.tagName === "pre" || /katex/.test(String(n.properties?.className ?? "")) || !n.children) return;
+  n.children = n.children.flatMap((c): Node[] => {
+    if (c.tagName === "a") {
+      const u = String(c.properties?.href ?? "");
+      if (u === "guess") return [{ type: "element", tagName: "span", properties: {}, children: c.children ?? [] }, data(`guess:${c.properties?.title ?? ""}`)];
+      return /^https?:/.test(u) ? [c, data(`src:${urlKey(u)}`), ...(c.properties?.title === "disagrees" ? [data("clash:")] : [])] : [c];
+    }
+    if (c.type !== "text") return values(c, runs && level(c) === 0), [c];
+    return c.value!.split(/(\{\{[^{}\n]+\}\})/).filter(Boolean).flatMap((t): Node[] => {
+      if (new RegExp(`^${VALUE.source}$`).test(t) || /^\{\{\s*when\s/.test(t)) return [data(t, t)];
+      const out: Node[] = [];
+      let at = 0;
+      for (const m of runs ? proseNumbers(t) : []) {
+        const e = m.index + m[0].length;
+        out.push({ type: "text", value: t.slice(at, e) }, data(`num:${m[0]}`));
+        at = e;
+      }
+      return at < t.length ? [...out, { type: "text", value: t.slice(at) }] : out;
+    });
+  });
+}
 export function rehypeNotePage() {
   return (tree: Node, file: { value?: unknown }) => {
     const kids = tree.children;
     if (!kids) return;
+    values(tree, /^[ \t>]*(?:`{3,}|~{3,})python3? run/m.test(String(file?.value ?? "")));
     if (kids.some((n) => n.type === "element" && aside(n))) tree.children = group(kids);
     const ids = new Set(sectionsIn(noteStyle(String(file?.value ?? ""))?.css ?? ""));
     if (!ids.size) return;

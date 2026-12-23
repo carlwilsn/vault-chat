@@ -44,7 +44,10 @@ class RenderedBlockWidget extends WidgetType {
   eq(other: RenderedBlockWidget) {
     return other.src === this.src && other.kind === this.kind;
   }
-  toDOM() {
+  private end = () => {};
+  private gone = false;
+  destroy() { this.gone = true; this.end(); }
+  toDOM(view: EditorView) {
     const wrap = document.createElement("div");
     // Spacing is PADDING on the wrapper, not margin on the table: CodeMirror
     // measures a block widget by its border-box height, which excludes
@@ -55,6 +58,12 @@ class RenderedBlockWidget extends WidgetType {
     wrap.style.whiteSpace = "normal";
     wrap.innerHTML = markdownHtml(this.src, "note").trim();
     if (this.kind === "table") wrap.querySelectorAll("table").forEach((t) => t.classList.add("cm-table"));
+    const fill = (n: number) => { // (a page just opened is drawn before the editor knows whose it is)
+      const f = view.state.field(currentFileField, false);
+      if (f) void import("./livenote/values").then((m) => { if (!this.gone) this.end = m.fillMarks(wrap, f); }); // (the store with it: not for a headless read of this file)
+      else if (n) { const t = setTimeout(() => fill(n - 1), 50); this.end = () => clearTimeout(t); }
+    };
+    fill(20);
     return wrap;
   }
   ignoreEvent() {

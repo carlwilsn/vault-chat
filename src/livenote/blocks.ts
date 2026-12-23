@@ -3,6 +3,9 @@
 //   ```python run            a code block that runs: only a block that says `run` ever does
 //   ```python run right 45%  … with its output at the right and the words that follow beside it
 //   ![label](file "left")    an image, chart, video, PDF, page … placed left, right or center, with a width
+//   share(rate=0.12)         in a block: gives other notes a value or a table; use("Rates").rate reads it there, and that
+//                            note says it is out of date once the value changes
+//   api("weather").get(…)    in a block: a service connected by name; its key stays on the box
 //   <!-- style … -->         how the page looks: ordinary CSS (src/livenote/style.ts); the words never change
 //
 //   Name.files/              made by the first run: results.jsonl (what each block gave, one line per block),
@@ -75,7 +78,7 @@ function sortRows<T extends { path: string; name: string; is_dir: boolean }>(row
 export type Place = { side: "left" | "right" | "center"; width?: number };
 /** `right`, `left 40%`, `center 60%` (an image's title, or what follows `run`). Null: any other text. */
 export function placeOf(text: string | null | undefined): Place | null {
-  const m = /^\s*(left|right|center)(?:\s+(\d{1,3})%?)?\s*$/i.exec((text ?? "").replace(/(^|\s)height=\d+(px)?(?=\s|$)/i, " "));
+  const m = /^\s*(left|right|center)(?:\s+(\d{1,3})%?)?\s*$/i.exec((text ?? "").replace(/(^|\s)(?:height=\d+(?:px)?|file=\S+)(?=\s|$)/gi, " "));
   if (!m) return null;
   const w = m[2] ? Math.min(100, Math.max(10, Number(m[2]))) : undefined;
   return { side: m[1]!.toLowerCase() as Place["side"], ...(w ? { width: w } : {}) };
@@ -84,9 +87,9 @@ export const placeWords = (p: Place | null): string => (p ? `${p.side}${p.width 
 
 const RUN = /^(?:python3?|py)[ \t]+run\b[ \t]*(.*)$/i;
 /** A fence's first line (after its marks): does it run, and where does its output stand. */
-export function runInfo(info: string): { place: Place | null } | null {
+export function runInfo(info: string): { place: Place | null; live: boolean } | null {
   const m = RUN.exec(info.trim());
-  return m ? { place: placeOf(m[1]) } : null;
+  return m ? { place: placeOf(m[1]!.replace(/\blive\b/i, " ")), live: /\blive\b/i.test(m[1]!) } : null;
 }
 export type Block = {
   /** Offsets of the whole block, its fence lines too. */
@@ -95,6 +98,8 @@ export type Block = {
   line: number;
   code: string;
   place: Place | null;
+  /** `run live`: it runs again by itself when a file or note it read changes. */
+  live: boolean;
 };
 const FENCE = /^([ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}|~{3,})(.*)$/;
 
@@ -116,7 +121,7 @@ export function pythonBlocks(text: string): Block[] {
     const line = text.slice(at, text[end - 1] === "\r" ? end - 1 : end), f = FENCE.exec(line);
     if (open) {
       if (f && f[2]![0] === open.mark[0] && f[2]!.length >= open.mark.length && !f[3]!.trim()) {
-        if (open.run) out.push({ from: open.from, to: end, line: open.line, code: open.code.join("\n"), place: open.run.place });
+        if (open.run) out.push({ from: open.from, to: end, line: open.line, code: open.code.join("\n"), place: open.run.place, live: open.run.live });
         open = null;
       } else if (open.run) open.code.push(bare(line, open.pre));
     } else if (f && !(f[2]![0] === "`" && f[3]!.includes("`"))) open = { pre: f[1]!.replace(/[^>\s]/g, " "), mark: f[2]!, from: at, line: n, run: runInfo(f[3]!), code: [] };
@@ -150,7 +155,7 @@ export type Output =
   | { type: "error"; name: string; message: string; lines: { line: number; text: string; block?: number }[]; trace: string; hint?: string };
 export type Names = { defs: string[]; uses: string[] };
 /** One line of results.jsonl. `sig`: what it ran on (its code and, through the names it reads, the blocks before it). */
-export type Result = Names & { id: string; n: number; code: string; sig: string; ok: boolean; ms: number; at: string; out: Output[] };
+export type Result = Names & { id: string; n: number; code: string; sig: string; ok: boolean; ms: number; at: string; out: Output[]; /** The notes it used (use()), and what each shared then. */ from?: Record<string, string>; /** Numbers its earlier runs said and this one no longer does (trust.ts). */ was?: string[]; /** The names it shared. */ gives?: string[] };
 
 export function parseResults(text: string): Result[] {
   const out: Result[] = [];

@@ -9,6 +9,8 @@ import GithubSlugger from "github-slugger";
 import { currentFileField, embedFacet, setCurrentFileEffect } from "../livePreview";
 import { isVc, noteStyle, placeOf, placeWords, pythonBlocks, runInfo, type Block, type Place } from "./blocks";
 import { embedHeight, embedKind, mountEmbed } from "./embeds";
+import { noteAsks } from "./asks";
+import { noteValues } from "./values";
 import { cmKey } from "../shortcuts";
 import { glide, keepPlace, lookAt } from "../keepPlace";
 import { applyPlace, beside } from "./place";
@@ -297,12 +299,12 @@ const placer = ViewPlugin.define((view) => {
       if (!b) return null;
       const l = state.doc.lineAt(b.from), m = /^(.*?(?:`{3,}|~{3,}))(.*)$/.exec(l.text)!;
       const name = /^\s*(\S+)/.exec(m[2]!)![1]!;
-      return { from: l.from + m[1]!.length, to: l.to, now: runInfo(m[2]!)?.place ?? null, write: (p) => `${name} run${p ? ` ${placeWords(p)}` : ""}` };
+      return { from: l.from + m[1]!.length, to: l.to, now: runInfo(m[2]!)?.place ?? null, write: (p) => `${name} run${runInfo(m[2]!)?.live ? " live" : ""}${p ? ` ${placeWords(p)}` : ""}` };
     }
     const l = state.doc.lineAt(view.posAtDOM(el)), src = el.dataset.src ?? el.querySelector<HTMLElement>("[data-src]")?.dataset.src;
     for (const m of l.text.matchAll(/!\[[^\]\n]*\]\((<[^>\n]+>|[^)\n"]+?)(?:\s+"([^"\n]*)")?\)/g)) {
       if (src && m[1]!.replace(/^<|>$/g, "") !== src) continue;
-      const h = /height=\d+/.exec(m[2] ?? "")?.[0], end = l.from + m.index + m[0].length - 1, start = l.from + m.index + m[0].indexOf(m[1]!) + m[1]!.length;
+      const h = (m[2] ?? "").match(/(?:height|file)=\S+/g)?.join(" "), end = l.from + m.index + m[0].length - 1, start = l.from + m.index + m[0].indexOf(m[1]!) + m[1]!.length;
       return { from: start, to: end, now: placeOf(m[2]), write: (p) => (p || h ? ` "${[p && placeWords(p), h].filter(Boolean).join(" ")}"` : "") };
     }
     return null;
@@ -349,6 +351,8 @@ export function liveNoteEditor(): Extension {
   return [
     // The session is held before the first widget asks for it, and only by a note with code that runs.
     noteField,
+    noteAsks(),
+    noteValues(),
     ViewPlugin.define((view) => {
       let held: ReturnType<typeof holdSession> | null = null, was: Val | null = null;
       const sync = (v: Val) => {
@@ -359,7 +363,7 @@ export function liveNoteEditor(): Extension {
           held = want ? holdSession(want) : null;
         }
         was = v;
-        held?.session.setCodes(v.blocks.map((b) => b.code));
+        held?.session.setCodes(v.blocks.map((b) => b.code), v.blocks.map((b) => b.live));
       };
       sync(view.state.field(noteField));
       return { update: (u: ViewUpdate) => sync(u.state.field(noteField)), destroy: () => (drawnOf(view).forEach(end), results.delete(view), held?.release()) };

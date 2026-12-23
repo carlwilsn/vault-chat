@@ -21,3 +21,8 @@ test("display math starting with |x| comes back whole", () => {
   assert.match(out, /\$\$\n\|x - y\| \\le 1\n\$\$/);
   assert.ok(!/[\u0001\u0002]/.test(out), "no mask left behind");
 });
+
+test("two amounts a note reads from its code are money, not math", () => {
+  const out = preprocessMarkdownMath("Driving is ${{drive:.0f}} each, ${{Rent.saved}} less, and $x_1$ is math.");
+  assert.match(out, /is \\\$\{\{drive:\.0f\}\} each, \\\$\{\{Rent\.saved\}\} less, and \$x_1\$ is/);
+});

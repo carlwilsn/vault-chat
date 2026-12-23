@@ -21,7 +21,7 @@ export const HTML_DEFAULT_H = 640;
 export const HTML_MAX_H = 1600;
 /** Nothing loads from outside the document: no network, no box, no same-origin. */
 export const HTML_CSP =
-  "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'";
+  "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'";
 
 const IMG_EXT = "png|jpe?g|gif|webp|svg|avif";
 const MEDIA_EXT = "mp4|webm|m4v|mov|mp3|wav|ogg|oga|m4a";

@@ -5,12 +5,14 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { onFileChanged } from "../changedFiles";
 import { localPathFromUrl, safeUrl } from "../mdPipeline";
 import { useStore } from "../store";
-import { placeOf, vcText } from "./blocks";
+import { placeOf, pythonBlocks, vcText } from "./blocks";
 import { applyPlace } from "./place";
+import { appsKnown, openerOf } from "../apps/client";
 import { vcResolve } from "./paths";
-import { tableNode } from "./resultView";
+import { mountResult, tableNode } from "./resultView";
+import { holdSession } from "./session";
 
-export type EmbedKind = "youtube" | "pdf" | "video" | "audio" | "table" | "page" | "note" | "image" | "web" | "text";
+export type EmbedKind = "youtube" | "pdf" | "video" | "audio" | "table" | "page" | "note" | "image" | "web" | "text" | "app";
 const EXT: Record<string, EmbedKind> = {
   pdf: "pdf", mp4: "video", webm: "video", mov: "video", m4v: "video", mp3: "audio", wav: "audio", m4a: "audio", ogg: "audio", flac: "audio",
   csv: "table", tsv: "table", html: "page", htm: "page", md: "note", markdown: "note", vc: "note",
@@ -36,7 +38,9 @@ export function youtube(src: string): { id: string; start: number } | null {
 export function embedKind(src: string): EmbedKind {
   if (youtube(src)) return "youtube";
   if (/^(data|blob):/i.test(src)) return "image";
+  if (/^app:/i.test(src)) return "app";
   const path = src.replace(/[?#].*$/, "");
+  if (!/^https?:/i.test(src) && openerOf(path)) return "app";
   const kind = EXT[/\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? ""];
   if (/^https?:/i.test(src)) return kind === "image" ? "image" : "web";
   return kind ?? "text";
@@ -54,7 +58,7 @@ const node = (tag: string, cls: string, text?: string) => {
 
 /** Draw the embed into `host`; returns its end. */
 export function mountEmbed(host: HTMLElement, o: { src: string; alt: string; title?: string; file: string }, resized: () => void = () => {}): () => void {
-  const kind = embedKind(o.src);
+  let kind = embedKind(o.src);
   const offs: (() => void)[] = [];
   let gone = false;
   host.classList.add("ln-embed", `ln-embed-${kind}`);
@@ -80,6 +84,12 @@ export function mountEmbed(host: HTMLElement, o: { src: string; alt: string; tit
     offs.push(() => queueMicrotask(() => root.unmount()));
   };
   const show = async (): Promise<void> => {
+    if (kind === "text") (await appsKnown(), (kind = embedKind(o.src)));
+    if (gone) return;
+    if (kind === "app") {
+      host.style.minHeight = "";
+      return react(async () => (await import("../apps/AppFrame")).appEmbed(/^app:/i.test(o.src) ? { app: decodeURIComponent(o.src.slice(4)) } : { file: path }, o.title));
+    }
     if (kind === "youtube") {
       const y = youtube(o.src)!;
       // YouTube's own player in a frame of its own origin: it cannot reach the app or the vault, and this address, built
@@ -157,11 +167,27 @@ export function mountEmbed(host: HTMLElement, o: { src: string; alt: string; tit
           box.innerHTML = markdownHtml(text.replace(/^---\n[\s\S]*?\n---\n/, ""), "note"); // the viewer's own sanitised pipeline
           host.style.minHeight = "";
           host.replaceChildren(box);
+          // What its code gave, as saved: the numbers and charts without the code. It runs there, not here.
+          const blocks = pythonBlocks(text);
+          if (blocks.length) {
+            held?.release();
+            for (const v of views.splice(0)) v.destroy();
+            const h = (held = holdSession(vcText(path)));
+            h.session.setCodes(blocks.map((b) => b.code));
+            box.querySelectorAll("pre:has(> code.ln-run-code)").forEach((pre, i) => {
+              const at = document.createElement("div");
+              pre.replaceWith(at);
+              views.push(mountResult(at, h.session, () => i, resized));
+            });
+          }
           resized();
         } catch {
           missing();
         }
       };
+      let held: ReturnType<typeof holdSession> | null = null;
+      const views: { destroy(): void }[] = [];
+      offs.push(() => (held?.release(), views.forEach((v) => v.destroy())));
       offs.push(onFileChanged(vcText(path), () => void draw()));
       await draw();
     } else {

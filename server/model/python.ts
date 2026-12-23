@@ -28,6 +28,14 @@ export function pythonNoun(vault: string): Noun {
           return { ok: true, text: JSON.stringify(await runner().report(root, r)) };
         },
       },
+      update: {
+        description: "run again, in order, every out-of-date note that uses what this one shares (its Update button)",
+        args: { type: "object", properties: { note }, required: ["note"], additionalProperties: false },
+        run: async (a) => {
+          const r = at(a.note);
+          return r ? { ok: true, text: JSON.stringify(await runner().update(root, r)) } : { ok: false, text: `No note at ${String(a.note)}.` };
+        },
+      },
       stop: {
         description: "stop what a note runs; restart: true also forgets its variables (the saved results stay)",
         args: { type: "object", properties: { note, restart: { type: "boolean" } }, required: ["note"], additionalProperties: false },

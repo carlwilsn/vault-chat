@@ -5,6 +5,8 @@
 // Moved: settings, notes, alerts, pages, workspace, history, jobs, chats, python. The agent reaches a noun through PluginRead / PluginAct {plugin: "box:<noun>"} (server/boxOffers.ts
 // turns each noun into a box offer); the noun's own tool is gone once it is here.
 import type { JsonSchema } from "../boxOffers";
+import type { AppHost } from "../apps/host";
+import { appsNoun } from "./apps";
 import { alertsNoun } from "./alerts";
 import { chatsNoun, type ChatsCtl } from "./chats";
 import { historyNoun } from "./history";
@@ -36,6 +38,8 @@ export type NounCtx = {
   /** Every registered vault's path (history searches all their event logs), and the asking chat (its transcript). */
   vaults?: () => string[];
   conv?: string;
+  /** The vault's apps (server/apps/host.ts): no apps noun without it. */
+  apps?: AppHost;
   /** The asking conversation's background work (the engine's): no jobs noun without it. */
   jobs?: JobsCtl;
   /** Carl's chats and projects as the engine holds them: no chats noun without it. */
@@ -45,7 +49,7 @@ export type NounCtx = {
 };
 
 /** Every moved noun. */
-export const nouns = (ctx: NounCtx): Noun[] => [settingsNoun, notesNoun(ctx.vault), alertsNoun(ctx.vault), pagesNoun(ctx.vault), workspaceNoun(ctx), historyNoun(ctx), pythonNoun(ctx.vault), ...(ctx.jobs ? [jobsNoun(ctx.jobs)] : []), ...(ctx.chats ? [chatsNoun(ctx.chats)] : [])];
+export const nouns = (ctx: NounCtx): Noun[] => [settingsNoun, notesNoun(ctx.vault), alertsNoun(ctx.vault), pagesNoun(ctx.vault), workspaceNoun(ctx), historyNoun(ctx), pythonNoun(ctx.vault), ...(ctx.apps ? [appsNoun(ctx.apps)] : []), ...(ctx.jobs ? [jobsNoun(ctx.jobs)] : []), ...(ctx.chats ? [chatsNoun(ctx.chats)] : [])];
 
 export const noun = (id: string, ctx: NounCtx): Noun | null => nouns(ctx).find((n) => n.id === id) ?? null;
 

@@ -150,7 +150,7 @@ const CSP = [
   "media-src 'self' data: blob:",
   "connect-src 'self' ws://127.0.0.1:* ws://localhost:* data: blob:",
   "worker-src 'self' blob:",
-  "frame-src 'self' blob: data: about: https://www.youtube-nocookie.com",
+  "frame-src 'self' blob: data: about: https://www.youtube-nocookie.com http://localhost:* https://*.ts.net:*",
   "child-src 'self' blob: data:",
   "frame-ancestors http://127.0.0.1:* http://localhost:*",
 ].join("; ");
@@ -186,6 +186,8 @@ export function previewPlugin(opts) {
         res.setHeader("Access-Control-Allow-Origin", "*");
         // [roleplay] /__realbox/* → a real vault-chat server (VC_REALBOX): see host.ts realBox.
         if (url.pathname.startsWith("/__realbox/") && process.env.VC_REALBOX) {
+          // Only the app's own page: a page or a program shown inside it (another origin) reaches no file and no switch here.
+          if (/^(cross-site|same-site)$/.test(req.headers["sec-fetch-site"] ?? "")) { res.statusCode = 403; return void res.end('{"error":"not from this page"}'); }
           const chunks = [];
           for await (const c of req) chunks.push(c);
           try {

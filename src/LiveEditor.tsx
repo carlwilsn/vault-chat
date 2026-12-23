@@ -11,6 +11,8 @@ import { Table } from "@lezer/markdown";
 import { DisplayMath } from "./mdMathBlock";
 import { indentUnit } from "@codemirror/language";
 import { history, historyField, historyKeymap, isolateHistory, defaultKeymap, indentWithTab } from "@codemirror/commands";
+import { sendAsk } from "./livenote/asks";
+import { isNote } from "./livenote/blocks";
 import {
   InlineEditPrompt,
   type InlineEditRequest,
@@ -542,6 +544,11 @@ export function LiveEditor({
       );
   }, [value]);
 
+  const sendInlineEdit = ({ id, ctx, since }: OpenEdit, prompt: string) => {
+    const view = viewRef.current, now = (p: number) => (since ? since.mapPos(p, -1) : p);
+    closeInlineEdit(id);
+    if (view) sendAsk(view, prompt, { from: now(ctx.from), to: now(ctx.to) });
+  };
   const closeInlineEdit = (id: number) => {
     const view = viewRef.current;
     if (view) keepPlace(view, () => (view.focus(), view.dispatch({ effects: closeAsk.of(id) })));
@@ -583,6 +590,7 @@ export function LiveEditor({
           editable
           onAccept={(result, proposal) => acceptInlineEdit(o, result, proposal)}
           onCancel={() => closeInlineEdit(o.id)}
+            onSend={isNote(file) ? (prompt) => sendInlineEdit(o, prompt) : undefined}
         />
       ))}
     </>
