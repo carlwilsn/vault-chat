@@ -533,6 +533,7 @@ export class AppHost {
     if (existsSync(this.full(dirname(pageOf(n))))) throw new Error(`there is already an app “${n}”`);
     mkdirSync(this.full(dirname(pageOf(n))), { recursive: true });
     writeFileSync(this.full(pageOf(n)), `<!doctype html>\n<script type="application/json" id="app">\n${JSON.stringify({ name: n, about })}\n</script>\n<script>\nview(() => html\`<p class="none">Being written.</p>\`);\n</script>\n`);
+    if (this.switches[pageOf(n)]) (delete this.switches[pageOf(n)], this.saveSwitches()); // (what Carl allowed an earlier app of this name)
     this.o.wrote?.([pageOf(n)]);
     this.changed(pageOf(n));
     return { app: pageOf(n) };
