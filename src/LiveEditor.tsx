@@ -196,6 +196,7 @@ const liveTheme = EditorView.theme({
   },
   ".cm-cb-panel .cm-quote": { borderLeft: "0", paddingLeft: "0", color: "inherit" },
   ".cm-line.cm-cb-tail": { background: "hsl(var(--muted) / 0.6)", padding: "0 calc(1rem + 12px)", minWidth: "0", width: "auto" },
+  ".cm-line.cm-cb-open": { padding: "0 calc(1rem + 12px)", minWidth: "0", width: "auto", whiteSpace: "break-spaces" },
   ".cm-line.cm-cb-fence": { height: "0", lineHeight: "0", fontSize: "0" },
   ".cm-cb-name": {
     position: "absolute",

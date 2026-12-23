@@ -110,7 +110,9 @@ function rename(view: EditorView, b: HTMLElement, info: string): void {
 
 const hide = Decoration.replace({});
 const lineOf = (cls: string) => Decoration.line({ class: cls });
-const FENCE = lineOf("cm-cb-fence"), CODE = lineOf("cm-cb"), CODE_END = lineOf("cm-cb cm-cb-tail");
+const FENCE = lineOf("cm-cb-fence"), CODE = lineOf("cm-cb"), CODE_END = lineOf("cm-cb cm-cb-tail"), OPEN = lineOf("cm-cb cm-cb-on cm-cb-open");
+/** He is writing the first line of a block with nothing in it yet: it stands in the panel, where its code will. */
+const opening = (f: Fence, typing: boolean) => typing && f.own && !f.prefix && !!f.close && f.last < f.first;
 
 // (made once: the editor compares them on every key, and the same one is equal at a glance)
 const names = new Map<string, Decoration>();
@@ -132,7 +134,7 @@ export function drawFence(doc: Text, f: Fence, typing: boolean, out: Range<Decor
     if (f.own) out.push(FENCE.range(open.from));
     const at = f.own ? open.from : f.markAt;
     if (open.to > at) out.push(nameOf(f.info).range(at, open.to));
-  }
+  } else if (opening(f, typing)) out.push(OPEN.range(open.from));
   for (let n = f.first; n <= f.last; n++) {
     const l = doc.line(n);
     // (an unclosed block at the very end: its empty last line cannot be wrapped, so it carries the panel's colour itself)
@@ -148,7 +150,7 @@ export function drawFence(doc: Text, f: Fence, typing: boolean, out: Range<Decor
 }
 /** The panel around it, and in it the part that scrolls sideways. */
 export function wrapFence(doc: Text, f: Fence, typing: boolean, out: Range<BlockWrapper>[]): void {
-  const from = typing || !f.own ? (f.first <= doc.lines ? doc.line(Math.min(f.first, doc.lines)).from : f.to) : f.from;
+  const from = (typing && !opening(f, typing)) || !f.own ? (f.first <= doc.lines ? doc.line(Math.min(f.first, doc.lines)).from : f.to) : f.from;
   // (it ends inside its last line, so what stands after the block, a result, is outside it; and as far in as it can, or the
   // editor takes the end for a changed one on every key typed in the code, and draws the closing line again)
   const last = doc.lineAt(f.to).from, to = Math.min(f.to, Math.max(last + 1, f.to - 1));

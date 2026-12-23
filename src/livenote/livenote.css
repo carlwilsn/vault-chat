@@ -39,6 +39,7 @@ span.ln-placed { display: block; }
 .ln-placer button { border: 0; background: none; color: hsl(var(--muted-foreground)); padding: 4px 5px; border-radius: 4px; cursor: pointer; line-height: 0; }
 .ln-placer button:hover { background: hsl(var(--foreground) / 0.07); color: hsl(var(--foreground)); }
 .ln-placer button[data-on] { color: hsl(var(--foreground)); }
+.ln-outs { display: flow-root; } /* (as tall while a run holds its height as after it) */
 .ln-outs > * { transition: opacity 0.12s; }
 .ln-outs > .ln-old { opacity: 0.45; transition: opacity 0.2s 0.25s; } /* (a run over in a blink never dims it) */
 .ln-text, .ln-result pre.ln-text, .ln-embed pre.ln-text { font: 12.5px/1.5 "JetBrains Mono", ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 380px; overflow: auto; margin: 4px 0; padding: 0; background: none; border: 0; color: inherit; }

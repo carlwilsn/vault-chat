@@ -66,6 +66,16 @@ test("out of a code block: Enter on the second empty last line, which leaves no 
   assert.equal(mid.shown(), "```\na\n\n\n|\nb\n```", "in the middle of code Enter is a new line, however many there are");
 });
 
+test("a new block's first line is written in its panel, where the code will stand", () => {
+  const lines = (e: ReturnType<typeof editor>) => { const out: string[] = []; for (const i = e.state.field(livePreviewField).deco.iter(); i.value; i.next()) if (/cm-cb/.test(i.value.spec.class ?? "")) out.push(i.value.spec.class); return out; };
+  const e = editor("```py|\n```\n");
+  assert.ok(lines(e)[0]!.includes("cm-cb-open"));
+  assert.equal(e.state.field(livePreviewField).wraps.flat().length, 1, "one panel");
+  e.press("Enter");
+  assert.equal(e.shown(), "```py\n|\n```\n");
+  assert.ok(!lines(e).some((c) => c.includes("cm-cb-open")));
+});
+
 test("typing in a block's code: the same as reading the whole note again, at every key", () => {
   const e = editor("# T\n\n```python run\nx = 1\n\ny = 2|\n```\n\nwords\n\n```python run right 40%\nz = 3\n```\n\nmore\n\n> ```python run\n> q\n> ```\n");
   let quick = 0;
