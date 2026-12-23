@@ -105,8 +105,10 @@ test("a public page in the native view: the pane puts the recorder in and collec
     document, addEventListener: (k: string, f: any, c?: any) => document.addEventListener(k, f, c), setTimeout, clearTimeout,
     getComputedStyle: () => ({ cursor: "auto", visibility: "visible", display: "block", opacity: "1" }), getSelection: () => null,
     PointerEvent: window.Event, MouseEvent: window.Event, KeyboardEvent: window.Event, Event: window.Event, NodeFilter: { SHOW_ELEMENT: 1 },
-    innerHeight: 800, scrollY: 0, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement,
+    innerHeight: 800, innerWidth: 1200, scrollY: 0, CustomEvent: window.Event, FocusEvent: window.Event, InputEvent: window.Event, Element: window.Element, HTMLElement: window.HTMLElement, HTMLInputElement: window.HTMLInputElement, HTMLTextAreaElement: window.HTMLTextAreaElement,
   };
+  // The agent's click lands on what is at the element's middle.
+  (document as any).elementFromPoint = () => document.querySelector("#t1 span");
   ctx.window = ctx;
   vm.createContext(ctx);
   const run = (js: string) => vm.runInContext(js, ctx);

@@ -6,8 +6,14 @@
 // screenCapture.ts asks each viewer frame on screen (snapFrame) and puts that picture where the frame is; a frame that
 // does not answer in time stays a labelled box, and the note says how many.
 
-/** The page's side, injected into a viewer page's head (src/pageHead.ts injectHeadScripts). Plain ES5, no imports. */
-export const PAGE_SNAP_BRIDGE = `<script>(function(){
+import { SECRET_FIELD_JS } from "./pageInput";
+
+/** The page's side, injected into a viewer page's head (src/pageHead.ts injectHeadScripts). Plain ES5. A password, key
+ *  or token field (SECRET_FIELD_JS) is drawn as dots. The page's loaded fonts go in as data (an SVG image loads nothing
+ *  from outside): those it may fetch, within a second. */
+export const PAGE_SNAP_BRIDGE = String.raw`<script>(function(){
+  var secret = ${SECRET_FIELD_JS};
+  function dots(v){ return new Array(Math.min(String(v || '').length, 12) + 1).join('\u2022'); }
   function done(id, r){ r.id = id; try { parent.postMessage({ __vc_snap_result: r }, '*'); } catch(_) {} }
   function clone(n){
     if (n.nodeType === 3) return document.createTextNode(n.nodeValue || '');
@@ -33,9 +39,10 @@ export const PAGE_SNAP_BRIDGE = `<script>(function(){
     var o = n.cloneNode(false);
     if (t === 'INPUT') {
       if (n.type === 'checkbox' || n.type === 'radio') { if (n.checked) o.setAttribute('checked', ''); else o.removeAttribute('checked'); }
-      else if (n.type !== 'file' && n.type !== 'password') o.setAttribute('value', n.value);
+      else if (n.type !== 'file') o.setAttribute('value', secret(n) ? dots(n.value) : n.value);
     }
-    if (t === 'TEXTAREA') { o.textContent = n.value; return o; }
+    if (t === 'TEXTAREA') { o.textContent = secret(n) ? dots(n.value) : n.value; return o; }
+    if (n.isContentEditable && secret(n)) { o.textContent = dots(n.textContent); return o; }
     for (var k = n.firstChild; k; k = k.nextSibling) { var x = clone(k); if (x) o.appendChild(x); }
     if (t === 'SELECT') for (var q = 0; q < o.children.length; q++) { if (o.children[q].value === n.value) o.children[q].setAttribute('selected', ''); }
     if (n !== document.body && (n.scrollTop || n.scrollLeft)) {
@@ -44,20 +51,45 @@ export const PAGE_SNAP_BRIDGE = `<script>(function(){
     }
     return o;
   }
-  function snap(id){
+  var files = {};
+  function file(u){
+    return files[u] || (files[u] = fetch(u).then(function(r){ return r.ok ? r.blob() : null; }).then(function(b){
+      return b && new Promise(function(ok){ var f = new FileReader(); f.onload = function(){ ok(f.result); }; f.onerror = function(){ ok(null); }; f.readAsDataURL(b); });
+    }).catch(function(){ return null; }));
+  }
+  function bare(s){ return s.replace(/["']/g, '').trim().toLowerCase(); }
+  function face(r, base){
+    var st = r.style, used = false;
+    document.fonts.forEach(function(f){ if (f.status === 'loaded' && bare(f.family) === bare(st.getPropertyValue('font-family')) && (!st.getPropertyValue('unicode-range') || f.unicodeRange.replace(/\s/g, '') === st.getPropertyValue('unicode-range').replace(/\s/g, ''))) used = true; });
+    var m = /url\(\s*["']?([^"')]+)["']?\s*\)/.exec(st.getPropertyValue('src'));
+    if (!used || !m) return Promise.resolve('');
+    if (m[1].indexOf('data:') === 0) return Promise.resolve(r.cssText);
+    return file(new URL(m[1], base).href).then(function(d){
+      if (!d) return '';
+      var out = '';
+      for (var i = 0; i < st.length; i++) if (st[i] !== 'src') out += st[i] + ':' + st.getPropertyValue(st[i]) + ';';
+      return '@font-face{' + out + 'src:url("' + d + '")}\n';
+    });
+  }
+  function styles(){
+    var css = '', faces = [], out = [];
+    [].slice.call(document.styleSheets).concat([].slice.call(document.adoptedStyleSheets || [])).forEach(function(s){
+      try { var rs = s.cssRules; for (var j = 0; j < rs.length; j++) { if (rs[j].type === 5) faces.push(face(rs[j], s.href || document.baseURI)); else css += rs[j].cssText + '\n'; } } catch(_) {}
+    });
+    var all = Promise.all(faces.map(function(p, i){ return p.then(function(t){ out[i] = t; }, function(){}); }));
+    return Promise.race([all, new Promise(function(ok){ setTimeout(ok, 1000); })]).then(function(){ return out.join('') + css; });
+  }
+  function snap(id){ styles().then(function(css){ draw(id, css); }, function(){ draw(id, ''); }); }
+  function draw(id, css){
     var W = innerWidth, H = innerHeight;
     try {
-      var css = '';
-      for (var i = 0; i < document.styleSheets.length; i++) {
-        try { var rs = document.styleSheets[i].cssRules; for (var j = 0; j < rs.length; j++) css += rs[j].cssText + '\\n'; } catch(_) {}
-      }
       var html = document.documentElement.cloneNode(false);
       var st = document.createElement('style');
       st.textContent = css;
       html.appendChild(st);
       var body = document.body ? clone(document.body) : null;
       if (body) {
-        body.style.transform = 'translate(' + (-scrollX) + 'px,' + (-scrollY) + 'px)';
+        if (scrollX || scrollY) body.style.transform = 'translate(' + (-scrollX) + 'px,' + (-scrollY) + 'px)';
         html.appendChild(body);
       }
       html.style.width = W + 'px';
@@ -66,7 +98,7 @@ export const PAGE_SNAP_BRIDGE = `<script>(function(){
       var bg = getComputedStyle(document.documentElement).backgroundColor;
       if (!bg || bg === 'rgba(0, 0, 0, 0)') bg = document.body ? getComputedStyle(document.body).backgroundColor : '';
       if (!bg || bg === 'rgba(0, 0, 0, 0)') bg = '#ffffff';
-      var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '"><foreignObject x="0" y="0" width="100%" height="100%">' + new XMLSerializer().serializeToString(html) + '</foreignObject></svg>';
+      var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" style="font-size:' + getComputedStyle(document.documentElement).fontSize + '"><foreignObject x="0" y="0" width="100%" height="100%">' + new XMLSerializer().serializeToString(html) + '</foreignObject></svg>';
       var img = new Image();
       img.onload = function(){
         try {

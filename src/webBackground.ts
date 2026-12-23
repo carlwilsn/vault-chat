@@ -348,7 +348,7 @@ export async function restoreBackground(): Promise<void> {
 export function backgroundHandle(id: string): (WebPaneHandle & { url: string }) | string {
   const p = list().find((x) => x.id === id);
   if (!p) return `no page "${id}" in the background (${list().length ? list().map((x) => x.id).join(", ") : "none"})`;
-  const drive = async (op: DriveOp) => {
+  const drive = async (op: DriveOp & { hold?: string }) => {
     const a = await evalIn(id, driveScript(op));
     if (!a) throw new Error("the page did not answer (it may be between pages: read it again)");
     return a;

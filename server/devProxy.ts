@@ -29,6 +29,7 @@ import { delimiter, join } from "node:path";
 import { authorize, phoneToken } from "./auth";
 import { PAGE_SNAP_BRIDGE } from "../src/pageSnap";
 import { inputRecorderJs } from "../src/pageInput";
+import { driverJs } from "../src/webDrive";
 
 // ---------------------------------------------------------------- which ports are the agent's
 
@@ -164,6 +165,9 @@ export const FRAME_MESSAGE = "at";
 export const FRAME_PAGE_MESSAGE = "page";
 /** Its third, what Carl did in the page (src/pageInput.ts): {vcFrame: "input", url, input: {fields, recent, at}}. */
 export const FRAME_INPUT_MESSAGE = "input";
+/** Its fourth, the answer to a step of the app's (src/webDrive.ts): the app posts {vcDrive: {id, op}} and gets
+ *  {vcFrame: "drive", url, id, answer}. */
+export const FRAME_DRIVE_MESSAGE = "drive";
 /** Bounds on that report: the visible text (characters), console errors and failed requests (the last ones kept). */
 export const FRAME_PAGE_LIMITS = { text: 8000, errors: 20, failed: 30 } as const;
 
@@ -172,9 +176,10 @@ export const FRAME_PAGE_LIMITS = { text: 8000, errors: 20, failed: 30 } as const
  *  sees in it, so the agent can read it (parity: a read, not a picture): its visible text (trimmed, bounded), console
  *  errors and uncaught errors, and requests that failed (status and address: fetch, XHR, and scripts / styles / images
  *  by the resource timing), at most every 2 s after the page changes, and what Carl does in it (his clicks, keys,
- *  drags and typing, never a password: src/pageInput.ts), after each burst. It answers nothing; PAGE_SNAP_BRIDGE (put in
- *  beside it) answers the window drawing's request for a picture. The parent is an app origin (frame-ancestors says
- *  so); ancestorOrigins names which. */
+ *  drags and typing, never a password: src/pageInput.ts), after each burst. It answers one request, the app's step in the
+ *  page (src/webDrive.ts: read, click, type, ...; a fixed set, never code), and only from its parent window at an app
+ *  origin; PAGE_SNAP_BRIDGE (put in beside it) answers the window drawing's request for a picture. The parent is an app
+ *  origin (frame-ancestors says so); ancestorOrigins names which. */
 export function frameScript(origins: string[] = APP_ORIGINS): string {
   const L = FRAME_PAGE_LIMITS;
   return `<script>(function(){try{if(window.top===window||window.parent!==window.top)return;var A=${JSON.stringify(origins)},o=location.ancestorOrigins&&location.ancestorOrigins[0],T=o&&A.indexOf(o)>=0?[o]:A,P=window.parent,last="";function post(m){for(var i=0;i<T.length;i++)try{P.postMessage(m,T[i])}catch(e){}}function say(){var u=location.href,t=document.title||"";if(u+" "+t===last)return;last=u+" "+t;post({vcFrame:${JSON.stringify(FRAME_MESSAGE)},url:u,title:t});page()}` +
@@ -186,6 +191,8 @@ export function frameScript(origins: string[] = APP_ORIGINS): string {
     `var X=W.XMLHttpRequest&&W.XMLHttpRequest.prototype;if(X){var xo=X.open,xs=X.send;X.open=function(m,u){this.__vc=[m,u];return xo.apply(this,arguments)};X.send=function(){var x=this;try{x.addEventListener("loadend",function(){if(x.status===0||x.status>=400)fail(x.status,x.responseURL||x.__vc&&x.__vc[1]||"",x.__vc&&x.__vc[0]||"GET")})}catch(e){}return xs.apply(this,arguments)}}` +
     `if(W.PerformanceObserver)try{new PerformanceObserver(function(l){l.getEntries().forEach(function(n){if(n.responseStatus>=400&&n.initiatorType!=="fetch"&&n.initiatorType!=="xmlhttprequest")fail(n.responseStatus,n.name,n.initiatorType)})}).observe({type:"resource",buffered:true})}catch(e){}` +
     `["pushState","replaceState"].forEach(function(k){var f=history[k];history[k]=function(){var r=f.apply(this,arguments);setTimeout(say,0);return r}});addEventListener("popstate",say);addEventListener("hashchange",say);addEventListener("DOMContentLoaded",function(){say();page();var h=document.querySelector("head");if(h&&W.MutationObserver)new MutationObserver(say).observe(h,{subtree:true,childList:true,characterData:true});if(document.body&&W.MutationObserver)new MutationObserver(page).observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true})});addEventListener("load",function(){say();page()});` +
+    // The agent's steps in it (src/webDrive.ts, the script public pages get), asked by the app's window alone.
+    `var D=${driverJs()};addEventListener("message",function(e){var q=e.data&&e.data.vcDrive;if(!q||e.source!==P||T.indexOf(e.origin)<0||!q.op||typeof q.op!=="object")return;e.stopImmediatePropagation();post({vcFrame:${JSON.stringify(FRAME_DRIVE_MESSAGE)},url:location.href,id:String(q.id),answer:D(q.op)})},true);` +
     // What Carl does in it (src/pageInput.ts, the recorder vault pages have): his clicks, picks, typing, keys and drags.
     `${inputRecorderJs(`function(rec){post({vcFrame:${JSON.stringify(FRAME_INPUT_MESSAGE)},url:location.href,input:rec})}`)};say()}catch(e){}})();</script>${PAGE_SNAP_BRIDGE}`;
 }

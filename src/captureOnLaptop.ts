@@ -24,7 +24,7 @@ export function setCaptureDriver(d: Draw | null): void {
 
 export async function captureOnLaptop(sig: CaptureSignal, deps: CaptureDeps = {}): Promise<CaptureAck> {
   const target = (sig.target === undefined ? "window" : sig.target) as CaptureTarget;
-  if (!CAPTURE_TARGETS.includes(target)) return { ok: false, error: `unknown capture target "${String(sig.target)}" (window, viewer or chat)` };
+  if (!CAPTURE_TARGETS.includes(target)) return { ok: false, error: `unknown capture target "${String(sig.target)}" (${CAPTURE_TARGETS.join(", ")})` };
   const maxWidth = typeof sig.maxWidth === "number" && sig.maxWidth >= 100 ? Math.min(sig.maxWidth, CAPTURE_MAX_WIDTH) : CAPTURE_MAX_WIDTH;
   const s = useStore.getState();
   const draw = deps.capture ?? driver ?? (async (t, o) => (await import("./screenCapture")).captureWindow(t, o));

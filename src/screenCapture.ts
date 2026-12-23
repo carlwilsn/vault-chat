@@ -10,10 +10,13 @@
 // origin) cannot be read from outside: a viewer page draws itself on request (src/pageSnap.ts) and its picture goes where
 // its frame is; any other frame (or a page that does not answer) is drawn as a labelled box. Nothing runs until something asks.
 
+import { SECRET_FIELD_JS } from "./pageInput";
 import { SNAP_FRAME_SELECTOR, snapFrame } from "./pageSnap";
 
-export type CaptureTarget = "window" | "viewer" | "chat";
-export const CAPTURE_TARGETS: readonly CaptureTarget[] = ["window", "viewer", "chat"];
+/** left / right: that pane of the viewer (as webPage's pane; the one viewer when nothing is split), at the screen's own
+ *  pixels. */
+export type CaptureTarget = "window" | "viewer" | "chat" | "left" | "right";
+export const CAPTURE_TARGETS: readonly CaptureTarget[] = ["window", "viewer", "chat", "left", "right"];
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Capture = { data: string; mimeType: "image/png"; width: number; height: number; target: CaptureTarget; note?: string };
 
@@ -44,16 +47,17 @@ export function viewportSize(): { width: number; height: number } {
 
 /** Where a target is on the screen, in CSS pixels, or why it cannot be drawn. The columns are the app's outer split
  *  (Allotment's views in order: file tree, viewer, chat), as src/layoutOps.ts measures them. */
-export function targetRect(target: CaptureTarget, opts: { chatFullscreen?: boolean; chatPoppedOut?: boolean } = {}): Rect | string {
+export function targetRect(target: CaptureTarget, opts: { chatFullscreen?: boolean; chatPoppedOut?: boolean; pane?: string | null } = {}): Rect | string {
   const win: Rect = { x: 0, y: 0, ...viewportSize() };
   if (target === "window") return win;
   if (target === "chat" && opts.chatFullscreen) return win;
   if (target === "chat" && opts.chatPoppedOut) return "the chat is popped out into its own window; capture the window instead";
   const outer = document.querySelector(".split-view-horizontal, .split-view");
   const views = outer ? [...outer.querySelectorAll(":scope > .split-view-container > .split-view-view")] : [];
-  const el = views[target === "viewer" ? 1 : 2];
-  if (opts.chatFullscreen && target === "viewer") return "the chat is full screen, so the viewer is hidden";
-  if (!el) return `there is no ${target} column on the screen now`;
+  const tile = target === "left" || target === "right";
+  const el = tile ? [...document.querySelectorAll("[data-look-pane]")].find((x) => x.getAttribute("data-look-pane") === opts.pane) : views[target === "viewer" ? 1 : 2];
+  if (opts.chatFullscreen && target !== "chat") return "the chat is full screen, so the viewer is hidden";
+  if (!el) return `there is no ${target} ${tile ? "pane" : "column"} on the screen now`;
   const r = el.getBoundingClientRect();
   const x = Math.max(0, Math.floor(r.left));
   const y = Math.max(0, Math.floor(r.top));
@@ -69,6 +73,12 @@ const TRANSPARENT = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAAL
 function onScreen(el: Element, vw: number, vh: number): boolean {
   const r = el.getBoundingClientRect();
   return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < vw && r.top < vh;
+}
+
+function inRect(el: Element, r?: Rect): boolean {
+  if (!r) return true;
+  const b = el.getBoundingClientRect();
+  return b.right > r.x && b.bottom > r.y && b.left < r.x + r.width && b.top < r.y + r.height;
 }
 
 function blobToDataUrl(b: Blob): Promise<string> {
@@ -198,7 +208,7 @@ export async function warmCapture(): Promise<void> {
   await collectCss();
 }
 
-type Ctx = { vw: number; vh: number; jobs: Promise<void>[]; frames: number; blankFrames?: boolean };
+type Ctx = { /** the part drawn: only a frame in it draws itself, or counts as not drawn */ within?: Rect; vw: number; vh: number; jobs: Promise<void>[]; frames: number; blankFrames?: boolean };
 
 /** A labelled box standing in for something that can't be drawn (a sandboxed live page). */
 function placeholder(el: Element, label: string, blank = false): HTMLElement {
@@ -220,6 +230,11 @@ function placeholder(el: Element, label: string, blank = false): HTMLElement {
   return d;
 }
 
+/** A password, key or token field: its value is drawn as dots (the one rule: src/pageInput.ts). */
+let secretRule: ((el: Element) => boolean) | null = null;
+const secretField = (el: Element): boolean => (secretRule ??= new Function(`return ${SECRET_FIELD_JS}`)() as (el: Element) => boolean)(el);
+const dots = (v: string) => "•".repeat(Math.min(v.length, 12));
+
 function cloneTree(src: Node, ctx: Ctx): Node | null {
   if (src.nodeType === Node.TEXT_NODE) return document.createTextNode(src.nodeValue ?? "");
   if (src.nodeType !== Node.ELEMENT_NODE) return null;
@@ -227,11 +242,12 @@ function cloneTree(src: Node, ctx: Ctx): Node | null {
   const tag = el.tagName.toUpperCase();
   if (SKIP.has(tag)) return null;
   if (tag === "IFRAME" || tag === "EMBED" || tag === "OBJECT") {
-    ctx.frames++;
+    const seen = inRect(el, ctx.within);
+    if (seen) ctx.frames++;
     const title = el.getAttribute("title") || el.getAttribute("aria-label") || "live page";
     const box = placeholder(el, `${title} (a live page: not drawn in the picture)`, ctx.blankFrames);
     // A viewer page draws itself (src/pageSnap.ts): its picture goes where the frame is.
-    if (tag === "IFRAME" && el.matches(SNAP_FRAME_SELECTOR) && onScreen(el, ctx.vw, ctx.vh)) {
+    if (tag === "IFRAME" && el.matches(SNAP_FRAME_SELECTOR) && seen && onScreen(el, ctx.vw, ctx.vh)) {
       ctx.jobs.push(
         snapFrame(el as HTMLIFrameElement).then((url) => {
           if (!url) return;
@@ -284,15 +300,15 @@ function cloneTree(src: Node, ctx: Ctx): Node | null {
   if (tag === "INPUT") {
     const i = el as HTMLInputElement;
     if (i.type === "checkbox" || i.type === "radio") i.checked ? out.setAttribute("checked", "") : out.removeAttribute("checked");
-    else if (i.type !== "file" && i.type !== "password") out.setAttribute("value", i.value);
-    else if (i.type === "password") out.setAttribute("value", i.value ? "•".repeat(Math.min(i.value.length, 12)) : "");
+    else if (i.type !== "file") out.setAttribute("value", secretField(i) ? dots(i.value) : i.value);
   }
   if (tag === "SELECT") {
     const v = (el as HTMLSelectElement).value;
     for (const opt of [...el.children]) if (opt.tagName === "OPTION" && (opt as HTMLOptionElement).value === v) opt.setAttribute("selected", "");
   }
   if (tag === "TEXTAREA") {
-    out.textContent = (el as HTMLTextAreaElement).value;
+    const v = (el as HTMLTextAreaElement).value;
+    out.textContent = secretField(el) ? dots(v) : v;
     return out;
   }
   for (const child of [...el.childNodes]) {
@@ -395,9 +411,9 @@ function loadImage(url: string, ms: number): Promise<HTMLImageElement> {
 }
 
 /** The SVG document that draws the window: the cloned <html> inside a foreignObject, with the app's styles. */
-export async function windowSvg(o: { blankFrames?: boolean; /** device pixels per CSS pixel the SVG is sized in */ scale?: number } = {}): Promise<{ svg: string; width: number; height: number; frames: number }> {
+export async function windowSvg(o: { blankFrames?: boolean; within?: Rect; /** device pixels per CSS pixel the SVG is sized in */ scale?: number } = {}): Promise<{ svg: string; width: number; height: number; frames: number }> {
   const { width, height } = viewportSize();
-  const ctx: Ctx = { vw: width, vh: height, jobs: [], frames: 0, blankFrames: o.blankFrames };
+  const ctx: Ctx = { vw: width, vh: height, jobs: [], frames: 0, blankFrames: o.blankFrames, within: o.within };
   const root = document.documentElement;
   const html = root.cloneNode(false) as HTMLElement;
   if (document.body) {
@@ -439,11 +455,13 @@ export async function windowSvg(o: { blankFrames?: boolean; /** device pixels pe
 /** Draw the app's window (or one column of it) as a PNG, at most maxWidth wide. Throws with a plain reason. */
 export async function captureWindow(target: CaptureTarget = "window", o: { maxWidth?: number; chatFullscreen?: boolean; chatPoppedOut?: boolean; timeoutMs?: number; /** frames that can't draw themselves left plain, not labelled */ blankFrames?: boolean } = {}): Promise<Capture> {
   if (typeof document === "undefined" || typeof window === "undefined") throw new Error("there is no screen here");
-  const rect = targetRect(target, o);
+  // A pane by its side, as the agent's other actions know it (src/webPane.ts paneAt).
+  const at = target === "left" || target === "right" ? (await import("./webPane")).paneAt(target) : null;
+  const rect = targetRect(target, { ...o, pane: at && !("error" in at) ? at.key : null });
   if (typeof rect === "string") throw new Error(rect);
   const size = fitSize(rect.width, rect.height, window.devicePixelRatio || 1, o.maxWidth ?? CAPTURE_MAX_WIDTH);
   const k = size.scale;
-  const { svg, frames } = await windowSvg({ blankFrames: o.blankFrames, scale: k });
+  const { svg, frames } = await windowSvg({ blankFrames: o.blankFrames, scale: k, within: rect });
   const img = await loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, o.timeoutMs ?? 12_000);
   const canvas = document.createElement("canvas");
   canvas.width = size.width;

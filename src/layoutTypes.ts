@@ -24,9 +24,10 @@ export type LayoutOp =
   /** A web page (url: pane left out puts it in place of the active pane's; spot: in that spot, as a drop there). */
   | { op: "openInPane"; url: string; pane?: PaneSide; tile?: string; spot?: TileSpot }
   /** The web page in a pane (left out: the active one): Back, Forward, Reload, Open in browser (url: another address);
-   *  read it again, click / type into / scroll to an element (ref from its read, or text), select one (Select: with ref
-   *  it goes to the composer as a chip; without, Carl picks it on the page). */
-  | { op: "webPage"; do: "back" | "forward" | "reload" | "browser" | "read" | "click" | "type" | "scroll" | "select"; pane?: PaneSide; id?: string; url?: string; ref?: string; text?: string; value?: string; enter?: boolean; by?: number | "top" | "bottom" }
+   *  read it again, act in it (src/webDrive.ts WebStep: click, doubleClick, hover, drag, type, write, press, scroll,
+   *  wait; an element by ref from its read or by text, or a point x, y), several in order (steps), select an element
+   *  (Select: with ref it goes to the composer as a chip; without, Carl picks it on the page). */
+  | ({ op: "webPage"; do: "back" | "forward" | "reload" | "browser" | "read" | "click" | "doubleClick" | "hover" | "drag" | "type" | "write" | "press" | "scroll" | "wait" | "select" | "steps"; pane?: PaneSide; tile?: string; id?: string; url?: string } & Partial<Record<"ref" | "text" | "value" | "enter" | "by" | "x" | "y" | "to" | "key" | "times" | "speed" | "ms" | "steps", unknown>>)
   | { op: "page"; page: "settings" | "notes"; open: boolean }
   | { op: "moveTile"; tile: string; spot: TileSpot }
   /** A tile's content zoomed (left out: the focused tile), as Ctrl+= / Ctrl+- / Ctrl+0: "in" / "out" one step, "reset", or a factor. */
@@ -58,9 +59,10 @@ export type LayoutOp =
 
 /** What a page in a pane shows: its visible text (trimmed and capped; textLength is the whole) and `at`, when it was
  *  read. A dev-server page reports itself (server/devProxy.ts frameScript): also console and uncaught errors, and
- *  requests that failed (status 0: no answer). A public page is read through its native view (src/webDrive.ts): also
- *  its interactive elements, one line each with a ref ("e12 button \"Sign in\"", in view first; elementCount when
- *  more than listed), a password field only as filled / empty, and where it is scrolled. */
+ *  requests that failed (status 0: no answer). A read of the page (src/webDrive.ts: a public page on each load, any page
+ *  on webPage read and after a step) adds its interactive elements, one line each with a ref ("e12 button \"Sign in\"",
+ *  in view first; elementCount when more than listed), a password field only as filled / empty, the size of its view
+ *  (CSS pixels: what x and y are in) and where it is scrolled. */
 export type WebPageSeen = {
   text: string;
   textLength: number;
@@ -68,6 +70,7 @@ export type WebPageSeen = {
   failed?: { status: number; url: string; how?: string }[];
   elements?: string[];
   elementCount?: number;
+  view?: { width: number; height: number };
   scroll?: { y: number; max: number };
   /** What Carl did in it (src/pageInput.ts): the agent's box:workspace state `input`, not the layout's. */
   input?: PageInput;

@@ -125,6 +125,11 @@ test("round trip: the laptop draws its window and the agent gets the picture as 
   assert.equal(r2.ok, true, r2.text);
   assert.equal(asked.at(-1)!.target, "chat");
   useStore.setState({ chatFullscreen: false });
+  // One pane, sharp: by the side the agent's other actions name it.
+  const r3 = await Screen({ target: "left" });
+  assert.equal(r3.ok, true, r3.text);
+  assert.equal(asked.at(-1)!.target, "left");
+  assert.match((await Screen({ target: "desktop" })).text, /Use window, viewer, chat, left, right/);
 });
 
 test("size cap: a picture wider than 1600 px is refused, on the laptop and again on the box", async () => {

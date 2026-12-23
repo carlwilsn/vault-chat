@@ -251,7 +251,8 @@ function TileBar({ tile, native, children }: { tile: string; native: boolean; ch
 type FrameReport =
   | { vcFrame: "at"; url: string; title?: string }
   | { vcFrame: "page"; url: string; title?: string; text?: unknown; textLength?: unknown; errors?: unknown; failed?: unknown }
-  | { vcFrame: "input"; url: string; input?: unknown };
+  | { vcFrame: "input"; url: string; input?: unknown }
+  | { vcFrame: "drive"; url: string; id?: unknown; answer?: unknown };
 
 /** A page report as the workspace noun shows it, bounded again here (the page is not trusted to keep the limits). */
 function pageSeen(d: Extract<FrameReport, { vcFrame: "page" }>): WebPageSeen {
@@ -276,6 +277,8 @@ function FrameWebPane({ paneId, url }: { paneId?: string; url: string }) {
   const [src] = useState(url);
   const [loading, setLoading] = useState(true);
   const setAddress = useSetAddress(paneId, viewUrl);
+  /** Steps asked of the page's script and not answered yet, by id. */
+  const asked = useRef(new Map<string, (answer: unknown) => void>());
 
   const go = useCallback((to: string) => {
     viewUrl.current = to;
@@ -296,14 +299,20 @@ function FrameWebPane({ paneId, url }: { paneId?: string; url: string }) {
     const on = (e: MessageEvent) => {
       const f = frame.current;
       const d = e.data as FrameReport | null;
-      if (!f || e.source !== f.contentWindow || !d || (d.vcFrame !== "at" && d.vcFrame !== "page" && d.vcFrame !== "input") || typeof d.url !== "string" || !boxDevUrl(d.url)) return;
+      if (!f || e.source !== f.contentWindow || !d || (d.vcFrame !== "at" && d.vcFrame !== "page" && d.vcFrame !== "input" && d.vcFrame !== "drive") || typeof d.url !== "string" || !boxDevUrl(d.url)) return;
       try {
         if (new URL(d.url).origin !== e.origin) return;
       } catch {
         return;
       }
       // What the page shows: kept by its address (the pane's), so the workspace noun's read carries it.
-      if (d.vcFrame === "page") return void useStore.getState().setWebPage(d.url, pageSeen(d));
+      // (Its elements, as last read, stay: their refs hold while the page lives.)
+      if (d.vcFrame === "page") {
+        const was = useStore.getState().webPages[d.url];
+        const { elements, elementCount, view, scroll } = was ?? {};
+        return void useStore.getState().setWebPage(d.url, { ...pageSeen(d), ...(elements ? { elements } : {}), ...(elementCount ? { elementCount } : {}), ...(view ? { view } : {}), ...(scroll ? { scroll } : {}) });
+      }
+      if (d.vcFrame === "drive") return void asked.current.get(String(d.id))?.(d.answer);
       // What Carl did in it (src/pageInput.ts): box:workspace state `input`.
       if (d.vcFrame === "input") {
         const input = pageInputOf(d.input);
@@ -342,7 +351,36 @@ function FrameWebPane({ paneId, url }: { paneId?: string; url: string }) {
     },
     [go, setAddress],
   );
-  useEffect(() => registerWebPane(key, { live: true, act }), [key, act]);
+
+  // Driving the page (src/webDrive.ts): the step goes to the script the box's proxy put in it, by its own origin, and
+  // its answer comes back as a message.
+  const drive = useCallback((op: DriveOp & { hold?: string }) => {
+    const to = frame.current?.contentWindow;
+    if (!to) return Promise.reject(new Error("the page's view is not open"));
+    return new Promise<Record<string, unknown>>((resolve, reject) => {
+      const id = newId();
+      const end = () => (clearTimeout(t), asked.current.delete(id));
+      const t = setTimeout(() => (end(), reject(new Error("the page did not answer (it is loading, it is not an HTML page, or it was opened before the app could act in it: webPage reload, then read)"))), 4000);
+      asked.current.set(id, (raw) => {
+        end();
+        const a = answerOf(raw);
+        if (a) resolve(a);
+        else reject(new Error("the page did not answer the step"));
+      });
+      to.postMessage({ vcDrive: { id, op } }, new URL(viewUrl.current).origin);
+    });
+  }, []);
+  const read = useCallback(async (settled?: boolean) => {
+    if (settled) await new Promise((r) => setTimeout(r, 350));
+    // Between two pages nothing answers: asked again while one loads.
+    const a = await drive({ op: "read" }).catch((e) => (settled ? drive({ op: "read" }) : Promise.reject(e)));
+    if (a.error) throw new Error(String(a.error));
+    const at = typeof a.url === "string" && boxDevUrl(a.url) ? a.url : viewUrl.current;
+    const { errors, failed } = useStore.getState().webPages[at] ?? {};
+    useStore.getState().setWebPage(at, { ...seenOf(a), ...(errors ? { errors } : {}), ...(failed ? { failed } : {}) });
+  }, [drive]);
+  const { pick } = usePick(key, drive, viewUrl);
+  useEffect(() => registerWebPane(key, { live: true, act, drive, read, pick }), [key, act, drive, read, pick]);
 
   return (
     <PaneShell paneId={paneId} url={url} failed={null} loading={loading} note={null} act={act}>
@@ -365,6 +403,49 @@ function FrameWebPane({ paneId, url }: { paneId?: string; url: string }) {
       </div>
     </PaneShell>
   );
+}
+
+/** Select in a page: its picker on; Carl's click lands as a chip in the composer, Esc (in the page or the app) stops it.
+ *  onStart: the picker is on (the native view takes the keyboard, for its Esc). */
+function usePick(key: string, drive: (op: DriveOp) => Promise<Record<string, unknown>>, viewUrl: { current: string }, onStart?: () => Promise<unknown>) {
+  const [picking, setPicking] = useState(false);
+  const pick = useCallback(async (on: boolean) => {
+    if (!on) {
+      setPicking(false);
+      await drive({ op: "pickStop" }).catch(() => undefined);
+      return;
+    }
+    const a = await drive({ op: "pickStart" });
+    if (a.error) throw new Error(String(a.error));
+    setPicking(true);
+    await onStart?.();
+  }, [drive, onStart]);
+  useEffect(() => {
+    setPickingPane(key, picking);
+    if (!picking) return;
+    let stopped = false;
+    const t = setInterval(() => {
+      void drive({ op: "pickPoll" }).then((a) => {
+        if (stopped) return;
+        if (a.picked) {
+          const p = pickOf(a.picked, viewUrl.current);
+          if (p) void import("../composer/draft").then((d) => d.addPick(p));
+          setPicking(false);
+        } else if (a.cancelled || a.picking === false) setPicking(false);
+      }, () => undefined);
+    }, 300);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") void pick(false);
+    };
+    window.addEventListener("keydown", esc, true);
+    return () => {
+      stopped = true;
+      clearInterval(t);
+      window.removeEventListener("keydown", esc, true);
+      setPickingPane(key, false);
+    };
+  }, [picking, drive, pick, key, viewUrl]);
+  return { picking, setPicking, pick };
 }
 
 /** A public page: the desktop shell's native browser view over the pane's body. */
@@ -446,7 +527,7 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
   }, [failed, syncUrl, pollInput]);
 
   // Driving the page (src/webDrive.ts): one step of the page script through the native view, its answer bounded.
-  const drive = useCallback(async (op: DriveOp) => {
+  const drive = useCallback(async (op: DriveOp & { hold?: string }) => {
     if (!view.current?.open) throw new Error("the page's view is not open");
     const raw = await inOrder(id, () => invoke<string>("web_embed_eval", { id, js: driveScript(op) }));
     const a = answerOf(raw);
@@ -472,44 +553,8 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
     const t = setTimeout(() => void read().catch(() => undefined), 600);
     return () => clearTimeout(t);
   }, [read]);
-  // Select: the page's picker on; Carl's click lands as a chip in the composer, Esc (in the page or the app) stops it.
-  const [picking, setPicking] = useState(false);
-  const pick = useCallback(async (on: boolean) => {
-    if (!on) {
-      setPicking(false);
-      await drive({ op: "pickStop" }).catch(() => undefined);
-      return;
-    }
-    const a = await drive({ op: "pickStart" });
-    if (a.error) throw new Error(String(a.error));
-    setPicking(true);
-    await inOrder(id, () => invoke("web_embed_go", { id, action: "focus" })).catch(() => undefined);
-  }, [drive, id]);
-  useEffect(() => {
-    setPickingPane(key, picking);
-    if (!picking) return;
-    let stopped = false;
-    const t = setInterval(() => {
-      void drive({ op: "pickPoll" }).then((a) => {
-        if (stopped) return;
-        if (a.picked) {
-          const p = pickOf(a.picked, viewUrl.current);
-          if (p) void import("../composer/draft").then((d) => d.addPick(p));
-          setPicking(false);
-        } else if (a.cancelled || a.picking === false) setPicking(false);
-      }, () => undefined);
-    }, 300);
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") void pick(false);
-    };
-    window.addEventListener("keydown", esc, true);
-    return () => {
-      stopped = true;
-      clearInterval(t);
-      window.removeEventListener("keydown", esc, true);
-      setPickingPane(key, false);
-    };
-  }, [picking, drive, pick, key]);
+  const focusView = useCallback(() => inOrder(id, () => invoke("web_embed_go", { id, action: "focus" })).catch(() => undefined), [id]);
+  const { picking, setPicking, pick } = usePick(key, drive, viewUrl, focusView);
 
   // The page's own reports: where it went (that becomes the pane's address), its title, a refused link or download.
   useEffect(() => {
@@ -611,7 +656,7 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
     setPicking(false);
     void inOrder(id, () => invoke("web_embed_place", { id, x: 0, y: 0, width: 1, height: 1, visible: false })).catch(() => undefined);
     return { id, url: viewUrl.current };
-  }, [failed, id]);
+  }, [failed, id, setPicking]);
   useEffect(() => registerWebPane(key, { live: !failed, ...(failed ? { why: failed } : {}), act, drive, read, pick, detach }), [key, failed, act, drive, read, pick, detach]);
 
   return (

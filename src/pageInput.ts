@@ -9,7 +9,29 @@
 // moves, up: from / to, how far, onto what) and drops, form submits and text he selected. Only real input
 // (event.isTrusted): a page's own synthetic events are not his. The agent's own step in a public page
 // (src/webDrive.ts sets window.__vcAgentStep while it runs) is recorded by: "agent". Never a password, hidden, one-time-code or card field, a
-// field whose name says secret / token / key / pin, nor anything inside [data-vc-private]: not its value, not its keys.
+// field whose name or label says secret / token / key / pin, nor anything inside [data-vc-private] (SECRET_FIELD_JS): not
+// its value, not its keys.
+
+/** Is this element a field whose value nobody but Carl reads (a password, a card, an API key, a token)? One rule, as a
+ *  plain ES5 function expression, for all that looks into a page: this recorder, the agent's steps (src/webDrive.ts) and
+ *  the pictures (src/pageSnap.ts, src/screenCapture.ts). By its type, autocomplete, name, id, what it is labelled, or a
+ *  value that looks like a key; anything inside [data-vc-private] too. */
+export const SECRET_FIELD_JS = String.raw`function(el){
+  if(!el||el.nodeType!==1)return true;
+  if(el.closest&&el.closest("[data-vc-private]"))return true;
+  var g=function(n){return el.getAttribute(n)||"";},t=g("type").toLowerCase();
+  if(t==="password"||t==="hidden"||el.type==="password")return true;
+  if(/password|one-time-code|cc-/i.test(g("autocomplete")))return true;
+  if(/pass|secret|token|api.?key|otp|\bpin\b|cvv|cvc|ssn|card.?num|credit/i.test(g("name")+" "+(el.id||"")))return true;
+  if(!/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)&&!el.isContentEditable)return false;
+  if(/^(checkbox|radio|submit|button|reset|image|range|color)$/.test(t))return false;
+  var l=g("aria-label")+" "+g("placeholder")+" "+g("title");
+  try{if(el.labels)for(var i=0;i<el.labels.length;i++)l+=" "+el.labels[i].textContent;
+    g("aria-labelledby").split(/\s+/).forEach(function(x){var e=x&&document.getElementById(x);if(e)l+=" "+e.textContent;});}catch(e){}
+  if(/\b(pass(word|code|phrase)s?|secrets?|tokens?|(api|access|private|secret|auth|licen[cs]e)[ _-]?keys?|otp|one[- ]time code|verification code|pin|cvv|cvc|ssn|social security|card number)\b/i.test(l))return true;
+  var v=el.isContentEditable?el.textContent:el.value;
+  return typeof v==="string"&&/(^|[\s"'=:])(sk-|sk_live_|rk_live_|gh[opsu]_|github_pat_|glpat-|xox[abprs]-|AKIA|AIza|eyJ[\w-]+\.)[\w-]{12,}/.test(v);
+}`;
 
 /** Under this state key a vault page keeps it (PluginRead {plugin: <page>} reads it, `wait` follows it). */
 export const PAGE_INPUT_KEY = "_input";
@@ -33,17 +55,9 @@ export const PAGE_INPUT_LIMITS = {
 export function inputRecorderJs(save: string, ready = "function(){return true;}"): string {
   return String.raw`(function(save,ready){
 var L=${JSON.stringify(PAGE_INPUT_LIMITS)},recent=[],dirty=false,timer=0,lastSel="",down=null,dragAt=0,dragEl=null;
-var SECRET=/pass|secret|token|api.?key|otp|\bpin\b|cvv|cvc|ssn|card.?num|credit/i,FIELD={INPUT:1,SELECT:1,TEXTAREA:1},MODS={Shift:1,Control:1,Alt:1,Meta:1,AltGraph:1,CapsLock:1};
+var secret=${SECRET_FIELD_JS},FIELD={INPUT:1,SELECT:1,TEXTAREA:1},MODS={Shift:1,Control:1,Alt:1,Meta:1,AltGraph:1,CapsLock:1};
 var CLICKABLE="a,button,input,select,textarea,label,summary,option,[role=button],[role=option],[role=tab],[role=radio],[role=checkbox],[role=menuitem],[role=link],[onclick],[data-value],[tabindex]";
 function txt(v,n){v=String(v==null?"":v).replace(/\s+/g," ").trim();return v.length>n?v.slice(0,n)+"\u2026":v;}
-function secret(el){
-  if(!el||el.nodeType!==1)return true;
-  if(el.closest&&el.closest("[data-vc-private]"))return true;
-  var t=String(el.getAttribute("type")||"").toLowerCase();
-  if(t==="password"||t==="hidden")return true;
-  if(/password|one-time-code|cc-/i.test(el.getAttribute("autocomplete")||""))return true;
-  return SECRET.test((el.getAttribute("name")||"")+" "+(el.id||""));
-}
 function labelOf(el){
   try{if(el.labels&&el.labels.length)return txt(el.labels[0].innerText||el.labels[0].textContent,L.text);}catch(e){}
   var a=el.getAttribute("aria-label")||el.getAttribute("title")||el.getAttribute("placeholder");

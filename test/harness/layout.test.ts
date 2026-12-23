@@ -225,7 +225,7 @@ test("a pane holds a web page: opened, read back with its address and title, nav
 
 test("a public page is driven: read with refs, click / type / scroll / select through the pane's view, read back", async () => {
   const { registerWebPane, paneKey, setPickingPane } = await import("../../src/webPane.ts");
-  const { driveScript, answerOf, seenOf, driveOpFor, pickContext, TEXT_MAX, ELEMENTS_MAX } = await import("../../src/webDrive.ts");
+  const { driveScript, answerOf, seenOf, webStepOf, webStepsOf, keyName, pickContext, TEXT_MAX, ELEMENTS_MAX } = await import("../../src/webDrive.ts");
   const { useDraft, clearDraft } = await import("../../src/plugins/composer/draft.ts");
   const { composerOffers } = await import("../../src/plugins/composer/index.tsx");
   useStore.setState({ currentFile: null, currentContent: "", panes: [], activePaneId: null, splitDirection: null });
@@ -237,11 +237,17 @@ test("a public page is driven: read with refs, click / type / scroll / select th
   let text = "Sign in";
   const page = (): Record<string, unknown> => ({ url, title: "Sign in", text, textLength: text.length, elements: ['e1 textbox "Email"', 'e2 password "Password" (filled)', 'e3 button "Sign in"'], scroll: { y: 0, max: 900 } });
   const picks: boolean[] = [];
+  const holds: string[] = [];
+  let took = "";
   const off = registerWebPane(paneKey(null), {
     live: true,
     act: async () => undefined,
     drive: async (op) => {
-      steps.push(op as Record<string, unknown>);
+      // (hold: the run's id, the same for all its steps.)
+      const { hold, ...o } = op as Record<string, unknown>;
+      if (o.op !== "keep" && o.op !== "release") steps.push(o);
+      if (hold) holds.push(String(hold));
+      if (took && o.op === took) return { took: true, error: "Carl took over" };
       if (op.op === "click" && op.ref === "e9") return { error: "no element e9 on the page now (read it again)" };
       if (op.op === "click") text = "Welcome";
       if (op.op === "describe") return { picked: { url, ref: op.ref, tag: "button", label: "Sign in", text: "Sign in", html: '<button type="submit">Sign in</button>' } };
@@ -288,7 +294,30 @@ test("a public page is driven: read with refs, click / type / scroll / select th
     assert.equal(layoutOf(r.text).panes[0].picking, true);
     setPickingPane(paneKey(null), false);
     // Bad input never reaches the page.
+    // Several in one call, in order, one run; the first that fails stops it, and the page is read back all the same.
+    steps.length = holds.length = 0;
+    r = await Layout({ action: "webPage", do: "steps", steps: [{ do: "click", ref: "e3" }, { do: "write", value: "hi", speed: 200 }, { do: "press", key: "ctrl+enter", times: 2 }, { do: "wait", ms: 10 }] });
+    assert.equal(r.ok, true, r.text);
+    assert.deepEqual(steps.map((x) => x.op), ["point", "click", "write", "write", "key", "key"]);
+    assert.equal(steps.at(-1)!.key, "Control+Enter");
+    assert.equal(new Set(holds).size, 1, "one run");
+    steps.length = 0;
+    r = await Layout({ action: "webPage", do: "steps", steps: [{ do: "click", ref: "e3" }, { do: "click", ref: "e9" }, { do: "press", key: "Enter" }] });
+    assert.equal(r.ok, false);
+    assert.match(r.text, /step 2 of 3 \(click e9\): no element e9[\s\S]*Done before it: 1\. click done/);
+    assert.ok(!steps.some((x) => x.op === "key"), "nothing after the failure");
+    assert.equal(layoutOf(r.text).panes[0].page.text, "Welcome");
+    // Carl's own click or key: the run ends there and the answer says so.
+    took = "write";
+    steps.length = 0;
+    r = await Layout({ action: "webPage", do: "steps", steps: [{ do: "write", value: "hello" }, { do: "click", ref: "e3" }] });
+    assert.equal(r.ok, false);
+    assert.match(r.text, /Carl took over at step 1 of 2[\s\S]*leave the page to him/);
+    assert.deepEqual(steps.map((x) => x.op), ["write"], "not one step more");
+    took = "";
     const n = steps.length;
+    assert.match((await Layout({ action: "webPage", do: "steps", steps: [{ do: "click", ref: "e3" }, { do: "fly" }] })).text, /step 2: a step's do is/);
+    assert.match((await Layout({ action: "webPage", do: "press", key: "banana" })).text, /press needs key/);
     assert.match((await Layout({ action: "webPage", do: "click" })).text, /needs ref/);
     assert.match((await Layout({ action: "webPage", do: "type", ref: "e1" })).text, /needs value/);
     assert.match((await Layout({ action: "webPage", do: "click", ref: "button" })).text, /like "e12"/);
@@ -296,11 +325,11 @@ test("a public page is driven: read with refs, click / type / scroll / select th
   } finally {
     off();
   }
-  // A pane without a drivable view (the dev server's iframe) says so.
+  // A pane without a drivable view says so.
   const off2 = registerWebPane(paneKey(null), { live: true, act: async () => undefined });
   const r = await Layout({ action: "webPage", do: "read" });
   assert.equal(r.ok, false);
-  assert.match(r.text, /only a public page's view can be driven/);
+  assert.match(r.text, /can't be driven here/);
   off2();
   await Layout({ action: "closePane" });
 
@@ -322,7 +351,11 @@ test("a public page is driven: read with refs, click / type / scroll / select th
   assert.equal(big.elements!.length, ELEMENTS_MAX);
   assert.equal(big.elementCount, 999);
   assert.deepEqual(big.scroll, { y: 0, max: 0 });
-  assert.deepEqual(driveOpFor("scroll", { by: "sideways" }), 'scroll\'s by is pixels (down; negative: up), "top" or "bottom"');
+  assert.equal(keyName("ctrl+shift+a"), "Control+Shift+a");
+  assert.equal(keyName("Control+"), null);
+  assert.match(String(webStepsOf([{ do: "write", value: "x".repeat(5000), speed: 10 }])), /over the 90 s/);
+  assert.match(String(webStepsOf(Array(61).fill({ do: "press", key: "a" }))), /at most 60/);
+  assert.deepEqual(webStepOf({ do: "scroll", by: "sideways" }), 'scroll\'s by is pixels (down; negative: up), "top" or "bottom"');
 });
 
 test("a dev-server pane (an iframe) keeps its own history from where the page says it is", async () => {

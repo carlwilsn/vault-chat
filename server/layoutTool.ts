@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { waitAck, type Ack } from "./show";
 import { loopbackUrl } from "./devProxy";
+import { stepsMs, webStepOf, webStepsOf, WEB_STEP_DO, type WebStepDo } from "../src/webDrive";
 import { controlDown, laptopElsewhere, noteAnswer, unansweredNote, vaultName } from "./deviceLink";
 
 const OPS = ["openLeftPanel", "closeLeftPanel", "openRightPanel", "closeRightPanel", "closePane", "openInPane", "webPage", "split", "focus", "chatSidebar", "resize", "signOutOfSites", "openChat", "moveTile", "zoom", "newChat", "autoHideTitleBar", "webBar", "page", "newWindow", "closeWindow", "background"] as const;
@@ -31,7 +32,7 @@ export type LayoutDeps = {
 };
 
 const BACKGROUND_DO = ["open", "send", "play", "pause", "show", "close"];
-const PAGE_DO = ["back", "forward", "reload", "browser", "read", "click", "type", "scroll", "select"];
+const PAGE_DO: string[] = ["back", "forward", "reload", "browser", "read", ...WEB_STEP_DO, "select", "steps"];
 const httpUrl = (v: unknown): v is string => typeof v === "string" && /^https?:\/\/\S+$/i.test(v.trim());
 
 function parseOps(a: Record<string, unknown>): Op[] | string {
@@ -142,30 +143,27 @@ function parseOps(a: Record<string, unknown>): Op[] | string {
         if (o.pane !== undefined) return "webPage takes pane (a page on screen) or id (a page in the background), not both.";
         op.id = o.id.trim();
       }
+      if (o.tile !== undefined) {
+        if (typeof o.tile !== "string" || !o.tile.trim() || o.pane !== undefined || o.id !== undefined) return "webPage's tile is a tile's id (layout.tiles), instead of pane or id.";
+        op.tile = o.tile.trim();
+      }
       if (o.url !== undefined) {
         if (o.do !== "browser" || !httpUrl(o.url)) return "webPage's url (an http(s) address) goes with do: browser.";
         op.url = o.url.trim();
       }
-      // Inside the page (src/webDrive.ts checks them again on the laptop): an element by ref or text, what to type.
-      if (o.ref !== undefined) {
-        if (typeof o.ref !== "string" || !/^e\d{1,6}$/.test(o.ref)) return 'webPage\'s ref is one the page\'s read gave, like "e12".';
-        op.ref = o.ref;
-      }
-      if (o.text !== undefined) {
-        if (typeof o.text !== "string" || !o.text.trim()) return "webPage's text is what the element reads.";
-        op.text = o.text;
-      }
-      if (o.value !== undefined) {
-        if (typeof o.value !== "string") return "webPage's value is the text to type.";
-        op.value = o.value;
-      }
-      if (o.enter !== undefined) op.enter = o.enter === true;
-      if (o.by !== undefined) {
-        if (!(o.by === "top" || o.by === "bottom" || (typeof o.by === "number" && Number.isFinite(o.by)))) return 'webPage\'s by is pixels, "top" or "bottom".';
-        op.by = o.by;
-      }
-      if ((o.do === "click" || o.do === "type") && op.ref === undefined && op.text === undefined) return `webPage ${o.do} needs ref (from panes[].page.elements) or text.`;
-      if (o.do === "type" && op.value === undefined) return "webPage type needs value.";
+      // Inside the page: checked here with the laptop's own check (src/webDrive.ts), sent as the agent gave it.
+      const args = ["ref", "text", "value", "enter", "by", "x", "y", "to", "key", "times", "speed", "ms"].filter((k) => o[k] !== undefined);
+      if (WEB_STEP_DO.includes(o.do as WebStepDo)) {
+        const s = webStepOf(o);
+        if (typeof s === "string") return `webPage: ${s}.`;
+        op.took = stepsMs([s]);
+      } else if (o.do === "steps") {
+        const s = webStepsOf(o.steps);
+        if (typeof s === "string") return `webPage: ${s}.`;
+        op.steps = o.steps;
+        op.took = stepsMs(s);
+      } else if (o.do === "select" && o.ref !== undefined && !(typeof o.ref === "string" && /^e\d{1,6}$/.test(o.ref))) return 'webPage\'s ref is one the page\'s read gave, like "e12".';
+      if (o.do !== "steps") for (const k of args) op[k] = o[k];
     }
     if (action === "split") {
       if (typeof o.on !== "boolean") return `${action} needs on: true or false.`;
@@ -418,7 +416,10 @@ export async function layoutTool(d: LayoutDeps, args: Record<string, unknown>): 
     if ("error" in r) return { ok: false, text: `Not opened: ${r.error} Nothing was changed.` };
     op.url = r.origin + loop.path;
   }
-  const ms = d.ackMs ?? 25_000;
+  // A run in a page (webPage steps, writing at a person's pace) takes its own time on top.
+  const run = ops.reduce((n, o) => n + (typeof o.took === "number" ? o.took : 0), 0);
+  for (const o of ops) delete o.took;
+  const ms = (d.ackMs ?? 25_000) + run;
   // In order: each openChat through the chat list, the layout ops between them in one layout request; the last request
   // (a layout one, maybe with no ops) reads the layout back.
   const results: Step[] = [];

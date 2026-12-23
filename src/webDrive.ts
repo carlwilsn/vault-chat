@@ -1,26 +1,55 @@
-// Driving a public web page in a viewer pane (the native view, src-tauri/src/web_embed.rs): what the agent and Carl's
-// Select use to see and act on any site. The app reaches into the page (web_embed_eval runs a script there and hands
-// back its result); the page never gets a way to call the app.
+// Driving a web page in a viewer pane: what the agent and Carl's Select use to see and act on it. A public page is the
+// shell's native view (src-tauri/src/web_embed.rs): the app reaches into it (web_embed_eval runs a script there and
+// hands back its result) and the page never gets a way to call the app. The box's dev server is an iframe of another
+// origin: the box's proxy puts the same script in it (server/devProxy.ts frameScript), which answers only the app's
+// own window, one step at a time.
+//
+// Its input is the page's own events, made by the script, not the machine's: Carl's mouse and keyboard focus are never
+// used (real focus in a frame would take the keys he is typing in the chat, so in a frame that does not have it the
+// script keeps a focus of its own: vfocus). What a browser does by itself after a key or a click (insert the text, move
+// the caret, submit, follow a link, show :hover) the script does, since a made event has no such effect.
+// Not reached: the clipboard, a native select's open list, browser shortcuts, :focus styling, frames inside the page.
+//
+// Carl takes over with a click or a key of his own in the page: every step carries the run's id (hold), and after his
+// input the script refuses that run's steps.
 //
 // One script (PAGE_JS) does it all inside the page: read (the visible text, and the interactive elements, each with a
 // short ref that stays the same for that element while the page lives), click, type, scroll, and the element picker
-// (Select). Its answers are the page's word, so they are bounded again here (driven()), and a password field's value is
-// never read: the script only says whether one is filled.
+// (Select). Its answers are the page's word, so they are bounded again here (driven()), and the value of a password,
+// key or token field (src/pageInput.ts SECRET_FIELD_JS) is never read: the script only says whether one is filled.
 import type { WebPageSeen } from "./layoutTypes";
-import { inputRecorderJs } from "./pageInput";
+import { inputRecorderJs, SECRET_FIELD_JS } from "./pageInput";
 
 /** What the pane's view can be asked: one step of the drive script. */
 export type DriveOp =
   | { op: "read" }
-  | { op: "click"; ref?: string; text?: string }
+  | ({ op: "click"; count?: number } & Spot)
   | { op: "type"; ref?: string; text?: string; value: string; enter?: boolean }
   | { op: "scroll"; ref?: string; by?: number | "top" | "bottom" }
+  /** The pointer over a spot (an element's middle, or x, y in the page's view); down / up: a press there, its click on
+   *  the way up; drag: a move with the button down. */
+  | ({ op: "over" | "down" | "up" | "drag" } & Spot)
+  /** One key or combination ("Control+Enter"); write: one character of typed text, at the caret. */
+  | { op: "key"; key: string }
+  | { op: "write"; char: string }
+  /** The caret to the end of the field that has it (before writing into it). */
+  | { op: "caretEnd" }
+  /** Does the page show this text. */
+  | { op: "has"; text: string }
+  /** Nothing, but the run goes on (a wait): Carl's input is heard, the sign stays. release: the run is over. */
+  | { op: "keep" }
+  | { op: "release" }
   | { op: "describe"; ref: string }
   /** The agent's cursor glides to the element (and rings it) before a click / type / scroll acts on it. */
-  | { op: "point"; ref?: string; text?: string }
+  | ({ op: "point" } & Spot)
+  /** Where it is (x, y), nothing shown. */
+  | ({ op: "where" } & Spot)
   | { op: "pickStart" }
   | { op: "pickPoll" }
   | { op: "pickStop" };
+
+/** Where in the page: an element (ref, or what it reads) or a point of its view in CSS pixels. */
+export type Spot = { ref?: string; text?: string; x?: number; y?: number };
 
 /** An element Carl picked with Select (or the agent named by ref): it goes to the composer as a chip. */
 export type WebPick = { url: string; ref: string; tag: string; label: string; text: string; html: string };
@@ -30,24 +59,33 @@ export const TEXT_MAX = 6000;
 export const ELEMENTS_MAX = 120;
 
 // The script in the page. Plain ES2017 in a string (not a bundled function: a minifier's helpers would not exist there).
-// It keeps its refs on window.__vcDrive (a page reload starts them over) and returns JSON text.
+// It keeps its refs on window.__vcDrive (a page reload starts them over) and returns JSON text. `o` is the step.
 const PAGE_JS = String.raw`
 var TEXT_MAX = __TEXT_MAX__, ELEMENTS_MAX = __ELEMENTS_MAX__;
 var w = window, d = document;
 var st = w.__vcDrive || (w.__vcDrive = { n: 0, byRef: new Map(), refOf: new WeakMap(), pick: null, stop: null });
 function sq(s, n) { s = String(s == null ? "" : s).replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
 function ref(el) { var r = st.refOf.get(el); if (!r) { r = "e" + (++st.n); st.refOf.set(el, r); } st.byRef.set(r, el); return r; }
-var SEL = 'a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=option],[role=switch],[role=textbox],[role=combobox],[role=searchbox],[contenteditable=""],[contenteditable=true],[onclick]';
+var SEL = 'a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=treeitem],[role=switch],[role=textbox],[role=combobox],[role=searchbox],[contenteditable=""],[contenteditable=true],[onclick]';
+// What can be clicked or typed in, in the page's order: those (SEL), and what only its hand cursor tells (a row with a
+// click handler), the outermost of it.
+function controls() {
+  var all = d.body ? d.body.getElementsByTagName("*") : [], out = [], hand = new WeakMap(), i, e;
+  for (i = 0; i < all.length; i++) {
+    e = all[i];
+    if (e.matches(SEL)) { hand.set(e, 1); if (shown(e)) out.push(e); continue; }
+    if (hand.has(e.parentElement)) { hand.set(e, 1); continue; }
+    if (all.length < 8000 && getComputedStyle(e).cursor === "pointer") { hand.set(e, 1); if (shown(e)) out.push(e); }
+  }
+  return out;
+}
 function shown(el) {
   var r = el.getBoundingClientRect();
   if (r.width < 1 || r.height < 1) return false;
   var cs = getComputedStyle(el);
   return cs.visibility !== "hidden" && cs.display !== "none" && cs.opacity !== "0";
 }
-function secret(el) {
-  var t = (el.getAttribute("type") || "").toLowerCase(), ac = (el.getAttribute("autocomplete") || "").toLowerCase();
-  return t === "password" || /cc-number|cc-csc|one-time-code|current-password|new-password/.test(ac);
-}
+var secret = __SECRET__;
 function role(el) {
   var r = el.getAttribute("role"); if (r) return r;
   var tag = el.tagName.toLowerCase();
@@ -84,26 +122,26 @@ function line(el) {
   if (r === "link") { var h = el.getAttribute("href") || ""; try { var u = new URL(h, location.href); h = u.origin === location.origin ? u.pathname + u.search + u.hash : u.href; } catch (e) {} if (h && h !== "#") s += " -> " + sq(h, 80); }
   if (tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable) {
     if (r === "checkbox" || r === "radio") s += el.checked ? " [x]" : " [ ]";
-    else if (secret(el)) s += el.value ? " (filled)" : " (empty)";
+    else if (secret(el)) s += (el.isContentEditable ? el.textContent : el.value) ? " (filled)" : " (empty)";
     else { var v = tag === "select" ? (el.selectedOptions && el.selectedOptions[0] ? el.selectedOptions[0].text : "") : el.isContentEditable ? el.innerText : el.value; if (v) s += ' = "' + sq(v, 60).replace(/"/g, "'") + '"'; }
   }
   if (el.disabled || el.getAttribute("aria-disabled") === "true") s += " (disabled)";
   return s;
 }
 function read() {
-  var all = Array.prototype.slice.call(d.querySelectorAll(SEL)).filter(shown);
+  var all = controls();
   var vh = innerHeight, inView = [], below = [];
   all.forEach(function (el) { var r = el.getBoundingClientRect(); (r.bottom > 0 && r.top < vh ? inView : below).push(el); });
   var els = inView.concat(below);
   var text = d.body ? String(d.body.innerText || "").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim() : "";
   return { url: location.href, title: d.title, text: text.slice(0, TEXT_MAX), textLength: text.length,
     elements: els.slice(0, ELEMENTS_MAX).map(line), elementCount: els.length,
-    scroll: { y: Math.round(scrollY), max: Math.max(0, Math.round(((d.scrollingElement || d.documentElement || {}).scrollHeight || 0) - innerHeight)) } };
+    view: { width: innerWidth, height: innerHeight }, scroll: { y: Math.round(scrollY), max: Math.max(0, Math.round(((d.scrollingElement || d.documentElement || {}).scrollHeight || 0) - innerHeight)) } };
 }
 function find(o) {
   if (o.ref) { var el = st.byRef.get(String(o.ref)); if (el && el.isConnected) return el; throw new Error("no element " + o.ref + " on the page now (read it again)"); }
   var want = sq(o.text, 200).toLowerCase(); if (!want) throw new Error("say which element: ref, or its visible text");
-  var all = Array.prototype.slice.call(d.querySelectorAll(SEL)).filter(shown), part = null;
+  var all = controls(), part = null;
   for (var i = 0; i < all.length; i++) { var n = label(all[i]).toLowerCase(); if (n === want) return all[i]; if (!part && n.indexOf(want) >= 0) part = all[i]; }
   if (part) return part;
   var walk = d.createTreeWalker(d.body, NodeFilter.SHOW_ELEMENT), best = null;
@@ -113,20 +151,17 @@ function find(o) {
 }
 function said(el) { return line(el); }
 function click(o) {
-  var el = find(o);
-  el.scrollIntoView({ block: "center", inline: "nearest" });
-  var r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, at = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, view: w };
-  el.dispatchEvent(new PointerEvent("pointerdown", at)); el.dispatchEvent(new MouseEvent("mousedown", at));
-  if (el.focus) el.focus();
-  el.dispatchEvent(new PointerEvent("pointerup", at)); el.dispatchEvent(new MouseEvent("mouseup", at));
-  el.click();
-  return { did: "clicked " + said(el) };
+  var at = spot(o), did = at.el ? said(at.el) : "";
+  over(at);
+  // (The second press of a double-click lands on what is there after the first.)
+  for (var n = 1; n <= (o.count || 1); n++) { if (n > 1 && !at.el) at.hit = topAt(at.x, at.y) || at.hit; down(at, n); up(at, n); }
+  return { did: (o.count === 2 ? "double-clicked " : "clicked ") + (did || "at " + Math.round(at.x) + ", " + Math.round(at.y) + ": " + said(at.hit)) };
 }
 function type(o) {
   var el = find(o), v = String(o.value == null ? "" : o.value);
   el.scrollIntoView({ block: "center", inline: "nearest" });
   el.focus();
-  var tag = el.tagName.toLowerCase();
+  var tag = el.tagName.toLowerCase(), away = virtual();
   if (tag === "select") {
     var opt = Array.prototype.slice.call(el.options).find(function (x) { return x.value === v || x.text.trim() === v; });
     if (!opt) throw new Error("no option " + v);
@@ -135,7 +170,7 @@ function type(o) {
     d.execCommand("selectAll", false); d.execCommand("insertText", false, v);
   } else {
     if (el.select) el.select();
-    if (!d.execCommand("insertText", false, v) || el.value !== v) {
+    if (away || !d.execCommand("insertText", false, v) || el.value !== v) {
       var proto = tag === "textarea" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       Object.getOwnPropertyDescriptor(proto, "value").set.call(el, v);
       el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -143,13 +178,7 @@ function type(o) {
     el.dispatchEvent(new Event("change", { bubbles: true }));
   }
   var did = "typed into " + said(el);
-  if (o.enter) {
-    var k = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
-    var go = el.dispatchEvent(new KeyboardEvent("keydown", k));
-    el.dispatchEvent(new KeyboardEvent("keypress", k)); el.dispatchEvent(new KeyboardEvent("keyup", k));
-    if (go && el.form && tag !== "textarea") { if (el.form.requestSubmit) el.form.requestSubmit(); else el.form.submit(); did += ", submitted its form"; }
-    else did += ", pressed Enter";
-  }
+  if (o.enter) did += ", " + (key("Enter") || "pressed Enter");
   return { did: did };
 }
 function scroll(o) {
@@ -159,35 +188,380 @@ function scroll(o) {
   return { did: "scrolled to " + Math.round(scrollY) };
 }
 function describe(el) {
-  var c = el.cloneNode(true);
-  if (c.querySelectorAll) Array.prototype.forEach.call(c.querySelectorAll("input"), function (i) { if (secret(i)) i.removeAttribute("value"); });
-  if (c.tagName === "INPUT" && secret(c)) c.removeAttribute("value");
+  // (Judged on the page's own fields: a copy has lost its label.)
+  var c = el.cloneNode(true), F = "input,textarea,select,[contenteditable]", list = function (x) { return [x].concat(Array.prototype.slice.call(x.querySelectorAll(F))); }, copies = list(c);
+  list(el).forEach(function (x, i) { if ((i || x.matches(F)) && secret(x)) { copies[i].removeAttribute("value"); copies[i].textContent = ""; } });
   var text = secret(el) ? "" : sq(el.innerText || el.textContent || (el.value != null ? el.value : ""), 300);
   return { url: location.href, ref: ref(el), tag: el.tagName.toLowerCase(), label: label(el) || el.tagName.toLowerCase(), text: text, html: sq(c.outerHTML, 400) };
 }
-// The agent's cursor, so Carl watches it act: a dot in the app's accent that glides to the element and rings it, then
-// fades when idle. Outside <body> (not in the page's text), pointer-events none (never in the way of his mouse).
-function point(o) {
-  var el = find(o);
-  el.scrollIntoView({ block: "center", inline: "nearest" });
-  var r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
-  var c = st.cursor;
-  if (!c || !c.dot.isConnected) {
-    var dot = d.createElement("div"), ring = d.createElement("div");
-    dot.setAttribute("aria-hidden", "true"); ring.setAttribute("aria-hidden", "true");
-    dot.style.cssText = "position:fixed;left:0;top:0;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#d97757;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35);pointer-events:none;z-index:2147483647;transition:transform .15s ease-out,opacity .3s;opacity:0;transform:translate(" + Math.round(innerWidth / 2) + "px," + Math.round(innerHeight / 2) + "px)";
-    ring.style.cssText = "position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #d97757;border-radius:4px;box-shadow:0 0 0 4px rgba(217,119,87,.25);opacity:0;transition:opacity .3s";
-    d.documentElement.appendChild(ring); d.documentElement.appendChild(dot);
-    c = st.cursor = { dot: dot, ring: ring, t: 0 };
-    void dot.offsetWidth;
+// Real focus belongs to Carl: in a frame that does not have it (he is in the chat, or another tile), el.focus() would
+// take his keys. There the page is told an element has focus (activeElement, hasFocus, the focus events) and nothing
+// moves outside it. It ends when he really goes into the page.
+function virtual() { return w !== w.top && !(st.has ? st.has.call(d) : d.hasFocus()); }
+function vfocus(el) {
+  var was = st.vf && st.vf.isConnected ? st.vf : null;
+  if (was === el) return;
+  function say(x, t, b, rel) { x.dispatchEvent(new FocusEvent(t, { bubbles: b, composed: true, relatedTarget: rel })); }
+  st.vf = el;
+  if (was) { say(was, "blur", false, el); say(was, "focusout", true, el); }
+  if (el) { say(el, "focus", false, was); say(el, "focusin", true, was); }
+}
+function guard() {
+  if (st.has || w === w.top) return;
+  var P = HTMLElement.prototype, f = P.focus, b = P.blur, fields = [HTMLInputElement.prototype, HTMLTextAreaElement.prototype], sel = fields.map(function (F) { return F.select; });
+  st.has = d.hasFocus;
+  st.unguard = function () { if (!st.has) return; P.focus = f; P.blur = b; fields.forEach(function (F, i) { F.select = sel[i]; }); delete d.hasFocus; delete d.activeElement; st.has = null; st.vf = null; };
+  P.focus = function (x) { if (virtual()) { if (focusable(this)) vfocus(this); return; } return f.call(this, x); };
+  P.blur = function () { if (virtual()) { if (st.vf === this) vfocus(null); return; } return b.call(this); };
+  // (select() takes the real focus too.)
+  fields.forEach(function (F, i) { F.select = function () { if (virtual() && text(this)) { this.focus(); this.setSelectionRange(0, this.value.length); return; } return sel[i].call(this); }; });
+  d.hasFocus = function () { return !!st.vf || st.has.call(d); };
+  Object.defineProperty(d, "activeElement", { configurable: true, get: function () { return st.vf && st.vf.isConnected ? st.vf : Object.getOwnPropertyDescriptor(Document.prototype, "activeElement").get.call(d); } });
+  if (!st.gone) ["focus", "pointerdown"].forEach(function (t) { w.addEventListener(t, st.gone = function (e) { if (e.isTrusted) st.unguard(); }, true); });
+}
+function focusable(el) { return !el.disabled && (el.tabIndex >= 0 || el.hasAttribute("tabindex") || el.isContentEditable && !(el.parentElement && el.parentElement.isContentEditable)); }
+function active() { var a = d.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a || d.body; }
+
+// The run (hold): the sign that the agent is here, and Carl's own click or key, which ends it.
+function held(id) {
+  if (st.took === id) return;
+  guard();
+  if (st.hold !== id) {
+    st.hold = id;
+    if (!st.watch) {
+      st.watch = function (e) {
+        if (!e.isTrusted || !st.hold) return;
+        if (e.type === "pointermove") { hoverMark(null); return; }
+        st.took = st.hold; release("You have it");
+      };
+      ["pointerdown", "keydown", "pointermove"].forEach(function (t) { w.addEventListener(t, st.watch, true); });
+    }
   }
+  sign("Claude is using this page \u00b7 click or type to take over");
+  clearTimeout(st.idle);
+  st.idle = setTimeout(function () { release(); }, 6000);
+}
+function sign(t) {
+  var s = st.sign;
+  if (!s || !s.isConnected) {
+    s = st.sign = d.createElement("div");
+    s.setAttribute("aria-hidden", "true"); s.setAttribute("data-vc-sign", "");
+    s.style.cssText = "position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;font:12px/1.4 system-ui,sans-serif;background:#d97757;color:#fff;padding:3px 10px;border-radius:999px;box-shadow:0 1px 6px rgba(0,0,0,.25);white-space:nowrap;transition:opacity .25s";
+    d.documentElement.appendChild(s);
+  }
+  clearTimeout(st.signT);
+  if (s.textContent !== t) s.textContent = t;
+  s.style.opacity = "1";
+}
+function release(say) {
+  clearTimeout(st.idle);
+  // Cut off in a drag: the page hears it end, dropping nothing.
+  var b = st.btn, c = st.cursor;
+  st.hold = null; st.btn = null;
+  if (b && c) { var at = { x: c.x, y: c.y }, to = st.cap || b.hit; if (b.dnd) b.dnd.src.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: b.dnd.data })); else { fire(to, "pointercancel", at); fire(to, "mouseup", at); } }
+  st.cap = null;
+  if (say) sign(say);
+  if (st.sign) st.signT = setTimeout(function () { if (st.sign) st.sign.style.opacity = "0"; }, say ? 1200 : 0);
+  if (st.cursor) { st.cursor.dot.style.opacity = "0"; st.cursor.ring.style.opacity = "0"; }
+}
+
+// Where: an element's middle, or a point of the view. hit: what is there, as a click finds it.
+function topAt(x, y) { var e = d.elementFromPoint(x, y); while (e && e.shadowRoot) { var i = e.shadowRoot.elementFromPoint(x, y); if (!i || i === e) break; e = i; } return e; }
+function spot(o) {
+  if (o.ref || o.text) {
+    var el = find(o), r = el.getBoundingClientRect();
+    if (o.op !== "up" && (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth)) { el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" }); r = el.getBoundingClientRect(); }
+    // The part of it in view (an editor taller than the page has its middle off screen).
+    var x = (Math.max(0, r.left) + Math.min(innerWidth, r.right)) / 2, y = (Math.max(0, r.top) + Math.min(innerHeight, r.bottom)) / 2, h = topAt(x, y);
+    // Something lies over it (or it wraps, so its middle is not its own): the element itself takes the click.
+    if (!h || !(el.contains(h) || (el.getRootNode() !== d && el.getRootNode().contains(h)))) h = el;
+    return { x: x, y: y, el: el, hit: h, rect: r };
+  }
+  if (typeof o.x !== "number" || typeof o.y !== "number") throw new Error("say where: ref, text, or x and y");
+  if (o.x < 0 || o.y < 0 || o.x >= innerWidth || o.y >= innerHeight) throw new Error("the point " + Math.round(o.x) + ", " + Math.round(o.y) + " is outside the page's view (" + innerWidth + " x " + innerHeight + ")");
+  return { x: o.x, y: o.y, hit: topAt(o.x, o.y) || d.documentElement };
+}
+
+// The pointer. Its id is one no real pointer has, so a page's setPointerCapture(e.pointerId) works on it (kept here) and
+// never captures Carl's mouse.
+var PID = 73013;
+function capture() {
+  if (st.caps) return; st.caps = 1;
+  var P = Element.prototype, s = P.setPointerCapture, r = P.releasePointerCapture, h = P.hasPointerCapture;
+  P.setPointerCapture = function (i) { if (i === PID) { if (st.btn) st.cap = this; return; } return s.call(this, i); };
+  P.releasePointerCapture = function (i) { if (i === PID) { if (st.cap === this) st.cap = null; return; } return r.call(this, i); };
+  P.hasPointerCapture = function (i) { return i === PID ? st.cap === this : h.call(this, i); };
+}
+function fire(el, t, at, x) {
+  var p = t.indexOf("pointer") === 0, still = /enter$|leave$/.test(t);
+  var i = { bubbles: !still, cancelable: !still, composed: true, view: w, clientX: at.x, clientY: at.y, screenX: at.x, screenY: at.y, button: 0, buttons: st.btn ? 1 : 0, detail: 0 };
+  if (p) { i.pointerId = PID; i.pointerType = "mouse"; i.isPrimary = true; i.pressure = st.btn ? 0.5 : 0; if (/move|over|out|enter|leave/.test(t)) i.button = -1; }
+  for (var k in x) i[k] = x[k];
+  return el.dispatchEvent(p ? new PointerEvent(t, i) : new MouseEvent(t, i));
+}
+function chain(el) { var a = []; for (; el && el.nodeType === 1; el = el.parentElement || (el.getRootNode && el.getRootNode().host)) a.push(el); return a; }
+function over(at, dragging) {
+  capture();
+  var was = st.on && st.on.isConnected ? st.on : null, now = at.hit;
+  if (was !== now) {
+    var a = chain(was), b = chain(now);
+    if (was) { fire(was, "pointerout", at, { relatedTarget: now }); fire(was, "mouseout", at, { relatedTarget: now }); }
+    a.forEach(function (e) { if (b.indexOf(e) < 0) { fire(e, "pointerleave", at, { relatedTarget: now }); fire(e, "mouseleave", at, { relatedTarget: now }); } });
+    fire(now, "pointerover", at, { relatedTarget: was }); fire(now, "mouseover", at, { relatedTarget: was });
+    b.slice().reverse().forEach(function (e) { if (a.indexOf(e) < 0) { fire(e, "pointerenter", at, { relatedTarget: was }); fire(e, "mouseenter", at, { relatedTarget: was }); } });
+    st.on = now;
+    if (!dragging) hoverMark(b);
+  }
+  var dd = st.btn && st.btn.dnd;
+  if (dd) {
+    if (dd.over !== now) { if (dd.over) dnd(dd.over, "dragleave", at); dnd(now, "dragenter", at); dd.over = now; }
+    dnd(dd.src, "drag", at); dd.ok = !dnd(now, "dragover", at);
+    if (dragging) cursorTo(at);
+    return;
+  }
+  fire(st.cap || now, "pointermove", at); fire(st.cap || now, "mousemove", at);
+  if (dragging && st.btn) {
+    cursorTo(at);
+    // The page's own drag and drop starts with the first move.
+    var src = st.btn.hit.closest && st.btn.hit.closest('[draggable="true"]');
+    if (src && !st.btn.stopped) { st.btn.dnd = { src: src, data: new DataTransfer(), over: null }; if (!dnd(src, "dragstart", at)) st.btn.dnd = null; else return; }
+    // Else a drag over text selects it.
+    if (!st.btn.stopped && st.btn.caret) { var c = caretAt(at); if (c) select(st.btn.caret, c); }
+  }
+}
+function dnd(el, t, at) { return el.dispatchEvent(new DragEvent(t, { bubbles: true, cancelable: true, composed: true, view: w, clientX: at.x, clientY: at.y, dataTransfer: st.btn.dnd.data })); }
+function caretAt(at) {
+  var n = null, i = 0;
+  if (d.caretPositionFromPoint) { var p = d.caretPositionFromPoint(at.x, at.y); if (p) { n = p.offsetNode; i = p.offset; } }
+  else if (d.caretRangeFromPoint) { var r = d.caretRangeFromPoint(at.x, at.y); if (r) { n = r.startContainer; i = r.startOffset; } }
+  return n ? { n: n, i: i } : null;
+}
+function text(el) { return !!el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT" && typeof el.selectionStart === "number"); }
+function select(a, b) {
+  if (text(b.n)) { if (a.n === b.n) b.n.setSelectionRange(Math.min(a.i, b.i), Math.max(a.i, b.i), a.i > b.i ? "backward" : "forward"); return; }
+  if (!text(a.n)) getSelection().setBaseAndExtent(a.n, a.i, b.n, b.i);
+}
+function down(at, count) {
+  capture();
+  var el = at.hit;
+  if (el.closest && el.closest(":disabled")) throw new Error(said(el.closest(":disabled")) + " can't be clicked: it is disabled");
+  st.btn = { hit: el };
+  pulse();
+  var go = fire(el, "pointerdown", at);
+  // A prevented pointerdown takes the mouse events with it, as in a browser.
+  st.btn.quiet = !go;
+  if (go) go = fire(el, "mousedown", at, { detail: count });
+  st.btn.stopped = !go;
+  if (!go) return;
+  for (var f = el; f && !focusable(f); f = f.parentElement || (f.getRootNode && f.getRootNode().host)) {}
+  var lab = el.closest && el.closest("label");
+  if (f && f.nodeType === 1) f.focus(); else if (!lab && active() !== d.body && active().blur) active().blur();
+  var c = el.closest && el.closest("button,select,summary,[role=button]") ? null : caretAt(at);
+  if (c && (text(c.n) || el.isContentEditable || getComputedStyle(el).userSelect !== "none")) {
+    st.btn.caret = c;
+    select(c, c);
+    if (count === 2 && !text(c.n)) { var s = getSelection(); s.modify("move", "backward", "word"); s.modify("extend", "forward", "word"); }
+    else if (count === 2) { var v = c.n.value, a = c.i, z = c.i; while (a && /\w/.test(v[a - 1])) a--; while (z < v.length && /\w/.test(v[z])) z++; c.n.setSelectionRange(a, z); }
+  }
+}
+function up(at, count) {
+  var b = st.btn || { hit: at.hit }, el = st.cap || at.hit, dd = b.dnd;
+  if (dd) { if (dd.ok) dnd(at.hit, "drop", at); dnd(dd.src, "dragend", at); st.btn = null; st.cap = null; return; }
+  st.btn = null;
+  fire(el, "pointerup", at); if (!b.quiet) fire(el, "mouseup", at, { detail: count });
+  st.cap = null;
+  // The click goes to what the press and the release share.
+  var down = chain(b.hit), on = chain(at.hit).filter(function (e) { return down.indexOf(e) >= 0; })[0];
+  if (on && on.isConnected) { fire(on, "click", at, { detail: count }); if (count === 2 && on.isConnected) fire(on, "dblclick", at, { detail: 2 }); }
+}
+
+// :hover can't be made by a script: the page's own :hover rules are written again for an attribute the elements under the
+// agent's pointer carry (the sheets it can read), in their own layers and media, so what shows on hover shows.
+function hoverMark(els) {
+  (st.hov || []).forEach(function (e) { e.removeAttribute("data-vc-hover"); });
+  st.hov = els;
+  if (!els) return;
+  els.forEach(function (e) { e.setAttribute("data-vc-hover", ""); });
+  if (!d.adoptedStyleSheets || !w.CSSStyleSheet) return;
+  var n = 0, i;
+  for (i = 0; i < d.styleSheets.length; i++) try { n += d.styleSheets[i].cssRules.length; } catch (e) {}
+  if (st.hoverN === n) return;
+  st.hoverN = n;
+  function walk(rs) {
+    var s = "";
+    for (var i = 0; i < rs.length; i++) {
+      var r = rs[i], sel = r.selectorText;
+      if (sel !== undefined) { if (r.cssText.indexOf(":hover") >= 0) s += r.cssText.replace(/(?<!\\):hover\b/g, "[data-vc-hover]") + "\n"; }
+      else if (r.cssRules && r.cssText && !/^@(-webkit-)?keyframes/.test(r.cssText)) { var q = walk(r.cssRules); if (q) s += r.cssText.slice(0, r.cssText.indexOf("{")) + "{" + q + "}\n"; }
+    }
+    return s;
+  }
+  var css = "";
+  for (i = 0; i < d.styleSheets.length; i++) try { css += walk(d.styleSheets[i].cssRules); } catch (e) {}
+  try {
+    if (!st.hoverCss) { st.hoverCss = new CSSStyleSheet(); d.adoptedStyleSheets = Array.prototype.slice.call(d.adoptedStyleSheets).concat([st.hoverCss]); }
+    st.hoverCss.replaceSync(css);
+  } catch (e) {}
+}
+
+// The keyboard: the key's events on what has the focus, then what a browser would do with a key the page let through.
+var KEYS = { Enter: 13, Escape: 27, Backspace: 8, Tab: 9, " ": 32, Delete: 46, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34, Insert: 45 };
+var PUNCT = { ";": ["Semicolon", 186], ":": ["Semicolon", 186], "=": ["Equal", 187], "+": ["Equal", 187], ",": ["Comma", 188], "<": ["Comma", 188], "-": ["Minus", 189], "_": ["Minus", 189], ".": ["Period", 190], ">": ["Period", 190], "/": ["Slash", 191], "?": ["Slash", 191], "\u0060": ["Backquote", 192], "~": ["Backquote", 192], "[": ["BracketLeft", 219], "{": ["BracketLeft", 219], "\\": ["Backslash", 220], "|": ["Backslash", 220], "]": ["BracketRight", 221], "}": ["BracketRight", 221], "'": ["Quote", 222], '"': ["Quote", 222] };
+function keyInit(k, m) {
+  var code = k, n = KEYS[k] || 0, u = k.toUpperCase(), f = /^F(\d{1,2})$/.exec(k), sh = ")!@#$%^&*(".indexOf(k);
+  if (k === " ") code = "Space";
+  else if (f) n = 111 + Number(f[1]);
+  else if (/^[A-Z]$/.test(u)) { code = "Key" + u; n = u.charCodeAt(0); }
+  else if (/^\d$/.test(k)) { code = "Digit" + k; n = k.charCodeAt(0); }
+  else if (k.length === 1 && sh >= 0) { code = "Digit" + sh; n = 48 + sh; }
+  else if (PUNCT[k]) { code = PUNCT[k][0]; n = PUNCT[k][1]; }
+  return { key: k, code: code, keyCode: n, which: n, bubbles: true, cancelable: true, composed: true, view: w, ctrlKey: !!m.Control, shiftKey: !!m.Shift, altKey: !!m.Alt, metaKey: !!m.Meta };
+}
+function insert(el, t) {
+  if (text(el)) {
+    if (el.readOnly || el.disabled) return;
+    if (!virtual() && d.execCommand("insertText", false, t)) return;
+    if (!el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType: "insertText", data: t }))) return;
+    el.setRangeText(t, el.selectionStart, el.selectionEnd, "end");
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: t }));
+  } else if (el.isContentEditable) d.execCommand("insertText", false, t);
+  else if (el.tagName === "INPUT" && "value" in el && /^(email|number)$/.test(el.type)) {
+    // These give no caret: at the end.
+    if (!virtual() && d.execCommand("insertText", false, t)) return;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, el.value + t);
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: t }));
+  }
+}
+function erase(el, fwd, word) {
+  if (text(el)) {
+    if (el.readOnly || el.disabled) return;
+    var a = el.selectionStart, b = el.selectionEnd, v = el.value;
+    if (a === b) { do { if (fwd) b++; else a--; } while (word && a > 0 && b < v.length && /\w/.test(fwd ? v[b] : v[a - 1])); }
+    a = Math.max(0, a); b = Math.min(v.length, b);
+    if (a === b) return;
+    el.setRangeText("", a, b, "end");
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: fwd ? "deleteContentForward" : "deleteContentBackward" }));
+  } else if (el.isContentEditable) {
+    if (word && getSelection().isCollapsed) getSelection().modify("extend", fwd ? "forward" : "backward", "word");
+    d.execCommand(fwd ? "forwardDelete" : "delete");
+  } else if (el.tagName === "INPUT" && /^(email|number)$/.test(el.type)) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, fwd ? el.value : el.value.slice(0, -1));
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "deleteContentBackward" }));
+  }
+}
+function moveCaret(el, k, m) {
+  var back = k === "ArrowLeft" || k === "ArrowUp" || k === "Home", line = k === "ArrowUp" || k === "ArrowDown", edge = k === "Home" || k === "End", word = m.Control || m.Alt;
+  if (el.isContentEditable) { getSelection().modify(m.Shift ? "extend" : "move", back ? "backward" : "forward", edge ? (word ? "documentboundary" : "lineboundary") : line ? "line" : word ? "word" : "character"); return; }
+  var v = el.value, rev = el.selectionDirection === "backward", a = rev ? el.selectionEnd : el.selectionStart, p = rev ? el.selectionStart : el.selectionEnd, s = v.lastIndexOf("\n", p - 1) + 1, e = v.indexOf("\n", p); if (e < 0) e = v.length;
+  if (edge) p = word ? (back ? 0 : v.length) : back ? s : e;
+  else if (line) { if (back) { if (!s) p = 0; else { var ps = v.lastIndexOf("\n", s - 2) + 1; p = Math.min(ps + p - s, s - 1); } } else if (e === v.length) p = e; else { var ne = v.indexOf("\n", e + 1); p = Math.min(e + 1 + p - s, ne < 0 ? v.length : ne); } }
+  else if (a !== p && !m.Shift) p = back ? Math.min(a, p) : Math.max(a, p);
+  else do p += back ? -1 : 1; while (word && p > 0 && p < v.length && /\w/.test(back ? v[p - 1] : v[p]));
+  p = Math.max(0, Math.min(v.length, p));
+  if (m.Shift) el.setSelectionRange(Math.min(a, p), Math.max(a, p), p < a ? "backward" : "forward"); else el.setSelectionRange(p, p);
+}
+function caretEnd() {
+  var el = active();
+  if (text(el)) el.setSelectionRange(el.value.length, el.value.length);
+  else if (el.isContentEditable) { var s = getSelection(); s.selectAllChildren(el); s.collapseToEnd(); }
+}
+function submit(el) {
+  var f = el.form; if (!f) return "";
+  var b = Array.prototype.slice.call(f.elements).find(function (x) { return x.type === "submit" || x.type === "image"; });
+  if (b) { if (b.disabled) return ""; b.click(); }
+  else if (Array.prototype.slice.call(f.elements).filter(text).length > 1) return "";
+  else if (f.requestSubmit) f.requestSubmit(); else f.submit();
+  return "pressed Enter, submitted its form";
+}
+// What it did, when more than the key itself.
+function key(combo) {
+  var parts = combo === "+" ? ["+"] : combo.split(/\+(?!$)/), k = parts.pop(), m = {};
+  parts.forEach(function (p) { m[p] = 1; });
+  if (m.Shift && /^[a-z]$/.test(k)) k = k.toUpperCase();
+  var el = active(), i = keyInit(k, m), mod = m.Control || m.Meta || m.Alt, did = "";
+  var mods = ["Control", "Shift", "Alt", "Meta"].filter(function (x) { return m[x]; });
+  mods.forEach(function (x) { el.dispatchEvent(new KeyboardEvent("keydown", { key: x, code: x + "Left", keyCode: { Control: 17, Shift: 16, Alt: 18, Meta: 91 }[x], bubbles: true, cancelable: true, composed: true, view: w })); });
+  var go = el.dispatchEvent(new KeyboardEvent("keydown", i));
+  if (go && !mod && (k.length === 1 || k === "Enter")) { i.charCode = i.keyCode = i.which = k === "Enter" ? 13 : k.charCodeAt(0); go = el.dispatchEvent(new KeyboardEvent("keypress", i)); i = keyInit(k, m); }
+  if (go) did = byDefault(active(), k, m, mod) || "";
+  el = active(); el.dispatchEvent(new KeyboardEvent("keyup", i));
+  mods.reverse().forEach(function (x) { el.dispatchEvent(new KeyboardEvent("keyup", { key: x, code: x + "Left", bubbles: true, cancelable: true, composed: true, view: w })); });
+  return did;
+}
+function byDefault(el, k, m, mod) {
+  var tag = el.tagName, ed = el.isContentEditable, field = ed || text(el) || tag === "INPUT" && /^(email|number)$/.test(el.type), cmd = m.Control || m.Meta, K = k.toUpperCase();
+  if (cmd && !m.Alt && k.length === 1) {
+    if (K === "A") { if (text(el)) el.select(); else if (ed) getSelection().selectAllChildren(el); else getSelection().selectAllChildren(d.body); }
+    else if (field && (K === "Z" || K === "Y")) d.execCommand(K === "Y" || m.Shift ? "redo" : "undo");
+    else if (/^[CXV]$/.test(K)) return "pressed " + (m.Control ? "Control+" : "Meta+") + K + " (the page saw it; the clipboard is not reached)";
+    return;
+  }
+  if (k === "Enter") {
+    if (tag === "TEXTAREA") { if (!mod) insert(el, "\n"); }
+    else if (ed) { if (!mod) d.execCommand(m.Shift ? "insertLineBreak" : "insertParagraph"); }
+    else if (tag === "BUTTON" || tag === "A" || tag === "SUMMARY") el.click();
+    else if (tag === "INPUT") { if (/^(button|submit|reset)$/.test(el.type)) el.click(); else return submit(el); }
+    return;
+  }
+  if (k === "Tab" && !mod) {
+    var all = Array.prototype.slice.call(d.querySelectorAll("a[href],button,input,select,textarea,summary,[tabindex],[contenteditable]")).filter(function (e) { return e.tabIndex >= 0 && !e.disabled && shown(e); }), n = all.indexOf(el);
+    if (all.length) all[(n + (m.Shift ? (n < 0 ? 0 : -1) : 1) + all.length) % all.length].focus();
+    return;
+  }
+  if (k === "Escape") { var g = d.querySelectorAll("dialog[open]"); g = g[g.length - 1]; if (g && g.matches(":modal") && g.dispatchEvent(new Event("cancel", { cancelable: true }))) g.close(); return; }
+  if (field) {
+    if (k === "Backspace" || k === "Delete") erase(el, k === "Delete", mod);
+    else if (/^(Arrow|Home|End)/.test(k)) { if (ed || text(el)) moveCaret(el, k, m); }
+    else if (k.length === 1 && !mod) insert(el, k);
+    return;
+  }
+  if (k === " " && !mod && (tag === "BUTTON" || tag === "SUMMARY" || tag === "INPUT")) { el.click(); return; }
+  if (mod) return;
+  var by = { ArrowDown: 40, ArrowUp: -40, PageDown: innerHeight * 0.9, PageUp: -innerHeight * 0.9, " ": innerHeight * (m.Shift ? -0.9 : 0.9), Home: -1e7, End: 1e7 }[k];
+  if (by) { for (var s = el; s && s !== d.body; s = s.parentElement) if (s.scrollHeight > s.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(s).overflowY)) { s.scrollBy(0, by); return; } scrollBy(0, by); }
+}
+function write(c) {
+  var el = active();
+  if (!(text(el) || el.isContentEditable || el.tagName === "INPUT")) throw new Error("nothing to write in has the caret: click a field first, or say which (ref or text)");
+  if (c === "\n") { key("Enter"); return; }
+  // A letter past the keyboard's (an accent, an emoji) comes in as text, as from an input method.
+  if (c.length === 1 && c.charCodeAt(0) < 127) key(/[A-Z]/.test(c) ? "Shift+" + c : c);
+  else insert(el, c);
+}
+
+// The agent's cursor, so Carl watches it act: a dot in the app's accent that glides to where it acts and rings the
+// element, then fades when idle. Outside <body> (not in the page's text), pointer-events none (never in the way of his mouse).
+function cursor() {
+  var c = st.cursor;
+  if (c && c.dot.isConnected) return c;
+  var dot = d.createElement("div"), ring = d.createElement("div");
+  dot.setAttribute("aria-hidden", "true"); ring.setAttribute("aria-hidden", "true");
+  dot.setAttribute("data-vc-cursor", "");
+  dot.style.cssText = "position:fixed;left:0;top:0;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#d97757;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35);pointer-events:none;z-index:2147483647;opacity:0;transform:translate(" + Math.round(innerWidth / 2) + "px," + Math.round(innerHeight / 2) + "px)";
+  ring.style.cssText = "position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #d97757;border-radius:4px;box-shadow:0 0 0 4px rgba(217,119,87,.25);opacity:0;transition:opacity .3s";
+  d.documentElement.appendChild(ring); d.documentElement.appendChild(dot);
+  void dot.offsetWidth;
+  return st.cursor = { dot: dot, ring: ring, t: 0, x: innerWidth / 2, y: innerHeight / 2 };
+}
+function cursorTo(at, ms) {
+  var c = cursor();
+  c.dot.style.transition = "transform " + (ms || 0) + "ms ease-out,opacity .3s";
   c.dot.style.opacity = "1";
-  c.dot.style.transform = "translate(" + Math.round(x) + "px," + Math.round(y) + "px)";
-  c.ring.style.left = (r.left - 3) + "px"; c.ring.style.top = (r.top - 3) + "px"; c.ring.style.width = (r.width + 2) + "px"; c.ring.style.height = (r.height + 2) + "px";
-  c.ring.style.opacity = "1";
+  c.dot.style.transform = "translate(" + Math.round(at.x) + "px," + Math.round(at.y) + "px)";
+  c.x = at.x; c.y = at.y;
   clearTimeout(c.t);
-  c.t = setTimeout(function () { c.dot.style.opacity = "0"; c.ring.style.opacity = "0"; }, 1500);
-  return { pointed: ref(el) };
+  c.t = setTimeout(function fade() { if (st.hold) { c.t = setTimeout(fade, 1500); return; } c.dot.style.opacity = "0"; c.ring.style.opacity = "0"; }, 1500);
+  return c;
+}
+function pulse() { var c = st.cursor; if (c && c.dot.animate) c.dot.animate([{ boxShadow: "0 0 0 0 rgba(217,119,87,.6)" }, { boxShadow: "0 0 0 16px rgba(217,119,87,0)" }], 350); }
+function point(o) {
+  var at = spot(o), c = cursor(), r = at.rect, far = Math.sqrt(Math.pow(at.x - c.x, 2) + Math.pow(at.y - c.y, 2));
+  var ms = Math.round(Math.max(150, Math.min(450, far * 0.6)));
+  c = cursorTo(at, ms);
+  if (r) { c.ring.style.left = (r.left - 3) + "px"; c.ring.style.top = (r.top - 3) + "px"; c.ring.style.width = (r.width + 2) + "px"; c.ring.style.height = (r.height + 2) + "px"; }
+  // No ring around a point, nor around most of the page (an editor).
+  c.ring.style.opacity = r && r.width * r.height < innerWidth * innerHeight / 3 ? "1" : "0";
+  return { pointed: at.el ? ref(at.el) : "", ms: ms, x: at.x, y: at.y };
 }
 function pickStop() { if (st.stop) st.stop(); st.stop = null; }
 function pickStart() {
@@ -214,14 +588,33 @@ function pickStart() {
   return { picking: true };
 }
 function pickPoll() { var p = st.pick; if (!p) return st.stop ? { picking: true } : { picking: false }; st.pick = null; return p.cancelled ? { cancelled: true } : { picked: p }; }
-var o = __OP__, out;
+var out;
 try {
-  if (o.op === "read") out = read();
+  var acts = /^(click|type|scroll|over|down|up|drag|key|write|caretEnd|keep|has|point|where)$/.test(o.op);
+  if (acts && o.hold) held(o.hold);
+  if (acts && o.hold && st.took === o.hold) out = { took: true, error: "Carl took over (his own click or key in the page)" };
+  else if (o.op === "read") out = read();
   // The agent's own step: the input recorder (src/pageInput.ts) marks what it does by: "agent", not Carl's.
-  else if (o.op === "click" || o.op === "type") { w.__vcAgentStep = 1; try { out = o.op === "click" ? click(o) : type(o); } finally { w.__vcAgentStep = 0; } }
+  else if (/^(click|type|down|up|key|write)$/.test(o.op)) {
+    w.__vcAgentStep = 1;
+    try {
+      if (o.op === "click") out = click(o);
+      else if (o.op === "type") out = type(o);
+      else if (o.op === "down") { down(spot(o), 1); out = { did: "pressed" }; }
+      else if (o.op === "up") { var u = spot(o); up(u, 1); out = { did: said(u.hit) }; }
+      else if (o.op === "key") out = { did: key(o.key) || "pressed " + o.key };
+      else { write(o.char); out = { did: "wrote" }; }
+    } finally { w.__vcAgentStep = 0; }
+  }
+  else if (o.op === "over" || o.op === "drag") { var m = spot(o); over(m, o.op === "drag"); out = { did: said(m.el || m.hit) }; }
+  else if (o.op === "caretEnd") { caretEnd(); out = { did: "caret at the end" }; }
+  else if (o.op === "has") out = { has: sq(d.body ? d.body.innerText : "", 1e6).toLowerCase().indexOf(sq(o.text, 500).toLowerCase()) >= 0 };
+  else if (o.op === "keep") out = { ok: true };
+  else if (o.op === "release") { release(); out = { ok: true }; }
   else if (o.op === "scroll") out = scroll(o);
   else if (o.op === "describe") out = { picked: describe(find(o)) };
   else if (o.op === "point") out = point(o);
+  else if (o.op === "where") { var q = spot(o); out = { x: q.x, y: q.y, on: said(q.el || q.hit) }; }
   else if (o.op === "pickStart") out = pickStart();
   else if (o.op === "pickPoll") out = pickPoll();
   else if (o.op === "pickStop") { pickStop(); out = { picking: false }; }
@@ -230,11 +623,15 @@ try {
 return JSON.stringify(out);
 `;
 
+/** The page script as a function expression: a step in, its answer as JSON text out. No "</script" in it: the box puts
+ *  it in a dev server's page as inline script (server/devProxy.ts frameScript). */
+export function driverJs(): string {
+  return `function(o){${PAGE_JS.replace("__TEXT_MAX__", () => String(TEXT_MAX)).replace("__ELEMENTS_MAX__", () => String(ELEMENTS_MAX)).replace("__SECRET__", () => SECRET_FIELD_JS)}}`;
+}
+
 /** The script for one step, ready for web_embed_eval: an expression whose value is the step's answer as JSON text. */
-export function driveScript(op: DriveOp): string {
-  // Replaced by functions: a "$" in the op (typed text) is never a replacement pattern.
-  const body = PAGE_JS.replace("__TEXT_MAX__", () => String(TEXT_MAX)).replace("__ELEMENTS_MAX__", () => String(ELEMENTS_MAX)).replace("__OP__", () => JSON.stringify(op));
-  return `(function(){${body}})()`;
+export function driveScript(op: DriveOp & { hold?: string }): string {
+  return `(${driverJs()})(${JSON.stringify(op)})`;
 }
 
 /** The browser's answer as a value: WebView2 hands back the JSON of the script's value (a JSON string here, so JSON
@@ -271,11 +668,13 @@ export function seenOf(a: Record<string, unknown>): WebPageSeen {
   const elements = Array.isArray(a.elements) ? a.elements.slice(0, ELEMENTS_MAX).map((e) => str(e, 240)) : [];
   const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? Math.max(0, Math.round(x)) : 0);
   const sc = (a.scroll ?? {}) as { y?: unknown; max?: unknown };
+  const vw = (a.view ?? {}) as { width?: unknown; height?: unknown };
   return {
     text,
     textLength: Math.max(n(a.textLength), text.length),
     elements,
     ...(n(a.elementCount) > elements.length ? { elementCount: n(a.elementCount) } : {}),
+    ...(n(vw.width) ? { view: { width: n(vw.width), height: n(vw.height) } } : {}),
     scroll: { y: n(sc.y), max: n(sc.max) },
     at: new Date().toISOString(),
   };
@@ -290,20 +689,114 @@ export function pickOf(p: unknown, pane: string): WebPick | null {
   return { url, ref: str(o.ref, 16), tag: str(o.tag, 32), label: str(o.label, 80), text: str(o.text, 300), html: str(o.html, 400) };
 }
 
-/** A step's arguments checked before anything reaches the page (the agent's and the UI's alike). */
-export function driveOpFor(what: "click" | "type" | "scroll", a: { ref?: unknown; text?: unknown; value?: unknown; enter?: unknown; by?: unknown }): DriveOp | string {
-  const ref = typeof a.ref === "string" && /^e\d{1,6}$/.test(a.ref) ? a.ref : undefined;
-  if (a.ref !== undefined && !ref) return 'ref is one the page read gave, like "e12"';
-  const text = typeof a.text === "string" && a.text.trim() ? a.text.trim().slice(0, 200) : undefined;
-  if (what === "click") return ref || text ? { op: "click", ...(ref ? { ref } : { text }) } : "click needs ref (from the page's elements) or text (what it reads)";
-  if (what === "type") {
-    if (typeof a.value !== "string") return "type needs value (the text to put in)";
-    if (!ref && !text) return "type needs ref (from the page's elements) or text (the field's label)";
-    return { op: "type", ...(ref ? { ref } : { text }), value: a.value.slice(0, 5000), ...(a.enter === true ? { enter: true } : {}) };
+/** What the agent asks for, one step (box:workspace webPage: a do of its own, or one of `steps`). */
+export type WebStep =
+  | ({ do: "click" | "doubleClick" | "hover" } & Spot)
+  | ({ do: "drag"; to: Spot } & Spot)
+  | ({ do: "type"; value: string; enter?: boolean } & Spot)
+  /** Typed key by key at the caret, at a person's pace (speed: characters a second); a spot is clicked first. */
+  | ({ do: "write"; value: string; speed: number } & Spot)
+  | { do: "press"; key: string; times: number }
+  | { do: "scroll"; ref?: string; by?: number | "top" | "bottom" }
+  /** ms, or until the page shows text (ms: how long at most). */
+  | { do: "wait"; ms: number; text?: string };
+export type WebStepDo = WebStep["do"];
+export const WEB_STEP_DO: readonly WebStepDo[] = ["click", "doubleClick", "hover", "drag", "type", "write", "press", "scroll", "wait"];
+/** A run's bounds: how many steps, and how long it may take (the box waits this long for the answer). */
+export const RUN_MAX = { steps: 60, ms: 90_000 } as const;
+const WRITE_SPEED = 20;
+
+const KEY_NAMES: Record<string, string> = { ctrl: "Control", control: "Control", shift: "Shift", alt: "Alt", option: "Alt", cmd: "Meta", meta: "Meta", command: "Meta", esc: "Escape", escape: "Escape", enter: "Enter", return: "Enter", space: " ", tab: "Tab", backspace: "Backspace", delete: "Delete", del: "Delete", up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", arrowup: "ArrowUp", arrowdown: "ArrowDown", arrowleft: "ArrowLeft", arrowright: "ArrowRight", home: "Home", end: "End", pageup: "PageUp", pagedown: "PageDown", insert: "Insert" };
+/** "ctrl+enter" as the page script reads it ("Control+Enter"), or null: not a key. */
+export function keyName(raw: string): string | null {
+  const parts = raw === "+" || raw === " " ? [raw] : raw.trim().split(/\+(?!$)/);
+  const named = parts.map((p) => KEY_NAMES[p.trim().toLowerCase()] ?? (p === " " || p.trim().length === 1 ? p : /^f([1-9]|1[0-2])$/i.test(p.trim()) ? p.trim().toUpperCase() : null));
+  const mods = named.slice(0, -1);
+  const last = named[named.length - 1];
+  if (!last || /^(Control|Shift|Alt|Meta)$/.test(last) || mods.some((m) => !m || !/^(Control|Shift|Alt|Meta)$/.test(m))) return null;
+  return named.join("+");
+}
+
+/** Where, from a step's arguments: undefined when none is given, a string when it is not one. */
+function spotOf(a: Record<string, unknown>, what: string): Spot | undefined | string {
+  if (a.ref !== undefined && !(typeof a.ref === "string" && /^e\d{1,6}$/.test(a.ref))) return 'ref is one the page read gave, like "e12"';
+  if (a.ref !== undefined) return { ref: a.ref as string };
+  if (typeof a.text === "string" && a.text.trim()) return { text: a.text.trim().slice(0, 200) };
+  if (a.text !== undefined) return `${what}'s text is what the element reads`;
+  if (a.x === undefined && a.y === undefined) return undefined;
+  if (typeof a.x !== "number" || typeof a.y !== "number" || !Number.isFinite(a.x) || !Number.isFinite(a.y)) return `${what}'s x and y are CSS pixels in the page's view (page.view), both`;
+  return { x: a.x, y: a.y };
+}
+
+/** A step's arguments checked before anything reaches the page (the box, the agent's and the UI's alike). */
+export function webStepOf(raw: unknown): WebStep | string {
+  const a = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const what = a.do as WebStepDo;
+  if (!WEB_STEP_DO.includes(what)) return `a step's do is ${WEB_STEP_DO.join(", ")}, not "${String(a.do)}"`;
+  if (what === "press") {
+    const key = typeof a.key === "string" ? keyName(a.key) : null;
+    if (!key) return 'press needs key: "Enter", "ArrowDown", "a", or a combination like "Control+Enter"';
+    const times = a.times === undefined ? 1 : a.times;
+    if (typeof times !== "number" || !Number.isInteger(times) || times < 1 || times > 50) return "press's times is 1 to 50";
+    return { do: what, key, times };
   }
-  const by = a.by === "top" || a.by === "bottom" ? a.by : typeof a.by === "number" && Number.isFinite(a.by) ? Math.round(a.by) : undefined;
-  if (a.by !== undefined && by === undefined) return 'scroll\'s by is pixels (down; negative: up), "top" or "bottom"';
-  return { op: "scroll", ...(ref ? { ref } : {}), ...(by !== undefined ? { by } : {}) };
+  if (what === "wait") {
+    if (a.text !== undefined && (typeof a.text !== "string" || !a.text.trim())) return "wait's text is what the page should show";
+    if (a.ms !== undefined && !(typeof a.ms === "number" && a.ms >= 0 && a.ms <= 30_000)) return "wait's ms is 0 to 30000";
+    if (a.ms === undefined && a.text === undefined) return "wait needs ms, or text the page should show";
+    return { do: what, ms: (a.ms as number | undefined) ?? 5000, ...(a.text !== undefined ? { text: a.text as string } : {}) };
+  }
+  if (what === "scroll") {
+    if (a.ref !== undefined && !(typeof a.ref === "string" && /^e\d{1,6}$/.test(a.ref))) return 'ref is one the page read gave, like "e12"';
+    const by = a.by === "top" || a.by === "bottom" ? a.by : typeof a.by === "number" && Number.isFinite(a.by) ? Math.round(a.by) : undefined;
+    if (a.by !== undefined && by === undefined) return 'scroll\'s by is pixels (down; negative: up), "top" or "bottom"';
+    return { do: what, ...(a.ref ? { ref: a.ref as string } : {}), ...(by !== undefined ? { by } : {}) };
+  }
+  const at = spotOf(a, what);
+  if (typeof at === "string") return at;
+  if (what === "write" || what === "type") {
+    if (typeof a.value !== "string") return `${what} needs value (the text to put in)`;
+    if (what === "write") {
+      if (a.speed !== undefined && !(typeof a.speed === "number" && a.speed >= 1 && a.speed <= 200)) return "write's speed is characters a second, 1 to 200";
+      return { do: what, ...at, value: a.value.slice(0, 5000), speed: (a.speed as number | undefined) ?? WRITE_SPEED };
+    }
+    if (!at || at.x !== undefined) return "type needs ref (from the page's elements) or text (the field's label)";
+    return { do: what, ...at, value: a.value.slice(0, 5000), ...(a.enter === true ? { enter: true } : {}) };
+  }
+  if (!at) return `${what} needs ref (from the page's elements), text (what it reads), or x and y`;
+  if (what === "drag") {
+    const to = a.to && typeof a.to === "object" ? spotOf(a.to as Record<string, unknown>, "drag's to") : undefined;
+    if (typeof to === "string") return to;
+    if (!to) return "drag needs to: {ref}, {text} or {x, y}";
+    return { do: what, ...at, to };
+  }
+  return { do: what, ...at };
+}
+
+/** The steps of a run checked, all before the first one runs: a string says which is wrong. */
+export function webStepsOf(raw: unknown): WebStep[] | string {
+  if (!Array.isArray(raw) || !raw.length) return "steps is a list of {do, ...its args}";
+  if (raw.length > RUN_MAX.steps) return `at most ${RUN_MAX.steps} steps in a run`;
+  const out: WebStep[] = [];
+  for (const [i, r] of raw.entries()) {
+    const s = webStepOf(r);
+    if (typeof s === "string") return `step ${i + 1}: ${s}`;
+    out.push(s);
+  }
+  const ms = stepsMs(out);
+  return ms > RUN_MAX.ms ? `this run would take about ${Math.round(ms / 1000)} s, over the ${RUN_MAX.ms / 1000} s one may take: split it, or write faster (speed)` : out;
+}
+/** About how long steps take. */
+export function stepsMs(steps: WebStep[]): number {
+  return steps.reduce((n, s) => n + (s.do === "wait" ? s.ms : s.do === "write" ? 700 + (s.value.length * 1150) / s.speed : s.do === "press" ? s.times * 80 : 900), 0);
+}
+/** A step in a few words, for the run's report. */
+export function stepText(s: WebStep): string {
+  const at = (x: Spot) => (x.ref ?? (x.text !== undefined ? `"${x.text}"` : x.x !== undefined ? `${Math.round(x.x)}, ${Math.round(x.y!)}` : ""));
+  if (s.do === "press") return `press ${s.key === " " ? "Space" : s.key}${s.times > 1 ? ` x${s.times}` : ""}`;
+  if (s.do === "wait") return s.text !== undefined ? `wait for "${s.text}"` : `wait ${s.ms} ms`;
+  if (s.do === "scroll") return `scroll ${s.ref ?? s.by ?? ""}`.trim();
+  return `${s.do} ${at(s)}${s.do === "drag" ? ` to ${at(s.to)}` : ""}`.trim();
 }
 
 /** What a pick says to the agent when Carl sends the message (the chip's content). */
