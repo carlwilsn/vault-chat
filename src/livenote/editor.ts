@@ -26,8 +26,9 @@ class RunWidget extends WidgetType {
     return o.file === this.file && o.n === this.n;
   }
   toDOM() {
+    // The controls stand in the panel's corner; the element itself has its place in the line, where the cursor is measured.
     const host = document.createElement("span"), s = sessionOf(this.file);
-    if (s) views.set(host, mountControls(host, s, () => this.n));
+    if (s) views.set(host, mountControls(host.appendChild(document.createElement("span")), s, () => this.n));
     return host;
   }
   destroy(dom: HTMLElement) {
@@ -37,6 +38,28 @@ class RunWidget extends WidgetType {
     return true;
   }
 }
+/** A run started with the keys: its output comes into view when it lands, as far as the block itself can stay in view.
+ *  Over once he does anything else. */
+const following = new WeakMap<EditorView, { n: number; top: number; till: number; soon?: boolean }>();
+function follow(view: EditorView, host: HTMLElement, n: number): void {
+  const f = following.get(view);
+  if (!f || f.n !== n || !host.isConnected) return;
+  if (Date.now() > f.till || Math.abs(view.scrollDOM.scrollTop - f.top) > 2) return void following.delete(view);
+  if (!sessionOf(view.state.field(noteField).file)?.rows[n]?.live && f.till === Infinity) f.till = Date.now() + 1200; // (a chart's picture is still to load)
+  // Once the editor has measured what just changed: a scroll in the middle of that it would take back.
+  if (f.soon) return;
+  f.soon = true;
+  setTimeout(() => {
+    f.soon = false;
+    const b = view.state.field(noteField).blocks[n];
+    if (following.get(view) !== f || !host.isConnected || !b) return;
+    const pane = view.scrollDOM.getBoundingClientRect(), top = view.coordsAtPos(b.from)?.top ?? pane.top;
+    const by = Math.min(host.getBoundingClientRect().bottom + 20 - pane.bottom, top - pane.top - 24);
+    if (by > 1) view.scrollDOM.scrollTop += by;
+    f.top = view.scrollDOM.scrollTop;
+  }, 60);
+}
+
 class ResultWidget extends WidgetType {
   constructor(readonly file: string, readonly n: number, readonly place: Place | null) {
     super();
@@ -54,7 +77,7 @@ class ResultWidget extends WidgetType {
     applyPlace(box, this.place);
     box.dataset.lnBlock = String(this.n);
     const s = sessionOf(this.file);
-    if (s) views.set(host, mountResult(box, s, () => this.n, () => view.requestMeasure()));
+    if (s) views.set(host, mountResult(box, s, () => this.n, () => (view.requestMeasure(), follow(view, host, this.n))));
     return host;
   }
   destroy(dom: HTMLElement) {
@@ -275,7 +298,7 @@ export function liveNoteEditor(): Extension {
           key: "Shift-Enter",
           run: (view) => {
             const i = here(view);
-            if (i >= 0) return void session(view)?.run([i]), true;
+            if (i >= 0) return following.set(view, { n: i, top: view.scrollDOM.scrollTop, till: Infinity }), void session(view)?.run([i]), true;
             // Python that has never been asked to run: this makes it a block that can. The next press runs it.
             const { state } = view, p = state.selection.main.head;
             for (let n = syntaxTree(state).resolveInner(p, -1); ; n = n.parent!) {

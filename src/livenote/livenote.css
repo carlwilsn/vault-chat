@@ -2,6 +2,7 @@
 .ln-code { position: relative; }
 .ln-controls { position: absolute; top: 5px; right: 6px; display: inline-flex; align-items: center; gap: 8px; font: 11px/18px Inter, system-ui, sans-serif; font-style: normal; color: hsl(var(--muted-foreground)); user-select: none; white-space: nowrap; z-index: 1; }
 .cm-cb-panel .ln-controls { top: calc(0.6em + 5px); }
+.cm-line:not(.cm-cb-fence) > span > .ln-controls { display: none; } /* he is still writing the block's first line */
 .cm-cb-fence .ln-controls { font-size: 11px; line-height: 18px; }
 .ln-run { font: inherit; color: hsl(var(--foreground)); background: none; border: 0; border-radius: 4px; padding: 1px 7px; cursor: pointer; }
 .ln-run:hover, .ln-run:focus-visible { background: hsl(var(--foreground) / 0.07); outline: none; }
@@ -24,7 +25,7 @@ span.ln-placed { display: block; }
 .cm-ln-style:hover { opacity: 1; }
 [data-ln-section] { border-radius: 8px; }
 .ln-image, .ln-embed, .cm-image-widget, .cm-page-widget { position: relative; }
-.ln-placer { position: absolute; top: 6px; left: 6px; display: flex; gap: 1px; padding: 2px; border-radius: 6px; background: hsl(var(--background)); border: 1px solid hsl(var(--border)); z-index: 3; line-height: 0; }
+.ln-placer { position: absolute; top: -20px; right: 0; display: flex; gap: 1px; padding: 2px; border-radius: 6px; background: hsl(var(--background)); border: 1px solid hsl(var(--border)); z-index: 3; line-height: 0; }
 .ln-placer button { border: 0; background: none; color: hsl(var(--muted-foreground)); padding: 4px 5px; border-radius: 4px; cursor: pointer; line-height: 0; }
 .ln-placer button:hover { background: hsl(var(--foreground) / 0.07); color: hsl(var(--foreground)); }
 .ln-placer button[data-on] { color: hsl(var(--foreground)); }
@@ -37,10 +38,11 @@ span.ln-placed { display: block; }
 .ln-table-wrap { padding: 6px 0; }
 .ln-table-scroll { overflow: auto; max-height: 420px; }
 .ln-table { border-collapse: collapse; font-size: 13px; margin: 0; }
-.ln-table th, .ln-table td { padding: 5px 14px 5px 0; border: 0; border-bottom: 1px solid hsl(var(--border)); text-align: left; white-space: nowrap; font-weight: 400; background: none; font-variant-numeric: tabular-nums; }
+.ln-table th, .ln-table td { padding: 5px 0 5px 22px; border: 0; border-bottom: 1px solid hsl(var(--border)); text-align: left; white-space: nowrap; font-weight: 400; background: none; font-variant-numeric: tabular-nums; }
 .ln-table thead th { font-weight: 600; position: sticky; top: 0; background: var(--ln-paper, hsl(var(--background))); }
 .ln-table tbody th { color: hsl(var(--muted-foreground)); }
-.ln-table .ln-num { text-align: right; padding: 5px 0 5px 22px; }
+.ln-table .ln-num { text-align: right; }
+.ln-table :is(th, td):first-child { padding-left: 0; }
 .ln-note { font-size: 12px; color: hsl(var(--muted-foreground)); padding: 4px 0; }
 .ln-frame { width: 100%; height: 120px; border: 0; display: block; margin: 6px 0; }
 .ln-error { padding: 4px 0 4px 12px; border-left: 2px solid hsl(var(--destructive)); font-size: 13px; margin: 6px 0; }
