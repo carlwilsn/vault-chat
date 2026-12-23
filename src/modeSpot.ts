@@ -8,8 +8,8 @@ import { syntaxTree } from "@codemirror/language";
 import { useStore } from "./store";
 
 /** A block of the note: which one it is, and its top in the scrolled page. */
-type Mark = { id: string; y: number };
-type Spot = { marks: Mark[]; top: number; height: number };
+export type Mark = { id: string; y: number };
+export type Spot = { marks: Mark[]; top: number; height: number };
 type Kept = { spot: Spot; /** Where the page was put for it: if he has not scrolled there, the place is still this one. */ put?: number; editor?: { json: unknown; focused: boolean } };
 const kept = new Map<string, Kept>();
 
@@ -20,7 +20,7 @@ const number = (kinds: string[]) => {
 };
 const begins = (text: string) => "p:" + text.replace(/\]\([^)]*\)/g, "").replace(/[^\p{L}\p{N}]/gu, "").slice(0, 24);
 /** Where the window's top goes among `marks` to show what it showed in `s`. Null: nothing in common. */
-function topFor(marks: Mark[], s: Spot): number | null {
+export function topFor(marks: Mark[], s: Spot): number | null {
   if (s.top < 2) return 0;
   const now = new Map(marks.map((m) => [m.id, m.y]));
   const both = s.marks.filter((m) => now.has(m.id));

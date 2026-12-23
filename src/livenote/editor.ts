@@ -2,13 +2,14 @@
 // ```python run block, embeds, where things stand, and the sections its style speaks of. The words are never touched:
 // results stand beside the text as widgets, so typing, undo, copy and the saved bytes are the plain editor's. In a note
 // that uses none of it there is nothing here but one look at its text when it changes.
-import { EditorState, Prec, RangeSet, StateField, type Extension, type Range } from "@codemirror/state";
+import { EditorState, Prec, RangeSet, StateField, type Extension, type Range, type Text, type Transaction } from "@codemirror/state";
 import { BlockWrapper, Decoration, EditorView, ViewPlugin, WidgetType, keymap, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import GithubSlugger from "github-slugger";
 import { currentFileField, embedFacet, setCurrentFileEffect } from "../livePreview";
 import { isVc, noteStyle, placeOf, placeWords, pythonBlocks, runInfo, type Block, type Place } from "./blocks";
 import { embedHeight, embedKind, mountEmbed } from "./embeds";
+import { cmKey } from "../shortcuts";
 import { keepPlace, lookAt } from "../keepPlace";
 import { applyPlace, beside } from "./place";
 import { mountControls, mountResult, resultHeight, type ResultView } from "./resultView";
@@ -148,7 +149,7 @@ class EmbedWidget extends WidgetType {
 
 // ---------------------------------------------------------------- what the note has
 
-type Val = { file: string; blocks: Block[]; /** Each block's own number, kept while it is in the note. */ keys: number[]; deco: DecorationSet; wraps: RangeSet<BlockWrapper>; /** it has sections or things at a side: their ends follow the text */ laid: boolean };
+export type Val = { file: string; blocks: Block[]; /** Each block's own number, kept while it is in the note. */ keys: number[]; deco: DecorationSet; wraps: RangeSet<BlockWrapper>; /** it has sections or things at a side: their ends follow the text */ laid: boolean };
 const NONE = { blocks: [] as Block[], keys: [] as number[], deco: Decoration.none, wraps: RangeSet.empty as RangeSet<BlockWrapper>, laid: false };
 const IMAGE = /^\s*!\[[^\]\n]*\]\((?:<[^>\n]+>|[^)\n]+?)\s+"([^"\n]*)"\)\s*$/;
 const HEAD = /^(?:ATX|Setext)Heading(\d)$/;
@@ -210,12 +211,27 @@ function look(state: EditorState, was?: Parameters<typeof keysOf>[1]): Val {
   return { file, blocks, keys, deco: Decoration.set(at, true), wraps: wraps.length ? BlockWrapper.set(wraps, true) : RangeSet.empty, laid: wraps.length > 0 };
 }
 
-const noteField = StateField.define<Val>({
+/** Typing in one line of a block's code: that block's code, and where the rest now is. The note is not read again. */
+export function inCode(v: Val, tr: Transaction): Val | null {
+  let at: { from: number; to: number; ins: Text } | null = null, n = 0;
+  tr.changes.iterChanges((from, to, _a, _b, ins) => ((at = { from, to, ins }), n++));
+  const c = at as { from: number; to: number; ins: Text } | null, old = tr.startState.doc, i = c ? v.blocks.findIndex((b) => c.from > b.from && c.to < b.to) : -1;
+  if (n !== 1 || !c || i < 0 || c.ins.lines > 1) return null;
+  const b = v.blocks[i]!, l = old.lineAt(c.from);
+  // Not its fence lines, not a line that is or could become one, and not a block in a list or a quote (its code is cut free of the marks).
+  if (c.to > l.to || l.from <= old.lineAt(b.from).to || l.to >= old.lineAt(b.to).from || !/^[`~]/.test(old.sliceString(b.from, b.from + 1)) || /[`~]/.test(l.text + c.ins.toString())) return null;
+  const m = (p: number) => tr.changes.mapPos(p, 1), start = old.lineAt(b.from).to + 1;
+  const code = b.code.slice(0, c.from - start) + c.ins.toString() + b.code.slice(c.to - start);
+  return { ...v, blocks: v.blocks.map((x, k) => ({ ...x, from: m(x.from), to: m(x.to), code: k === i ? code : x.code })), deco: v.deco.map(tr.changes), wraps: v.wraps.map(tr.changes) };
+}
+export const noteField = StateField.define<Val>({
   create: look,
   update(v, tr) {
     if (tr.effects.some((e) => e.is(setCurrentFileEffect))) return look(tr.state);
     const was = { v, map: (p: number, side: -1 | 1) => tr.changes.mapPos(p, side) };
     if (!tr.docChanged) return v.laid && syntaxTree(tr.state) !== syntaxTree(tr.startState) ? look(tr.state, was) : v;
+    const typed = inCode(v, tr);
+    if (typed) return typed;
     // Typing in the words (nothing near that could be a fence, an image, a heading or the style) only moves things.
     let plain = true;
     const old = tr.startState.doc;
@@ -337,7 +353,7 @@ export function liveNoteEditor(): Extension {
     Prec.highest(
       keymap.of([
         {
-          key: "Shift-Enter",
+          key: cmKey("note.run"),
           run: (view) => {
             const i = here(view);
             if (i >= 0) return following.set(view, { key: view.state.field(noteField).keys[i]!, top: view.scrollDOM.scrollTop, till: Infinity }), void session(view)?.run([i]), true;
@@ -354,7 +370,7 @@ export function liveNoteEditor(): Extension {
             }
           },
         },
-        { key: "Mod-Shift-Enter", run: (view) => (view.state.field(noteField).blocks.length ? (void session(view)?.run("all"), true) : false) },
+        { key: cmKey("note.runAll"), run: (view) => (view.state.field(noteField).blocks.length ? (void session(view)?.run("all"), true) : false) },
       ]),
     ),
   ];

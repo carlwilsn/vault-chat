@@ -116,6 +116,11 @@ export const SHORTCUTS = [
   { id: "web.select", keys: ["Esc"], label: "Stop selecting", group: "Editing", where: "a web pane while Select is on", files: ["src/plugins/viewer/WebPane.tsx", "src/webDrive.ts"] },
   { id: "edit.inline", keys: ["Mod+K"], label: "Ask or edit", group: "Editing", where: "an editor", files: ["src/LiveEditor.tsx", "src/MonacoEditor.tsx"] },
   { id: "edit.ask", keys: ["Mod+L"], label: "Ask or edit", group: "Editing", where: "a file", files: ["src/LiveEditor.tsx", "src/MonacoEditor.tsx", "src/plugins/viewer/Pane.tsx"] },
+  { id: "note.run", keys: ["Shift+Enter"], label: "Run this block", group: "Editing", where: "a note's python block that runs", files: ["src/livenote/editor.ts"] },
+  { id: "note.runAll", keys: ["Mod+Shift+Enter"], label: "Run every block", group: "Editing", where: "a note with python blocks that run", files: ["src/livenote/editor.ts", "src/livenote/View.tsx"] },
+  { id: "code.out", keys: ["Mod+Enter"], label: "Write on below", group: "Editing", where: "a note's code block (Enter on its second empty last line does it too)", files: ["src/codeBlocks.ts"] },
+  { id: "code.keys", keys: ["Enter", "Backspace", "Delete", "Mod+/", "Mod+A"], label: "Edit code", group: "Editing", where: "a note's code block: new line, join lines, comment, select the code", files: ["src/codeBlocks.ts"] },
+  { id: "code.language", keys: ["Enter", "Esc"], label: "Set / keep language", group: "Editing", where: "a code block's language box", files: ["src/codeBlocks.ts"] },
   { id: "edit.mode", keys: ["Mod+E"], label: "Edit / view", group: "Editing", where: "an open file", files: ["src/App.tsx"] },
   { id: "edit.marquee", keys: ["Mod+M"], label: "Capture a region", group: "Editing", where: "a PDF, HTML page or image", files: ["src/plugins/viewer/Pane.tsx"] },
   { id: "edit.confirm", keys: ["Enter"], label: "Confirm a name", group: "Editing", where: "rename, new project, a key", files: ["src/plugins/filetree/Tree.tsx", "src/plugins/chats/ChatsList.tsx", "src/NewProjectForm.tsx", "src/plugins/vaults/Picker.tsx", "src/ProjectChip.tsx", "src/plugins/settings/Pane.tsx", "src/SearchPicker.tsx", "src/ClaudeCodeSignIn.tsx"] },
@@ -195,7 +200,7 @@ export function hit(e: KeyLike, id: ShortcutId, mac = IS_MAC): boolean {
 /** The shortcut's first chord as CodeMirror writes it ("Mod-k"; CodeMirror's Mod is Cmd on a Mac). */
 export function cmKey(id: ShortcutId, mac = IS_MAC): string {
   const c = parseChord(shortcut(id).keys[0]!);
-  return [(c.mod || (mac && c.ctrl)) && "Mod", !mac && c.ctrl && "Ctrl", c.alt && "Alt", c.shift && "Shift", c.key.toLowerCase()].filter(Boolean).join("-");
+  return [(c.mod || (mac && c.ctrl)) && "Mod", !mac && c.ctrl && "Ctrl", c.alt && "Alt", c.shift && "Shift", c.key.length === 1 ? c.key.toLowerCase() : c.key].filter(Boolean).join("-");
 }
 
 /** The shortcut's first chord as Monaco's keybinding number. Letters only. */

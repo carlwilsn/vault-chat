@@ -6,7 +6,7 @@ import { Annotation, EditorSelection, EditorState, Prec, type ChangeSpec, type E
 import { BlockWrapper, Decoration, EditorView, ViewPlugin, WidgetType, keymap, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { common, createLowlight } from "lowlight";
-import { chordText } from "./shortcuts";
+import { cmKey, shortcutHint } from "./shortcuts";
 
 export type Fence = {
   /** The opening line's start, the last line's end. */
@@ -299,7 +299,7 @@ function breaks(doc: Text, f: Fence, from: number, to: number, ins: string): boo
   return !(f.close > 0 && from >= a && to === b + 1 && lineStart(from) && (ins === "" ? from > a : ins.endsWith("\n")));
 }
 
-const MOD_ENTER = chordText("Mod+Enter");
+const MOD_ENTER = shortcutHint("code.out");
 const LINE_COMMENT: Record<string, string> = Object.fromEntries(
   ["python py python3 bash sh shell zsh yaml yml toml r ruby rb perl makefile dockerfile ini graphql #", "sql lua haskell --", "javascript js typescript ts jsx tsx java c cpp csharp cs go rust rs swift kotlin php scss less json //", "matlab latex tex %"].flatMap((s) => {
     const w = s.split(" ");
@@ -645,7 +645,7 @@ export function codeBlocks(fences: At): Extension {
         { key: "ArrowDown", run: (v) => vertical(v, true, false) },
         { key: "ArrowUp", run: (v) => vertical(v, false, false) },
         { key: "Enter", run: enter },
-        { key: "Mod-Enter", run: (v) => { const f = here(v); return f ? leave(v, f) : false; } },
+        { key: cmKey("code.out"), run: (v) => { const f = here(v); return f ? leave(v, f) : false; } },
         { key: "Backspace", run: backspace },
         { key: "Delete", run: del },
         // By word: only at a block's edge is it anything else than in any text.

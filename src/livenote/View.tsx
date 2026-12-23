@@ -2,6 +2,7 @@
 // the viewer's rendered markdown; the page's own style, for both modes; and Run all in the header. A note that uses none
 // of it is drawn exactly as before.
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ComponentType, type ReactNode } from "react";
+import { shortcutHint } from "../shortcuts";
 import { isNote, isVc, noteStyle, placeOf, pythonBlocks, type Place } from "./blocks";
 import { embedKind, mountEmbed } from "./embeds";
 import { applyPlace } from "./place";
@@ -147,7 +148,7 @@ function RunAll({ file }: { file: string }) {
   const cls = "text-[11px] text-muted-foreground hover:text-foreground transition-colors";
   return (
     <span className="flex items-center gap-3" data-el="ln-run-all">
-      <button type="button" onMouseDown={(e) => e.preventDefault() /* the keys stay with the note */} data-offer="box:python.run" className={cls} title={busy ? "Stop what is running" : "Run every block, top to bottom (Ctrl+Shift+Enter)"} onClick={(e) => (e.stopPropagation(), busy ? void s?.stop() : void s?.run("all"))}>
+      <button type="button" onMouseDown={(e) => e.preventDefault() /* the keys stay with the note */} data-offer="box:python.run" className={cls} title={busy ? "Stop what is running" : `Run every block, top to bottom (${shortcutHint("note.runAll")})`} onClick={(e) => (e.stopPropagation(), busy ? void s?.stop() : void s?.run("all"))}>
         {busy ? "Stop" : "Run all"}
       </button>
       {on && !busy && (
