@@ -409,7 +409,7 @@ var KEYS = { Enter: 13, Escape: 27, Backspace: 8, Tab: 9, " ": 32, Delete: 46, A
 var PUNCT = { ";": ["Semicolon", 186], ":": ["Semicolon", 186], "=": ["Equal", 187], "+": ["Equal", 187], ",": ["Comma", 188], "<": ["Comma", 188], "-": ["Minus", 189], "_": ["Minus", 189], ".": ["Period", 190], ">": ["Period", 190], "/": ["Slash", 191], "?": ["Slash", 191], "\u0060": ["Backquote", 192], "~": ["Backquote", 192], "[": ["BracketLeft", 219], "{": ["BracketLeft", 219], "\\": ["Backslash", 220], "|": ["Backslash", 220], "]": ["BracketRight", 221], "}": ["BracketRight", 221], "'": ["Quote", 222], '"': ["Quote", 222] };
 function keyInit(k, m) {
   var code = k, n = KEYS[k] || 0, u = k.toUpperCase(), f = /^F(\d{1,2})$/.exec(k), sh = ")!@#$%^&*(".indexOf(k);
-  if (k === " ") code = "Space";
+  if (KEYS[k] === 32) code = "Space";
   else if (f) n = 111 + Number(f[1]);
   else if (/^[A-Z]$/.test(u)) { code = "Key" + u; n = u.charCodeAt(0); }
   else if (/^\d$/.test(k)) { code = "Digit" + k; n = k.charCodeAt(0); }
@@ -449,8 +449,10 @@ function erase(el, fwd, word) {
     el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "deleteContentBackward" }));
   }
 }
+// Where a key takes the caret: back or on, by a character, a line, or to the line's edge.
+var MOVES = { ArrowLeft: { back: 1 }, ArrowRight: {}, ArrowUp: { back: 1, line: 1 }, ArrowDown: { line: 1 }, Home: { back: 1, edge: 1 }, End: { edge: 1 } };
 function moveCaret(el, k, m) {
-  var back = k === "ArrowLeft" || k === "ArrowUp" || k === "Home", line = k === "ArrowUp" || k === "ArrowDown", edge = k === "Home" || k === "End", word = m.Control || m.Alt;
+  var back = MOVES[k].back, line = MOVES[k].line, edge = MOVES[k].edge, word = m.Control || m.Alt;
   if (el.isContentEditable) { getSelection().modify(m.Shift ? "extend" : "move", back ? "backward" : "forward", edge ? (word ? "documentboundary" : "lineboundary") : line ? "line" : word ? "word" : "character"); return; }
   var v = el.value, rev = el.selectionDirection === "backward", a = rev ? el.selectionEnd : el.selectionStart, p = rev ? el.selectionStart : el.selectionEnd, s = v.lastIndexOf("\n", p - 1) + 1, e = v.indexOf("\n", p); if (e < 0) e = v.length;
   if (edge) p = word ? (back ? 0 : v.length) : back ? s : e;
@@ -482,44 +484,59 @@ function key(combo) {
   var mods = ["Control", "Shift", "Alt", "Meta"].filter(function (x) { return m[x]; });
   mods.forEach(function (x) { el.dispatchEvent(new KeyboardEvent("keydown", { key: x, code: x + "Left", keyCode: { Control: 17, Shift: 16, Alt: 18, Meta: 91 }[x], bubbles: true, cancelable: true, composed: true, view: w })); });
   var go = el.dispatchEvent(new KeyboardEvent("keydown", i));
-  if (go && !mod && (k.length === 1 || k === "Enter")) { i.charCode = i.keyCode = i.which = k === "Enter" ? 13 : k.charCodeAt(0); go = el.dispatchEvent(new KeyboardEvent("keypress", i)); i = keyInit(k, m); }
+  if (go && !mod && (k.length === 1 || KEYS[k] === 13)) { i.charCode = i.keyCode = i.which = KEYS[k] || k.charCodeAt(0); go = el.dispatchEvent(new KeyboardEvent("keypress", i)); i = keyInit(k, m); }
   if (go) did = byDefault(active(), k, m, mod) || "";
   el = active(); el.dispatchEvent(new KeyboardEvent("keyup", i));
   mods.reverse().forEach(function (x) { el.dispatchEvent(new KeyboardEvent("keyup", { key: x, code: x + "Left", bubbles: true, cancelable: true, composed: true, view: w })); });
   return did;
 }
+// What a browser does by itself with a key the page let through: this script is the keyboard here, it binds nothing.
 function byDefault(el, k, m, mod) {
-  var tag = el.tagName, ed = el.isContentEditable, field = ed || text(el) || tag === "INPUT" && /^(email|number)$/.test(el.type), cmd = m.Control || m.Meta, K = k.toUpperCase();
-  if (cmd && !m.Alt && k.length === 1) {
-    if (K === "A") { if (text(el)) el.select(); else if (ed) getSelection().selectAllChildren(el); else getSelection().selectAllChildren(d.body); }
-    else if (field && (K === "Z" || K === "Y")) d.execCommand(K === "Y" || m.Shift ? "redo" : "undo");
-    else if (/^[CXV]$/.test(K)) return "pressed " + (m.Control ? "Control+" : "Meta+") + K + " (the page saw it; the clipboard is not reached)";
-    return;
-  }
-  if (k === "Enter") {
+  var ed = el.isContentEditable, field = ed || text(el) || el.tagName === "INPUT" && /^(email|number)$/.test(el.type);
+  if ((m.Control || m.Meta) && !m.Alt && k.length === 1) return command(el, k.toUpperCase(), m, ed, field);
+  if (DEFAULTS[k]) return DEFAULTS[k](el, m, mod);
+  if (field) {
+    if (MOVES[k]) { if (ed || text(el)) moveCaret(el, k, m); }
+    else if (k.length === 1 && !mod) insert(el, k);
+  } else if (!mod) scrollKey(el, k, m);
+}
+function command(el, K, m, ed, field) {
+  if (K === "A") { if (text(el)) el.select(); else getSelection().selectAllChildren(ed ? el : d.body); }
+  else if (field && /^[ZY]$/.test(K)) d.execCommand(K === "Y" || m.Shift ? "redo" : "undo");
+  else if (/^[CXV]$/.test(K)) return "pressed " + (m.Control ? "Control+" : "Meta+") + K + " (the page saw it; the clipboard is not reached)";
+}
+function scrollKey(el, k, m) {
+  var page = innerHeight * 0.9, by = { ArrowDown: 40, ArrowUp: -40, PageDown: page, PageUp: -page, " ": m.Shift ? -page : page, Home: -1e7, End: 1e7 }[k];
+  if (!by) return;
+  for (var s = el; s && s !== d.body; s = s.parentElement) if (s.scrollHeight > s.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(s).overflowY)) { s.scrollBy(0, by); return; }
+  scrollBy(0, by);
+}
+function eraseKey(fwd) {
+  return function (el, m, mod) { if (text(el) || el.isContentEditable || el.tagName === "INPUT") erase(el, fwd, mod); };
+}
+var DEFAULTS = {
+  Enter: function (el, m, mod) {
+    var tag = el.tagName;
     if (tag === "TEXTAREA") { if (!mod) insert(el, "\n"); }
-    else if (ed) { if (!mod) d.execCommand(m.Shift ? "insertLineBreak" : "insertParagraph"); }
-    else if (tag === "BUTTON" || tag === "A" || tag === "SUMMARY") el.click();
+    else if (el.isContentEditable) { if (!mod) d.execCommand(m.Shift ? "insertLineBreak" : "insertParagraph"); }
+    else if (/^(BUTTON|A|SUMMARY)$/.test(tag)) el.click();
     else if (tag === "INPUT") { if (/^(button|submit|reset)$/.test(el.type)) el.click(); else return submit(el); }
-    return;
-  }
-  if (k === "Tab" && !mod) {
+  },
+  Tab: function (el, m, mod) {
+    if (mod) return;
     var all = Array.prototype.slice.call(d.querySelectorAll("a[href],button,input,select,textarea,summary,[tabindex],[contenteditable]")).filter(function (e) { return e.tabIndex >= 0 && !e.disabled && shown(e); }), n = all.indexOf(el);
     if (all.length) all[(n + (m.Shift ? (n < 0 ? 0 : -1) : 1) + all.length) % all.length].focus();
-    return;
+  },
+  Escape: function () { var g = d.querySelectorAll("dialog[open]"); g = g[g.length - 1]; if (g && g.matches(":modal") && g.dispatchEvent(new Event("cancel", { cancelable: true }))) g.close(); },
+  Backspace: eraseKey(false),
+  Delete: eraseKey(true),
+  " ": function (el, m, mod) {
+    if (mod) return;
+    if (text(el) || el.isContentEditable) insert(el, " ");
+    else if (/^(BUTTON|SUMMARY|INPUT)$/.test(el.tagName)) el.click();
+    else scrollKey(el, " ", m);
   }
-  if (k === "Escape") { var g = d.querySelectorAll("dialog[open]"); g = g[g.length - 1]; if (g && g.matches(":modal") && g.dispatchEvent(new Event("cancel", { cancelable: true }))) g.close(); return; }
-  if (field) {
-    if (k === "Backspace" || k === "Delete") erase(el, k === "Delete", mod);
-    else if (/^(Arrow|Home|End)/.test(k)) { if (ed || text(el)) moveCaret(el, k, m); }
-    else if (k.length === 1 && !mod) insert(el, k);
-    return;
-  }
-  if (k === " " && !mod && (tag === "BUTTON" || tag === "SUMMARY" || tag === "INPUT")) { el.click(); return; }
-  if (mod) return;
-  var by = { ArrowDown: 40, ArrowUp: -40, PageDown: innerHeight * 0.9, PageUp: -innerHeight * 0.9, " ": innerHeight * (m.Shift ? -0.9 : 0.9), Home: -1e7, End: 1e7 }[k];
-  if (by) { for (var s = el; s && s !== d.body; s = s.parentElement) if (s.scrollHeight > s.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(s).overflowY)) { s.scrollBy(0, by); return; } scrollBy(0, by); }
-}
+};
 function write(c) {
   var el = active();
   if (!(text(el) || el.isContentEditable || el.tagName === "INPUT")) throw new Error("nothing to write in has the caret: click a field first, or say which (ref or text)");
@@ -793,7 +810,7 @@ export function stepsMs(steps: WebStep[]): number {
 /** A step in a few words, for the run's report. */
 export function stepText(s: WebStep): string {
   const at = (x: Spot) => (x.ref ?? (x.text !== undefined ? `"${x.text}"` : x.x !== undefined ? `${Math.round(x.x)}, ${Math.round(x.y!)}` : ""));
-  if (s.do === "press") return `press ${s.key === " " ? "Space" : s.key}${s.times > 1 ? ` x${s.times}` : ""}`;
+  if (s.do === "press") return `press ${s.key.trim() || "Space"}${s.times > 1 ? ` x${s.times}` : ""}`;
   if (s.do === "wait") return s.text !== undefined ? `wait for "${s.text}"` : `wait ${s.ms} ms`;
   if (s.do === "scroll") return `scroll ${s.ref ?? s.by ?? ""}`.trim();
   return `${s.do} ${at(s)}${s.do === "drag" ? ` to ${at(s.to)}` : ""}`.trim();

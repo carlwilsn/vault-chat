@@ -135,6 +135,30 @@ function ask(op){return new Promise(function(r){var id=String(++n);wait[id]=r;se
     expect((await step({ op: "read" })).elements.join("\n")).toMatch(/"Memo" = "[^"]*H[^"]*E[^"]*Y/);
   });
 
+  it("a key does what the browser's own would: caret, erase, select all, Tab, Space, Enter, scrolling", async () => {
+    await open();
+    const keys = async (...ks: string[]) => { for (const key of ks) expect((await step({ op: "key", key, hold: "k" })).error).toBeUndefined(); };
+    const memo = async () => /"Memo"(?: = "([^"]*)")?/.exec((await step({ op: "read" })).elements.join("\n"))![1];
+    await step({ op: "type", text: "Memo", value: "ab cd", hold: "k" });
+    await step({ op: "caretEnd", hold: "k" });
+    await keys("ArrowLeft", "X", "Home", "Y", "End", "Backspace", " ", "z");
+    expect(await memo()).toBe("Yab cX z");
+    await keys("Home", "Delete", "Shift+End", "Q", "Enter", "R", "ArrowUp", "S");
+    expect(await memo()).toBe("QS R");
+    await keys("Control+a", "Delete");
+    expect(await memo()).toBeUndefined();
+    // Tab moves on, Shift+Tab back (to the form's button), Space presses it.
+    await step({ op: "type", text: "Email", value: "k@k", hold: "k" });
+    await step({ op: "click", text: "Memo", hold: "k" });
+    await keys("Tab", "Shift+Tab", "Shift+Tab", " ");
+    expect((await step({ op: "read" })).text).toContain("Sent k@k");
+    await step({ op: "click", text: "Rich", hold: "k" });
+    await step({ op: "caretEnd", hold: "k" });
+    await keys("!", "Enter", " ", "u", "Backspace", "v");
+    expect((await step({ op: "read" })).text).toMatch(/Rich!\n\s*v/);
+    expect(await ev("document.activeElement.id")).toBe("chat");
+  });
+
   it("Carl's own click or key in the page ends that run at once, and only that run", async () => {
     await open();
     expect(await step({ op: "keep", hold: "a" })).toEqual({ ok: true });
