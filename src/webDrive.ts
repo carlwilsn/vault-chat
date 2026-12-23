@@ -589,6 +589,7 @@ function key(combo) {
   var parts = combo === "+" ? ["+"] : combo.split(/\+(?!$)/), k = parts.pop(), m = {};
   parts.forEach(function (p) { m[p] = 1; });
   if (m.Shift && /^[a-z]$/.test(k)) k = k.toUpperCase();
+  if (st.tap) st.tap();
   var el = active(), i = keyInit(k, m), mod = m.Control || m.Meta || m.Alt, did = "";
   may(el);
   var no = st.app && st.app.refuseKey(i);
@@ -598,8 +599,15 @@ function key(combo) {
   var go = el.dispatchEvent(new KeyboardEvent("keydown", i));
   if (go && !mod && (k.length === 1 || KEYS[k] === 13)) { i.charCode = i.keyCode = i.which = KEYS[k] || k.charCodeAt(0); go = el.dispatchEvent(new KeyboardEvent("keypress", i)); i = keyInit(k, m); }
   if (go) did = byDefault(active(), k, m, mod) || "";
-  el = active(); el.dispatchEvent(new KeyboardEvent("keyup", i));
-  mods.reverse().forEach(function (x) { el.dispatchEvent(new KeyboardEvent("keyup", { key: x, code: x + "Left", bubbles: true, cancelable: true, composed: true, view: w })); });
+  // Up again after as long as a finger stays on a key (a game looks at its keys once a frame), or when the next one comes.
+  st.tap = function () {
+    clearTimeout(t); st.tap = null;
+    step1(function () {
+      el = active(); el.dispatchEvent(new KeyboardEvent("keyup", i));
+      mods.reverse().forEach(function (x) { el.dispatchEvent(new KeyboardEvent("keyup", { key: x, code: x + "Left", bubbles: true, cancelable: true, composed: true, view: w })); });
+    });
+  };
+  var t = setTimeout(st.tap, 60);
   return did;
 }
 // Keys held down: each lifts at its own time, on what it was pressed on; the last one repeats, as a keyboard's does.
@@ -608,6 +616,7 @@ function step1(f) { var s = w.__vcAgentStep; w.__vcAgentStep = 1; try { return f
 function modsNow() { var m = {}; (st.keys || []).forEach(function (h) { if (MODS[h.k]) m[h.k] = 1; }); return m; }
 function heldInit(k, m) { var i = keyInit(k.length === 1 && m.Shift ? k.toUpperCase() : k, m); if (MODS[k]) { i.code = k + "Left"; i.keyCode = i.which = { Control: 17, Shift: 16, Alt: 18, Meta: 91 }[k]; } return i; }
 function keyDown(k, ms) {
+  if (st.tap && !st.run) st.tap();
   st.keys = st.keys || [];
   var h = st.keys.find(function (x) { return x.k === k; });
   if (!h) {

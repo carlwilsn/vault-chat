@@ -134,6 +134,15 @@ describe.skipIf(!findBrowser())("the agent's steps inside frames", () => {
     // Never in the app's own window.
     expect((await step({ op: "click", x: 700, y: 20 })).error).toBeUndefined();
     expect((await step({ op: "routine", code, ms: 3000 })).error).toMatch(/not here/);
+  }, 20_000);
+
+  it("a press lasts as long as a finger's, so a game that looks once a frame sees it", async () => {
+    await open();
+    await ok({ op: "click", x: 350, y: 125 });
+    await ok({ op: "key", key: "Escape" });
+    await sleep(150);
+    expect(await ev("game.hasAttribute('data-vc-driven')")).toBe(true);
+    expect(JSON.stringify((await look()).text)).toContain("+Escape -Escape:1");
   });
 
   it("Carl's own click or key in any of them ends the run, its keys and its routine", async () => {
