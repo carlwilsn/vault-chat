@@ -113,7 +113,7 @@ export const COVERAGE: Record<string, Coverage> = {
 };
 
 /** State ids that are not app plugins: the change lines, vault pages' records, the box's own offers. */
-export const OTHER_STATE = ["app/changes", "page", "box:settings", "box:notes", "box:alerts", "box:pages", "box:workspace", "box:jobs", "box:chats", "box:links", "box:logs", "box:perf", "box:history", "box:queue", "box:python"];
+export const OTHER_STATE = ["app/changes", "page", "box:settings", "box:notes", "box:alerts", "box:pages", "box:workspace", "box:jobs", "box:chats", "box:links", "box:logs", "box:perf", "box:history", "box:queue", "box:python", "box:apps"];
 
 /** The share of rows whose thing on screen is state (a row with a gap counts half), of the rows that draw something. */
 export function coveragePercent(rows: Record<string, Coverage> = COVERAGE, prefix = ""): number {
