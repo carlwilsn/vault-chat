@@ -6,7 +6,7 @@ import { openTerminal } from "./terminal";
 import type { FileEntry } from "./store";
 import "allotment/dist/style.css";
 import { FileTree } from "./FileTree";
-import { AppCorner, AppStrip, LeftPanel } from "./apps/AppMenu";
+import { AppCorner, LeftPanel } from "./apps/AppMenu";
 import { MarkdownArea } from "./MarkdownArea";
 import { Titlebar } from "./Titlebar";
 import { AutoHideTitlebar } from "./AutoHideTitlebar";
@@ -727,7 +727,6 @@ export default function App() {
     <div className="relative h-full w-full bg-background flex flex-col">
       <AutoHideTitlebar><Titlebar /></AutoHideTitlebar>
       <div className="flex-1 min-h-0 flex">
-      <AppStrip />
       <div ref={outerRef} className="flex-1 min-w-0">
         {/* Viewer navigation cannot replace the conversation's React owner.
             Refit file-tree widths through Allotment, not a React remount. A vault

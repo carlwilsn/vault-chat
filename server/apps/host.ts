@@ -493,7 +493,6 @@ export class AppHost {
   async ask(word: string, file: string | null, text: string, ui: string): Promise<string> {
     if (!this.o.ask) throw new Error("no agent can be asked here");
     if (!text.trim()) throw new Error("there is nothing asked");
-    if (!word) return this.o.ask({ app: "", file: null, text, ui, state: "" }); // (a new app)
     const l = this.find(word), home = this.home(l, file);
     return this.o.ask({ app: l.m!.name, file, text, ui, state: home ? clip(this.state(home).text ?? "", 6000) : "" });
   }

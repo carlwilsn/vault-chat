@@ -39,6 +39,8 @@ import { NotePageEmbed } from "../../InlineHtmlFrame";
 import { canSit, lodge, pageGuest, pageKey } from "../../livenote/guests";
 import { isHtmlSrc } from "../../inlineHtml";
 import { appName } from "../../apps/model";
+import { openerOf } from "../../apps/client";
+import { SlideHead } from "../../SlideHead";
 
 function resolveRelative(baseFile: string, rel: string): string {
   const sep = baseFile.includes("\\") ? "\\" : "/";
@@ -705,22 +707,9 @@ function FilePane({ paneId }: Props) {
     },
   };
 
-  return (
-    <div data-offer="box:workspace.focus"
-      className={`h-full flex flex-col bg-background ${
-        showActiveOutline ? "ring-1 ring-primary/40 ring-inset" : ""
-      }`}
-      onClick={onPaneClick}
-      // LookAtScreen reads the focused pane off the page (screenLook.ts).
-      data-look-pane={paneId ?? "main"}
-      data-file={file}
-      data-active={isActive ? "true" : "false"}
-      data-mode={showToggle ? (mode === "edit" ? "editing" : "viewing") : ""}
-      data-viewer={editing && !top?.alwaysEdits ? "editor" : (top?.id ?? "fallback")}
-    >
-      {/* A viewer with its own toolbar (PDFs, and .tex in preview mode, which renders a PDF: file path, page count,
-          zoom, source toggle) keeps the generic header out, so there's only one bar across the top. */}
-      {!(!editing && top?.ownHeader?.(mode)) && (
+  // An app has the whole tile: its row slides in from the top edge (src/SlideHead.tsx).
+  const inApp = !!tile && !editing && !!(app || openerOf(file));
+  const head = (
       <div
         data-look-skip
         data-el="viewer-header"
@@ -728,7 +717,7 @@ function FilePane({ paneId }: Props) {
         // disk-changed notice) at the left, the path centred, zoom / close at the right end on hover only; an empty part
         // of it drags the tile.
         data-tile-head={tile ? "" : undefined}
-        className={`relative flex items-center justify-between gap-3 px-6 py-2.5 border-b border-border/60 ${
+        className={`relative flex items-center justify-between gap-3 px-6 py-2.5 border-b border-border/60 bg-background ${
           paneId && !tile ? "cursor-grab active:cursor-grabbing" : ""
         }`}
         draggable={!!paneId && !tile}
@@ -810,7 +799,24 @@ function FilePane({ paneId }: Props) {
         </div>
         {tile && <TileHeadActions right={8} />}
       </div>
-      )}
+  );
+
+  return (
+    <div data-offer="box:workspace.focus"
+      className={`relative h-full flex flex-col bg-background ${
+        showActiveOutline ? "ring-1 ring-primary/40 ring-inset" : ""
+      }`}
+      onClick={onPaneClick}
+      // LookAtScreen reads the focused pane off the page (screenLook.ts).
+      data-look-pane={paneId ?? "main"}
+      data-file={file}
+      data-active={isActive ? "true" : "false"}
+      data-mode={showToggle ? (mode === "edit" ? "editing" : "viewing") : ""}
+      data-viewer={editing && !top?.alwaysEdits ? "editor" : (top?.id ?? "fallback")}
+    >
+      {/* A viewer with its own toolbar (PDFs, and .tex in preview mode, which renders a PDF: file path, page count,
+          zoom, source toggle) keeps the generic header out, so there's only one bar across the top. */}
+      {!(!editing && top?.ownHeader?.(mode)) && (inApp ? <SlideHead>{head}</SlideHead> : head)}
       <ViewerBody chain={editing ? EDITOR_CHAIN : chain} props={viewerProps} />
       {inlineAsk && (
         <InlineEditPrompt

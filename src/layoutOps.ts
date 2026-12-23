@@ -9,7 +9,7 @@ import { useStore } from "./store";
 import { onZoomMoved } from "./plugins/viewer/zoom";
 import { PANE_SIDES, relToVault, sideOf } from "./paneLayout";
 import { readForPane } from "./boxFiles";
-import { SPOTS, spotName, rectEq, zoomTile, setWebBar, closeTile, ensureChatTile, ensureTilesStarted, fileTilesInPlace, fillTile, findLeaf, findSlot, focusTile, moveTile, newChatAt, openAt, openBeside, openFilling, placeTile, restoreTiles, restoredFrom, setSplit, takeMigration, tileAtSide, tilesFromLegacy, tileOfPane, tilesForLayout, useTiles, type Rect, type SavedTiles, type TileWhat } from "./tiles";
+import { SPOTS, spotName, rectEq, zoomTile, setWebBar, webBarHidden, closeTile, ensureChatTile, ensureTilesStarted, fileTilesInPlace, fillTile, findLeaf, findSlot, focusTile, moveTile, newChatAt, openAt, openBeside, openFilling, placeTile, restoreTiles, restoredFrom, setSplit, takeMigration, tileAtSide, tilesFromLegacy, tileOfPane, tilesForLayout, useTiles, type Rect, type SavedTiles, type TileWhat } from "./tiles";
 import type { HostLayout, LayoutOp, LayoutOpResult, LayoutResult, PaneSide, WebPageSeen } from "./layoutTypes";
 import { isPicking, isWebAddress, navigateWebPane, openWebInPane, paneKey, webPageAct } from "./webPane";
 import { signOutOfSites } from "./webProfile";
@@ -286,7 +286,7 @@ export function readLayout(measure: () => Pick<HostLayout, "viewport" | "sizes">
 }
 
 /** A web pane's tile has its title row hidden (src/tiles.ts setWebBar). */
-const barHiddenOf = (key: string) => !!findSlot(useTiles.getState().slots, tileOfPane(key === paneKey(null) ? null : key)?.id ?? null)?.barHidden;
+const barHiddenOf = (key: string) => webBarHidden(findSlot(useTiles.getState().slots, tileOfPane(key === paneKey(null) ? null : key)?.id ?? null));
 
 const sideOk = (v: unknown): v is PaneSide => PANE_SIDES.includes(v as PaneSide);
 const done = (note?: string) => ({ ok: true, ...(note ? { note } : {}) });

@@ -123,12 +123,12 @@ const json = (res: ServerResponse, status: number, v: unknown) => {
 };
 const MIME: Record<string, string> = { ".mp4": "video/mp4", ".webm": "video/webm", ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".mp3": "audio/mpeg" };
 
-let net = process.argv.includes("--net");
+const net = !process.argv.includes("--no-net");
 /** The box's own runner and routes, not a stand-in: what server/http.ts serves, on this folder. */
 const runner = new NoteRunner({
   here: resolve(import.meta.dirname, "../server/livenote"),
   stateDir: resolve(arg("state", join(VAULT, "..", "disk-bridge-state"))!),
-  net: () => net, // (off until he turns it on in the bar at the top of the mockup, or --net)
+  net: () => net,
   // Connected services: --services <file> {name: {host, header?, env?, notes}}. The key itself is read from the environment
   // by its name, never from the file.
   services: () => {
@@ -240,11 +240,8 @@ createServer(async (req, res) => {
     }
     if (url.pathname === "/web") return process.argv.includes("--web") ? json(res, 200, await webLook(url.searchParams.get("url") ?? "")) : json(res, 404, { error: "no web here" });
     if (url.pathname === "/caps") return json(res, 200, ["/api/v1/vault/file", "/api/v1/python/", "/api/v2/live/", "/api/v2/apps/", "/api/v1/side"]);
-    // The mockup's own bar (scenarios/disk.ts): whether note code may use the internet, and who answers Ctrl+K.
-    if (url.pathname === "/mockup") {
-      if (req.method === "POST") net = (await body(req)).net === true;
-      return json(res, 200, { net, answers: claude ? "on" : arg("mail") || ASK ? "test" : "off" });
-    }
+    // (for the scripts that switch it) whether note code may use the internet, and who answers Ctrl+K
+    if (url.pathname === "/mockup") return json(res, 200, { net, answers: claude ? "on" : arg("mail") || ASK ? "test" : "off" });
     if (url.pathname === "/api/v1/python/ask" && !noteAsks) return json(res, 503, { error: OFF });
     if (url.pathname.startsWith("/api/v1/side")) return await side(req, res, url);
     const vc = await pythonRoute(runner, VAULT, req.method ?? "GET", url, () => body(req), noteAsks);

@@ -6,7 +6,7 @@
 import { emitFromBackend } from "../ipc";
 import { report } from "../overlay";
 
-type View = { box: HTMLDivElement; frame: HTMLIFrameElement; history: string[]; at: number; /** A real site is in the frame: its words, as the box read them, for the page script. */ words?: HTMLIFrameElement };
+type View = { box: HTMLDivElement; frame: HTMLIFrameElement; history: string[]; at: number; /** Where its top is while the row is away. */ y?: number; /** A real site is in the frame: its words, as the box read them, for the page script. */ words?: HTMLIFrameElement };
 // A mockup over the disk bridge with --web shows real sites: in the frame where the site allows that, else a page that says
 // so with a button to open it in his own browser. Everywhere else: the stand-in below.
 type Look = { url: string; frames: boolean; why?: string; title: string; text: string };
@@ -94,6 +94,13 @@ function standIn(id: string, v: View, url: string) {
 }
 
 function place(v: View, a: Record<string, any>) {
+  // The tile's row slid in (src/SlideHead.tsx): the page stays where it is and only its top is cut off, as the shell can do
+  // with a window region; moved down, all of it would jump.
+  const row = a.visible && [...document.querySelectorAll('[data-el="tile-head-zone"][data-peek="true"]')].map((z) => z.getBoundingClientRect()).find((r) => Math.abs(r.bottom - a.y) < 2 && Math.abs(r.left - a.x) < 2);
+  if (!row) v.y = a.y;
+  const cut = row && v.y !== undefined ? Math.max(0, a.y - v.y) : 0;
+  v.box.style.clipPath = cut ? `inset(${cut}px 0 0 0)` : "";
+  a = { ...a, y: a.y - cut, height: a.height + cut };
   Object.assign(v.box.style, { left: `${a.x}px`, top: `${a.y}px`, width: `${a.width}px`, height: `${a.height}px`, display: a.visible ? "block" : "none" });
 }
 

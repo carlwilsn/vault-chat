@@ -27,7 +27,8 @@ import { pageInputOf } from "../../pageInput";
 import { boxDevUrl, embedKind, frameArrived, frameHistory, frameStep, navigateWebPane, openTyped, paneKey, paneSideOf, registerWebPane, setPickingPane, webPageAct, type WebPageDo } from "../../webPane";
 import { answerOf, answerText, driveScript, inputInstallScript, inputPollScript, pickOf, seenOf, type DriveOp } from "../../webDrive";
 import { TileHeadActions, useFileTile } from "../../TileTitle";
-import { useTiles } from "../../tiles";
+import { SlideHead } from "../../SlideHead";
+import { useTiles, webBarHidden } from "../../tiles";
 import { applyLayoutOps } from "../../layoutOps";
 import { ContextMenu, menuItemClass } from "../../ui";
 import { cn } from "../../lib/utils";
@@ -136,50 +137,21 @@ function PaneShell(p: { paneId?: string; url: string; failed: string | null; loa
   );
 }
 
-const PEEK_MS = 200;
-const LEAVE_MS = 300;
-
 /**
- * A web tile's own top row (as a file's, src/TileTitle.tsx): Back, Forward, Reload and the address at the left, full
- * screen and close on hover; the empty room drags. No page name, Select or Browser button (Carl 11-25: he asks the agent
- * for those: workspace webPage select / browser). Its right-click menu hides it (Carl 12-10: "not take up space"):
- * box:workspace webBar, kept with the tile (src/tiles.ts setWebBar).
- *
- * Hidden: the page takes the tile and a small handle sits in the top-right corner; the pointer resting on the tile's
- * top edge (about 200 ms) brings the row back until it leaves; a click on the handle, or Show bar in the row's menu,
- * shows it for good. A public page is the shell's native view (WebView2 on Windows), a window of its own that nothing
- * of the app's draws over (src/InlineWebPage.tsx measure hides it when something does): so over it the handle keeps a
- * 6 px strip of its own and the row comes back in the layout (the view shrinks under it while it shows). A dev server's
- * frame is the app's own page: there the handle and the row float over it, taking nothing.
+ * A web tile's own top row (as a file's, src/TileTitle.tsx): Back, Forward, Reload and the address at the left, close on
+ * hover; the empty room drags. No page name, Select or Browser button (Carl 11-25: he asks the agent for those: workspace
+ * webPage select / browser). It is out of the way (src/SlideHead.tsx) until the pointer touches the tile's top edge
+ * (Carl 12-23); its right-click menu keeps it there for good: box:workspace webBar, kept with the tile (src/tiles.ts).
  */
 function TileBar({ tile, native, children }: { tile: string; native: boolean; children: ReactNode }) {
-  const hidden = useTiles((t) => !!t.slots.find((s) => s.id === tile)?.barHidden);
-  const [peek, setPeek] = useState(false);
+  const hidden = useTiles((t) => webBarHidden(t.slots.find((s) => s.id === tile)));
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const hold = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const leave = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const zone = useRef<HTMLDivElement | null>(null);
-  const clear = (r: typeof hold) => r.current && (clearTimeout(r.current), (r.current = null));
-  useEffect(() => () => (clear(hold), clear(leave), undefined), []);
-  useEffect(() => {
-    if (!hidden) setPeek(false);
-  }, [hidden]);
-  // The row stays while the pointer is on it, its address is being typed in, or its menu is open.
-  const scheduleHide = () => {
-    clear(leave);
-    leave.current = setTimeout(function tick() {
-      leave.current = null;
-      const z = zone.current;
-      if (z && (z.matches(":hover") || z.contains(document.activeElement))) return;
-      setPeek(false);
-    }, LEAVE_MS);
-  };
   const setBar = (hide: boolean) => void applyLayoutOps([{ op: "webBar", tile, hidden: hide }], { openInPane: async () => ({ ok: false, error: "not here" }) });
   const row = (
     <div
       data-look-skip
       data-tile-head=""
-      className={`relative flex items-center justify-between gap-3 px-3 py-2 border-b border-border/60 text-[11px] text-muted-foreground shrink-0 bg-background ${hidden && !native ? "shadow-[0_8px_20px_-6px_rgb(0_0_0/0.35)]" : ""}`}
+      className={`relative flex items-center justify-between gap-3 px-3 py-2 border-b border-border/60 text-[11px] text-muted-foreground shrink-0 bg-background`}
       data-el="web-pane-bar"
       onContextMenu={(e) => {
         // The address keeps its own menu (copy, paste).
@@ -193,43 +165,9 @@ function TileBar({ tile, native, children }: { tile: string; native: boolean; ch
   );
   return (
     <>
-      {!hidden ? (
-        row
-      ) : (
-        <div
-          ref={zone}
-          data-el="web-pane-barzone"
-          data-peek={peek ? "true" : "false"}
-          className={native ? "relative shrink-0" : "absolute inset-x-0 top-0 z-20"}
-          onPointerEnter={() => {
-            clear(leave);
-            if (!peek && !hold.current) hold.current = setTimeout(() => ((hold.current = null), setPeek(true)), PEEK_MS);
-          }}
-          onPointerLeave={() => {
-            clear(hold);
-            if (peek && !menu) scheduleHide();
-          }}
-          onBlur={() => peek && !menu && scheduleHide()}
-        >
-          {peek ? (
-            row
-          ) : (
-            <div className="h-1.5 w-full" data-el="web-pane-barstrip">
-              <button
-                data-offer="box:workspace.webBar"
-                type="button"
-                className="absolute right-2 top-[1px] h-1 w-7 rounded-full bg-muted-foreground/50 hover:bg-muted-foreground/90"
-                title="Show the bar"
-                aria-label="Show the bar"
-                data-el="web-pane-barhandle"
-                onClick={(e) => (e.stopPropagation(), setBar(false))}
-              />
-            </div>
-          )}
-        </div>
-      )}
+      {hidden ? <SlideHead native={native} busy={!!menu}>{row}</SlideHead> : row}
       {menu && (
-        <ContextMenu at={menu} onClose={() => (setMenu(null), hidden && peek && scheduleHide())} data-el="web-pane-barmenu">
+        <ContextMenu at={menu} onClose={() => setMenu(null)} data-el="web-pane-barmenu">
           <button
             type="button"
             role="menuitem"

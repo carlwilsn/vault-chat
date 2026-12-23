@@ -134,13 +134,6 @@ describeBox("the apps' host", () => {
     setTimeout(() => void host.act("Counter", null, "add", {}, me), 50);
     expect((await w)[0]!.app).toBe("Counter");
   });
-  it("asks for a new app with no app named", async () => {
-    const asked: unknown[] = [];
-    (host as unknown as { o: HostOptions }).o.ask = async (q) => (asked.push(q), "ok");
-    expect(await host.ask("", null, "a list", "")).toBe("ok");
-    expect(asked).toEqual([{ app: "", file: null, text: "a list", ui: "", state: "" }]);
-    await expect(host.ask("", null, " ", "")).rejects.toThrow(/nothing asked/);
-  });
   it("tells a waiting window of a change at once, and of nothing else", async () => {
     const sub = { app: "Counter", file: null, after: -1 };
     const [first] = await host.wait("w", [sub], 0);

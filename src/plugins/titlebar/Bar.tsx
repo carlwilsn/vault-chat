@@ -6,7 +6,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toggleChatDock } from "../../chatDock";
 import { Settings, PanelLeft, PanelRight, ExternalLink, Eye, Terminal, RefreshCw, StickyNote, GitMerge, CloudOff, FileWarning, AlertTriangle, WifiOff } from "lucide-react";
-import { AppTitlebarButton } from "../../apps/AppMenu";
 import { useStore } from "../../store";
 import { NOTES_PLUGIN_ID } from "../../appPlugins";
 import { usePluginDesired } from "../../pluginSupervisorApp";
@@ -131,7 +130,6 @@ export function Bar() {
       <TasksRunning hidden={!rightCollapsed || popoutOpen} onOpen={toggleRight} />
 
       <div className="flex items-center">
-        <AppTitlebarButton />
         <button data-offer="box:workspace.openRightPanel"
           data-el="titlebar-chats-toggle"
           onClick={() => toggleChatDock()}

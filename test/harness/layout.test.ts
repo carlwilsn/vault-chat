@@ -566,11 +566,13 @@ test("webBar (Carl 12-10): a web tile's title row hidden and shown by one op; ti
   const tiles = (l: any) => l.tiles as any[];
   const web = tiles(r.layout).find((t) => t.file === "https://example.com/w").tile;
   const md = tiles(r.layout).find((t) => t.file?.endsWith("a.md")).tile;
+  assert.equal(tiles(r.layout).find((t) => t.tile === web).barHidden, true, "out of the way unless he keeps it");
+  r = await api.layout.apply({ op: "webBar", tile: web, hidden: false });
+  assert.equal(snapshotTiles((p) => p).tiles.find((t) => t.file === "https://example.com/w")!.barHidden, false, "kept with the tile");
   r = await api.layout.apply({ op: "webBar", tile: web, hidden: true });
   assert.equal(r.ok, true);
   assert.equal(tiles(r.layout).find((t) => t.tile === web).barHidden, true);
   assert.equal((r.layout.panes as any[]).find((p) => p.url === "https://example.com/w").barHidden, true);
-  assert.equal(snapshotTiles((p) => p).tiles.find((t) => t.file === "https://example.com/w")!.barHidden, true, "kept with the tile");
   r = await api.layout.apply({ op: "webBar", tile: md, hidden: true });
   assert.equal(r.ok, false, "a file tile has no web bar");
   r = await api.layout.apply({ op: "webBar", pane: "right", hidden: false });

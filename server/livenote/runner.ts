@@ -31,7 +31,7 @@ export type RunnerOptions = {
   vaults?: () => string[];
   /** Any session moved on (a run queued, output, an end). */
   changed?: () => void;
-  /** May note code reach any public site? Off unless said: only the services connected by name (services). */
+  /** May note code reach any public site? It may, unless this says no: then only the services connected by name (services). */
   net?: () => boolean;
   /** The connected services: `api("weather")` in a note goes to that host, its key added here, outside the sandbox. */
   services?: () => Record<string, Service>;
@@ -500,7 +500,7 @@ class Session {
     }
     const sock = join(this.sockDir, "net.sock");
     const args = sandbox({ here: this.o.here, env: this.env, vault: this.vault, cwd: dirname(this.path), also: this.scratch ? this.sockDir : undefined, readonly: this.scratch });
-    if (args) this.net = egress(sock, () => !!this.o.net?.(), (name) => {
+    if (args) this.net = egress(sock, () => this.o.net?.() ?? true, (name) => {
       const s = this.o.services?.()[name], me = this.path.slice(this.vault.length + 1);
       return !s ? `No service called ${name} is connected.` : s.notes !== "*" && !s.notes.includes(me) ? `This note is not allowed to use ${name}.` : s;
     });
