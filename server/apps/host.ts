@@ -17,6 +17,7 @@ import { APPS_DIR, KERNEL, actionsOf, appName, appOf, everyMs, goodName, kindOf,
 import { merge3 } from "../../src/merge3";
 import { mergeJson } from "../../src/apps/mergeJson";
 import { findBwrap } from "../engine/sandbox-build";
+import { within } from "../livenote/within";
 
 export const LIMITS = {
   /** Memory one app's actions may take, MB: [default, most]. */
@@ -234,7 +235,7 @@ export class AppHost {
 
   private full(rel: string): string {
     const p = resolve(this.o.vault, norm(rel));
-    if (!p.startsWith(resolve(this.o.vault) + "/")) throw new Error(`${rel} is outside this vault`);
+    if (!p.startsWith(resolve(this.o.vault) + "/") || !within(this.o.vault, p)) throw new Error(`${rel} is outside this vault`); // (nor through a link code left there)
     return p;
   }
   private load(id: string): Loaded | null {

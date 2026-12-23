@@ -2,6 +2,7 @@
 // says so on its <code>, and what stands beside a placed chart or image, or belongs to a styled section, is one element.
 // A note with none of these comes out exactly as before.
 import { noteStyle, placeOf, runInfo } from "./blocks";
+import { VALUE } from "./format";
 import { sectionsIn } from "./style";
 
 type Node = { type: string; tagName?: string; value?: string; lang?: string | null; meta?: string | null; properties?: Record<string, unknown>; children?: Node[]; data?: Record<string, unknown> };
@@ -44,10 +45,19 @@ function group(list: Node[]): Node[] {
   }
   return out;
 }
+/** {{name:.2f}} in the words: a <data> element the viewer fills (src/livenote/values.ts). Never in code or math. */
+function values(n: Node): void {
+  if (n.tagName === "code" || n.tagName === "pre" || !n.children) return;
+  n.children = n.children.flatMap((c) => {
+    if (c.type !== "text" || !c.value!.includes("{{")) return values(c), [c];
+    return c.value!.split(/(\{\{[^{}\n]+\}\})/).filter(Boolean).map((t): Node => (new RegExp(`^${VALUE.source}$`).test(t) ? { type: "element", tagName: "data", properties: { value: t }, children: [{ type: "text", value: t }] } : { type: "text", value: t }));
+  });
+}
 export function rehypeNotePage() {
   return (tree: Node, file: { value?: unknown }) => {
     const kids = tree.children;
     if (!kids) return;
+    values(tree);
     if (kids.some((n) => n.type === "element" && aside(n))) tree.children = group(kids);
     const ids = new Set(sectionsIn(noteStyle(String(file?.value ?? ""))?.css ?? ""));
     if (!ids.size) return;

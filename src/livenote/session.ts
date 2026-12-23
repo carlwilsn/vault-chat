@@ -18,7 +18,7 @@ export class NoteSession {
   /** Why the last ask of the box failed (shown under the block that asked). */
   error: { index: number; text: string } | null = null;
   rows: Row[] = [];
-  private codes: string[] = [];
+  codes: string[] = [];
   private results: Result[] = [];
   private live: RunState["live"] = {};
   private asked = new Set<number>();

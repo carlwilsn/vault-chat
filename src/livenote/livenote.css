@@ -80,3 +80,5 @@ span.ln-placed { display: block; }
 .ln-ask button:hover { opacity: 1; }
 /* room under the last line once asks are sent from here (asks.ts) */
 .ln-asked { padding-bottom: 50vh; }
+.ln-value-none { color: var(--muted-foreground); text-decoration: underline dotted; }
+.cm-editor .ln-value { cursor: text; }

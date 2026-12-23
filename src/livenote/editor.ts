@@ -10,6 +10,7 @@ import { currentFileField, embedFacet, setCurrentFileEffect } from "../livePrevi
 import { isVc, noteStyle, placeOf, placeWords, pythonBlocks, runInfo, type Block, type Place } from "./blocks";
 import { embedHeight, embedKind, mountEmbed } from "./embeds";
 import { noteAsks } from "./asks";
+import { noteValues } from "./values";
 import { cmKey } from "../shortcuts";
 import { keepPlace, lookAt } from "../keepPlace";
 import { applyPlace, beside } from "./place";
@@ -360,6 +361,7 @@ export function liveNoteEditor(): Extension {
     // The session is held before the first widget asks for it, and only by a note with code that runs.
     noteField,
     noteAsks(),
+    noteValues(),
     ViewPlugin.define((view) => {
       let held: ReturnType<typeof holdSession> | null = null, was: Val | null = null;
       const sync = (v: Val) => {
