@@ -31,7 +31,7 @@ export function resultHeight(r: Result | null, width = 720): number {
 export type ResultView = { destroy(): void };
 
 /** The block's one control, in its panel's corner: how its last run went, and Run (Stop while it runs). */
-export function mountControls(host: HTMLElement, session: NoteSession, index: () => number): ResultView {
+export function mountControls(host: HTMLElement, session: NoteSession, index: () => number, pressed: () => void = () => {}): ResultView {
   host.classList.add("ln-controls");
   const run = el("button", "ln-run") as HTMLButtonElement;
   run.type = "button";
@@ -45,6 +45,7 @@ export function mountControls(host: HTMLElement, session: NoteSession, index: ()
     e.stopPropagation();
     const i = index();
     if (i < 0) return;
+    pressed();
     if (session.rows[i]?.live) void session.stop();
     else void session.run([i]);
   });
@@ -65,8 +66,9 @@ export function mountControls(host: HTMLElement, session: NoteSession, index: ()
   return { destroy: () => (off(), clearInterval(tick)) };
 }
 
-/** Draw what block `index()` of the session gave into `host`, and keep it current. `resized`: its height may have changed. */
-export function mountResult(host: HTMLElement, session: NoteSession, index: () => number, resized: () => void = () => {}): ResultView {
+/** Draw what block `index()` of the session gave into `host`, and keep it current. `resized`: its height may have changed.
+ *  `change`: does what it is given, which will change the height (the editor keeps his place meanwhile). */
+export function mountResult(host: HTMLElement, session: NoteSession, index: () => number, resized: () => void = () => {}, change: (f: () => void) => void = (f) => f()): ResultView {
   host.classList.add("ln-result");
   host.dataset.el = "ln-result";
   const outs = el("div", "ln-outs");
@@ -106,7 +108,7 @@ export function mountResult(host: HTMLElement, session: NoteSession, index: () =
     }
     drop(same);
     for (const o of out.slice(same)) {
-      const d = one(o, session, when, resized);
+      const d = one(o, session, when, resized, change);
       nodes.push(d);
       drawn.push({ ...o });
       outs.append(d.node);
@@ -114,7 +116,7 @@ export function mountResult(host: HTMLElement, session: NoteSession, index: () =
     at = when;
     resized();
   }
-  const off = session.subscribe(draw);
+  const off = session.subscribe(() => session.rows[index()]?.rev !== rev && change(draw));
   draw();
   return { destroy: () => (off(), drop()) };
 }
@@ -131,7 +133,7 @@ function words(row: Row): string {
   return r.ok ? time(r.ms) : "";
 }
 
-function one(o: Output, session: NoteSession, at: string, resized: () => void): { node: HTMLElement; off?: () => void } {
+function one(o: Output, session: NoteSession, at: string, resized: () => void, change: (f: () => void) => void): { node: HTMLElement; off?: () => void } {
   if (o.type === "text") {
     const pre = el("pre", `ln-text${o.name === "stderr" ? " ln-err" : ""}`, screen(o.text));
     return { node: pre };
@@ -161,7 +163,7 @@ function one(o: Output, session: NoteSession, at: string, resized: () => void): 
     return { node: box, off: () => ro?.disconnect() };
   }
   if (o.type === "table") return { node: tableNode(o) };
-  if (o.type === "html") return htmlFrame(o.html, resized);
+  if (o.type === "html") return htmlFrame(o.html, resized, change);
   const box = el("div", "ln-error");
   box.append(el("div", "ln-error-head", `${o.name}${o.message ? `: ${plain(o.message)}` : ""}`));
   if (o.hint) box.append(el("div", "ln-note", o.hint));
@@ -204,7 +206,7 @@ export function tableNode(o: Extract<Output, { type: "table" }>): HTMLElement {
 /** HTML a block made (a plotly chart, a styled table): scripts may run in it, but its origin is opaque (no app, no vault,
  *  no storage) and its policy lets nothing in or out over the network. */
 const FRAME_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:";
-function htmlFrame(html: string, resized: () => void): { node: HTMLElement; off: () => void } {
+function htmlFrame(html: string, resized: () => void, change: (f: () => void) => void): { node: HTMLElement; off: () => void } {
   const f = el("iframe", "ln-frame") as HTMLIFrameElement;
   f.setAttribute("sandbox", "allow-scripts");
   f.title = "Output of this block";
@@ -214,7 +216,7 @@ function htmlFrame(html: string, resized: () => void): { node: HTMLElement; off:
     const h = e.source === f.contentWindow && Number((e.data as { lnHeight?: unknown } | null)?.lnHeight);
     if (h && Number.isFinite(h)) {
       const px = `${Math.min(1200, Math.max(24, h))}px`;
-      if (f.style.height !== px) (f.style.height = px), resized();
+      if (f.style.height !== px) change(() => (f.style.height = px)), resized();
     }
   };
   addEventListener("message", hear);

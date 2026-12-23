@@ -9,6 +9,7 @@ import GithubSlugger from "github-slugger";
 import { currentFileField, embedFacet, setCurrentFileEffect } from "../livePreview";
 import { isVc, noteStyle, placeOf, placeWords, pythonBlocks, runInfo, type Block, type Place } from "./blocks";
 import { embedHeight, embedKind, mountEmbed } from "./embeds";
+import { keepPlace, lookAt } from "../keepPlace";
 import { applyPlace, beside } from "./place";
 import { mountControls, mountResult, resultHeight, type ResultView } from "./resultView";
 import { holdSession, sessionOf } from "./session";
@@ -25,10 +26,10 @@ class RunWidget extends WidgetType {
   eq(o: RunWidget) {
     return o.file === this.file && o.n === this.n;
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     // The controls stand in the panel's corner; the element itself has its place in the line, where the cursor is measured.
     const host = document.createElement("span"), s = sessionOf(this.file);
-    if (s) views.set(host, mountControls(host.appendChild(document.createElement("span")), s, () => this.n));
+    if (s) views.set(host, mountControls(host.appendChild(document.createElement("span")), s, () => this.n, () => lookAt(view, () => view.state.field(noteField).blocks[this.n]?.from ?? null)));
     return host;
   }
   destroy(dom: HTMLElement) {
@@ -77,7 +78,7 @@ class ResultWidget extends WidgetType {
     applyPlace(box, this.place);
     box.dataset.lnBlock = String(this.n);
     const s = sessionOf(this.file);
-    if (s) views.set(host, mountResult(box, s, () => this.n, () => (view.requestMeasure(), follow(view, host, this.n))));
+    if (s) views.set(host, mountResult(box, s, () => this.n, () => (view.requestMeasure(), follow(view, host, this.n)), (f) => keepPlace(view, f)));
     return host;
   }
   destroy(dom: HTMLElement) {

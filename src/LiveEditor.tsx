@@ -1,23 +1,16 @@
 import { setCaret, registerEditor } from "./editorState";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Annotation, EditorSelection, EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState, Transaction, type ChangeDesc } from "@codemirror/state";
 import type { Extension } from "@codemirror/state";
 import { invoke } from "@tauri-apps/api/core";
 
-// Tag the programmatic `view.dispatch` we fire when the `value` prop
-// changes (file switch, external reload). The update listener uses
-// this annotation to skip firing onChange for those — they're echoes
-// of state we just received, not user edits, and routing them through
-// the autosave path was the cause of cross-file content swaps when
-// switching between files quickly.
-const ExternalSet = Annotation.define<boolean>();
 import { EditorView, keymap } from "@codemirror/view";
 import { markdown } from "@codemirror/lang-markdown";
 import { Table } from "@lezer/markdown";
 // `$$ … $$` / `\[ … \]` as a block, so TeX lines are never setext / list / rule markup.
 import { DisplayMath } from "./mdMathBlock";
 import { indentUnit } from "@codemirror/language";
-import { history, historyKeymap, defaultKeymap, indentWithTab } from "@codemirror/commands";
+import { history, historyKeymap, isolateHistory, defaultKeymap, indentWithTab } from "@codemirror/commands";
 import {
   InlineEditPrompt,
   type InlineEditRequest,
@@ -31,6 +24,15 @@ import { decodeTarget, landLines } from "./viewTarget";
 // The in-place preview (math, tables, images, rules, …) lives in livePreview.ts.
 import { currentFileField, fencesIn, livePreviewField, setCurrentFileEffect } from "./livePreview";
 import { codeBlocks } from "./codeBlocks";
+import { edits } from "./merge3";
+// ExternalSet tags the programmatic `view.dispatch` we fire when the `value` prop
+// changes (file switch, external reload). The update listener uses
+// this annotation to skip firing onChange for those — they're echoes
+// of state we just received, not user edits, and routing them through
+// the autosave path was the cause of cross-file content swaps when
+// switching between files quickly.
+import { ExternalSet, keepPlace, placeKeeper } from "./keepPlace";
+import { askBoxes } from "./plugins/ask/view";
 
 async function savePastedImageToDisk(
   blob: Blob,
@@ -283,6 +285,9 @@ type InlineEditContext = InlineEditRequest & {
   from: number;
   to: number;
 };
+/** An open Ctrl+K box, and what has happened to the text since it opened: its edit lands where it was asked for. */
+type OpenEdit = { id: number; ctx: InlineEditContext; since: ChangeDesc | null };
+let editSeq = 0;
 
 export function LiveEditor({
   value,
@@ -313,7 +318,14 @@ export function LiveEditor({
   const onScrollRatioRef = useRef(onScrollRatio);
   onScrollRatioRef.current = onScrollRatio;
 
-  const [inlineEdit, setInlineEdit] = useState<InlineEditContext | null>(null);
+  // The Ctrl+K boxes open now. One that is still thinking stays while he asks for the next thing.
+  const [inlineEdits, setInlineEdits] = useState<OpenEdit[]>([]);
+  const openEdits = useRef(inlineEdits);
+  openEdits.current = inlineEdits;
+  const setInlineEdit = (ctx: InlineEditContext) => {
+    const unused = askBoxes().slice(-1)[0]?.[1].read().asked === null; // (opened and nothing asked: that one moves here)
+    setInlineEdits((l) => [...(unused ? l.slice(0, -1) : l), { id: ++editSeq, ctx, since: null }]);
+  };
 
   // Refs so the once-built paste handler (extensions useMemo has empty
   // deps) always sees the current file/vault without rebuilding the view.
@@ -349,6 +361,7 @@ export function LiveEditor({
       ]),
       indentUnit.of("    "),
       markdown({ extensions: [Table, DisplayMath] }),
+      placeKeeper,
       currentFileField,
       livePreviewField,
       codeBlocks(fencesIn),
@@ -361,6 +374,7 @@ export function LiveEditor({
           setCaret(currentFileRef.current, l.number, m.head - l.from + 1, Math.abs(m.to - m.from));
         }
         if (!u.docChanged) return;
+        for (const o of openEdits.current) o.since = o.since ? o.since.composeDesc(u.changes.desc) : u.changes.desc;
         // Echoes from the [value]-effect dispatch are flagged with
         // ExternalSet — skip those so they don't masquerade as user
         // edits and trigger the autosave with stale closures.
@@ -477,59 +491,64 @@ export function LiveEditor({
     view.dispatch({ effects: setCurrentFileEffect.of(file ?? null) });
   }, [file]);
 
+  const shownFile = useRef(file);
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     const cur = view.state.doc.toString();
-    if (cur !== value) {
-      // Replace only the span that differs (an agent's edit reloaded live):
-      // the cursor and scroll position outside it stay where they were.
-      let a = 0;
-      const max = Math.min(cur.length, value.length);
-      while (a < max && cur.charCodeAt(a) === value.charCodeAt(a)) a++;
-      let b = 0;
-      while (b < max - a && cur.charCodeAt(cur.length - 1 - b) === value.charCodeAt(value.length - 1 - b)) b++;
-      view.dispatch({
-        changes: { from: a, to: cur.length - b, insert: value.slice(a, value.length - b) },
-        annotations: ExternalSet.of(true),
-      });
-    }
+    const switched = shownFile.current !== file;
+    shownFile.current = file;
+    // Only what differs (an agent's edits reloaded live, each by itself): his cursor stays in his words, his line where
+    // it is on the screen, and his undo takes back his own typing, not theirs.
+    if (cur !== value)
+      keepPlace(view, () =>
+        view.dispatch({
+          changes: edits(cur, value),
+          annotations: [ExternalSet.of(true), ...(switched ? [] : [Transaction.addToHistory.of(false)])],
+        }),
+      );
   }, [value]);
 
-  const acceptInlineEdit = (result: string, proposal?: EditProposal) => {
-    const view = viewRef.current;
-    if (!view || !inlineEdit) return;
-    // The range the box resolved (lines anywhere in the file), not only the selection the box opened on.
-    const at = proposalRange(view.state.doc.toString(), proposal, inlineEdit);
-    if (!at) {
-      setInlineEdit(null);
-      view.focus();
-      return;
-    }
-    view.dispatch({
-      changes: { from: at.from, to: at.to, insert: result },
-      selection: { anchor: at.from + result.length },
-    });
-    setInlineEdit(null);
-    view.focus();
-  };
-
-  const cancelInlineEdit = () => {
-    setInlineEdit(null);
+  const closeInlineEdit = (id: number) => {
+    setInlineEdits((l) => l.filter((o) => o.id !== id));
     viewRef.current?.focus();
+  };
+  const acceptInlineEdit = ({ id, ctx, since }: OpenEdit, result: string, proposal?: EditProposal) => {
+    const view = viewRef.current;
+    if (!view) return;
+    // Its places are the text's as the box opened: carried over what was typed (and what other edits did) since.
+    const now = (p: number, side: -1 | 1) => (since ? since.mapPos(p, side) : p);
+    const moved = <T extends { from: number; to: number }>(r: T): T => ({ ...r, from: now(r.from, r.from === r.to ? -1 : 1), to: now(r.to, -1) });
+    const p = proposal?.from === undefined || proposal.to === undefined ? proposal : moved(proposal as EditProposal & { from: number; to: number });
+    // The range the box resolved (lines anywhere in the file), not only the selection the box opened on.
+    const at = proposalRange(view.state.doc.toString(), p, moved(ctx));
+    if (at) {
+      const head = view.state.selection.main.head;
+      // He is still where he asked: on to the end of what came. Writing somewhere else by now: he stays there.
+      const here = !since || (head >= at.from && head <= at.to);
+      keepPlace(view, () =>
+        view.dispatch({
+          changes: { from: at.from, to: at.to, insert: result },
+          ...(here ? { selection: { anchor: at.from + result.length } } : {}),
+          annotations: isolateHistory.of("full"),
+        }),
+      );
+    }
+    closeInlineEdit(id);
   };
 
   return (
     <>
       <div ref={hostRef} className="live-editor h-full" />
-      {inlineEdit && (
+      {inlineEdits.map((o) => (
         <InlineEditPrompt
-          request={inlineEdit}
+          key={o.id}
+          request={o.ctx}
           editable
-          onAccept={acceptInlineEdit}
-          onCancel={cancelInlineEdit}
+          onAccept={(result, proposal) => acceptInlineEdit(o, result, proposal)}
+          onCancel={() => closeInlineEdit(o.id)}
         />
-      )}
+      ))}
     </>
   );
 }
