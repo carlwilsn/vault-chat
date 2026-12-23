@@ -8,11 +8,14 @@
 // Served: the vault's file commands (server/commands/fs.ts, the box's own ports, plus the few desktop ones), files as
 // bytes, a long poll of changes made by anyone but the page (as the box's file_changed), and the box's `.vc` routes.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, watch, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, watch, writeFileSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { fsCommands } from "../server/commands/fs";
 import { NoteRunner } from "../server/livenote/runner";
 import { pythonRoute } from "../server/livenote/routes";
+import { NoteAsks } from "../server/livenote/ask";
+import { within } from "../server/livenote/within";
+import { askMail } from "./askMail";
 
 const arg = (k: string, d?: string) => {
   const i = process.argv.indexOf(`--${k}`);
@@ -29,7 +32,7 @@ const toDisk = (p: unknown) => {
   const s = String(p ?? "");
   if (s !== PAGE && !s.startsWith(PAGE + "/")) throw `outside the test vault: ${s}`;
   const d = resolve(VAULT + s.slice(PAGE.length));
-  if (d !== VAULT && !d.startsWith(VAULT + "/")) throw `outside the test vault: ${s}`;
+  if ((d !== VAULT && !d.startsWith(VAULT + "/")) || !within(VAULT, d)) throw `outside the test vault: ${s}`;
   return d;
 };
 const toPage = <T,>(v: T): T => {
@@ -95,6 +98,15 @@ const MIME: Record<string, string> = { ".mp4": "video/mp4", ".webm": "video/webm
 const runner = new NoteRunner({
   here: resolve(import.meta.dirname, "../server/livenote"),
   stateDir: resolve(arg("state", join(VAULT, "..", "disk-bridge-state"))!),
+  net: () => process.argv.includes("--net"),
+  // Connected services: --services <file> {name: {host, header?, env?, notes}}. The key itself is read from the environment
+  // by its name, never from the file.
+  services: () => {
+    const f = arg("services");
+    if (!f || !existsSync(f)) return {};
+    const all = JSON.parse(readFileSync(f, "utf8")) as Record<string, { host: string; header?: string; env?: string; prefix?: string; notes: string[] | "*" }>;
+    return Object.fromEntries(Object.entries(all).map(([k, s]) => [k, { host: s.host, header: s.header, notes: s.notes, value: s.env && process.env[s.env] ? (s.prefix ?? "") + process.env[s.env] : undefined }]));
+  },
   wrote: (_v, paths) => {
     for (const rel of paths) {
       own.set(rel, Date.now()); // announced once, here
@@ -103,6 +115,13 @@ const runner = new NoteRunner({
     for (const w of [...waiters]) w();
   },
 });
+/** Asks sent from a note, answered by a real Claude Code (--asks <model>), signed in as this shell is. */
+const noteAsks = arg("asks") || arg("mail") ? new NoteAsks({
+  ...(arg("mail") ? { by: askMail(resolve(arg("mail")!)) } : {}), // a test hookup: agents somebody else runs answer, through this folder
+  runner, vault: VAULT, model: () => arg("asks")!, effort: () => arg("effort") as "low" | undefined, cli: arg("cli"),
+  env: () => Object.fromEntries(Object.entries(process.env).filter(([k]) => k === "CLAUDE_CONFIG_DIR" || !/^CLAUDE|KEY|TOKEN|SECRET/.test(k))),
+  log: (l) => appendFileSync(join(resolve(arg("state")!), "asks.jsonl"), JSON.stringify({ at: new Date().toISOString(), ...l }) + "\n"),
+}) : undefined;
 for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => (runner.closeAll(), process.exit(0)));
 
 /** Ctrl+K's side thread. This test instance is signed in to no model, so a request is put in --ask <dir>/<id>.json and
@@ -145,13 +164,13 @@ createServer(async (req, res) => {
     }
     if (url.pathname === "/api/v1/vault/file" && req.method === "GET") {
       const p = resolve(VAULT, url.searchParams.get("path") ?? "");
-      if (!p.startsWith(VAULT + "/") || !existsSync(p)) return json(res, 404, { error: "no such file" });
+      if (!p.startsWith(VAULT + "/") || !within(VAULT, p) || !existsSync(p)) return json(res, 404, { error: "no such file" });
       const b = readFileSync(p);
       return json(res, 200, { path: relative(VAULT, p), size: b.length, mtimeMs: statSync(p).mtimeMs, base64: b.toString("base64") });
     }
     if (url.pathname === "/caps") return json(res, 200, ["/api/v1/vault/file", "/api/v1/python/", "/api/v2/live/", ...(ASK ? ["/api/v1/side"] : [])]);
     if (url.pathname.startsWith("/api/v1/side")) return await side(req, res, url);
-    const vc = await pythonRoute(runner, VAULT, req.method ?? "GET", url, () => body(req));
+    const vc = await pythonRoute(runner, VAULT, req.method ?? "GET", url, () => body(req), noteAsks);
     if (vc) return json(res, vc.status, vc.body);
     // A page in the vault, as the box admits it: only what every page has (no services asked, none given).
     if (url.pathname === "/api/v2/live/manifest") return json(res, 200, { caps: [], refused: [], hash: "preview" });
