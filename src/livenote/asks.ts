@@ -145,7 +145,8 @@ function land(view: EditorView, key: number, e: Edit): boolean {
   }
   const set = state.changes(changes), had = new Set(pythonBlocks(doc.toString()).map((b) => b.code));
   // Most of the page is new ("pull it together"): it is read from its top. Else his line stays where it is.
-  const most = changes.reduce((n, c) => n + c.to - c.from, 0) > doc.length * 0.5, anew = doc.length > 1500 && most;
+  const out = changes.reduce((n, c) => n + c.to - c.from, 0), most = f0 !== t0 && changes.reduce((n, c) => n + c.insert.length, out) > doc.length * 0.5; // (a page made over, not one that got its first answers)
+  const anew = doc.length > 1500 && out > doc.length * 0.5;
   if (!anew) view.plugin(still)?.hold();
   const sel = state.selection.main, empty = !doc.lineAt(head).length;
   view.dispatch({
