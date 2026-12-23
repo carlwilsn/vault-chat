@@ -151,7 +151,7 @@ test("a pane holds a web page: opened, read back with its address and title, nav
   let r = await Layout({ action: "openInPane", url: "https://example.com/a" });
   assert.equal(r.ok, true, r.text);
   let l = layoutOf(r.text);
-  assert.deepEqual(l.panes, [{ side: "single", url: "https://example.com/a", active: true }]);
+  assert.deepEqual(l.panes, [{ side: "single", url: "https://example.com/a", barHidden: true, active: true }]);
   assert.equal(l.currentUrl, "https://example.com/a");
   assert.equal(l.currentFile, null, "a page is not a file");
   // Its title, once the page says it.
@@ -191,7 +191,7 @@ test("a pane holds a web page: opened, read back with its address and title, nav
   assert.equal(S().panes[0]!.file, "https://example.net/");
   // Closed: back to one; with no split, closePane with no pane closes the one page.
   r = await Layout({ action: "closePane", pane: "left" });
-  assert.deepEqual(layoutOf(r.text).panes, [{ side: "single", url: "https://example.com/c", active: true }]);
+  assert.deepEqual(layoutOf(r.text).panes, [{ side: "single", url: "https://example.com/c", barHidden: true, active: true }]);
   r = await Layout({ action: "closePane" });
   assert.equal(r.ok, true, r.text);
   assert.deepEqual(layoutOf(r.text).panes, []);
@@ -643,26 +643,45 @@ test("zoom (Carl 11-25): Ctrl+= / Ctrl+- / Ctrl+0 and the agent's zoom are one o
   assert.equal(r.ok, false);
 });
 
-test("webBar (Carl 12-10): a web tile's title row hidden and shown by one op; tiles[] and panes[] say it; a file tile refuses; it is kept with the tile", async () => {
+test("webBar (Carl 12-10, 12-23): a web tile's title row is hidden by default; Show bar keeps it, through a restore; an older layout with nothing recorded is hidden; a file tile refuses", async () => {
   const alive = () => true;
   const fx = { add: (_n: string, f: () => void) => f } as any;
   const api = createHostApi(appHostBackend, fx, alive, (f) => f);
-  const { snapshotTiles } = await import("../../src/tiles.ts");
-  let r = await api.layout.apply([{ op: "openInPane", path: "a.md", pane: "left" }, { op: "openInPane", url: "https://example.com/w", pane: "right" }]);
+  const { snapshotTiles, restoreTiles, useTiles, webBarHidden } = await import("../../src/tiles.ts");
+  const PAGE = "https://example.com/w";
+  let r = await api.layout.apply([{ op: "openInPane", path: "a.md", pane: "left" }, { op: "openInPane", url: PAGE, pane: "right" }]);
   const tiles = (l: any) => l.tiles as any[];
-  const web = tiles(r.layout).find((t) => t.file === "https://example.com/w").tile;
+  const web = tiles(r.layout).find((t) => t.file === PAGE).tile;
   const md = tiles(r.layout).find((t) => t.file?.endsWith("a.md")).tile;
-  r = await api.layout.apply({ op: "webBar", tile: web, hidden: true });
-  assert.equal(r.ok, true);
-  assert.equal(tiles(r.layout).find((t) => t.tile === web).barHidden, true);
-  assert.equal((r.layout.panes as any[]).find((p) => p.url === "https://example.com/w").barHidden, true);
-  assert.equal(snapshotTiles((p) => p).tiles.find((t) => t.file === "https://example.com/w")!.barHidden, true, "kept with the tile");
+  const said = (l: any) => [tiles(l).find((t) => t.tile === web).barHidden, (l.panes as any[]).find((p) => p.url === PAGE).barHidden];
+  assert.deepEqual(said(r.layout), [true, true], "hidden until he shows it");
+  assert.equal(tiles(r.layout).find((t) => t.tile === md).barHidden, undefined, "a file tile says nothing of it");
   r = await api.layout.apply({ op: "webBar", tile: md, hidden: true });
   assert.equal(r.ok, false, "a file tile has no web bar");
+
+  // Show bar: said, and remembered both by a core swap (snapshotTiles) and by the box (the layout's tiles).
   r = await api.layout.apply({ op: "webBar", pane: "right", hidden: false });
   assert.equal(r.ok, true);
-  assert.equal(tiles(r.layout).find((t) => t.tile === web).barHidden, undefined);
-  assert.equal((r.layout.panes as any[]).find((p) => p.url === "https://example.com/w").barHidden, undefined);
+  assert.deepEqual(said(r.layout), [false, undefined]);
+  const back = async (rows: any[]) => {
+    assert.equal(await restoreTiles({ tiles: rows }, { vault: "/v", read: async () => "", how: "box" }), true);
+    const s = useTiles.getState().slots.find((x) => x.rect.x > 0)!;
+    return webBarHidden(s);
+  };
+  const swap = snapshotTiles((p) => p).tiles, box = structuredClone(tiles(r.layout));
+  assert.equal(await back(swap), false, "shown after a core swap");
+  assert.equal(await back(box), false, "shown after a start from the box's layout");
+
+  // Layouts kept before the default turned: nothing recorded, or hidden.
+  const old = (o: object) => [{ spot: "left", file: "a.md" }, { spot: "right", file: PAGE, focused: true, ...o }];
+  assert.equal(await back(old({})), true);
+  assert.equal(await back(old({ barHidden: true })), true);
+
+  // Hide bar after Show bar: hidden again, and kept so.
+  await api.layout.apply({ op: "webBar", pane: "right", hidden: false });
+  r = await api.layout.apply({ op: "webBar", pane: "right", hidden: true });
+  assert.equal(tiles(r.layout).find((t) => t.file === PAGE).barHidden, true);
+  assert.equal(await back(structuredClone(tiles(r.layout))), true);
 });
 
 test("the docked chat panel (Carl 11-26): the list overlay alone, a closed tile's neighbours fill in, the dock's chat moves into a tile and Ctrl+Shift+B opens a new one", async () => {

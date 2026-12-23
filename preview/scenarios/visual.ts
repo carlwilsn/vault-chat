@@ -245,7 +245,7 @@ export const visualScenarios: Scenario[] = [
         const io = { openInPane: async () => ({ ok: false, error: "files are not opened here" }) };
         await applyLayoutOps([{ op: "openInPane", url: "https://thinkbox.tail1234.ts.net:1560/after/?scenario=compact" }, { op: "openInPane", url: "https://www.geoffreylitt.com/2023/03/25/llm-end-user-programming.html", pane: "right" }], io);
       } },
-      { wait: '[data-el="web-pane-bar"]' },
+      { wait: '[data-el="web-pane-body"]' },
       { sleep: 1200 },
     ],
     surfaces: ["desktop"],
@@ -298,7 +298,7 @@ export const visualScenarios: Scenario[] = [
       { run: async () => {
         const { applyLayoutOps } = await import(/* @vite-ignore */ "/src/layoutOps.ts");
         const io = { openInPane: async () => ({ ok: false, error: "files are not opened here" }) };
-        await applyLayoutOps([{ op: "openInPane", url: "https://thinkbox.tail1234.ts.net:1560/after/?scenario=compact", pane: "right" }, { op: "openInPane", chat: "c-web-tile", spot: "bottom-right" }], io);
+        await applyLayoutOps([{ op: "openInPane", url: "https://thinkbox.tail1234.ts.net:1560/after/?scenario=compact", pane: "right" }, { op: "webBar", pane: "right", hidden: false }, { op: "openInPane", chat: "c-web-tile", spot: "bottom-right" }], io);
       } },
       { wait: '[data-el="web-pane-address"]' },
       { sleep: 800 },
@@ -322,7 +322,7 @@ export const visualScenarios: Scenario[] = [
       { run: async () => {
         const { applyLayoutOps } = await import(/* @vite-ignore */ "/src/layoutOps.ts");
         const io = { openInPane: async () => ({ ok: false, error: "files are not opened here" }) };
-        await applyLayoutOps([{ op: "openInPane", url: "https://thinkbox.tail1234.ts.net:1560/after/?scenario=compact" }, { op: "openInPane", chat: "c-web-tile2", spot: "bottom" }], io);
+        await applyLayoutOps([{ op: "openInPane", url: "https://thinkbox.tail1234.ts.net:1560/after/?scenario=compact" }, { op: "webBar", hidden: false }, { op: "openInPane", chat: "c-web-tile2", spot: "bottom" }], io);
       } },
       { wait: '[data-el="web-pane-address"]' },
       { sleep: 800 },

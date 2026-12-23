@@ -51,7 +51,7 @@ export const spotName = (r: Rect): SpotName => (!r.t && r.w === 2 && r.h === 2 ?
 
 /** A spot: where it is, and what it shows (null: empty). Its id is the tile's id (the agent's `tile`). Spots never
  *  overlap (no stacking): they cover the viewer exactly. */
-export type Slot = { id: string; rect: Rect; content: TileContent | null; /** its content drawn larger or smaller (zoomTile; none: 1) */ zoom?: number; /** a web tile's title row hidden (setWebBar): the page fills the tile, a small handle brings the row back */ barHidden?: true };
+export type Slot = { id: string; rect: Rect; content: TileContent | null; /** its content drawn larger or smaller (zoomTile; none: 1) */ zoom?: number; /** a web tile's title row: false, shown for good; true or nothing recorded, hidden (webBarHidden) */ barHidden?: boolean };
 /** A tile: a spot with something in it. */
 export type TileLeaf = { kind: "leaf"; id: string; content: TileContent };
 
@@ -659,6 +659,8 @@ export function closeTile(id: string): boolean {
   return true;
 }
 
+/** Whether a web tile's title row is hidden: it is, unless Show bar kept it there (Carl 12-23). */
+export const webBarHidden = (s: Pick<Slot, "barHidden"> | null | undefined): boolean => s?.barHidden !== false;
 /** A web tile's title row hidden (the page fills the tile; a small handle in its top-right corner shows the row while
  *  the pointer is on it) or shown again: its right-click menu's Hide bar / Show bar, the agent's box:workspace webBar.
  *  Kept with the tile (layout.tiles[].barHidden). Returns why not, or null. */
@@ -669,8 +671,8 @@ export function setWebBar(id: string | null, hidden: boolean): string | null {
   const st = useStore.getState();
   const f = c?.type === "file" ? ((c.paneId ? st.panes.find((p) => p.id === c.paneId)?.file : st.currentFile) ?? null) : null;
   if (!f || !isUrl(f)) return "that tile shows no web page (webBar is a web tile's)";
-  if (!!s.barHidden === hidden) return null;
-  useTiles.setState((t) => ({ slots: t.slots.map((x) => (x.id === s.id ? { ...x, barHidden: hidden ? (true as const) : undefined } : x)) }));
+  if (webBarHidden(s) === hidden) return null;
+  useTiles.setState((t) => ({ slots: t.slots.map((x) => (x.id === s.id ? { ...x, barHidden: hidden ? undefined : false } : x)) }));
   return null;
 }
 
@@ -678,7 +680,7 @@ export function setWebBar(id: string | null, hidden: boolean): string | null {
 
 /** The arrangement as data (the workspace noun's `tiles` and `tileSplit`, kept on the box and in a core swap): each
  *  spot by name, what it shows (a vault-relative file, a web address, a chat id; nothing: empty), which is focused. */
-export type SavedTile = { spot: SpotName; file?: string; chat?: string; empty?: boolean; focused?: boolean; /** the active file (the context a chat gets) when the focus is on a chat */ active?: boolean; /** a file's edit mode */ mode?: "view" | "edit"; /** its content's zoom (zoomTile; left out: 1) */ zoom?: number; /** a web tile's title row hidden (setWebBar) */ barHidden?: true };
+export type SavedTile = { spot: SpotName; file?: string; chat?: string; empty?: boolean; focused?: boolean; /** the active file (the context a chat gets) when the focus is on a chat */ active?: boolean; /** a file's edit mode */ mode?: "view" | "edit"; /** its content's zoom (zoomTile; left out: 1) */ zoom?: number; /** a web tile's title row: false, shown for good; else hidden (webBarHidden) */ barHidden?: boolean };
 export type SavedTiles = { tiles: SavedTile[]; tileSplit?: Split };
 
 const isUrl = (f: string) => /^https?:\/\//i.test(f);
@@ -697,7 +699,7 @@ export function snapshotTiles(rel: (p: string) => string): SavedTiles {
       ...(c?.type === "file" && c.paneId && c.paneId === st.activePaneId && t.focused !== n.id ? { active: true } : {}),
       ...(c?.type === "file" && c.paneId && st.panes.find((p) => p.id === c.paneId)?.mode === "edit" ? { mode: "edit" as const } : {}),
       ...(c && n.zoom ? { zoom: n.zoom } : {}),
-      ...(c && n.barHidden ? { barHidden: true as const } : {}),
+      ...(c && !webBarHidden(n) ? { barHidden: false } : {}),
     };
   });
   return { tiles, tileSplit: { ...t.split } };
@@ -770,7 +772,7 @@ export async function restoreTiles(saved: SavedTiles, d: { vault: string; read: 
     const g = got[i];
     const content: TileContent | null = !g ? null : "chat" in g ? { type: "chat", chatId: g.chat } : { type: "file", paneId: panes.length ? panes[fi++]!.id : null };
     const z = Number(rows[i]!.zoom);
-    return { id: newId("t_"), rect: { ...rects[i]! }, content, ...(content && Number.isFinite(z) && z > 0 && z !== 1 ? { zoom: z } : {}), ...(content && rows[i]!.barHidden === true ? { barHidden: true as const } : {}) };
+    return { id: newId("t_"), rect: { ...rects[i]! }, content, ...(content && Number.isFinite(z) && z > 0 && z !== 1 ? { zoom: z } : {}), ...(content && !webBarHidden(rows[i]) ? { barHidden: false } : {}) };
   });
   const fIdx = rows.findIndex((r, i) => r.focused && next[i]!.content);
   const focused = next[fIdx >= 0 ? fIdx : next.findIndex((n) => n.content)]?.id ?? next[0]!.id;
@@ -969,13 +971,15 @@ export function tilesForLayout(rel: (p: string) => string): unknown {
   const t = useTiles.getState();
   return [...t.slots].sort(byPlace).map((n) => {
     const c = n.content;
+    const file = c?.type === "file" ? ((c.paneId ? s.panes.find((p) => p.id === c.paneId)?.file : s.currentFile) ?? "") : "";
     return {
       tile: n.id,
       spot: spotName(n.rect),
-      ...(!c ? { empty: true } : c.type === "file" ? { file: rel((c.paneId ? s.panes.find((p) => p.id === c.paneId)?.file : s.currentFile) ?? "") } : { chat: c.chatId }),
+      ...(!c ? { empty: true } : c.type === "file" ? { file: rel(file) } : { chat: c.chatId }),
       ...(t.focused === n.id ? { focused: true } : {}),
       ...(c && zoomOfTile(n) !== 1 ? { zoom: zoomOfTile(n) } : {}),
-      ...(c && n.barHidden ? { barHidden: true } : {}),
+      // This is what the box keeps (restoreTiles): a shown row is said too, or Show bar would be forgotten.
+      ...(c && (isUrl(file) || !webBarHidden(n)) ? { barHidden: webBarHidden(n) } : {}),
     };
   });
 }
