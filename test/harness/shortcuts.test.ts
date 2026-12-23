@@ -95,7 +95,7 @@ const ev = (key: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; alt
 });
 
 test("no shortcut sheet: Ctrl+/ is bound to nothing, nothing mounts or opens a sheet", () => {
-  assert.ok(!all.some((s) => s.keys.includes("Mod+/")), "Ctrl+/ is bound to nothing (the sheet was dropped)");
+  assert.ok(!all.some((s) => s.id !== "code.keys" /* (in code it comments the line) */ && s.keys.includes("Mod+/")), "Ctrl+/ is bound to nothing (the sheet was dropped)");
   assert.ok(!all.some((s) => s.keys.includes("Mod+H")), "Ctrl+H is bound to nothing (History was dropped)");
   assert.equal(existsSync(join(root, "src/ShortcutSheet.tsx")), false);
   for (const f of ["src/App.tsx", "src/ChatWindow.tsx", "src/SettingsPane.tsx", "src/plugins/settings/Pane.tsx", "src/plugins/settings/index.tsx"])

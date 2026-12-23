@@ -6,6 +6,7 @@ import { Annotation, EditorSelection, EditorState, Prec, type ChangeSpec, type E
 import { BlockWrapper, Decoration, EditorView, ViewPlugin, WidgetType, keymap, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { common, createLowlight } from "lowlight";
+import { cmKey, shortcutHint } from "./shortcuts";
 
 export type Fence = {
   /** The opening line's start, the last line's end. */
@@ -109,7 +110,9 @@ function rename(view: EditorView, b: HTMLElement, info: string): void {
 
 const hide = Decoration.replace({});
 const lineOf = (cls: string) => Decoration.line({ class: cls });
-const FENCE = lineOf("cm-cb-fence"), CODE = lineOf("cm-cb"), CODE_END = lineOf("cm-cb cm-cb-tail");
+const FENCE = lineOf("cm-cb-fence"), CODE = lineOf("cm-cb"), CODE_END = lineOf("cm-cb cm-cb-tail"), OPEN = lineOf("cm-cb cm-cb-on cm-cb-open");
+/** He is writing the first line of a block with nothing in it yet: it stands in the panel, where its code will. */
+const opening = (f: Fence, typing: boolean) => typing && f.own && !f.prefix && !!f.close && f.last < f.first;
 
 // (made once: the editor compares them on every key, and the same one is equal at a glance)
 const names = new Map<string, Decoration>();
@@ -131,7 +134,7 @@ export function drawFence(doc: Text, f: Fence, typing: boolean, out: Range<Decor
     if (f.own) out.push(FENCE.range(open.from));
     const at = f.own ? open.from : f.markAt;
     if (open.to > at) out.push(nameOf(f.info).range(at, open.to));
-  }
+  } else if (opening(f, typing)) out.push(OPEN.range(open.from));
   for (let n = f.first; n <= f.last; n++) {
     const l = doc.line(n);
     // (an unclosed block at the very end: its empty last line cannot be wrapped, so it carries the panel's colour itself)
@@ -147,7 +150,7 @@ export function drawFence(doc: Text, f: Fence, typing: boolean, out: Range<Decor
 }
 /** The panel around it, and in it the part that scrolls sideways. */
 export function wrapFence(doc: Text, f: Fence, typing: boolean, out: Range<BlockWrapper>[]): void {
-  const from = typing || !f.own ? (f.first <= doc.lines ? doc.line(Math.min(f.first, doc.lines)).from : f.to) : f.from;
+  const from = (typing && !opening(f, typing)) || !f.own ? (f.first <= doc.lines ? doc.line(Math.min(f.first, doc.lines)).from : f.to) : f.from;
   // (it ends inside its last line, so what stands after the block, a result, is outside it; and as far in as it can, or the
   // editor takes the end for a changed one on every key typed in the code, and draws the closing line again)
   const last = doc.lineAt(f.to).from, to = Math.min(f.to, Math.max(last + 1, f.to - 1));
@@ -275,6 +278,14 @@ function whole(doc: Text, list: readonly Fence[], a: number, h: number): [number
   return a <= h ? [from, to] : [to, from];
 }
 
+/** The cursor on empty lines that end the code, under some code: how many there are, down to his. */
+function blanks(doc: Text, f: Fence, p: number): number {
+  if (doc.lineAt(p).number !== f.last) return 0;
+  let n = f.last;
+  while (n > f.first && !doc.line(n).text.slice(prefixLength(f, doc.line(n).text)).trim()) n--;
+  return n === f.last ? 0 : f.last - n;
+}
+
 /** Would this change leave a fence that is no longer one (its line joined to another, half of it gone)? */
 function breaks(doc: Text, f: Fence, from: number, to: number, ins: string): boolean {
   if (to < f.from || from > f.to) return false;
@@ -290,6 +301,7 @@ function breaks(doc: Text, f: Fence, from: number, to: number, ins: string): boo
   return !(f.close > 0 && from >= a && to === b + 1 && lineStart(from) && (ins === "" ? from > a : ins.endsWith("\n")));
 }
 
+const MOD_ENTER = shortcutHint("code.out");
 const LINE_COMMENT: Record<string, string> = Object.fromEntries(
   ["python py python3 bash sh shell zsh yaml yml toml r ruby rb perl makefile dockerfile ini graphql #", "sql lua haskell --", "javascript js typescript ts jsx tsx java c cpp csharp cs go rust rs swift kotlin php scss less json //", "matlab latex tex %"].flatMap((s) => {
     const w = s.split(" ");
@@ -335,14 +347,17 @@ export function codeBlocks(fences: At): Extension {
     v.dispatch({ selection: EditorSelection.create([r]), scrollIntoView: true, userEvent: "select" });
     return true;
   };
-  /** To the line after the block, made when there is none. */
-  const leave = (v: EditorView, f: Fence): boolean => {
-    const { doc } = v.state;
-    if (!f.close) v.dispatch({ changes: { from: doc.length, insert: `\n${f.prefix}${f.mark}\n` }, selection: { anchor: doc.length + f.prefix.length + f.mark.length + 2 }, userEvent: "input", scrollIntoView: true });
-    else if (f.to === doc.length) v.dispatch({ changes: { from: f.to, insert: "\n" }, selection: { anchor: f.to + 1 }, userEvent: "input", scrollIntoView: true });
-    else return go(v, f.to + 1);
+  /** On below the block, on an empty line of its own (made when it is not there): what he writes there joins nothing. */
+  const leave = (v: EditorView, f: Fence, gone?: { from: number; to: number }): boolean => {
+    const { doc } = v.state, next = doc.lineAt(f.to).number + 1, empty = (n: number) => n > doc.lines || !doc.line(n).text.slice(prefixLength(f, doc.line(n).text)).trim();
+    const pre = f.prefix.trimEnd(), end = f.close ? f.to : doc.length, shut = f.close ? "" : `\n${f.prefix}${f.mark}`;
+    const more = shut + (next > doc.lines || !empty(next) ? `\n${pre}${next > doc.lines || around(fences(v.state), doc.line(next).from) ? "" : `\n${pre}`}` : empty(next + 1) ? "" : `\n${pre}`);
+    const at = end - (gone ? gone.to - gone.from : 0) + shut.length + 1 + (next > doc.lines || !empty(next) ? pre.length : Math.min(pre.length, doc.line(next).length));
+    v.dispatch({ changes: [...(gone ? [gone] : []), ...(more ? [{ from: end, insert: more }] : [])], selection: { anchor: at }, userEvent: more || gone ? "input" : "select", annotations: ours.of(true), scrollIntoView: true });
     return true;
   };
+  /** A new line at `p`, the cursor on it. */
+  const line = (v: EditorView, p: number, insert: string, at = p + insert.length) => (v.dispatch({ changes: { from: p, insert }, selection: { anchor: at }, userEvent: "input", annotations: ours.of(true), scrollIntoView: true }), true);
 
   const enter = (v: EditorView): boolean => {
     const { doc, selection } = v.state, m = selection.main, list = fences(v.state);
@@ -357,6 +372,9 @@ export function codeBlocks(fences: At): Extension {
     }
     const f = here(v);
     if (!f) return false;
+    // Enter on the second empty line at the end: he is done here. The empty lines go, and he writes on below.
+    const spare = m.empty ? blanks(doc, f, m.head) : 0;
+    if (spare > 1) return leave(v, f, { from: doc.line(f.last - spare).to, to: codeEnd(doc, f) });
     const from = doc.lineAt(m.from), p = prefixLength(f, from.text), before = from.text.slice(p, m.from - from.from), lang = languageOf(f.info);
     let indent = /^[ \t]*/.exec(before)![0];
     if (/[{([]\s*$/.test(before) || (COLON.test(lang) && /:\s*(#.*)?$/.test(before) && /\S/.test(before))) indent += " ".repeat(unitOf(lang));
@@ -477,8 +495,22 @@ export function codeBlocks(fences: At): Extension {
     { decorations: (p: { deco: DecorationSet }) => p.deco },
   );
 
+  // The block he is in has its edge drawn, and on an empty line at its end the way out is said.
+  const ON = Decoration.line({ class: "cm-cb-on" }), OUT = ["Mod-Enter", "Enter"].map((k) => Decoration.line({ class: "cm-cb-on", attributes: { "data-out": `${k === "Enter" ? "Enter again" : MOD_ENTER} writes on below` } }));
+  const mark = (s: EditorState) => {
+    const m = s.selection.main, f = inCode(s.doc, fences(s), m.head);
+    if (!f) return Decoration.none;
+    const n = m.empty ? blanks(s.doc, f, m.head) : 0;
+    return Decoration.set((n ? OUT[Math.min(n, 2) - 1]! : ON).range(s.doc.lineAt(m.head).from));
+  };
+  const inside = ViewPlugin.define(
+    (view) => ({ deco: mark(view.state), update(u: ViewUpdate) { if (u.docChanged || u.selectionSet || fences(u.state) !== fences(u.startState)) this.deco = mark(u.state); } }),
+    { decorations: (p: { deco: DecorationSet }) => p.deco },
+  );
+
   return [
     plugin,
+    inside,
     // Never on a hidden line, never half a fence.
     EditorState.transactionFilter.of((tr) => {
       const list = fences(tr.startState);
@@ -581,6 +613,16 @@ export function codeBlocks(fences: At): Extension {
         }
         const panel = (e.target as HTMLElement).closest?.(".cm-cb-panel");
         const g = panel ? around(list, view.posAtDOM(panel)) : null;
+        // In the gap above or under the box, where there is no line of words to click on: one is made.
+        if (g && g.close && g.own) {
+          const box = panel!.getBoundingClientRect(), gap = parseFloat(getComputedStyle(panel!, "::before").top) || 0;
+          const above = e.clientY < box.top + gap && (g.from === 0 || around(list, g.from - 1)), under = e.clientY > box.bottom - gap && (g.to === doc.length || around(list, g.to + 1));
+          if (above || under) {
+            e.preventDefault();
+            view.focus();
+            return above ? line(view, g.from, `${g.prefix.trimEnd()}\n`, g.from + g.prefix.trimEnd().length) : leave(view, g);
+          }
+        }
         if (g && g.close && !hasCode(g)) {
           e.preventDefault();
           const at = doc.line(g.open).to;
@@ -605,7 +647,7 @@ export function codeBlocks(fences: At): Extension {
         { key: "ArrowDown", run: (v) => vertical(v, true, false) },
         { key: "ArrowUp", run: (v) => vertical(v, false, false) },
         { key: "Enter", run: enter },
-        { key: "Mod-Enter", run: (v) => { const f = here(v); return f ? leave(v, f) : false; } },
+        { key: cmKey("code.out"), run: (v) => { const f = here(v); return f ? leave(v, f) : false; } },
         { key: "Backspace", run: backspace },
         { key: "Delete", run: del },
         // By word: only at a block's edge is it anything else than in any text.

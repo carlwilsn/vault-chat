@@ -137,6 +137,11 @@ export function noteStyle(text: string): { css: string; from: number; to: number
   return { css: text.slice(i + 10, end), from: i, to: end + 3 };
 }
 
+/** Does this note use any of its powers (code that runs, a look of its own, something placed)? Any other note is drawn
+ *  exactly as notes always were. */
+export const isLiving = (text: string): boolean =>
+  /(?:```|~~~)[ \t]*py(?:thon3?)?[ \t]+run\b/i.test(text) || /\]\([^)\n]*"[^"\n]*\b(?:left|right|center)\b[^"\n]*"\)/i.test(text) || noteStyle(text) !== null;
+
 // ---------------------------------------------------------------- results
 
 export type Output =
@@ -156,7 +161,7 @@ export function parseResults(text: string): Result[] {
     if (!l.trim() || /^[<=>]{7}/.test(l)) continue; // (a merge's marks: the lines themselves still read)
     try {
       const r = JSON.parse(l) as Result;
-      if (r && typeof r.id === "string" && typeof r.code === "string" && !out.some((x) => x.id === r.id)) out.push(r);
+      if ([r?.id, r?.code].every((x) => typeof x === "string") && !out.some((x) => x.id === r.id)) out.push(r);
     } catch { /* one bad line loses one result, not the note */ }
   }
   return out;

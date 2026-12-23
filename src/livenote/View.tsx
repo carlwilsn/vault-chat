@@ -2,12 +2,13 @@
 // the viewer's rendered markdown; the page's own style, for both modes; and Run all in the header. A note that uses none
 // of it is drawn exactly as before.
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ComponentType, type ReactNode } from "react";
+import { shortcutHint } from "../shortcuts";
 import { isNote, isVc, noteStyle, placeOf, pythonBlocks, type Place } from "./blocks";
 import { embedKind, mountEmbed } from "./embeds";
 import { applyPlace } from "./place";
 import { mountControls, mountResult } from "./resultView";
 import { holdSession, type NoteSession } from "./session";
-import { scopeCss } from "./style";
+import { longestWord, scopeCss } from "./style";
 import { useStore } from "../store";
 
 type Ctx = { file: string; session: NoteSession | null };
@@ -103,11 +104,26 @@ function Embed({ file, src, alt, title }: { file: string; src: string; alt?: str
 }
 
 let pages = 0;
+/** The style as he writes it, once he pauses and its braces close: a rule half typed would take the rest of the page's look
+ *  away, and every letter of a colour would be a colour. */
+function useSettled(css: string, file: string): string {
+  const [now, set] = useState({ css, file });
+  const mine = now.file === file ? now.css : css;
+  useEffect(() => {
+    if (now.file === file && now.css === css) return;
+    if (now.file !== file) return set({ css, file });
+    if (css.split("{").length !== css.split("}").length) return;
+    const t = setTimeout(() => set({ css, file }), 250);
+    return () => clearTimeout(t);
+  }, [css, file, now]);
+  return mine;
+}
 /** The page's own look: the note's `<!-- style … -->`, kept to this page (src/livenote/style.ts). Wraps either mode. */
-export function NotePage({ content, children }: { content: string; children: ReactNode }) {
+export function NotePage({ file, content, children }: { file: string; content: string; children: ReactNode }) {
   const [id] = useState(() => `p${++pages}`);
-  const css = useMemo(() => noteStyle(content)?.css ?? "", [content]);
-  const text = useMemo(() => (css ? scopeCss(css, `[data-ln-page="${id}"]`) : ""), [css, id]);
+  const css = useSettled(useMemo(() => noteStyle(content)?.css ?? "", [content]), file);
+  const word = css ? longestWord(content) : 0;
+  const text = useMemo(() => (css ? scopeCss(css, `[data-ln-page="${id}"]`, word) : ""), [css, id, word]);
   return (
     <div data-ln-page={id} className="flex-1 min-h-0 flex flex-col">
       {text && <style>{text}</style>}
@@ -154,7 +170,7 @@ function RunAll({ file }: { file: string }) {
           {s?.updating ? late : `Update ${late}`}
         </button>
       )}
-      <button type="button" onMouseDown={(e) => e.preventDefault() /* the keys stay with the note */} data-offer="box:python.run" className={cls} title={busy ? "Stop what is running" : "Run every block, top to bottom (Ctrl+Shift+Enter)"} onClick={(e) => (e.stopPropagation(), busy ? void s?.stop() : void s?.run("all"))}>
+      <button type="button" onMouseDown={(e) => e.preventDefault() /* the keys stay with the note */} data-offer="box:python.run" className={cls} title={busy ? "Stop what is running" : `Run every block, top to bottom (${shortcutHint("note.runAll")})`} onClick={(e) => (e.stopPropagation(), busy ? void s?.stop() : void s?.run("all"))}>
         {busy ? "Stop" : "Run all"}
       </button>
       {on && !busy && (
