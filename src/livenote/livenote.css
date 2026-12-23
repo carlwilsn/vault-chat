@@ -63,3 +63,11 @@ span.ln-placed { display: block; }
 .ln-pdf { border: 1px solid hsl(var(--border)); border-radius: 6px; overflow: hidden; }
 .ln-note-embed { border-left: 2px solid hsl(var(--border)); padding: 2px 0 2px 16px; overflow: auto; margin: 0; max-width: none; }
 .ln-missing { font-style: italic; }
+/* An ask sent from here, until its answer lands. */
+.ln-ask { display: flex; align-items: baseline; gap: 10px; font: 12.5px/20px Inter, system-ui, sans-serif; color: hsl(var(--muted-foreground)); padding: 3px 0 3px 12px; margin: 2px 0; border-left: 2px solid hsl(var(--foreground) / 0.35); }
+.ln-ask[data-state="working"] { animation: ln-ask 1.6s ease-in-out infinite alternate; }
+@keyframes ln-ask { from { border-left-color: hsl(var(--foreground) / 0.12); } to { border-left-color: hsl(var(--foreground) / 0.6); } }
+.ln-ask > span:first-child { color: hsl(var(--foreground)); }
+.ln-ask-say { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.75; }
+.ln-ask button { border: 0; background: none; color: inherit; cursor: pointer; padding: 0 6px; font: inherit; opacity: 0.6; }
+.ln-ask button:hover { opacity: 1; }

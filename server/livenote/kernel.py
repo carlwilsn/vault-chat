@@ -117,7 +117,7 @@ def analyze(code):
     modules = {(x.asname or x.name).split(".")[0] for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom)) for x in n.names} | {"plt", "np", "pd", "sns"}
     for n in tree.body:
         visit(n, None, False)
-    known = set(dir(builtins)) | {"display"}
+    known = set(dir(builtins)) | {"display", "share", "use", "api"}
     return {"defs": sorted(defs), "uses": sorted(u for u in uses if u not in known), "imports": sorted(imports), "error": None}
 
 
@@ -319,6 +319,87 @@ def figures(out):
         plt.close("all")
 
 
+class Shared(dict):
+    """What another note shared: prices["rent"] or prices.rent."""
+    def __getattr__(self, k):
+        try:
+            return self[k]
+        except KeyError:
+            raise AttributeError(f"that note shares {', '.join(self) or 'nothing'}, not {k}") from None
+
+
+def pack(k, v):
+    """A shared value as plain JSON: numbers, words, lists, tables. Never a pickle: reading one runs whatever it holds."""
+    if hasattr(v, "iloc"):
+        t = v.to_frame() if not hasattr(v, "columns") else v
+        return {"table": json.loads(t.to_json(orient="table", index=True)), "series": not hasattr(v, "columns")}
+    if hasattr(v, "tolist"):
+        v = v.tolist()
+    try:
+        json.dumps(v, allow_nan=True)
+    except (TypeError, ValueError):
+        raise TypeError(f"share() takes numbers, text, lists, dicts and tables; {k} is a {type(v).__name__}") from None
+    return {"value": v}
+
+
+def unpack(d):
+    if "table" not in d:
+        return d["value"]
+    import pandas as pd
+    t = pd.read_json(io.StringIO(json.dumps(d["table"])), orient="table")
+    if t.index.name == "index":
+        t.index.name = None
+    return t.iloc[:, 0] if d.get("series") else t
+
+
+def between(out):
+    """share() and use(): one note's results in another. The server keeps them beside the note that shared them."""
+    vault = os.environ.get("NOTE_VAULT", os.getcwd())
+
+    def share(**values):
+        out.send(ev="share", id=out.block, values={k: pack(k, v) for k, v in values.items()})
+
+    def use(note):
+        name = note[:-3] if note.endswith(".md") else note
+        for base in (os.getcwd(), vault):
+            p = os.path.normpath(os.path.join(base, name + ".files", "shared.json"))
+            if p.startswith(vault + os.sep) and os.path.exists(p):
+                with open(p, encoding="utf-8") as f:
+                    s = f.read()
+                out.send(ev="used", id=out.block, note=os.path.relpath(p, vault)[: -len(".files/shared.json")] + ".md", text=s)
+                return Shared({k: unpack(v) for k, v in json.loads(s).items()})
+        raise FileNotFoundError(f"The note {name} has shared nothing yet: call share(name=value) in it and run it.")
+
+    return share, use
+
+
+def api(name):
+    """A connected service by its name. The server adds the key on its way out: it is never in this process."""
+    import urllib.parse, urllib.request
+
+    class Service:
+        def get(self, path="/", **params):
+            return self.call("GET", path, params)
+
+        def post(self, path="/", json=None, **params):
+            return self.call("POST", path, params, json)
+
+        def call(self, method, path, params, body=None):
+            q = ("&" if "?" in path else "?") + urllib.parse.urlencode(params) if params else ""
+            r = urllib.request.Request(f"http://{name}.service/{path.lstrip('/')}{q}", method=method, data=None if body is None else json.dumps(body).encode(), headers={"content-type": "application/json"} if body is not None else {})
+            try:
+                with urllib.request.urlopen(r, timeout=60) as f:
+                    s = f.read().decode("utf-8", "replace")
+            except urllib.error.HTTPError as e:
+                raise RuntimeError(f"{name}: {e.code} {e.read()[:500].decode('utf-8', 'replace')}") from None
+            try:
+                return json.loads(s)
+            except ValueError:
+                return s
+
+    return Service()
+
+
 def main():
     out = Out(os.dup(1))
     # Whatever writes to the real stdout / stderr (a C library, a subprocess) still lands in the block.
@@ -355,7 +436,8 @@ def main():
     if os.environ.get("NOTE_PROXY_SOCK"):
         import proxy  # noqa: the way to the public internet from inside the sandbox (server/livenote/proxy.py)
         proxy.start(os.environ["NOTE_PROXY_SOCK"])
-    ns = {"__name__": "__main__", "__builtins__": builtins, "display": lambda *vs: [out.data(render(v)) for v in vs] and None}
+    ns = {"__name__": "__main__", "__builtins__": builtins, "display": lambda *vs: [out.data(render(v)) for v in vs] and None, "api": api}
+    ns["share"], ns["use"] = between(out)
     sys.modules["__main__"].__dict__.update(ns)
     ns = sys.modules["__main__"].__dict__
     sys._note_show = lambda: figures(out)

@@ -128,6 +128,7 @@ function words(row: Row): string {
   if (!r) return "";
   if (row.why === "edited") return "changed since it ran";
   if (row.why === "above") return "out of date: code above it changed";
+  if (row.why) return `out of date: ${row.why} changed`;
   return r.ok ? time(r.ms) : "";
 }
 

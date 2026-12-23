@@ -3,6 +3,9 @@
 //   ```python run            a code block that runs: only a block that says `run` ever does
 //   ```python run right 45%  … with its output at the right and the words that follow beside it
 //   ![label](file "left")    an image, chart, video, PDF, page … placed left, right or center, with a width
+//   share(rate=0.12)         in a block: gives other notes a value or a table; use("Rates").rate reads it there, and that
+//                            note says it is out of date once the value changes
+//   api("weather").get(…)    in a block: a service connected by name; its key stays on the box
 //   <!-- style … -->         how the page looks: ordinary CSS (src/livenote/style.ts); the words never change
 //
 //   Name.files/              made by the first run: results.jsonl (what each block gave, one line per block),
@@ -145,7 +148,7 @@ export type Output =
   | { type: "error"; name: string; message: string; lines: { line: number; text: string; block?: number }[]; trace: string; hint?: string };
 export type Names = { defs: string[]; uses: string[] };
 /** One line of results.jsonl. `sig`: what it ran on (its code and, through the names it reads, the blocks before it). */
-export type Result = Names & { id: string; n: number; code: string; sig: string; ok: boolean; ms: number; at: string; out: Output[] };
+export type Result = Names & { id: string; n: number; code: string; sig: string; ok: boolean; ms: number; at: string; out: Output[]; /** The notes it used (use()), and what each shared then. */ from?: Record<string, string> };
 
 export function parseResults(text: string): Result[] {
   const out: Result[] = [];

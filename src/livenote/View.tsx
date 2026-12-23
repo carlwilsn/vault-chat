@@ -8,6 +8,7 @@ import { applyPlace } from "./place";
 import { mountControls, mountResult } from "./resultView";
 import { holdSession, type NoteSession } from "./session";
 import { scopeCss } from "./style";
+import { useStore } from "../store";
 
 type Ctx = { file: string; session: NoteSession | null };
 const CodeContext = createContext<Ctx | null>(null);
@@ -115,10 +116,25 @@ export function NotePage({ content, children }: { content: string; children: Rea
   );
 }
 
-/** In the header, only when the note has code that runs: Run all, or Stop while it runs. */
+/** In the header, only when the note has code that runs: Run all, or Stop while it runs. And, for a note with code or a
+ *  look of its own, in the view: the page as a PDF beside it. */
 export function NoteRunAll({ file, content }: { file: string; content: string }) {
   const runs = useMemo(() => isNote(file) && pythonBlocks(content).length > 0, [file, content]);
-  return runs ? <RunAll file={file} /> : null;
+  const paper = useMemo(() => runs || !!noteStyle(content), [runs, content]);
+  const view = useStore((st) => st.mode) === "view";
+  const [said, setSaid] = useState("");
+  return (
+    <>
+      {paper && view && (
+        <button type="button" data-offer="box:python.pdf" disabled={said === "Printing…"} className="text-[11px] text-muted-foreground hover:text-foreground transition-colors" title="Save this page as a PDF beside the note (the code left out)" onClick={(e) => {
+          e.stopPropagation();
+          setSaid("Printing…");
+          void import("./paper").then((m) => m.savePdf(file)).then(setSaid, (x) => setSaid(String((x as Error).message ?? x)));
+        }}>{said || "PDF"}</button>
+      )}
+      {runs && <RunAll file={file} />}
+    </>
+  );
 }
 function RunAll({ file }: { file: string }) {
   const [s, setS] = useState<NoteSession | null>(null);
@@ -130,8 +146,14 @@ function RunAll({ file }: { file: string }) {
   const busy = useSyncExternalStore((f) => s?.subscribe(f) ?? (() => {}), () => !!s?.busy);
   const on = useSyncExternalStore((f) => s?.subscribe(f) ?? (() => {}), () => !!s && s.kernel !== "off");
   const cls = "text-[11px] text-muted-foreground hover:text-foreground transition-colors";
+  const late = useSyncExternalStore((f) => s?.subscribe(f) ?? (() => {}), () => (s?.updating ? "Updating…" : s?.over.filter((n) => n.stale).map((n) => n.note.replace(/^.*\/|\.md$/g, "")).join(", ") ?? ""));
   return (
     <span className="flex items-center gap-3" data-el="ln-run-all">
+      {late && (
+        <button type="button" onMouseDown={(e) => e.preventDefault()} data-offer="box:python.update" className={`${cls} max-w-[340px] truncate`} title="These notes use what this one shares, and it changed since they ran. Run them again, in order." onClick={(e) => (e.stopPropagation(), void s?.updateOver())}>
+          {s?.updating ? late : `Update ${late}`}
+        </button>
+      )}
       <button type="button" onMouseDown={(e) => e.preventDefault() /* the keys stay with the note */} data-offer="box:python.run" className={cls} title={busy ? "Stop what is running" : "Run every block, top to bottom (Ctrl+Shift+Enter)"} onClick={(e) => (e.stopPropagation(), busy ? void s?.stop() : void s?.run("all"))}>
         {busy ? "Stop" : "Run all"}
       </button>

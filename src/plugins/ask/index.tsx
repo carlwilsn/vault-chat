@@ -193,8 +193,10 @@ export function mount(_el: HTMLElement, api: PluginApi): void {
 function Bound({ props }: { props: PluginProps<AskPromptProps> }) {
   // Accept / Cancel always reach the viewer's newest handlers (a new function alone does not redraw the box).
   const onAccept = useCallback<AskPromptProps["onAccept"]>((r, p) => props.get().onAccept(r, p), [props]);
+  const onSend = useCallback((p: string) => props.get().onSend?.(p), [props]);
   const onCancel = useCallback(() => props.get().onCancel(), [props]);
-  return <AskPrompt {...useProps(props)} onAccept={onAccept} onCancel={onCancel} />;
+  const now = useProps(props);
+  return <AskPrompt {...now} onAccept={onAccept} onCancel={onCancel} onSend={now.onSend ? onSend : undefined} />;
 }
 
 /** The box, where a viewer opens it (src/InlineEditPrompt.tsx hands it its props). */

@@ -9,7 +9,7 @@ import { dataRoot, isVc, knows, matchResults, pageSignatures, parseResults, type
 
 type Live = RunState["live"][string];
 /** One block as shown. `why`: its result is out of date, and which kind. */
-export type Row = { result: Result | null; live: Live | null; why: "edited" | "above" | null; rev: string };
+export type Row = { result: Result | null; live: Live | null; why: "edited" | "above" | string | null; rev: string };
 
 const norm = (p: string) => p.replace(/\\/g, "/");
 export class NoteSession {
@@ -42,7 +42,7 @@ export class NoteSession {
     return () => void this.subs.delete(f);
   }
   close(): void {
-    for (const f of this.offs) f();
+    for (const f of [...this.offs, ...this.near]) f();
     clearTimeout(this.namesTimer);
   }
   private tell(): void {
@@ -66,6 +66,35 @@ export class NoteSession {
     });
   }
   private sought = false;
+  /** The notes this one uses, those that use it, and which are out of date (the box knows: it reads their results). */
+  under: { note: string; stale: boolean }[] = [];
+  over: { note: string; stale: boolean }[] = [];
+  updating = false;
+  private near: (() => void)[] = [];
+  private async askNetwork(): Promise<void> {
+    if (!this.results.length) return;
+    const link = await boxLinkFor(useStore.getState().vaultPath);
+    if (!link) return;
+    const r = (await boxGet(link, `/api/v1/python/network?note=${encodeURIComponent(this.note)}`).catch(() => null)) as { uses: NoteSession["under"]; usedBy: NoteSession["over"] } | null;
+    if (!r) return;
+    const same = JSON.stringify([r.uses, r.usedBy]) === JSON.stringify([this.under, this.over]);
+    this.under = r.uses;
+    this.over = r.usedBy;
+    if (same) return;
+    for (const f of this.near.splice(0)) f();
+    const vault = norm(useStore.getState().vaultPath ?? "");
+    for (const n of [...r.uses, ...r.usedBy]) for (const f of ["shared.json", "results.jsonl"]) this.near.push(onFileChanged(`${dataRoot(`${vault}/${n.note}`)}/${f}`, () => void this.askNetwork()));
+    this.build();
+  }
+  /** Run again what stands on this note and is out of date. */
+  async updateOver(): Promise<void> {
+    this.updating = true;
+    this.tell();
+    await this.post("update", {});
+    this.updating = false;
+    await this.askNetwork();
+    this.tell();
+  }
   /** The nth block with this very code. */
   indexOf(code: string, nth: number): number {
     let i = -1;
@@ -95,7 +124,7 @@ export class NoteSession {
       const id = all[of[i]!]?.id;
       const result = this.results.find((x) => x.id === id) ?? null;
       const live = (id && this.live[id]) || (this.asked.has(i) ? ({ status: "waiting", out: [], code, n: i } as Live) : null);
-      const why = !result ? null : result.code.trim() !== code.trim() ? "edited" : result.sig !== sigs[i] ? "above" : null;
+      const why = !result ? null : result.code.trim() !== code.trim() ? "edited" : result.sig !== sigs[i] ? "above" : (Object.keys(result.from ?? {}).map((n) => this.under.find((u) => u.note === n && u.stale)).find(Boolean)?.note.replace(/^.*\/|\.md$/g, "") ?? null);
       return { result, live, why, rev: `${id ?? ""}|${result?.at ?? ""}|${why ?? ""}|${live ? this.v : ""}|${live?.status ?? ""}|${this.error?.index === i ? this.error.text : ""}` };
     });
     this.tell();
@@ -172,7 +201,7 @@ export class NoteSession {
         }
         this.asked.clear();
         this.build();
-        if (!Object.keys(this.live).length && s.kernel !== "busy" && s.kernel !== "starting") return;
+        if (!Object.keys(this.live).length && s.kernel !== "busy" && s.kernel !== "starting") return void this.askNetwork();
       }
     } catch (e) {
       if (fresh || this.busy) this.error = { index: 0, text: `Lost the box while it ran: ${(e as Error).message ?? e}. What finished is saved.` };
@@ -223,6 +252,7 @@ export class NoteSession {
     if (!this.codes.length) return;
     this.build();
     this.lookFor();
+    void this.askNetwork();
   }
   /** results.jsonl changed underneath (an agent ran it, a sync): the box's word if it answers, else the file. */
   private async refresh(): Promise<void> {

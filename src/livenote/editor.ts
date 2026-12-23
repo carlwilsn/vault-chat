@@ -9,6 +9,7 @@ import GithubSlugger from "github-slugger";
 import { currentFileField, embedFacet, setCurrentFileEffect } from "../livePreview";
 import { isVc, noteStyle, placeOf, placeWords, pythonBlocks, runInfo, type Block, type Place } from "./blocks";
 import { embedHeight, embedKind, mountEmbed } from "./embeds";
+import { noteAsks } from "./asks";
 import { applyPlace, beside } from "./place";
 import { mountControls, mountResult, resultHeight, type ResultView } from "./resultView";
 import { holdSession, sessionOf } from "./session";
@@ -271,6 +272,7 @@ export function liveNoteEditor(): Extension {
   return [
     // The session is held before the first widget asks for it, and only by a note with code that runs.
     noteField,
+    noteAsks(),
     ViewPlugin.define((view) => {
       let held: ReturnType<typeof holdSession> | null = null, was: Val | null = null;
       const sync = (v: Val) => {
