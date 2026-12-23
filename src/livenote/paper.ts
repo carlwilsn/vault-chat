@@ -48,7 +48,11 @@ export async function savePdf(file: string): Promise<string> {
   if (!page || !scroll) throw new Error("Open the note in view mode first.");
   if (page.querySelector('.ln-result[data-state="stale"], .ln-result[data-state="failed"]')) throw new Error("Some results are out of date: Run all first.");
   const old = page.querySelector(".ln-unsaid");
-  if (old) throw new Error(`Some words are out of date: "${(old.parentElement?.textContent ?? "").trim().slice(0, 60)}…"`);
+  if (old) {
+    const says = old.parentElement?.cloneNode(true) as HTMLElement | undefined;
+    says?.querySelectorAll(".ln-mark, .ln-old, .ln-unsaid").forEach((e) => e.remove()); // the sentence, without its marks
+    throw new Error(`Some words are out of date: "${(says?.textContent ?? "").trim().slice(0, 60)}…"`);
+  }
   // Pictures wait until they come near the screen: a printed page has them all.
   const at = scroll.scrollTop;
   for (let y = 0; y < scroll.scrollHeight; y += scroll.clientHeight) (scroll.scrollTop = y), await new Promise((r) => setTimeout(r, 40));
