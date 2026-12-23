@@ -143,6 +143,8 @@ export type HostOptions = {
   /** Files an action wrote, for whoever shows them. */
   wrote?: (rel: string[]) => void;
   sources?: Record<string, Source>;
+  /** End the program the box runs for an app (server/apps/process.ts). */
+  stopProcess?: (id: string) => void;
   now?: () => number;
   /** Carl's time zone until a page of his says it. */
   tz?: string;
@@ -171,7 +173,42 @@ export class AppHost {
     this.tz = o.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     mkdirSync(join(o.stateDir, "acts"), { recursive: true });
     try { this.switches = JSON.parse(readFileSync(join(o.stateDir, "switches.json"), "utf8")); } catch { /* none yet */ }
-    for (const [name, s] of Object.entries(o.sources ?? {})) this.offs.push(s.watch(() => (this.bump(name), this.followers(name))));
+    this.sources = { ...o.sources, "box:apps": this.own() };
+    for (const [name, s] of Object.entries(this.sources)) this.offs.push(s.watch(() => { this.dirty.add(name); this.wake(); if (name !== "box:apps") this.followers(name); }));
+  }
+  readonly sources: Record<string, Source>;
+  private dirty = new Set<string>();
+  private listeners = new Set<() => void>();
+  private listChanged = () => { for (const f of this.listeners) f(); };
+  /** The apps themselves, as a state an app can show (Apps.html): what each is, whether it runs, Carl's switches. */
+  private own(): Source {
+    const text = "text: its name";
+    return {
+      about: "every app in this vault: what it is, what it keeps, whether its background part is on, what it did last, a glance at it",
+      read: () => ({ apps: this.list() }),
+      watch: (fn) => {
+        // Bursts count once; while someone looks, the memory numbers are taken again every 3 s.
+        let t: NodeJS.Timeout | null = null;
+        const soon = () => { t ??= setTimeout(() => ((t = null), fn()), 150); t.unref?.(); };
+        this.listeners.add(soon);
+        const again = setInterval(() => { if ([...this.opened.values()].some((o) => Date.now() - o.at < 25_000 && o.subs.some((x) => { try { return this.load(x)?.m?.state === "box:apps"; } catch { return false; } }))) soon(); }, 3000);
+        again.unref?.();
+        return () => { this.listeners.delete(soon); clearInterval(again); if (t) clearTimeout(t); };
+      },
+      actions: {
+        switch: { about: "Turn an app's background part on or off", args: { app: text, on: "yes/no" }, run: (a) => { this.set(String(a.app), { on: a.on === true }); return null; } },
+        allow: { about: "Let an app use another one, or stop letting it", args: { app: text, use: "text: the other app", on: "yes/no" }, run: (a) => { this.set(String(a.app), { uses: { [String(a.use)]: a.on === true } }); return null; } },
+        limit: { about: "An app's caps: memory in MB, actions an hour", args: { app: text, memoryMB: "number?", perHour: "number?" }, run: (a) => { this.set(String(a.app), JSON.parse(JSON.stringify({ memoryMB: a.memoryMB, perHour: a.perHour }))); return null; } },
+        stop: { about: "End what an app has running now", args: { app: text }, run: (a) => { this.halt(String(a.app)); return null; } },
+      },
+    };
+  }
+  /** End an app's processes now; its background part stays as it is switched. */
+  halt(word: string): void {
+    const l = this.find(word);
+    this.workers.get(l.id)?.stop("it was stopped");
+    this.o.stopProcess?.(l.id);
+    this.wake();
   }
   start(): void {
     this.timer = setInterval(() => void this.tick(), 1000);
@@ -265,6 +302,25 @@ export class AppHost {
   }
   private beside(l: Loaded, name: string): string { return dirname(l.id) === "." ? norm(name) : `${dirname(l.id)}/${norm(name)}`; }
 
+  /** The last version of an app's page that ran: what shows, and whose actions run, when the newest one is broken. */
+  good(word: string, text?: string): { text: string | null } {
+    const l = this.load(norm(word)), f = join(this.o.stateDir, "good", `${sha(norm(word))}.html`);
+    if (!l) throw new Error(`there is no ${word}`);
+    if (text === undefined) { try { return { text: readFileSync(f, "utf8") }; } catch { return { text: null }; } }
+    // Kept only when it is the file as it is now, so a page can never have something else kept in its name.
+    if (readFileSync(this.full(l.id), "utf8") === text) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, text); }
+    return { text: null };
+  }
+  /** A file beside the page that its declaration names (`files`): its vault path. */
+  may(word: string, name: string): string {
+    const l = this.find(word);
+    if (!l.m!.files.includes(name)) throw new Error(`${l.m!.name} does not say it reads ${name}`);
+    const f = this.beside(l, name);
+    this.full(f);
+    if (f.split("/").some((s) => s.startsWith(".") || s === "..")) throw new Error(`no app may read ${name}`);
+    return f;
+  }
+
   // ---------------------------------------------------------------- state
 
   /** The state now. Its number goes up each time the content differs from what was last seen here. */
@@ -272,8 +328,12 @@ export class AppHost {
     const kind = home.includes(":") ? "json" : kindOf(home);
     let text: string | null = null, stamp = "";
     if (home.includes(":")) {
-      const s = this.o.sources?.[home];
+      const s = this.sources[home];
       if (!s) throw new Error(`the box has no “${home}”`);
+      const had = this.states.get(home);
+      // (read again only when it says it changed)
+      if (had && !this.dirty.has(home)) return { v: had.v, text: had.text, kind, missing: false };
+      this.dirty.delete(home);
       text = JSON.stringify(s.read());
     } else {
       try {
@@ -293,17 +353,14 @@ export class AppHost {
     this.states.set(home, { v, text, stamp });
     return { v, text, kind, missing: text === null };
   }
-  private bump(home: string): void {
-    this.wake();
-    void home;
-  }
   private wake(): void {
     for (const w of [...this.waiters]) w();
   }
   /** A file changed on disk, whoever wrote it. */
   changed(rel: string): void {
     const f = norm(rel);
-    if (/\.html?$/i.test(f)) this.load(f);
+    if (/\.html?$/i.test(f)) (this.load(f), this.listChanged());
+    else if (this.states.has(f)) this.listChanged();
     this.wake();
     if (this.states.has(f)) this.followers(f);
   }
@@ -313,14 +370,16 @@ export class AppHost {
   async wait(client: string, subs: Sub[], ms: number): Promise<Change[]> {
     this.clients.get(client)?.();
     const t = Date.now();
-    this.opened.set(client, { at: t, subs: subs.map((s) => s.app) });
+    const was = this.opened.get(client)?.subs.join(), subsNow = subs.map((s) => s.app).filter((x) => !x.startsWith("box:"));
+    this.opened.set(client, { at: t, subs: subsNow });
+    if (was !== subsNow.join()) this.listChanged();
     let over = false;
     const look = (): Change[] => {
       const out: Change[] = [];
       for (const s of subs) {
         const key = { app: s.app, file: s.file ?? null };
         try {
-          const home = this.home(this.find(s.app), s.file);
+          const home = s.app.startsWith("box:") ? s.app : this.home(this.find(s.app), s.file);
           const st = home ? this.state(home) : null;
           if (st && st.v !== s.after) out.push({ ...key, state: st });
         } catch (e) { if (msg(e) !== s.error) out.push({ ...key, error: msg(e) }); }
@@ -344,6 +403,7 @@ export class AppHost {
   leave(client: string): void {
     this.clients.get(client)?.();
     this.opened.delete(client);
+    this.listChanged();
     this.wake();
   }
 
@@ -360,13 +420,13 @@ export class AppHost {
       if (!idle) throw new Error("too many apps are at work at once; try again in a moment");
       idle[1].stop("another app needed its place");
     }
-    const w: Worker = new Worker(l.id, l.code ?? "", this.cap(l.id, "memoryMB"), () => { if (this.workers.get(l.id) === w) this.workers.delete(l.id); this.wake(); });
+    const w: Worker = new Worker(l.id, l.code ?? "", this.cap(l.id, "memoryMB"), () => { if (this.workers.get(l.id) === w) this.workers.delete(l.id); this.listChanged(); });
     this.workers.set(l.id, w);
     return w;
   }
   /** What an app is and can do, for whoever wants to use it. */
   async describe(word: string): Promise<{ id: string; name: string; about: string; state: string | null; opens: string[]; actions: ActionInfo[] }> {
-    const l = this.find(word), home = this.home(l), src = home?.includes(":") ? this.o.sources?.[home] : null;
+    const l = this.find(word), home = this.home(l), src = home?.includes(":") ? this.sources[home] : null;
     const own = l.code?.trim() ? await this.worker(l).ready : [];
     const theirs = Object.entries(src?.actions ?? {}).map(([name, a]) => ({ name, about: a.about, args: a.args, changes: true }));
     return { id: l.id, name: l.m!.name, about: l.m!.about, state: home, opens: l.m!.opens, actions: [...own, ...theirs] };
@@ -377,7 +437,7 @@ export class AppHost {
     const l = this.find(word), home = this.home(l, file), depth = c.depth ?? 0, root = c.root ?? l.id;
     if (depth > LIMITS.depth) throw new Error("apps called each other too many times in a row, so it was stopped");
     if (c.who !== "carl" && c.who !== "agent") this.count(root);
-    const src = home?.includes(":") ? this.o.sources?.[home] : null;
+    const src = home?.includes(":") ? this.sources[home] : null;
     if (src?.actions && Object.hasOwn(src.actions, name)) {
       const r = await src.actions[name]!.run(args ?? {}, c.who);
       this.wake();
@@ -456,6 +516,7 @@ export class AppHost {
     if (undo && undo.before.length + undo.after.length < 4e6) j.undo.set(act.id, undo);
     for (const k of [...j.undo.keys()].slice(0, Math.max(0, j.undo.size - 40))) j.undo.delete(k);
     appendFileSync(join(this.o.stateDir, "acts", `${sha(l.id)}.jsonl`), JSON.stringify({ ...act, home }) + "\n");
+    this.listChanged();
     return act.id;
   }
   acts(word: string): Act[] { return this.record(this.find(word).id).acts; }
@@ -493,6 +554,7 @@ export class AppHost {
     const f = join(this.o.stateDir, "switches.json");
     writeFileSync(`${f}.tmp`, JSON.stringify(this.switches, null, 1));
     renameSync(`${f}.tmp`, f);
+    this.listChanged();
     this.wake();
   }
   /** Carl's switches for one app: its background part on or off, whom it may use, its caps. */

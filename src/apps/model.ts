@@ -29,6 +29,8 @@ export type AppManifest = {
   background: { clock: Clock[]; follow: Follow[] };
   /** A program the box runs for it (server/apps/process.ts). */
   process?: { kind: "vault-chat"; versions?: string } | { kind: "command"; command: string };
+  /** Its height in a note, px. */
+  height?: number;
   /** Files beside the page it may read as bytes (vc.file(name).bytes()). */
   files: string[];
 };
@@ -56,6 +58,7 @@ export function appOf(html: string): AppManifest | null {
     opens: strs(j.opens).map((x) => (x.startsWith(".") ? x : `.${x}`).toLowerCase()),
     uses: strs(j.uses),
     files: strs(j.files),
+    ...(Number(j.height) ? { height: Math.min(1600, Math.max(80, Number(j.height))) } : {}),
     background: {
       clock: (Array.isArray(bg.clock) ? bg.clock : []).filter((c: any) => c && everyMs(c.every) && typeof c.do === "string").slice(0, 5),
       follow: (Array.isArray(bg.follow) ? bg.follow : []).filter((c: any) => c && typeof c.app === "string" && typeof c.do === "string").slice(0, 5),
@@ -80,7 +83,12 @@ export const mayHold = (file: string): boolean => !/\.(html?|md|markdown|js|mjs|
 export type ActionInfo = { name: string; about: string; args: Record<string, string>; changes: boolean };
 
 /** `vcAppKernel()`: {define, describe, run, parse}. Plain script, no imports: see above. */
-export const KERNEL = String.raw`function vcAppKernel(){
+export const KERNEL = String.raw`
+// Days and times, for actions and views alike (local ones: Carl's).
+function midnight(ms){var d=new Date(ms==null?Date.now():ms);return new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();}
+function addDays(ms,n){var d=new Date(ms);return new Date(d.getFullYear(),d.getMonth(),d.getDate()+n,d.getHours(),d.getMinutes(),d.getSeconds()).getTime();}
+function day(ms){var d=new Date(ms==null?Date.now():ms),p=function(n){return (n<10?"0":"")+n;};return d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate());}
+function vcAppKernel(){
 "use strict";
 var spec={do:{},read:{}};
 function own(o,k){return o&&Object.prototype.hasOwnProperty.call(o,k)?o[k]:null;}

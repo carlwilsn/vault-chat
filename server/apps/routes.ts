@@ -8,10 +8,13 @@
 //   POST /api/v2/apps/acts     {app}                                  → {acts}
 //   POST /api/v2/apps/set      {app, on?, uses?, memoryMB?, …}        → {apps}        Carl's switches
 //   POST /api/v2/apps/opener   {file}                                 → {app}
+//   POST /api/v2/apps/home     {app, file?}                           → {home, state}  where its state is, and it now
+//   POST /api/v2/apps/good     {app, text?}                           → {text}        the last version that ran (kept with text)
+//   POST /api/v2/apps/may      {app, name}                            → {path}        a file its page declares
 import type { AppHost, Sub } from "./host";
 
 export async function appsRoute(host: AppHost, method: string, path: string, body: () => Promise<any>): Promise<{ status: number; body: unknown } | null> {
-  const m = /^\/api\/v2\/apps\/(list|describe|act|wait|leave|undo|acts|set|opener)$/.exec(path);
+  const m = /^\/api\/v2\/apps\/(list|describe|home|act|wait|leave|undo|acts|set|opener|good|may)$/.exec(path);
   if (!m) return null;
   if (method !== "POST") return { status: 405, body: { error: "POST only" } };
   const b = (await body()) ?? {};
@@ -21,6 +24,12 @@ export async function appsRoute(host: AppHost, method: string, path: string, bod
     switch (m[1]) {
       case "list": return { status: 200, body: { apps: host.list() } };
       case "describe": return { status: 200, body: await host.describe(String(b.app ?? "")) };
+      case "home": {
+        const home = host.home(host.find(String(b.app ?? "")), str(b.file));
+        return { status: 200, body: { home, state: home ? host.state(home) : null } };
+      }
+      case "good": return { status: 200, body: host.good(String(b.app ?? ""), typeof b.text === "string" ? b.text : undefined) };
+      case "may": return { status: 200, body: { path: host.may(String(b.app ?? ""), String(b.name ?? "")) } };
       case "opener": return { status: 200, body: { app: host.opener(String(b.file ?? "")) } };
       case "acts": return { status: 200, body: { acts: host.acts(String(b.app ?? "")).slice(-50) } };
       case "undo": return { status: 200, body: await host.undo(String(b.app ?? ""), str(b.file), Number(b.id) || null, who) };

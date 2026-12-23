@@ -13,7 +13,7 @@ function merge(base: unknown, a: unknown, b: unknown): unknown {
   if (isObj(base) && isObj(a) && isObj(b)) {
     const out: Record<string, unknown> = {};
     for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
-      const at = (o: Record<string, unknown>) => (Object.hasOwn(o, k) ? o[k] : GONE);
+      const at = (o: Record<string, unknown>) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : GONE);
       const v = at(base) === GONE && at(a) === GONE ? at(b) : at(base) === GONE && at(b) === GONE ? at(a) : merge(at(base), at(a), at(b));
       if (v !== GONE) out[k] = v;
     }
