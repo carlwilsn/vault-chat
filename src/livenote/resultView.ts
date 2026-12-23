@@ -153,7 +153,7 @@ function one(o: Output, session: NoteSession, at: string, resized: () => void, c
     img.alt = "Chart from this block";
     box.append(img);
     // A small place gets the drawing made for it: the same chart, its words still readable.
-    let now: object | null = null, wide = 0;
+    let now: object | null = null, wide = 0, of = o;
     const pick = () => {
       wide = box.clientWidth || wide;
       const small = o.type === "image" && o.narrow && wide > 0 && wide < (o.narrow.w + (o.w ?? 0)) / 2 ? o.narrow : null;
@@ -167,6 +167,8 @@ function one(o: Output, session: NoteSession, at: string, resized: () => void, c
       };
       const seen = first && session.pictureSeen(p, at);
       if (first) size();
+      else if (of === o) change(size); // (only the room changed: the drawing for it takes its place now, and fills it in a moment)
+      of = o;
       if (seen) return void (img.src = seen);
       session.picture(p, at).then(
         async (u) => {

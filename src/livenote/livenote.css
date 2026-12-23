@@ -44,7 +44,7 @@ span.ln-placed { display: block; }
 .ln-text, .ln-result pre.ln-text, .ln-embed pre.ln-text { font: 12.5px/1.5 "JetBrains Mono", ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 380px; overflow: auto; margin: 4px 0; padding: 0; background: none; border: 0; color: inherit; }
 .ln-err { color: hsl(var(--muted-foreground)); }
 .ln-image { padding: 6px 0; }
-.ln-image img { max-width: 100%; height: auto; display: block; border-radius: 4px; }
+.ln-image img { max-width: 100%; height: auto; display: block; border-radius: 4px; object-fit: contain; }
 .ln-table-wrap { padding: 6px 0; }
 .ln-table-scroll { overflow: auto; max-height: 420px; }
 .ln-table { border-collapse: collapse; font-size: 13px; margin: 0; }

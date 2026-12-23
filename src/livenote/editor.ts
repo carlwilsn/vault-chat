@@ -43,26 +43,42 @@ class RunWidget extends WidgetType {
   }
 }
 /** A run started with the keys: its output comes into view when it lands, as far as the block itself can stay in view.
- *  Over once he does anything else. */
+ *  The page glides there, so he sees where things went. Over once he does anything else. */
 const following = new WeakMap<EditorView, { key: number; top: number; till: number; soon?: boolean }>();
+const GLIDE = 160;
 function follow(view: EditorView, host: HTMLElement, key: number): void {
-  const f = following.get(view), n = indexOf(view, key);
+  const f = following.get(view), n = indexOf(view, key), at = view.scrollDOM;
   if (!f || f.key !== key || !host.isConnected) return;
-  if (Date.now() > f.till || Math.abs(view.scrollDOM.scrollTop - f.top) > 2) return void following.delete(view);
+  if (Date.now() > f.till || Math.abs(at.scrollTop - f.top) > 2) return void following.delete(view);
   if (!sessionOf(view.state.field(noteField).file)?.rows[n]?.live && f.till === Infinity) f.till = Date.now() + 1200; // (a chart's picture is still to load)
   // Once the editor has measured what just changed: a scroll in the middle of that it would take back.
   if (f.soon) return;
   f.soon = true;
-  setTimeout(() => {
-    f.soon = false;
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let last = 0, left = GLIDE;
+  const step = (now: number) => {
     const b = view.state.field(noteField).blocks[indexOf(view, key)];
-    if (following.get(view) !== f || !host.isConnected || !b) return;
-    const pane = view.scrollDOM.getBoundingClientRect(), top = view.coordsAtPos(b.from)?.top ?? pane.top;
+    if (following.get(view) !== f || !host.isConnected || !b || Math.abs(at.scrollTop - f.top) > 2) return void (f.soon = false);
+    // (asked again at each frame: more may have come out meanwhile)
+    const pane = at.getBoundingClientRect(), top = view.coordsAtPos(b.from)?.top ?? pane.top;
     const by = Math.min(host.getBoundingClientRect().bottom + 20 - pane.bottom, top - pane.top - 24);
-    if (by > 1) view.scrollDOM.scrollTop += by;
-    f.top = view.scrollDOM.scrollTop;
-  }, 60);
+    const dt = last ? now - last : 16;
+    last = now;
+    if (by > 1) at.scrollTop += still || dt >= left ? by : Math.max(1, by * (1 - ((left - dt) / left) ** 2));
+    f.top = at.scrollTop;
+    left -= dt;
+    if (by > 1 && left > 0 && !still) requestAnimationFrame(step);
+    else f.soon = false;
+  };
+  setTimeout(() => requestAnimationFrame(step), 40);
 }
+
+/** Each result as drawn, by its block's number. What is around it may be laid out anew (it goes from the side to the
+ *  middle, a heading above it comes or goes): the same drawing goes to its new place. */
+const results = new WeakMap<EditorView, Map<number, HTMLElement>>();
+const drawnIn = new WeakMap<HTMLElement, EditorView>();
+const end = (host: HTMLElement) => (drawnIn.delete(host), views.get(host)?.destroy());
+const drawnOf = (view: EditorView) => results.get(view) ?? results.set(view, new Map()).get(view)!;
 
 class ResultWidget extends WidgetType {
   /** `n`: where it was when made (its height is guessed before it is drawn). */
@@ -76,8 +92,12 @@ class ResultWidget extends WidgetType {
     return beside(this.place) ? 0 : resultHeight(sessionOf(this.file)?.rows[this.n]?.result ?? null);
   }
   toDOM(view: EditorView) {
+    const had = drawnOf(view).get(this.key);
+    if (had) return this.put(had), had;
     const host = document.createElement("div");
     host.className = `cm-ln-result${beside(this.place) ? " cm-ln-aside" : ""}`;
+    drawnOf(view).set(this.key, host);
+    drawnIn.set(host, view);
     const box = host.appendChild(document.createElement("div"));
     applyPlace(box, this.place);
     box.dataset.lnBlock = String(this.key);
@@ -91,12 +111,21 @@ class ResultWidget extends WidgetType {
   updateDOM(host: HTMLElement, _view: EditorView, from: WidgetType) {
     const box = host.firstElementChild as HTMLElement | null;
     if (!box || !(from instanceof ResultWidget) || from.file !== this.file || from.key !== this.key) return false;
-    host.classList.toggle("cm-ln-aside", beside(this.place));
-    applyPlace(box, this.place);
+    this.put(host);
     return true;
   }
-  destroy(dom: HTMLElement) {
-    views.get(dom)?.destroy();
+  private put(host: HTMLElement) {
+    host.classList.toggle("cm-ln-aside", beside(this.place));
+    applyPlace(host.firstElementChild as HTMLElement, this.place);
+  }
+  /** Out of the page: over only if it has no other place there by the time the editor is done. */
+  destroy(host: HTMLElement) {
+    setTimeout(() => {
+      const view = drawnIn.get(host);
+      if (!view || view.contentDOM.contains(host)) return;
+      if (drawnOf(view).get(this.key) === host) drawnOf(view).delete(this.key);
+      end(host);
+    });
   }
   // Scrolling and selecting text in an output are its own; the editor's cursor stays put.
   ignoreEvent() {
@@ -341,7 +370,7 @@ export function liveNoteEditor(): Extension {
         held?.session.setCodes(v.blocks.map((b) => b.code));
       };
       sync(view.state.field(noteField));
-      return { update: (u: ViewUpdate) => sync(u.state.field(noteField)), destroy: () => held?.release() };
+      return { update: (u: ViewUpdate) => sync(u.state.field(noteField)), destroy: () => (drawnOf(view).forEach(end), results.delete(view), held?.release()) };
     }),
     placer,
     typesOn,
