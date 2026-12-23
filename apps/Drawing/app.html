@@ -1,0 +1,167 @@
+<!doctype html>
+<script type="application/json" id="app">
+{"name":"Drawing","about":"Draw with a mouse or a pen; the drawing is an ordinary .svg picture","state":"drawing.svg","opens":[".svg"],"icon":"M4 20l1-5L16 4l4 4L9 19zM14 6l4 4","fill":true,"height":440}
+</script>
+<script id="actions">
+// The file is an .svg any program shows. What is drawn here is one element a line, marked data-ink; everything else in
+// the file (a picture made elsewhere) is kept as it is and shows underneath.
+const INK = /^\s*<(path|rect|ellipse|text) data-ink="([\w-]+)"([^<>]*)(?:\/>|>([^<>]*)<\/text>)\s*$/;
+const COLORS = { black: "#1d1d1f", red: "#d0392b", blue: "#2563c9", green: "#2f8f56", orange: "#e08a1e" };
+const num = (n) => +(+n).toFixed(1), esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const color = (c) => COLORS[c] ?? (/^#[0-9a-f]{6}$/i.test(c ?? "") ? c : COLORS.black);
+const blank = (w, h) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">\n<rect class="paper" width="${w}" height="${h}" fill="#ffffff"/>\n</svg>\n`;
+/** The paper's size, the marks (in order), and the rest of the file. */
+function parse(text) {
+  const head = /<svg\b[^>]*>/.exec(text)?.[0];
+  if (!head || !/<\/svg>\s*$/.test(text)) throw new Error("this is not a whole .svg picture");
+  const box = /viewBox="\s*([-\d.]+)[ ,]+([-\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)/.exec(head), side = (k) => +(new RegExp(`\\b${k}="([\\d.]+)`).exec(head)?.[1] ?? 0);
+  const marks = [], rest = [];
+  for (const line of text.split("\n")) {
+    const m = INK.exec(line);
+    if (!m) { rest.push(line); continue; }
+    const at = {};
+    for (const x of m[3].matchAll(/([\w-]+)="([^"]*)"/g)) if (/^(d|x|y|width|height|cx|cy|rx|ry|fill|stroke|stroke-width|stroke-linecap|stroke-linejoin|font-size|font-family|transform)$/.test(x[1])) at[x[1]] = x[2];
+    marks.push({ id: m[2], tag: m[1], at, text: m[4], line });
+  }
+  return { x: box ? +box[1] : 0, y: box ? +box[2] : 0, w: box ? +box[3] : side("width") || 1200, h: box ? +box[4] : side("height") || 800, marks, rest: rest.join("\n") };
+}
+const put = (s, line) => { parse(s.text); s.text = s.text.replace(/\s*<\/svg>\s*$/, "\n") + line + "\n</svg>\n"; };
+/** A line through the points, smoothed; with the pen's pressure it is an outline whose width follows it. */
+function inkOf(pts, width, col) {
+  const p = pts.filter((a, i) => !i || i === pts.length - 1 || Math.hypot(a[0] - pts[i - 1][0], a[1] - pts[i - 1][1]) > 0.8);
+  if (p.length < 2 || p.every((a) => a[0] === p[0][0] && a[1] === p[0][1])) return `d="M${num(p[0][0])} ${num(p[0][1])}h.1" fill="none" stroke="${col}" stroke-width="${num(width * 1.3)}" stroke-linecap="round"`;
+  const curve = (q, on) => { let d = `${on ? "L" : "M"}${num(q[0][0])} ${num(q[0][1])}`; for (let i = 1; i < q.length - 1; i++) d += `Q${num(q[i][0])} ${num(q[i][1])} ${num((q[i][0] + q[i + 1][0]) / 2)} ${num((q[i][1] + q[i + 1][1]) / 2)}`; return d + `L${num(q.at(-1)[0])} ${num(q.at(-1)[1])}`; };
+  if (p.every((a) => a[2] == null || a[2] === p[0][2])) return `d="${curve(p)}" fill="none" stroke="${col}" stroke-width="${num(width)}" stroke-linecap="round" stroke-linejoin="round"`;
+  const l = [], r = [];
+  let was = p[0][2] ?? 0.5;
+  p.forEach((a, i) => {
+    was = was * 0.6 + (a[2] ?? 0.5) * 0.4;
+    const b = p[Math.max(0, i - 1)], c = p[Math.min(p.length - 1, i + 1)], n = Math.hypot(c[0] - b[0], c[1] - b[1]) || 1, w = width * (0.25 + was * 1.35) / 2, nx = (-(c[1] - b[1]) / n) * w, ny = ((c[0] - b[0]) / n) * w;
+    l.push([a[0] + nx, a[1] + ny]); r.push([a[0] - nx, a[1] - ny]);
+  });
+  return `d="${curve(l)}${curve(r.reverse(), true)}Z" fill="${col}" stroke="${col}" stroke-width=".6" stroke-linejoin="round"`;
+}
+function shapeOf(a) {
+  const c = color(a.color), w = a.width ?? 4, line = `stroke="${c}" stroke-width="${num(w)}" stroke-linecap="round" stroke-linejoin="round"`, { x, y, x2, y2 } = a;
+  if (a.shape === "box") return [`rect`, `x="${num(Math.min(x, x2))}" y="${num(Math.min(y, y2))}" width="${num(Math.abs(x2 - x))}" height="${num(Math.abs(y2 - y))}" fill="none" ${line}`];
+  if (a.shape === "oval") return [`ellipse`, `cx="${num((x + x2) / 2)}" cy="${num((y + y2) / 2)}" rx="${num(Math.abs(x2 - x) / 2)}" ry="${num(Math.abs(y2 - y) / 2)}" fill="none" ${line}`];
+  let d = `M${num(x)} ${num(y)}L${num(x2)} ${num(y2)}`;
+  if (a.shape === "arrow") { const t = Math.atan2(y2 - y, x2 - x), n = 8 + w * 3; for (const s of [2.6, -2.6]) d += `M${num(x2)} ${num(y2)}L${num(x2 + n * Math.cos(t + s))} ${num(y2 + n * Math.sin(t + s))}`; }
+  return ["path", `d="${d}" fill="none" ${line}`];
+}
+const XY = { x: "number", y: "number", x2: "number", y2: "number" }, LOOK = { color: "text?: black, red, blue, green, orange or #rrggbb", width: "number?: 2 to 12" };
+const each = (s, ids, f) => { const l = new Set(String(ids).split(/[ ,]+/)); s.text = s.text.split("\n").flatMap((x) => { const m = INK.exec(x); return m && l.has(m[2]) ? f(x) : [x]; }).join("\n"); };
+actions({
+  fresh: () => blank(1200, 800),
+  do: {
+    stroke: { about: "A freehand line through points", args: { points: "text: x,y or x,y,pressure (0 to 1), separated by spaces", ...LOOK }, run(s, a, c) { const p = String(a.points).trim().split(/\s+/).map((q) => q.split(",").map(Number)); if (p.some((q) => q.length < 2 || q.some((n) => !isFinite(n)))) throw new Error("points are x,y pairs separated by spaces"); put(s, `<path data-ink="${c.id()}" ${inkOf(p, a.width ?? 4, color(a.color))}/>`); } },
+    shape: { about: "A line, arrow, box or oval between two corners", args: { shape: "text: line, arrow, box or oval", ...XY, ...LOOK }, run(s, a, c) { const [t, r] = shapeOf(a); put(s, `<${t} data-ink="${c.id()}" ${r}/>`); } },
+    write: { about: "Words on the paper; x,y is where the line of text starts", args: { x: "number", y: "number", text: "text", size: "number?: 28 if left out", color: LOOK.color }, run(s, a, c) { if (!a.text.trim()) return; put(s, `<text data-ink="${c.id()}" x="${num(a.x)}" y="${num(a.y)}" font-size="${num(a.size ?? 28)}" font-family="system-ui, sans-serif" fill="${color(a.color)}">${esc(a.text.trim())}</text>`); } },
+    move: { about: "Move marks", args: { ids: "text: ids, separated by spaces", dx: "number", dy: "number" }, run(s, a) { each(s, a.ids, (x) => { const t = /transform="translate\(([-\d.]+) ([-\d.]+)\)"/.exec(x), v = `transform="translate(${num(+(t?.[1] ?? 0) + a.dx)} ${num(+(t?.[2] ?? 0) + a.dy)})"`; return [t ? x.replace(t[0], v) : x.replace(/data-ink="[\w-]+"/, (m) => `${m} ${v}`)]; }); } },
+    erase: { about: "Take marks off", args: { ids: "text: ids, separated by spaces" }, run(s, a) { each(s, a.ids, () => []); } },
+    clear: { about: "Take off everything drawn here (a picture made elsewhere stays)", args: {}, run(s) { const n = parse(s.text).marks.length; s.text = parse(s.text).rest; return n ? "Cleared" : ""; } },
+    paper: { about: "The paper's size", args: { width: "number", height: "number" }, run(s, a) { const w = Math.min(8000, Math.max(100, Math.round(a.width))), h = Math.min(8000, Math.max(100, Math.round(a.height))), p = parse(s.text); s.text = s.text.replace(/<svg\b[^>]*>/, (t) => t.replace(/\s(viewBox|width|height)="[^"]*"/g, "").replace(/>$/, ` viewBox="${p.x} ${p.y} ${w} ${h}" width="${w}" height="${h}">`)).replace(/<rect class="paper"[^>]*>/, `<rect class="paper" width="${w}" height="${h}" fill="#ffffff"/>`); } },
+  },
+  read: {
+    marks: { about: "The paper's size and every mark: id, kind, words, where", args: {}, run(s) { const p = parse(s.text); return { width: p.w, height: p.h, marks: p.marks.map((m) => ({ id: m.id, kind: m.tag, text: m.text?.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&"), ...m.at, d: m.at.d?.slice(0, 80) })) }; } },
+    glance: { about: "How much is drawn", args: {}, run(s) { const n = parse(s.text).marks.length; return n ? `${n} marks` : "An empty sheet"; } },
+  },
+});
+</script>
+<style>
+#bar{display:flex;align-items:center;gap:2px 11px;padding:6px 9px;border-bottom:1px solid var(--rule);flex-wrap:wrap;background:var(--bg);font-size:13px}
+#bar span{display:flex;gap:1px}#bar .push{margin-left:auto}
+#bar button{border-color:transparent;padding:0;width:27px;height:27px;display:grid;place-items:center}
+/* In a note it is a picture; the tools come over it when he points at it. */
+#app.fill:has(#sheet.note){position:relative}#app:has(#sheet.note) #bar{position:absolute;inset:0 0 auto;z-index:5;opacity:0;pointer-events:none;transition:opacity .12s}
+#app:has(#sheet.note):is(:hover,:focus-within) #bar{opacity:1;pointer-events:auto}#app:has(#sheet.note) #desk{padding:1px;background:none}
+#bar button.word{width:auto;padding:0 8px}
+#bar svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+#bar .ink::before{content:"";width:15px;height:15px;border-radius:50%;background:var(--c)}
+#bar .wide::before{content:"";width:16px;height:var(--w);border-radius:9px;background:var(--fg)}
+#desk{flex:1;min-height:0;overflow:auto;background:color-mix(in srgb,var(--fg) 6%,var(--bg));display:flex;padding:12px;scrollbar-width:thin}
+#sheet{position:relative;margin:auto;flex:none;background:#fff;box-shadow:0 0 0 1px color-mix(in srgb,var(--fg) 14%,transparent);touch-action:none;cursor:crosshair;color:#1d1d1f}
+#sheet.move{cursor:default}#sheet.move [data-ink]{cursor:move}
+#sheet>*{position:absolute;inset:0;width:100%;height:100%;display:block}#sheet>img{pointer-events:none;user-select:none}
+#sheet text{user-select:none}#sheet .going{opacity:.25}
+#words{all:unset;position:absolute!important;inset:auto!important;width:auto!important;height:auto!important;min-width:40px;font-family:system-ui,sans-serif;line-height:1;white-space:pre;box-shadow:0 1px 0 #1d1d1f88}
+</style>
+<script>
+const TOOLS = [["pen", "Pen (P)", "M4 20l1-5L16 4l4 4L9 19z"], ["line", "Line (L)", "M5 19L19 5"], ["arrow", "Arrow (A)", "M5 19L19 5M10 5h9v9"], ["box", "Box (B)", "M4 6h16v12H4z"], ["oval", "Oval (O)", "M3 12a9 7 0 1 0 18 0a9 7 0 1 0-18 0"], ["words", "Words (T)", "M5 6h14M12 6v13"], ["move", "Move (V)", "M6 4l12 8-6 1-3 6z"], ["rub", "Eraser (E)", "M9 19l-5-5L14 4l6 6-9 9zM8 10l6 6M11 19h9"]];
+const attrs = (at) => raw(Object.entries(at).map(([k, v]) => `${k}="${v}"`).join(" "));
+let paper = null;
+view((s, ui) => {
+  const p = (paper = parse(s.text)), tool = ui.tool ?? "pen", ink = ui.color ?? "black", w = ui.width ?? 4, small = app.where === "note", foreign = /<(?!\/?svg\b|rect class="paper")[a-z]/i.test(p.rest), zoom = ui.zoom ?? 1;
+  return html`<div id="bar"><span>${TOOLS.map(([k, t, d]) => html`<button key="t-${k}" title="${t}" aria-label="${t}" set="${{ tool: k }}" aria-pressed="${String(tool === k)}"><svg viewBox="0 0 24 24"><path d="${d}"/></svg></button>`)}
+    </span><span>${Object.entries(COLORS).map(([k, c]) => html`<button key="c-${k}" class="ink" style="--c:${c}" title="${k}" aria-label="${k}" set="${{ color: k }}" aria-pressed="${String(ink === k)}"></button>`)}
+    </span><span>${[2, 4, 9].map((n) => html`<button key="w-${n}" class="wide" style="--w:${n}px" title="${{ 2: "Thin", 4: "Medium", 9: "Thick" }[n]}" aria-label="${{ 2: "Thin", 4: "Medium", 9: "Thick" }[n]}" set="${{ width: n }}" aria-pressed="${String(w === n)}"></button>`)}
+    </span><span class="push"><button title="Undo (Ctrl+Z)" aria-label="Undo" id="undo"><svg viewBox="0 0 24 24"><path d="M9 7L4 12l5 5M4 12h10a5 5 0 0 1 0 10"/></svg></button>
+    <button title="Smaller" aria-label="Smaller" set="${{ zoom: Math.max(0.5, zoom / 1.25) }}">−</button><button title="Larger" aria-label="Larger" set="${{ zoom: Math.min(6, zoom * 1.25) }}">+</button></span>
+    ${small ? "" : html`<span><button class="word" title="Longer paper" do="paper" with="${{ width: p.w, height: p.h + 400 }}">More paper</button><button class="word" do="clear">Clear</button></span>`}</div>
+  <div id="desk"><div id="sheet" class="${tool} ${small ? "note" : ""}" data-zoom="${zoom}">${foreign ? html`<img alt="" src="data:image/svg+xml,${raw(encodeURIComponent(p.rest).replace(/'/g, "%27"))}">` : ""}
+    <svg id="marks" viewBox="${p.x} ${p.y} ${p.w} ${p.h}">${p.marks.map((m) => html`<${raw(m.tag)} key="${m.id}" data-ink="${m.id}" ${attrs(m.at)}>${m.text ? raw(m.text) : ""}</${raw(m.tag)}>`)}</svg><svg id="live" keep viewBox="${p.x} ${p.y} ${p.w} ${p.h}" style="pointer-events:none"></svg></div></div>`;
+});
+// The sheet fills the tile's width (or height), times the zoom.
+function fit() {
+  const d = document.getElementById("desk"), s = document.getElementById("sheet");
+  if (!d || !paper) return;
+  const g = s.classList.contains("note") ? 2 : 24, k = Math.min((d.clientWidth - g) / paper.w, Math.max((d.clientHeight - g) / paper.h, (d.clientWidth - g) / paper.w * 0.6)) * +s.dataset.zoom;
+  s.style.width = `${paper.w * k}px`; s.style.height = `${paper.h * k}px`;
+}
+after(fit); on("resize", fit);
+const live = () => document.getElementById("live");
+const at = (e) => { const r = document.getElementById("marks").getBoundingClientRect(); return [paper.x + ((e.clientX - r.left) / r.width) * paper.w, paper.y + ((e.clientY - r.top) / r.height) * paper.h]; };
+const shapeAt = (d) => { let [x, y] = d.data.from, [x2, y2] = at(d.e); if (d.e.shiftKey) { if (d.data.tool === "box" || d.data.tool === "oval") { const n = Math.max(Math.abs(x2 - x), Math.abs(y2 - y)); x2 = x + Math.sign(x2 - x) * n; y2 = y + Math.sign(y2 - y) * n; } else { const t = Math.round(Math.atan2(y2 - y, x2 - x) / (Math.PI / 12)) * (Math.PI / 12), n = Math.hypot(x2 - x, y2 - y); x2 = x + n * Math.cos(t); y2 = y + n * Math.sin(t); } } return { shape: d.data.tool, x, y, x2, y2, color: d.data.color, width: d.data.width }; };
+const rubbed = (d) => { for (const [dx, dy] of [[0, 0], [5, 0], [-5, 0], [0, 5], [0, -5]]) { const m = document.elementFromPoint(d.x + dx, d.y + dy)?.closest?.("[data-ink]"); if (m) d.data.ids.add(m.dataset.ink), m.classList.add("going"); } };
+let penAt = 0;
+const failed = (e) => say(String(e.message ?? e));
+drag("#sheet", {
+  start(d) {
+    // With a pen in use the hand resting on the glass draws nothing.
+    if (d.e.pointerType === "pen") penAt = Date.now(); else if (d.e.pointerType === "touch" && Date.now() - penAt < 60000) return false;
+    const u = window.ui, tool = u.tool ?? "pen";
+    d.data = { tool, color: u.color ?? "black", width: u.width ?? 4, from: at(d.e), pts: [], ids: new Set(), mark: d.target.closest("[data-ink]") };
+    d.data.pts.push([...d.data.from, d.e.pointerType === "pen" ? d.e.pressure : null]);
+    if (tool === "words" || (tool === "move" && !d.data.mark)) d.data.idle = true;
+  },
+  move(d) {
+    const k = d.data;
+    if (k.idle) return;
+    if (k.tool === "rub") return rubbed(d);
+    if (k.tool === "move") { const [x, y] = at(d.e); return (k.mark.style.translate = `${x - k.from[0]}px ${y - k.from[1]}px`); }
+    if (k.tool === "pen") { for (const e of d.e.getCoalescedEvents?.().length ? d.e.getCoalescedEvents() : [d.e]) k.pts.push([...at(e), e.pointerType === "pen" ? e.pressure : null]); live().innerHTML = `<path ${inkOf(k.pts, k.width, color(k.color))}/>`; return; }
+    const [t, r] = shapeOf(shapeAt(d)); live().innerHTML = `<${t} ${r}/>`;
+  },
+  end(d) {
+    const k = d.data; let p;
+    if (k.idle) return;
+    if (k.tool === "rub") p = k.ids.size && app.do("erase", { ids: [...k.ids].join(" ") });
+    else if (k.tool === "move") { const [x, y] = at(d.e); k.mark.style.translate = ""; p = app.do("move", { ids: k.mark.dataset.ink, dx: x - k.from[0], dy: y - k.from[1] }); }
+    else if (k.tool === "pen") p = app.do("stroke", { points: k.pts.map((q) => q[2] == null ? `${num(q[0])},${num(q[1])}` : `${num(q[0])},${num(q[1])},${q[2].toFixed(2)}`).join(" "), color: k.color, width: k.width });
+    else p = app.do("shape", shapeAt(d));
+    if (p) p.catch(failed);
+    live().innerHTML = "";
+  },
+  cancel(d) { live().innerHTML = ""; if (d.data.mark) d.data.mark.style.translate = ""; document.querySelectorAll(".going").forEach((x) => x.classList.remove("going")); },
+  click(el, e, d) {
+    const k = d.data;
+    if (k.tool === "pen") app.do("stroke", { points: `${num(k.from[0])},${num(k.from[1])}`, color: k.color, width: k.width }).catch(failed);
+    else if (k.tool === "rub") { rubbed(d); if (k.ids.size) app.do("erase", { ids: [...k.ids].join(" ") }).catch(failed); }
+    else if (k.tool === "words") words(k);
+  },
+});
+// Words: typed on the paper where he clicked; Enter or a click elsewhere puts them there, Escape does not.
+function words(k) {
+  const s = document.getElementById("sheet"), r = s.getBoundingClientRect(), scale = r.width / paper.w, size = 20 + k.width * 3, b = document.createElement("div");
+  document.getElementById("words")?.blur();
+  b.id = "words"; b.contentEditable = "plaintext-only"; b.setAttribute("nodrag", "");
+  b.style.cssText = `left:${(k.from[0] - paper.x) * scale}px;top:${(k.from[1] - paper.y - size * 0.8) * scale}px;font-size:${size * scale}px;color:${color(k.color)}`;
+  let over = false;
+  const done = (keep) => { if (over) return; over = true; const t = b.textContent; b.remove(); if (keep && t.trim()) app.do("write", { x: k.from[0], y: k.from[1], text: t, size, color: k.color }).catch(failed); };
+  b.onblur = () => done(true);
+  b.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); done(true); } else if (e.key === "Escape") done(false); };
+  live().after(b); setTimeout(() => b.focus(), 0);
+}
+on("click", "#undo", () => app.undo());
+keys(Object.fromEntries([["p", "pen"], ["l", "line"], ["a", "arrow"], ["b", "box"], ["o", "oval"], ["t", "words"], ["v", "move"], ["e", "rub"]].map(([k, t]) => [k, () => set({ tool: t })])));
+</script>

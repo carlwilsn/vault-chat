@@ -163,8 +163,7 @@ export class AppHost {
   private ran = new Map<string, number[]>();
   private waiters = new Set<() => void>();
   /** Per window: the apps it shows, and when it last asked (a window that stopped asking is closed). */
-  private opened = new Map<string, { at: number; subs: string[]; files: (string | null)[] }>();
-  private offs: (() => void)[] = [];
+  private opened = new Map<string, { at: number; subs: string[]; files: (string | null)[]; list: boolean }>();
   private seq = 0;
   private timer: NodeJS.Timeout | null = null;
   tz: string;
@@ -175,10 +174,15 @@ export class AppHost {
     mkdirSync(join(o.stateDir, "acts"), { recursive: true });
     try { this.switches = JSON.parse(readFileSync(join(o.stateDir, "switches.json"), "utf8")); } catch { /* none yet */ }
     this.sources = { ...o.sources, "box:apps": this.own() };
-    for (const [name, s] of Object.entries(this.sources)) this.offs.push(s.watch(() => { this.dirty.add(name); this.wake(); if (name !== "box:apps") this.followers(name); }));
   }
   readonly sources: Record<string, Source>;
   private dirty = new Set<string>();
+  /** A source is watched only while something shows it or follows it: otherwise it costs nothing. */
+  private watched = new Map<string, () => void>();
+  private watchSources(want: Set<string>): void {
+    for (const [n, off] of this.watched) if (!want.has(n)) (off(), this.watched.delete(n));
+    for (const n of want) if (!this.watched.has(n) && this.sources[n]) (this.dirty.add(n), this.watched.set(n, this.sources[n]!.watch(() => { this.dirty.add(n); this.wake(); if (n !== "box:apps") this.followers(n); })));
+  }
   private listeners = new Set<() => void>();
   private listChanged = () => { for (const f of this.listeners) f(); };
   /** The apps themselves, as a state an app can show (Apps.html): what each is, whether it runs, Carl's switches. */
@@ -213,12 +217,13 @@ export class AppHost {
   }
   start(): void {
     this.watchDirs();
-    this.timer = setInterval(() => void this.tick(), 1000);
+    let n = 0;
+    this.timer = setInterval(() => { if (++n % 30 === 0) this.watchDirs(); void this.tick(); }, 1000);
     this.timer.unref();
   }
   close(): void {
     if (this.timer) clearInterval(this.timer);
-    for (const f of this.offs) f();
+    this.watchSources(new Set());
     for (const w of this.dirs.values()) w.close();
     this.dirs.clear();
     for (const w of [...this.workers.values()]) w.stop();
@@ -354,7 +359,7 @@ export class AppHost {
       if (!s) throw new Error(`the box has no “${home}”`);
       const had = this.states.get(home);
       // (read again only when it says it changed)
-      if (had && !this.dirty.has(home)) return { v: had.v, text: had.text, kind, missing: false };
+      if (had && this.watched.has(home) && !this.dirty.has(home)) return { v: had.v, text: had.text, kind, missing: false };
       this.dirty.delete(home);
       text = JSON.stringify(s.read());
     } else {
@@ -393,7 +398,7 @@ export class AppHost {
     this.clients.get(client)?.();
     const t = Date.now();
     const mine = subs.filter((s) => !s.app.startsWith("box:")), was = this.opened.get(client)?.subs.join(), subsNow = mine.map((s) => s.app);
-    this.opened.set(client, { at: t, subs: subsNow, files: mine.map((s) => s.file ?? null) });
+    this.opened.set(client, { at: t, subs: subsNow, files: mine.map((s) => s.file ?? null), list: mine.length < subs.length });
     if (was !== subsNow.join()) this.listChanged();
     this.watchDirs();
     let over = false;
@@ -436,12 +441,16 @@ export class AppHost {
    *  at once. A folder, not the file: a file replaced by a new one would be lost. */
   private dirs = new Map<string, FSWatcher>();
   private watchDirs(): void {
-    const want = new Set<string>([APPS_DIR]);
+    const want = new Set<string>([APPS_DIR]), sources = new Set<string>();
     const shown = [...this.opened.values()].filter((o) => Date.now() - o.at < 60_000).flatMap((o) => o.subs.map((app, i) => [app, o.files[i] ?? null] as const));
     for (const [app, file] of [...shown, ...Object.entries(this.switches).filter(([, s]) => s.on).map(([id]) => [id, null] as const)]) {
       want.add(dirname(norm(app)));
-      try { const h = this.home(this.find(app), file); if (h && !h.includes(":")) want.add(dirname(h)); } catch { /* said to the window */ }
+      try { const h = this.home(this.find(app), file); if (h?.includes(":")) sources.add(h); else if (h) want.add(dirname(h)); } catch { /* said to the window */ }
     }
+    if ([...this.opened.values()].some((o) => o.list && Date.now() - o.at < 60_000)) sources.add("box:apps");
+    // (what an app that is on follows)
+    for (const [id, s] of Object.entries(this.switches)) if (s.on) for (const f of this.load(id)?.m?.background.follow ?? []) try { const h = this.home(this.find(f.app)); if (h?.includes(":")) sources.add(h); else if (h) want.add(dirname(h)); } catch { /* no such app */ }
+    this.watchSources(sources);
     for (const [d, w] of this.dirs) if (!want.has(d)) (w.close(), this.dirs.delete(d));
     for (const d of want) {
       if (this.dirs.has(d)) continue;
@@ -456,6 +465,7 @@ export class AppHost {
   leave(client: string): void {
     this.clients.get(client)?.();
     this.opened.delete(client);
+    this.watchDirs();
     this.listChanged();
     this.wake();
   }
@@ -618,6 +628,7 @@ export class AppHost {
     this.switches[l.id] = { ...was, ...s, uses };
     if (s.on === false) { this.due.delete(l.id); const w = this.workers.get(l.id); if (w && !w.busy) w.stop("it was switched off"); }
     this.saveSwitches();
+    this.watchDirs();
   }
   /** Every second: the background parts that are due. */
   private ticking = false;

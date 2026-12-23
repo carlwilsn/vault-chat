@@ -13,6 +13,7 @@ import { dirname, extname, join, relative, resolve } from "node:path";
 import { fsCommands } from "../server/commands/fs";
 import { AppHost } from "../server/apps/host";
 import { appsRoute } from "../server/apps/routes";
+import { workersSource } from "../server/apps/workers";
 import { NoteRunner } from "../server/livenote/runner";
 import { pythonRoute } from "../server/livenote/routes";
 
@@ -112,7 +113,9 @@ const wrote = (paths: string[]) => {
   for (const rel of paths) (own.set(rel, Date.now()), changed.push({ n: ++n, rel }));
   for (const w of [...waiters]) w();
 };
-const apps = new AppHost({ vault: VAULT, stateDir: join(resolve(arg("state", join(VAULT, "..", "disk-bridge-state"))!), "apps"), wrote, log: console.error });
+// --workers '{"configDir":…,"threads":…,"events":[…],"ships":…}': the box's own agents, read only (server/apps/workers.ts).
+const sources = arg("workers") ? { "box:workers": workersSource(JSON.parse(arg("workers")!)) } : {};
+const apps = new AppHost({ vault: VAULT, stateDir: join(resolve(arg("state", join(VAULT, "..", "disk-bridge-state"))!), "apps"), wrote, log: console.error, sources });
 apps.start();
 const VAULTS = JSON.parse(arg("vaults", "{}")!) as Record<string, string>;
 for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => (runner.closeAll(), apps.close(), process.exit(0)));
