@@ -20,6 +20,7 @@ const MIME: Record<string, string> = { svg: "image/svg+xml", jpg: "image/jpeg", 
 
 /** A YouTube video's id and start, from the addresses people paste; null for anything else. */
 export function youtube(src: string): { id: string; start: number } | null {
+  if (!/youtu/i.test(src)) return null; // (asked for every image on every key)
   let u: URL;
   try {
     u = new URL(src);

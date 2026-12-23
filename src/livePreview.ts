@@ -14,7 +14,7 @@
 //     — it used to be set as innerHTML unfiltered, so a note's
 //     `<img onerror=…>` ran in edit mode.
 import { EditorState, RangeSet, StateEffect, StateField, Facet } from "@codemirror/state";
-import type { Range } from "@codemirror/state";
+import type { Range, Transaction } from "@codemirror/state";
 import { BlockWrapper, EditorView, Decoration, WidgetType } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
@@ -371,7 +371,7 @@ const INLINE_NODES = new Set(["StrongEmphasis", "Emphasis", "InlineCode", "Link"
 /** `tree`: the parse to read (tests pass a complete one; the editor reads
  *  whatever the incremental parser has so far). `found`: gets the note's code
  *  blocks and what wraps them (src/codeBlocks.ts). */
-export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(state), found?: { fences: Fence[]; wraps: Range<BlockWrapper>[] }): DecorationSet {
+export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(state), found?: { fences: Fence[]; wraps: Range<BlockWrapper>[][] }): DecorationSet {
   const builder: Range<Decoration>[] = [];
   const doc = state.doc;
   const text = doc.toString();
@@ -519,7 +519,11 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
         const typing = state.selection.main.empty && lineActive(f.markAt);
         found?.fences.push(f);
         drawFence(doc, f, typing, builder);
-        if (found) wrapFence(doc, f, typing, found.wraps);
+        if (found) {
+          const own: Range<BlockWrapper>[] = [];
+          wrapFence(doc, f, typing, own);
+          found.wraps.push(own);
+        }
         return false;
       }
 
@@ -616,33 +620,50 @@ function eqLineSet(a: Set<number>, b: Set<number>): boolean {
   return true;
 }
 
-type Preview = { deco: DecorationSet; fences: readonly Fence[]; wraps: RangeSet<BlockWrapper> };
-function preview(state: EditorState): Preview {
-  const found = { fences: [] as Fence[], wraps: [] as Range<BlockWrapper>[] };
+type Wraps = readonly RangeSet<BlockWrapper>[];
+type Preview = { deco: DecorationSet; fences: readonly Fence[]; wraps: Wraps };
+/** Each block's wrappers are a set of their own, and the one it had when only its place moved: the editor then sees at a
+ *  glance that nothing there changed. (Compared as one set, every key drew the edge of every block below it again.) */
+function preview(state: EditorState, was?: Wraps, tr?: Transaction): Preview {
+  const found = { fences: [] as Fence[], wraps: [] as Range<BlockWrapper>[][] };
   const deco = buildDecorations(state, syntaxTree(state), found);
-  return { deco, fences: found.fences, wraps: found.wraps.length ? BlockWrapper.set(found.wraps, true) : RangeSet.empty };
+  if (found.wraps.length > 200) return { deco, fences: found.fences, wraps: [BlockWrapper.set(found.wraps.flat(), true)] };
+  const wraps = found.wraps.map((own, i) => {
+    const old = was?.length === found.wraps.length ? was[i]!.map(tr!.changes) : null;
+    return old && sameWraps(old, own) ? old : BlockWrapper.set(own, true);
+  });
+  return { deco, fences: found.fences, wraps };
+}
+function sameWraps(set: RangeSet<BlockWrapper>, now: Range<BlockWrapper>[]): boolean {
+  if (set.size !== now.length) return false;
+  const it = set.iter();
+  for (const r of now) {
+    if (!it.value || it.from !== r.from || it.to !== r.to || !it.value.eq(r.value)) return false;
+    it.next();
+  }
+  return true;
 }
 export const livePreviewField = StateField.define<Preview>({
-  create: preview,
+  create: (state) => preview(state),
   update: (was, tr) => {
-    if (tr.docChanged) return preview(tr.state);
+    if (tr.docChanged) return preview(tr.state, was.wraps, tr);
     // The parser finished more of the document (it parses a long note in
     // the background, after the first paint): decorate what it reached —
     // without this, tables and headings past the first screenful of a
     // freshly opened long note stayed raw until the next edit.
-    if (syntaxTree(tr.state) !== syntaxTree(tr.startState)) return preview(tr.state);
+    if (syntaxTree(tr.state) !== syntaxTree(tr.startState)) return preview(tr.state, was.wraps, tr);
     // Rebuild when the underlying file changes — image widgets capture the
     // base path at construction to resolve relative srcs.
     for (const e of tr.effects) {
-      if (e.is(setCurrentFileEffect)) return preview(tr.state);
+      if (e.is(setCurrentFileEffect)) return preview(tr.state, was.wraps, tr);
     }
     if (tr.selection) {
       const prev = activeLineSet(tr.startState);
       const next = activeLineSet(tr.state);
-      if (!eqLineSet(prev, next)) return preview(tr.state);
+      if (!eqLineSet(prev, next)) return preview(tr.state, was.wraps, tr);
     }
     return was;
   },
-  provide: (f) => [EditorView.decorations.from(f, (v) => v.deco), EditorView.blockWrappers.from(f, (v) => v.wraps)],
+  provide: (f) => [EditorView.decorations.from(f, (v) => v.deco), EditorView.blockWrappers.computeN([f], (state) => state.field(f).wraps)],
 });
 export const fencesIn = (state: EditorState): readonly Fence[] => state.field(livePreviewField, false)?.fences ?? [];

@@ -111,13 +111,26 @@ const hide = Decoration.replace({});
 const lineOf = (cls: string) => Decoration.line({ class: cls });
 const FENCE = lineOf("cm-cb-fence"), CODE = lineOf("cm-cb"), CODE_END = lineOf("cm-cb cm-cb-tail");
 
+// (made once: the editor compares them on every key, and the same one is equal at a glance)
+const names = new Map<string, Decoration>();
+const nameOf = (info: string) => {
+  let d = names.get(info);
+  if (!d) {
+    if (names.size > 200) names.clear();
+    names.set(info, (d = Decoration.replace({ widget: new NameWidget(info) })));
+  }
+  return d;
+};
+const wrapper = (attributes: Record<string, string>) => BlockWrapper.create({ tagName: "div", attributes });
+const SCROLL = wrapper({ class: "cm-cb-scroll" }), PANEL = wrapper({ class: "cm-cb-panel" }), RUNS = wrapper({ class: "cm-cb-panel cm-cb-runs" });
+
 /** The block's decorations. `typing`: the cursor is on its opening line, which he is writing now: that line is text. */
 export function drawFence(doc: Text, f: Fence, typing: boolean, out: Range<Decoration>[]): void {
   const open = doc.line(f.open);
   if (!typing) {
     if (f.own) out.push(FENCE.range(open.from));
     const at = f.own ? open.from : f.markAt;
-    if (open.to > at) out.push(Decoration.replace({ widget: new NameWidget(f.info) }).range(at, open.to));
+    if (open.to > at) out.push(nameOf(f.info).range(at, open.to));
   }
   for (let n = f.first; n <= f.last; n++) {
     const l = doc.line(n);
@@ -140,10 +153,10 @@ export function wrapFence(doc: Text, f: Fence, typing: boolean, out: Range<Block
   if (to <= from) return;
   const run = /^(python|py|python3)\s+run\b/i.test(f.info);
   const indent = f.prefix.length ? `margin-left:${(f.prefix.length * 0.3).toFixed(2)}em` : "";
-  out.push(BlockWrapper.create({ tagName: "div", attributes: { class: `cm-cb-panel${run ? " cm-cb-runs" : ""}`, ...(indent ? { style: indent } : {}) } }).range(from, to));
+  out.push((indent ? wrapper({ class: `cm-cb-panel${run ? " cm-cb-runs" : ""}`, style: indent }) : run ? RUNS : PANEL).range(from, to));
   if (f.last >= f.first && (f.close || from < doc.line(f.first).from)) {
     const a = doc.line(f.first).from, b = f.close ? doc.line(f.close).from : to;
-    if (b > a) out.push(BlockWrapper.create({ tagName: "div", attributes: { class: "cm-cb-scroll" } }).range(a, b));
+    if (b > a) out.push(SCROLL.range(a, b));
   }
 }
 
@@ -452,7 +465,11 @@ export function codeBlocks(fences: At): Extension {
       was: fences(view.state),
       update(u: ViewUpdate) {
         const now = fences(u.state);
-        if (u.docChanged || u.viewportChanged || now !== this.was) this.deco = now.length || this.was.length ? paint(u.view, fences) : Decoration.none;
+        // Typing in the words: the colours only move.
+        let words = u.docChanged && !u.viewportChanged && now.length === this.was.length;
+        if (words) u.changes.iterChangedRanges((_a, _b, from, to) => (words &&= !now.some((f) => from <= f.to && to >= f.from)), true);
+        if (words) this.deco = this.deco.map(u.changes);
+        else if (u.docChanged || u.viewportChanged || now !== this.was) this.deco = now.length || this.was.length ? paint(u.view, fences) : Decoration.none;
         this.was = now;
       },
     }),
