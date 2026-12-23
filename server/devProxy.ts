@@ -29,7 +29,7 @@ import { delimiter, join } from "node:path";
 import { authorize, phoneToken } from "./auth";
 import { PAGE_SNAP_BRIDGE } from "../src/pageSnap";
 import { inputRecorderJs } from "../src/pageInput";
-import { driverJs } from "../src/webDrive";
+import { driverJs, HAND_JS } from "../src/webDrive";
 
 // ---------------------------------------------------------------- which ports are the agent's
 
@@ -192,7 +192,7 @@ export function frameScript(origins: string[] = APP_ORIGINS): string {
     `if(W.PerformanceObserver)try{new PerformanceObserver(function(l){l.getEntries().forEach(function(n){if(n.responseStatus>=400&&n.initiatorType!=="fetch"&&n.initiatorType!=="xmlhttprequest")fail(n.responseStatus,n.name,n.initiatorType)})}).observe({type:"resource",buffered:true})}catch(e){}` +
     `["pushState","replaceState"].forEach(function(k){var f=history[k];history[k]=function(){var r=f.apply(this,arguments);setTimeout(say,0);return r}});addEventListener("popstate",say);addEventListener("hashchange",say);addEventListener("DOMContentLoaded",function(){say();page();var h=document.querySelector("head");if(h&&W.MutationObserver)new MutationObserver(say).observe(h,{subtree:true,childList:true,characterData:true});if(document.body&&W.MutationObserver)new MutationObserver(page).observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true})});addEventListener("load",function(){say();page()});` +
     // The agent's steps in it (src/webDrive.ts, the script public pages get), asked by the app's window alone.
-    `var D=${driverJs()};addEventListener("message",function(e){var q=e.data&&e.data.vcDrive;if(!q||e.source!==P||T.indexOf(e.origin)<0||!q.op||typeof q.op!=="object")return;e.stopImmediatePropagation();post({vcFrame:${JSON.stringify(FRAME_DRIVE_MESSAGE)},url:location.href,id:String(q.id),answer:D(q.op)})},true);` +
+    `var D=${driverJs()};addEventListener("message",function(e){var q=e.data&&e.data.vcDrive;if(!q||e.source!==P||T.indexOf(e.origin)<0||!q.op||typeof q.op!=="object")return;e.stopImmediatePropagation();post({vcFrame:${JSON.stringify(FRAME_DRIVE_MESSAGE)},url:location.href,id:String(q.id),answer:D(q.op)})},true);${HAND_JS("post")}` +
     // What Carl does in it (src/pageInput.ts, the recorder vault pages have): his clicks, picks, typing, keys and drags.
     `${inputRecorderJs(`function(rec){post({vcFrame:${JSON.stringify(FRAME_INPUT_MESSAGE)},url:location.href,input:rec})}`)};say()}catch(e){}})();</script>${PAGE_SNAP_BRIDGE}`;
 }

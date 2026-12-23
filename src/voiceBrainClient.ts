@@ -14,6 +14,7 @@
 // The reply plays through an <audio> element (not Web Audio), so the browser's
 // echo cancellation sees it (WebView2 and Safari cancel only what they play).
 
+import { agentActs } from "./agentStep";
 export type BrainDevice = "laptop" | "phone";
 export type BrainMode = "listening" | "thinking" | "speaking";
 
@@ -293,6 +294,7 @@ export class BrainConversation {
   private retryOnGesture(): void {
     if (this.unGesture || this.ended || typeof document === "undefined") return;
     const go = () => {
+      if (agentActs()) return;
       this.unGesture?.();
       if (!this.ended) this.playEl("gesture");
     };
@@ -331,6 +333,7 @@ export class BrainConversation {
   private listenConfirm(): void {
     if (this.unConfirm || this.ended || typeof document === "undefined") return;
     const go = (by: string) => () => {
+      if (agentActs()) return;
       this.unConfirm?.();
       if (!this.ended && this.ducked) void this.o.post(`/api/v1/brain/call/${encodeURIComponent(this.callId)}/duck`, { confirm: by }).catch(() => {});
     };

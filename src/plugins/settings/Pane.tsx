@@ -124,10 +124,10 @@ function KeysSection() {
 
   const names = Object.keys(keys).sort((a, b) => a.localeCompare(b));
   return (
-    <section className="space-y-2.5" data-settings="keys">
+    <section className="space-y-2.5" data-settings="keys" data-carl-only>
       {/* No row per provider: the agent is Claude Code, and its sign-in is the
           line at the top of Settings, not a key. Every key is a name and a secret. */}
-      <SectionHead data-offer-exempt="Keys: a key is a secret, never state the agent reads or sets"
+      <SectionHead data-carl-only data-offer-exempt="Keys: a key is a secret, never state the agent reads or sets"
         title="Keys"
         hint="Kept in this machine's keychain, and given to whatever runs your vault."
         right={
@@ -160,10 +160,10 @@ function KeysSection() {
             className="flex-[3]"
             autoFocus={edit.replacing}
           />
-          <Button data-offer-exempt="Keys: a key is a secret, never state the agent reads or sets" size="sm" onClick={() => void save()} disabled={!edit.name.trim() || !edit.value.trim()}>
+          <Button data-carl-only data-offer-exempt="Keys: a key is a secret, never state the agent reads or sets" size="sm" onClick={() => void save()} disabled={!edit.name.trim() || !edit.value.trim()}>
             Save
           </Button>
-          <Button data-offer-exempt="Keys: a key is a secret, never state the agent reads or sets" size="sm" variant="ghost" onClick={() => setEdit(null)} title="Cancel">
+          <Button data-carl-only data-offer-exempt="Keys: a key is a secret, never state the agent reads or sets" size="sm" variant="ghost" onClick={() => setEdit(null)} title="Cancel">
             <X className="h-3 w-3" />
           </Button>
         </div>
@@ -176,10 +176,10 @@ function KeysSection() {
             <li key={n} className="flex items-center justify-between px-3 py-1 text-[12px]" data-key={n}>
               <span className="font-mono text-foreground/90">{n}</span>
               <span className="flex gap-1">
-                <Button data-offer-exempt="Keys: a key is a secret, never state the agent reads or sets" size="sm" variant="ghost" onClick={() => setEdit({ name: n, value: "", replacing: true })} title="Replace">
+                <Button data-carl-only data-offer-exempt="Keys: a key is a secret, never state the agent reads or sets" size="sm" variant="ghost" onClick={() => setEdit({ name: n, value: "", replacing: true })} title="Replace">
                   Replace
                 </Button>
-                <Button data-offer-exempt="Keys: a key is a secret, never state the agent reads or sets" size="sm" variant="ghost" onClick={() => void removeKey(n)} title="Remove">
+                <Button data-carl-only data-offer-exempt="Keys: a key is a secret, never state the agent reads or sets" size="sm" variant="ghost" onClick={() => void removeKey(n)} title="Remove">
                   <X className="h-3 w-3" />
                 </Button>
               </span>
@@ -626,7 +626,7 @@ function BoxSyncPanel({ box, onDisconnected }: { vault: string; box: BoxConfig; 
           {keyFail && (
             <p className="break-words">
               Your keys didn't reach {boxName(box)}: {keyFail}
-              <button data-offer-exempt="pushes this laptop's keys to the box again: keys are secrets" onClick={() => void pushKeysToBox(box.box)} className="ml-1.5 underline hover:text-foreground">
+              <button data-carl-only data-offer-exempt="pushes this laptop's keys to the box again: keys are secrets" onClick={() => void pushKeysToBox(box.box)} className="ml-1.5 underline hover:text-foreground">
                 Retry
               </button>
             </p>

@@ -516,6 +516,8 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
       const input = pageInputOf(j.rec);
       if (typeof j.seq === "number") inputSeq.current = j.seq;
       if (input) useStore.getState().setWebInput(viewUrl.current, input);
+      // His own click or key there ends a run in the app's window (src/appDrive.ts), which can't see into the view.
+      if (input?.recent[input.recent.length - 1]?.by === "Carl") window.dispatchEvent(new Event("vc-carl-hand"));
     } catch {
       /* not the recorder's answer */
     }

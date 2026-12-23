@@ -14,6 +14,7 @@ import { decodeTarget } from "./viewTarget";
 import { appPageTheme, PAGE_FRAME_ATTR, PAGE_FRAME_ALLOW } from "./pageTheme";
 import { injectHeadScripts } from "./pageHead";
 import { useAppMode } from "./useAppMode";
+import { usePageDrive } from "./pageDrive";
 import { isBoxPath } from "./boxFiles";
 import { boxLinkFor, fetchBoxFile } from "./boxChat";
 import { embedRelativeImages, joinPagePath, planPageAssets, relativeAssetRefs } from "./inlineHtml";
@@ -156,6 +157,7 @@ export function HtmlView({ content, path }: { content: string; path?: string | n
   }, [content, fromBox, path, base, live]);
   const mode = useAppMode();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  usePageDrive(iframeRef, path, srcDoc);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [marqueeOn, setMarqueeOn] = useState(false);
   const [marquee, setMarquee] = useState<{

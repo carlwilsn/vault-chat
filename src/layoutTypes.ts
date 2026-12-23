@@ -24,10 +24,11 @@ export type LayoutOp =
   /** A web page (url: pane left out puts it in place of the active pane's; spot: in that spot, as a drop there). */
   | { op: "openInPane"; url: string; pane?: PaneSide; tile?: string; spot?: TileSpot }
   /** The web page in a pane (left out: the active one): Back, Forward, Reload, Open in browser (url: another address);
-   *  read it again, act in it (src/webDrive.ts WebStep: click, doubleClick, hover, drag, type, write, press, scroll,
+   *  read it again, act in it (src/webDrive.ts WebStep: click, doubleClick, rightClick, hover, drag, type, write, press, scroll,
    *  wait; an element by ref from its read or by text, or a point x, y), several in order (steps), select an element
-   *  (Select: with ref it goes to the composer as a chip; without, Carl picks it on the page). */
-  | ({ op: "webPage"; do: "back" | "forward" | "reload" | "browser" | "read" | "click" | "doubleClick" | "hover" | "drag" | "type" | "write" | "press" | "scroll" | "wait" | "select" | "steps"; pane?: PaneSide; tile?: string; id?: string; url?: string } & Partial<Record<"ref" | "text" | "value" | "enter" | "by" | "x" | "y" | "to" | "key" | "times" | "speed" | "ms" | "steps", unknown>>)
+   *  (Select: with ref it goes to the composer as a chip; without, Carl picks it on the page). pane "app": the app's
+   *  own window instead of a page (src/appDrive.ts). */
+  | ({ op: "webPage"; do: "back" | "forward" | "reload" | "browser" | "read" | "click" | "doubleClick" | "rightClick" | "hover" | "drag" | "type" | "write" | "press" | "scroll" | "wait" | "select" | "steps"; pane?: PaneSide | "app"; tile?: string; id?: string; url?: string } & Partial<Record<"ref" | "text" | "value" | "enter" | "by" | "x" | "y" | "to" | "key" | "times" | "speed" | "ms" | "steps", unknown>>)
   | { op: "page"; page: "settings" | "notes"; open: boolean }
   | { op: "moveTile"; tile: string; spot: TileSpot }
   /** A tile's content zoomed (left out: the focused tile), as Ctrl+= / Ctrl+- / Ctrl+0: "in" / "out" one step, "reset", or a factor. */
@@ -107,7 +108,7 @@ export type HostLayout = {
   direction: "side-by-side" | "stacked" | null;
   /** The viewer's panes, in order (one entry when there is no split, none when nothing is open): a vault file
    *  (vault-relative) or a web page (its address now, and its title when known). */
-  panes: ({ side: PaneSide | "single"; active: boolean } & ({ file: string } | { url: string; title?: string; page?: WebPageSeen; picking?: boolean; /** its tile's title row hidden (webBar) */ barHidden?: boolean }))[];
+  panes: ({ side: PaneSide | "single"; active: boolean } & ({ file: string; /** a vault HTML page, once driven */ page?: WebPageSeen } | { url: string; title?: string; page?: WebPageSeen; picking?: boolean; /** its tile's title row hidden (webBar) */ barHidden?: boolean }))[];
   /** The file the viewer is on (the active pane's; null when that is a web page). */
   currentFile: string | null;
   /** The web page the viewer is on, when the active pane holds one. */
@@ -134,6 +135,8 @@ export type HostLayout = {
   sitesSignedOut?: { at: string; by: "carl" | "agent" };
   /** Web pages playing in the background: no tile, their views alive and hidden (src/webBackground.ts). */
   background?: BackgroundPage[];
+  /** The app's own window as webPage {pane: "app"} last read it, in that action's answer only. */
+  app?: { page: WebPageSeen };
 };
 
 export type LayoutOpResult = { op: string; ok: boolean; note?: string; error?: string };

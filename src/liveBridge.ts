@@ -653,6 +653,7 @@ function askCarl(doc: Document, framesOf: () => HTMLIFrameElement[], page: strin
       const b = doc.createElement("button");
       b.textContent = label;
       b.setAttribute("data-el", ok ? "live-grant-allow" : "live-grant-deny");
+      b.setAttribute("data-carl-only", "");
       b.style.cssText = `border:1px solid hsl(var(--border,0 0% 30%));border-radius:8px;padding:4px 12px;font:inherit;cursor:pointer;background:${primary ? "hsl(var(--primary,0 0% 85%))" : "transparent"};color:${primary ? "hsl(var(--primary-foreground,0 0% 10%))" : "inherit"}`;
       b.onclick = () => answer(ok); // data-offer="app/viewer.grant"
       return b;
@@ -830,6 +831,8 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
         if (!path) return void fail(id, "vc.fetch: a path on the box, like /api/v1/side");
         const method = d.method === "GET" || d.method === "POST" ? d.method : null;
         if (!method) return void fail(id, "vc.fetch: GET or POST only");
+        // While the agent acts in the page (src/HtmlView.tsx), the page sends no chat message for Carl.
+        if (method === "POST" && path.startsWith("/api/v2/intent") && f.hasAttribute("data-vc-driven")) return void fail(id, "the agent is using this page: a message to a chat is Carl's to send");
         let body: Uint8Array | null = null;
         if (d.body != null) {
           if (!(d.body instanceof ArrayBuffer)) return void fail(id, "vc.fetch: bad body");

@@ -68,6 +68,8 @@ export const WEB_DRIVE_DO: readonly WebDriveDo[] = ["read", ...WEB_STEP_DO, "sel
  *  Select on (Carl clicks an element) or off. */
 export type WebPaneHandle = {
   live: boolean;
+  /** What a run is in, when it is not a page ("window": the app's own, src/appDrive.ts). */
+  what?: string;
   why?: string;
   act(what: WebPageDo, url?: string): Promise<void>;
   drive?: (op: DriveOp & { hold?: string }) => Promise<Record<string, unknown>>;
@@ -144,8 +146,13 @@ export function openWebInPane(url: string, pane?: PaneSide): { landed: string } 
 
 /** Back / Forward / Reload / Open in browser on the page in a pane (the title row's buttons, the layout op webPage).
  *  `url` with browser: another address (a link the page could not open here) instead of the page's own. */
-export async function webPageAct(what: WebPageDo | WebDriveDo, side?: PaneSide, url?: string, args: DriveArgs & { id?: unknown; tile?: unknown } = {}): Promise<{ ok: boolean; note?: string; error?: string }> {
+export async function webPageAct(what: WebPageDo | WebDriveDo, side?: PaneSide | "app", url?: string, args: DriveArgs & { id?: unknown; tile?: unknown } = {}): Promise<{ ok: boolean; note?: string; error?: string }> {
   if (!WEB_PAGE_DO.includes(what as WebPageDo) && !WEB_DRIVE_DO.includes(what as WebDriveDo)) return { ok: false, error: `webPage do is ${[...WEB_PAGE_DO, ...WEB_DRIVE_DO].join(", ")}, not "${String(what)}"` };
+  // The app's own window (src/appDrive.ts, loaded when used).
+  if (side === "app") {
+    if (!WEB_DRIVE_DO.includes(what as WebDriveDo) || what === "select") return { ok: false, error: `${what} is for a web page in a pane, not the app's own window` };
+    return drivePage((await import("./appDrive")).appHandle, what as WebDriveDo, args, "vault-chat", "app");
+  }
   // A page in the background (src/webBackground.ts, loaded when used: it imports this file): the same steps, no tile.
   if (args.id !== undefined) {
     const bg = await import("./webBackground");
@@ -169,8 +176,12 @@ export async function webPageAct(what: WebPageDo | WebDriveDo, side?: PaneSide, 
     return { ok: true, note: `opened ${url} in the browser` };
   }
   if ("error" in at) return { ok: false, error: at.error };
-  if (!isWebAddress(at.file)) return { ok: false, error: `${side ? `the ${side} pane` : "the viewer"} shows ${at.file ? "a file" : "nothing"}, not a web page` };
   const h = webPaneHandle(at.key);
+  if (!isWebAddress(at.file)) {
+    // A vault HTML page in its frame (src/HtmlView.tsx): the same steps; it has no title row of its own.
+    if (at.file && h?.live && WEB_DRIVE_DO.includes(what as WebDriveDo)) return drivePage(h, what as WebDriveDo, args, at.file, at.key);
+    return { ok: false, error: `${side ? `the ${side} pane` : "the viewer"} shows ${at.file ? "a file" : "nothing"}, not a web page${at.file && WEB_DRIVE_DO.includes(what as WebDriveDo) ? ' (a file\'s viewer or editor is part of the app\'s own window: pane: "app")' : ""}` };
+  }
   if (what === "browser") {
     if (url !== undefined && !isWebAddress(url)) return { ok: false, error: "url must be an http(s) address" };
     if (h) await h.act("browser", url);
@@ -198,7 +209,7 @@ let runs = 0;
 
 /** Act inside a page, then read it again (the noun's panes[].page carries it back). */
 async function drivePage(h: WebPaneHandle, what: WebDriveDo, a: DriveArgs, pageUrl: string, key: string): Promise<{ ok: boolean; note?: string; error?: string }> {
-  if (!h.drive || !h.read || !h.pick) return { ok: false, error: "this page's view can't be driven here" };
+  if (!h.drive || !h.read) return { ok: false, error: "this page's view can't be driven here" };
   try {
     if (what === "read") {
       await h.read();
@@ -206,6 +217,7 @@ async function drivePage(h: WebPaneHandle, what: WebDriveDo, a: DriveArgs, pageU
     }
     if (what === "select") {
       if (a.ref === undefined && a.text === undefined) {
+        if (!h.pick) return { ok: false, error: "Select is for web pages: with ref it takes an element of this page" };
         await h.pick(true);
         return { ok: true, note: "Select is on: Carl clicks an element on the page and it goes to the composer as a chip (Esc stops)" };
       }
@@ -241,6 +253,7 @@ async function runSteps(h: WebPaneHandle, steps: WebStep[], many: boolean): Prom
   const hold = `r${Date.now().toString(36)}-${++runs}`;
   const until = Date.now() + RUN_MAX.ms;
   const did: string[] = [];
+  const it = h.what ?? "page";
   let failed: string | null = null;
   for (const [i, s] of steps.entries()) {
     try {
@@ -249,14 +262,14 @@ async function runSteps(h: WebPaneHandle, steps: WebStep[], many: boolean): Prom
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
       const at = many ? `step ${i + 1} of ${steps.length} (${stepText(s)})` : stepText(s);
-      failed = e instanceof TookOver ? `Carl took over at ${at}: his own click or key in the page. The rest did not run; leave the page to him until he says so` : many ? `${at}: ${why}` : why;
+      failed = e instanceof TookOver ? `Carl took over at ${at}: his own click or key in the ${it}. The rest did not run; leave the ${it} to him until he says so` : many ? `${at}: ${why}` : why;
       break;
     }
   }
   await h.drive!({ op: "release" }).catch(() => undefined);
   const seen = await h.read!(true).then(() => "", (e: unknown) => ` (the page could not be read afterwards: ${e instanceof Error ? e.message : String(e)})`);
   const done = many ? did.map((d, i) => `${i + 1}. ${d}`).join("; ") : (did[0] ?? "");
-  if (failed) return { ok: false, error: `${failed}${many ? `. ${done ? `Done before it: ${done}` : "Nothing ran before it"}; the page now is in panes[].page` : ""}${seen}` };
+  if (failed) return { ok: false, error: `${failed}${many ? `. ${done ? `Done before it: ${done}` : "Nothing ran before it"}; the ${it} now is in ${h.what ? "app.page" : "panes[].page"}` : ""}${seen}` };
   return { ok: true, note: `${done}${seen}` };
 }
 
@@ -289,9 +302,10 @@ async function runStep(h: WebPaneHandle, s: WebStep, hold: string, until: number
   const placed = Object.keys(spot).length > 0;
   switch (s.do) {
     case "click":
-    case "doubleClick": {
+    case "doubleClick":
+    case "rightClick": {
       await glide(spot);
-      return String((await send({ op: "click", ...spot, ...(s.do === "doubleClick" ? { count: 2 } : {}) })).did ?? s.do);
+      return String((await send({ op: "click", ...spot, ...(s.do === "doubleClick" ? { count: 2 } : s.do === "rightClick" ? { button: 2 as const } : {}) })).did ?? s.do);
     }
     case "hover": {
       await glide(spot);

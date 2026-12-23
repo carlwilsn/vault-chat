@@ -223,6 +223,59 @@ test("a pane holds a web page: opened, read back with its address and title, nav
   await Layout({ action: "closePane" });
 });
 
+test("webPage in the app's own window (pane app) and in a vault HTML page: the same steps, each read back in its place", async () => {
+  const { registerWebPane, paneKey } = await import("../../src/webPane.ts");
+  const { appHandle } = await import("../../src/appDrive.ts");
+  const { seenOf } = await import("../../src/webDrive.ts");
+  const ops: string[] = [];
+  const real = { drive: appHandle.drive, read: appHandle.read };
+  let read = 0;
+  appHandle.drive = async (op) => (ops.push(op.op + ((op as { button?: number }).button ?? "")), op.op === "click" && (op as { ref?: string }).ref === "e9" ? { error: "only Carl presses that one" } : { did: `${op.op} done` });
+  // (The window's read, which the real handle keeps for the answer.)
+  const kept = await import("../../src/appDrive.ts");
+  appHandle.read = async () => void (read++, kept.keepAppSeen(seenOf({ text: "Files", elements: ['e1 treeitem "a.md"'] })));
+  try {
+    let r = await Layout({ action: "webPage", pane: "app", do: "read" });
+    assert.equal(r.ok, true, r.text);
+    assert.deepEqual(layoutOf(r.text).app.page.elements, ['e1 treeitem "a.md"']);
+    // Only that answer carries it.
+    assert.equal(layoutOf((await Layout({ action: "chatSidebar", open: false })).text).app, undefined);
+    r = await Layout({ action: "webPage", pane: "app", do: "steps", steps: [{ do: "rightClick", ref: "e1" }, { do: "click", ref: "e9" }, { do: "press", key: "Enter" }] });
+    assert.equal(r.ok, false);
+    assert.match(r.text, /step 2 of 3 \(click e9\): only Carl presses that one\. Done before it: 1\. click done; the window now is in app\.page/);
+    assert.deepEqual(ops.filter((o) => /click|key/.test(o)), ["click2", "click"]);
+    assert.equal(ops.at(-1), "release");
+    assert.equal(read, 2);
+    for (const w of ["back", "reload", "browser", "select"]) assert.match((await Layout({ action: "webPage", pane: "app", do: w })).text, /not the app's own window/);
+    assert.match((await Layout({ action: "openInPane", pane: "app", path: "a.md" })).text, /pane is "left" or "right"\./);
+  } finally {
+    Object.assign(appHandle, real);
+  }
+  // A vault page in its pane: driven through its own handle, read back in panes[].page; other files say where they are.
+  W("page.html", "<p>hi</p>");
+  useStore.setState({ currentFile: `${vault}/page.html`, currentContent: "<p>hi</p>", panes: [], activePaneId: null, splitDirection: null });
+  let r = await Layout({ action: "webPage", do: "click", text: "Go" });
+  assert.match(r.text, /shows a file, not a web page .*pane: "app"/);
+  const off = registerWebPane(paneKey(null), {
+    live: true,
+    act: async () => undefined,
+    drive: async (op) => ({ did: `${op.op} done` }),
+    read: async () => void S().setWebPage(`${vault}/page.html`, seenOf({ text: "hi", elements: ["e1 button \"Go\""] })),
+  });
+  try {
+    r = await Layout({ action: "webPage", do: "click", text: "Go" });
+    assert.equal(r.ok, true, r.text);
+    const p = layoutOf(r.text).panes[0];
+    assert.equal(p.file, "page.html");
+    assert.deepEqual(p.page.elements, ['e1 button "Go"']);
+    assert.match((await Layout({ action: "webPage", do: "back" })).text, /shows a file, not a web page/);
+    assert.match((await Layout({ action: "webPage", do: "select" })).text, /Select is for web pages/);
+  } finally {
+    off();
+    useStore.setState({ currentFile: null, currentContent: "" });
+  }
+});
+
 test("a public page is driven: read with refs, click / type / scroll / select through the pane's view, read back", async () => {
   const { registerWebPane, paneKey, setPickingPane } = await import("../../src/webPane.ts");
   const { driveScript, answerOf, seenOf, webStepOf, webStepsOf, keyName, pickContext, TEXT_MAX, ELEMENTS_MAX } = await import("../../src/webDrive.ts");

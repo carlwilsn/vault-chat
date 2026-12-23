@@ -251,7 +251,7 @@ export function readLayout(measure: () => Pick<HostLayout, "viewport" | "sizes">
   const content = (f: string, key: string) =>
     isWebAddress(f)
       ? { url: f, ...(s.webTitles[f] ? { title: s.webTitles[f] } : {}), ...(s.webPages[f] ? { page: s.webPages[f] } : {}), ...(isPicking(key) ? { picking: true } : {}), ...(barHiddenOf(key) ? { barHidden: true } : {}) }
-      : { file: relToVault(vault, f) };
+      : { file: relToVault(vault, f), ...(s.webPages[f]?.elements ? { page: s.webPages[f] } : {}) };
   // Two or more files: in place order (the tiles'), "left" and "right" the first two (src/tiles.ts tileAtSide).
   const inPlace = fileTilesInPlace().map((l) => s.panes.find((p) => p.id === l.content.paneId)).filter((p): p is (typeof s.panes)[number] => !!p);
   const panes: HostLayout["panes"] = split
@@ -282,8 +282,13 @@ export function readLayout(measure: () => Pick<HostLayout, "viewport" | "sizes">
     ...(s.webDownloads.length ? { downloads: s.webDownloads } : {}),
     ...(s.webSignedOut ? { sitesSignedOut: s.webSignedOut } : {}),
     ...(s.webBackground.length ? { background: s.webBackground } : {}),
+    // (A few seconds, so a layout pushed right behind the answer does not take it away.)
+    ...(appRead && Date.now() - Date.parse(appRead.at) < 5000 ? { app: { page: appRead } } : {}),
   };
 }
+
+/** The app's own window as this action's webPage {pane: "app"} read it: in its answer, gone with the next action. */
+let appRead: WebPageSeen | null = null;
 
 /** A web pane's tile has its title row hidden (src/tiles.ts setWebBar). */
 const barHiddenOf = (key: string) => !!findSlot(useTiles.getState().slots, tileOfPane(key === paneKey(null) ? null : key)?.id ?? null)?.barHidden;
@@ -381,9 +386,11 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
       return io.openInPane(path, op.pane);
     }
     case "webPage": {
-      if (op.pane !== undefined && !sideOk(op.pane)) return no(`pane is "left" or "right", not "${String((op as { pane?: unknown }).pane)}"`);
+      if (op.pane !== undefined && op.pane !== "app" && !sideOk(op.pane)) return no(`pane is "left", "right" or "app", not "${String((op as { pane?: unknown }).pane)}"`);
       if (op.pane !== undefined && op.id !== undefined) return no("webPage takes pane (a page on screen) or id (a page in the background), not both");
-      return webPageAct(op.do, op.pane, op.url, op);
+      const r = await webPageAct(op.do, op.pane, op.url, op);
+      if (op.pane === "app") appRead = (await import("./appDrive")).takeAppSeen();
+      return r;
     }
     case "split": {
       const s = st();
@@ -504,6 +511,7 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
 export async function applyLayoutOps(ops: LayoutOp[], io: LayoutIO): Promise<LayoutResult> {
   ensureTilesStarted();
   const results: LayoutOpResult[] = [];
+  if (ops.length) appRead = null;
   for (const op of ops) {
     let r: { ok: boolean; note?: string; error?: string };
     try {

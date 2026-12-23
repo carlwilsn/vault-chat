@@ -16,6 +16,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "./store";
 import { APP_VERSION } from "./debugLog";
 import { safeData } from "./logRedact";
+import { agentActs } from "./agentStep";
 
 const FLUSH_MS = 2000;
 const MAX_QUEUE = 500;
@@ -145,7 +146,7 @@ export function installClientEvents(): void {
     "keydown",
     (e) => {
       const k = shortcutOf(e);
-      if (k && !e.repeat) cev("key", { combo: k, where: (e.target as HTMLElement | null)?.closest?.(".cm-editor") ? "editor" : (e.target as HTMLElement | null)?.tagName?.toLowerCase() ?? null });
+      if (k && !e.repeat && !agentActs()) cev("key", { combo: k, where: (e.target as HTMLElement | null)?.closest?.(".cm-editor") ? "editor" : (e.target as HTMLElement | null)?.tagName?.toLowerCase() ?? null });
     },
     { capture: true },
   );

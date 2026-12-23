@@ -276,7 +276,7 @@ function SignInFlow({ onDone }: { onDone?: () => void }) {
   // The one click, before anything about terminals or tokens.
   if (auto && run.state !== "failed" && !pasteChosen) {
     return (
-      <div className="space-y-1.5" data-el="claude-signin-flow">
+      <div className="space-y-1.5" data-carl-only data-el="claude-signin-flow">
         {run.state === "running" ? (
           <>
             <p className="text-[11.5px] text-foreground/90" data-el="claude-signin-waiting">
@@ -284,23 +284,23 @@ function SignInFlow({ onDone }: { onDone?: () => void }) {
             </p>
             <div className="flex items-center gap-3 text-[10.5px] text-muted-foreground">
               {run.url && (
-                <button data-offer-exempt="the Claude sign-in: it handles a credential, kept out of the agent's reach on purpose" onClick={() => void openUrl(run.url!).catch(() => {})} className="underline hover:text-foreground" data-el="claude-signin-open-page">
+                <button data-carl-only data-offer-exempt="the Claude sign-in: it handles a credential, kept out of the agent's reach on purpose" onClick={() => void openUrl(run.url!).catch(() => {})} className="underline hover:text-foreground" data-el="claude-signin-open-page">
                   Browser didn't open? Open the sign-in page
                 </button>
               )}
-              <button data-offer-exempt="the Claude sign-in: it handles a credential, kept out of the agent's reach on purpose" onClick={() => void invoke("claude_signin_cancel").catch(() => {})} className="underline hover:text-foreground" data-el="claude-signin-cancel">
+              <button data-carl-only data-offer-exempt="the Claude sign-in: it handles a credential, kept out of the agent's reach on purpose" onClick={() => void invoke("claude_signin_cancel").catch(() => {})} className="underline hover:text-foreground" data-el="claude-signin-cancel">
                 Cancel
               </button>
             </div>
           </>
         ) : (
           <>
-            <Button data-offer-exempt="the Claude sign-in: it handles a credential, kept out of the agent's reach on purpose" size="sm" onClick={() => void signInHere()} data-el="claude-signin-auto">
+            <Button data-carl-only data-offer-exempt="the Claude sign-in: it handles a credential, kept out of the agent's reach on purpose" size="sm" onClick={() => void signInHere()} data-el="claude-signin-auto">
               {SIGN_IN_BUTTON}
             </Button>
             <p className="text-[10.5px] text-muted-foreground">
               Opens your browser: click Authorize there. Nothing to copy or paste.{" "}
-              <button data-offer-exempt="the Claude sign-in: it handles a credential, kept out of the agent's reach on purpose" onClick={() => setPasteChosen(true)} className="underline hover:text-foreground" data-el="claude-signin-paste-instead">
+              <button data-carl-only data-offer-exempt="the Claude sign-in: it handles a credential, kept out of the agent's reach on purpose" onClick={() => setPasteChosen(true)} className="underline hover:text-foreground" data-el="claude-signin-paste-instead">
                 Paste a token instead
               </button>
             </p>
@@ -312,11 +312,11 @@ function SignInFlow({ onDone }: { onDone?: () => void }) {
   }
 
   return (
-    <div className="space-y-1.5" data-el="claude-signin-flow">
+    <div className="space-y-1.5" data-carl-only data-el="claude-signin-flow">
       {run.state === "failed" && (
         <p className="text-[11px] text-amber-500/90 break-words" data-el="claude-signin-auto-failed">
           Couldn't sign in automatically: {run.why}.{" "}
-          <button data-offer-exempt="the Claude sign-in: it handles a credential, kept out of the agent's reach on purpose" onClick={() => void signInHere()} className="underline hover:text-foreground" data-el="claude-signin-retry">
+          <button data-carl-only data-offer-exempt="the Claude sign-in: it handles a credential, kept out of the agent's reach on purpose" onClick={() => void signInHere()} className="underline hover:text-foreground" data-el="claude-signin-retry">
             Try again
           </button>{" "}
           or paste a token:
@@ -329,7 +329,7 @@ function SignInFlow({ onDone }: { onDone?: () => void }) {
         <code className="font-mono text-[11.5px] px-2 py-1 rounded border border-border/60 select-all break-all" data-el="claude-signin-command">
           {command}
         </code>
-        <button data-offer-exempt="the Claude sign-in: it handles a credential, kept out of the agent's reach on purpose" onClick={copy} className="text-[10.5px] text-muted-foreground hover:text-foreground underline" data-el="claude-signin-copy">
+        <button data-carl-only data-offer-exempt="the Claude sign-in: it handles a credential, kept out of the agent's reach on purpose" onClick={copy} className="text-[10.5px] text-muted-foreground hover:text-foreground underline" data-el="claude-signin-copy">
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
@@ -344,9 +344,9 @@ function SignInFlow({ onDone }: { onDone?: () => void }) {
           onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => e.key === "Enter" && void save()}
           placeholder="sk-ant-oat01-…"
           className="font-mono text-[11.5px]"
-          data-el="claude-signin-token"
+          data-carl-only data-el="claude-signin-token"
         />
-        <Button data-offer-exempt="the Claude sign-in: it handles a credential, kept out of the agent's reach on purpose" size="sm" onClick={() => void save()} disabled={busy} data-el="claude-signin-save">
+        <Button data-carl-only data-offer-exempt="the Claude sign-in: it handles a credential, kept out of the agent's reach on purpose" size="sm" onClick={() => void save()} disabled={busy} data-el="claude-signin-save">
           {busy ? "Saving…" : SIGN_IN_BUTTON}
         </Button>
       </div>
@@ -359,7 +359,7 @@ function SignInFlow({ onDone }: { onDone?: () => void }) {
           ) : (
             <>
               There is no <code className="font-mono">claude</code> on this machine to run it with.{" "}
-              <button data-offer-exempt="the Claude sign-in: it handles a credential, kept out of the agent's reach on purpose" onClick={() => void getCli()} className="underline hover:text-foreground" data-el="claude-cli-get">
+              <button data-carl-only data-offer-exempt="the Claude sign-in: it handles a credential, kept out of the agent's reach on purpose" onClick={() => void getCli()} className="underline hover:text-foreground" data-el="claude-cli-get">
                 Get it
               </button>{" "}
               (about 350 MB, once).
@@ -394,7 +394,7 @@ export function ClaudeAccountLine() {
   // line, never a button that may be wrong a moment later.
   if (!known) {
     return (
-      <div className="text-[12px] text-muted-foreground" data-el="claude-account">
+      <div className="text-[12px] text-muted-foreground" data-carl-only data-el="claude-account">
         Checking your Claude sign-in…
       </div>
     );
@@ -413,12 +413,12 @@ export function ClaudeAccountLine() {
       if (err) setError(err);
     };
     return (
-      <div className="space-y-1" data-el="claude-account">
+      <div className="space-y-1" data-carl-only data-el="claude-account">
         <div className="flex items-center gap-2 text-[12px]">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden />
           <span className="text-foreground/90">Signed in to Claude</span>
           <span className="text-muted-foreground/50">·</span>
-          <button data-offer-exempt="the Claude sign-in: it handles a credential, kept out of the agent's reach on purpose" onClick={() => void out()} className="text-[11.5px] text-muted-foreground hover:text-foreground underline" data-el="claude-sign-out">
+          <button data-carl-only data-offer-exempt="the Claude sign-in: it handles a credential, kept out of the agent's reach on purpose" onClick={() => void out()} className="text-[11.5px] text-muted-foreground hover:text-foreground underline" data-el="claude-sign-out">
             Sign out
           </button>
         </div>
@@ -432,7 +432,7 @@ export function ClaudeAccountLine() {
   // the line itself says what to do about it.
   const refused = claudeTokenRefused();
   return (
-    <div className="space-y-1" data-el="claude-account">
+    <div className="space-y-1" data-carl-only data-el="claude-account">
       {refused && (
         <p className="text-[11px] text-amber-500/90" title={refused} data-el="claude-token-refused">
           Claude would not take the sign-in this box has. Sign in again.
@@ -454,7 +454,7 @@ export function ClaudeSignInPrompt({ surface }: { surface: SignInSurface }) {
   return (
     <div
       className="rounded-2xl border border-border bg-background px-3.5 py-3 space-y-2"
-      data-el="claude-signin-prompt"
+      data-carl-only data-el="claude-signin-prompt"
       data-surface={surface}
     >
       <p className="text-[12.5px] text-foreground/90">{SIGN_IN_LINE[surface]}</p>

@@ -8,6 +8,7 @@
 // What the DOM marks (the app's own markup): a chat message `data-message-id`, a note `data-note-id`, a file in the tree
 // `data-tree-path`, a chat in the list `data-chat`, a rendered file `data-file`, a plugin's mount `data-vc-plugin`.
 import { useStore } from "./store";
+import { agentActs } from "./agentStep";
 import { contextNow, setContextSource, type ContextFocus, type ContextItem, type ContextPatch, type ContextSelection } from "./sharedContext";
 
 export const THROTTLE_MS = 150;
@@ -98,11 +99,14 @@ export function startContextSource(publish: (p: ContextPatch) => void, doc: Docu
     lastSel = "dom";
     mark("sel");
   };
+  // (The agent's own steps in the window are not what Carl points at or is in.)
   const onOver = (e: Event) => {
+    if (agentActs()) return;
     hoverEl = e.target as Element | null;
     mark("hover");
   };
   const onFocus = (e: Event) => {
+    if (agentActs()) return;
     focusEl = e.target as Element | null;
     mark("focus");
   };

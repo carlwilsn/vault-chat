@@ -52,7 +52,7 @@ export function AskOptions({ options, live, chosen, onPick }: { options: AskOpti
     return (
       <div className="flex flex-wrap gap-1.5" data-el="ask-options" data-live={open ? "1" : "0"}>
         {shown.map((o) => (
-          <button data-offer-exempt="an AskUser answer card (left out of report 28: the agent's own question back to Carl)"
+          <button data-carl-only data-offer-exempt="an AskUser answer card (left out of report 28: the agent's own question back to Carl)"
             key={o.answer}
             onClick={() => go(o)}
             disabled={!open}
@@ -75,7 +75,7 @@ export function AskOptions({ options, live, chosen, onPick }: { options: AskOpti
   return (
     <div className="space-y-1.5" data-el="ask-options" data-live={open ? "1" : "0"}>
       {shown.map((o) => (
-        <button data-offer-exempt="an AskUser answer card (left out of report 28: the agent's own question back to Carl)"
+        <button data-carl-only data-offer-exempt="an AskUser answer card (left out of report 28: the agent's own question back to Carl)"
           key={o.answer}
           onClick={() => go(o)}
           disabled={!open}

@@ -8,6 +8,9 @@
 // used (real focus in a frame would take the keys he is typing in the chat, so in a frame that does not have it the
 // script keeps a focus of its own: vfocus). What a browser does by itself after a key or a click (insert the text, move
 // the caret, submit, follow a link, show :hover) the script does, since a made event has no such effect.
+// vault-chat's own window is driven by the same script (st.app, set by src/appDrive.ts): there his focus is in the same
+// document, so for the length of a run every focus() is virtual, and some controls refuse the agent (st.app.refuse).
+//
 // Not reached: the clipboard, a native select's open list, browser shortcuts, :focus styling, frames inside the page.
 //
 // Carl takes over with a click or a key of his own in the page: every step carries the run's id (hold), and after his
@@ -23,7 +26,8 @@ import { inputRecorderJs, SECRET_FIELD_JS } from "./pageInput";
 /** What the pane's view can be asked: one step of the drive script. */
 export type DriveOp =
   | { op: "read" }
-  | ({ op: "click"; count?: number } & Spot)
+  /** button 2: the right button (a menu of the page's own). */
+  | ({ op: "click"; count?: number; button?: 2 } & Spot)
   | { op: "type"; ref?: string; text?: string; value: string; enter?: boolean }
   | { op: "scroll"; ref?: string; by?: number | "top" | "bottom" }
   /** The pointer over a spot (an element's middle, or x, y in the page's view); down / up: a press there, its click on
@@ -57,6 +61,8 @@ export type WebPick = { url: string; ref: string; tag: string; label: string; te
 /** Caps: what one read may carry (token-cheap). */
 export const TEXT_MAX = 6000;
 export const ELEMENTS_MAX = 120;
+/** The app's own window has more on it than a page. */
+export const APP_ELEMENTS_MAX = 250;
 
 // The script in the page. Plain ES2017 in a string (not a bundled function: a minifier's helpers would not exist there).
 // It keeps its refs on window.__vcDrive (a page reload starts them over) and returns JSON text. `o` is the step.
@@ -64,6 +70,8 @@ const PAGE_JS = String.raw`
 var TEXT_MAX = __TEXT_MAX__, ELEMENTS_MAX = __ELEMENTS_MAX__;
 var w = window, d = document;
 var st = w.__vcDrive || (w.__vcDrive = { n: 0, byRef: new Map(), refOf: new WeakMap(), pick: null, stop: null });
+// vault-chat's own window: what the agent may not touch there (the reason, thrown), checked on the element itself.
+function may(el) { var why = st.app && st.app.refuse(el, !!st.btn); if (why) throw new Error(why); }
 function sq(s, n) { s = String(s == null ? "" : s).replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
 function ref(el) { var r = st.refOf.get(el); if (!r) { r = "e" + (++st.n); st.refOf.set(el, r); } st.byRef.set(r, el); return r; }
 var SEL = 'a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=treeitem],[role=switch],[role=textbox],[role=combobox],[role=searchbox],[contenteditable=""],[contenteditable=true],[onclick]';
@@ -126,17 +134,38 @@ function line(el) {
     else { var v = tag === "select" ? (el.selectedOptions && el.selectedOptions[0] ? el.selectedOptions[0].text : "") : el.isContentEditable ? el.innerText : el.value; if (v) s += ' = "' + sq(v, 60).replace(/"/g, "'") + '"'; }
   }
   if (el.disabled || el.getAttribute("aria-disabled") === "true") s += " (disabled)";
+  if (st.app && st.app.refuse(el, true)) s += " (Carl's own, not yours)";
   return s;
 }
 function read() {
   var all = controls();
   var vh = innerHeight, inView = [], below = [];
-  all.forEach(function (el) { var r = el.getBoundingClientRect(); (r.bottom > 0 && r.top < vh ? inView : below).push(el); });
+  all.forEach(function (el) { var r = el.getBoundingClientRect(); ((st.app ? onTop(el, r) : r.bottom > 0 && r.top < vh) ? inView : below).push(el); });
   var els = inView.concat(below);
+  if (st.app) return { url: location.href, title: d.title, text: seenText(), elements: els.slice(0, o.max).map(line), elementCount: els.length, view: { width: innerWidth, height: innerHeight } };
   var text = d.body ? String(d.body.innerText || "").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim() : "";
   return { url: location.href, title: d.title, text: text.slice(0, TEXT_MAX), textLength: text.length,
     elements: els.slice(0, ELEMENTS_MAX).map(line), elementCount: els.length,
     view: { width: innerWidth, height: innerHeight }, scroll: { y: Math.round(scrollY), max: Math.max(0, Math.round(((d.scrollingElement || d.documentElement || {}).scrollHeight || 0) - innerHeight)) } };
+}
+// The app's window is many panels, each scrolled on its own, and popups over them: what is on top now comes first.
+function onTop(el, r) {
+  var x = (Math.max(0, r.left) + Math.min(innerWidth, r.right)) / 2, y = (Math.max(0, r.top) + Math.min(innerHeight, r.bottom)) / 2;
+  if (r.width < 1 || r.height < 1 || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+  var h = topAt(x, y);
+  return !!h && (el.contains(h) || h.contains(el));
+}
+function seenText() {
+  var walk = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT), out = "", last = null, g = d.createRange(), n, p, r;
+  while (out.length < TEXT_MAX && (n = walk.nextNode())) {
+    p = n.parentElement;
+    if (!n.data.trim() || !p || /^(SCRIPT|STYLE)$/.test(p.tagName) || secret(p)) continue;
+    g.selectNodeContents(n); r = g.getBoundingClientRect();
+    if (!onTop(p, r)) continue;
+    var box = p.closest("div,p,li,button,tr,h1,h2,h3,h4,pre,label") || p;
+    out += (last ? (box === last ? " " : "\n") : "") + sq(n.data, 2000); last = box;
+  }
+  return out;
 }
 function find(o) {
   if (o.ref) { var el = st.byRef.get(String(o.ref)); if (el && el.isConnected) return el; throw new Error("no element " + o.ref + " on the page now (read it again)"); }
@@ -153,12 +182,14 @@ function said(el) { return line(el); }
 function click(o) {
   var at = spot(o), did = at.el ? said(at.el) : "";
   over(at);
+  if (o.button === 2) return { did: "right-clicked " + (did || "at " + Math.round(at.x) + ", " + Math.round(at.y) + ": " + said(at.hit)) + (rightClick(at) ? "" : " (nothing there has a menu of its own; the browser's is not opened)") };
   // (The second press of a double-click lands on what is there after the first.)
   for (var n = 1; n <= (o.count || 1); n++) { if (n > 1 && !at.el) at.hit = topAt(at.x, at.y) || at.hit; down(at, n); up(at, n); }
   return { did: (o.count === 2 ? "double-clicked " : "clicked ") + (did || "at " + Math.round(at.x) + ", " + Math.round(at.y) + ": " + said(at.hit)) };
 }
 function type(o) {
   var el = find(o), v = String(o.value == null ? "" : o.value);
+  may(el);
   el.scrollIntoView({ block: "center", inline: "nearest" });
   el.focus();
   var tag = el.tagName.toLowerCase(), away = virtual();
@@ -166,11 +197,13 @@ function type(o) {
     var opt = Array.prototype.slice.call(el.options).find(function (x) { return x.value === v || x.text.trim() === v; });
     if (!opt) throw new Error("no option " + v);
     el.value = opt.value; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true }));
+  } else if (el.editContext) {
+    key("Control+a"); insert(el, v);
   } else if (el.isContentEditable) {
-    d.execCommand("selectAll", false); d.execCommand("insertText", false, v);
+    if (st.app) getSelection().selectAllChildren(el); else exec("selectAll"); exec("insertText", false, v);
   } else {
     if (el.select) el.select();
-    if (away || !d.execCommand("insertText", false, v) || el.value !== v) {
+    if (away || !exec("insertText", false, v) || el.value !== v) {
       var proto = tag === "textarea" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       Object.getOwnPropertyDescriptor(proto, "value").set.call(el, v);
       el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -182,7 +215,12 @@ function type(o) {
   return { did: did };
 }
 function scroll(o) {
-  if (o.ref) { var el = find(o); el.scrollIntoView({ block: "center" }); return { did: "scrolled to " + said(el) }; }
+  // With a ref, by moves the panel that is in; in the app, whose window itself never scrolls, the one under the pointer.
+  var by = typeof o.by === "number" ? o.by : o.by === "top" ? -1e7 : o.by ? 1e7 : 0, c = st.cursor;
+  var el = o.ref ? find(o) : st.app && c ? topAt(c.x, c.y) : null;
+  if (o.ref && !by) { el.scrollIntoView({ block: "center" }); return { did: "scrolled to " + said(el) }; }
+  if (el) { var sc = scroller(el); if (!sc) throw new Error("nothing scrolls there"); sc.scrollBy(0, by || Math.round(sc.clientHeight * 0.8)); return { did: "scrolled to " + Math.round(sc.scrollTop) + " of " + (sc.scrollHeight - sc.clientHeight) }; }
+  if (st.app) throw new Error("say where: scroll needs a ref in the panel to scroll");
   if (o.by === "top") scrollTo(0, 0); else if (o.by === "bottom") scrollTo(0, d.documentElement.scrollHeight);
   else scrollBy(0, typeof o.by === "number" ? o.by : Math.round(innerHeight * 0.8));
   return { did: "scrolled to " + Math.round(scrollY) };
@@ -197,30 +235,37 @@ function describe(el) {
 // Real focus belongs to Carl: in a frame that does not have it (he is in the chat, or another tile), el.focus() would
 // take his keys. There the page is told an element has focus (activeElement, hasFocus, the focus events) and nothing
 // moves outside it. It ends when he really goes into the page.
-function virtual() { return w !== w.top && !(st.has ? st.has.call(d) : d.hasFocus()); }
+// In the app's own window (st.app) his focus is in this very document: virtual for as long as the guard is on.
+function virtual() { return st.app ? !!st.has : w !== w.top && !(st.has ? st.has.call(d) : d.hasFocus()); }
 function vfocus(el) {
   var was = st.vf && st.vf.isConnected ? st.vf : null;
   if (was === el) return;
   function say(x, t, b, rel) { x.dispatchEvent(new FocusEvent(t, { bubbles: b, composed: true, relatedTarget: rel })); }
+  var step = w.__vcAgentStep;
+  w.__vcAgentStep = 1;
   st.vf = el;
   if (was) { say(was, "blur", false, el); say(was, "focusout", true, el); }
   if (el) { say(el, "focus", false, was); say(el, "focusin", true, was); }
+  w.__vcAgentStep = step;
 }
 function guard() {
-  if (st.has || w === w.top) return;
+  if (st.has || (w === w.top && !st.app)) return;
   var P = HTMLElement.prototype, f = P.focus, b = P.blur, fields = [HTMLInputElement.prototype, HTMLTextAreaElement.prototype], sel = fields.map(function (F) { return F.select; });
   st.has = d.hasFocus;
+  st.real = { focus: f, blur: b };
   st.unguard = function () { if (!st.has) return; P.focus = f; P.blur = b; fields.forEach(function (F, i) { F.select = sel[i]; }); delete d.hasFocus; delete d.activeElement; st.has = null; st.vf = null; };
   P.focus = function (x) { if (virtual()) { if (focusable(this)) vfocus(this); return; } return f.call(this, x); };
   P.blur = function () { if (virtual()) { if (st.vf === this) vfocus(null); return; } return b.call(this); };
   // (select() takes the real focus too.)
   fields.forEach(function (F, i) { F.select = function () { if (virtual() && text(this)) { this.focus(); this.setSelectionRange(0, this.value.length); return; } return sel[i].call(this); }; });
-  d.hasFocus = function () { return !!st.vf || st.has.call(d); };
-  Object.defineProperty(d, "activeElement", { configurable: true, get: function () { return st.vf && st.vf.isConnected ? st.vf : Object.getOwnPropertyDescriptor(Document.prototype, "activeElement").get.call(d); } });
-  if (!st.gone) ["focus", "pointerdown"].forEach(function (t) { w.addEventListener(t, st.gone = function (e) { if (e.isTrusted) st.unguard(); }, true); });
+  // (In the app only the agent's own step is told so: between steps the app sees where Carl's focus is.)
+  function told() { return st.vf && st.vf.isConnected && (!st.app || st.app.on) ? st.vf : null; }
+  d.hasFocus = function () { return !!told() || st.has.call(d); };
+  Object.defineProperty(d, "activeElement", { configurable: true, get: function () { return told() || Object.getOwnPropertyDescriptor(Document.prototype, "activeElement").get.call(d); } });
+  if (!st.gone && !st.app) ["focus", "pointerdown"].forEach(function (t) { w.addEventListener(t, st.gone = function (e) { if (e.isTrusted) st.unguard(); }, true); });
 }
 function focusable(el) { return !el.disabled && (el.tabIndex >= 0 || el.hasAttribute("tabindex") || el.isContentEditable && !(el.parentElement && el.parentElement.isContentEditable)); }
-function active() { var a = d.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a || d.body; }
+function active() { var a = st.app ? (st.vf && st.vf.isConnected ? st.vf : d.body) : d.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a || d.body; }
 
 // The run (hold): the sign that the agent is here, and Carl's own click or key, which ends it.
 function held(id) {
@@ -232,12 +277,14 @@ function held(id) {
       st.watch = function (e) {
         if (!e.isTrusted || !st.hold) return;
         if (e.type === "pointermove") { hoverMark(null); return; }
-        st.took = st.hold; release("You have it");
+        st.take();
       };
       ["pointerdown", "keydown", "pointermove"].forEach(function (t) { w.addEventListener(t, st.watch, true); });
     }
   }
-  sign("Claude is using this page \u00b7 click or type to take over");
+  // (Also called by the app when he clicks or types in a frame of its window.)
+  st.take = function () { if (st.hold) { st.took = st.hold; release("You have it"); } };
+  sign("Claude is using this " + (st.app ? "window" : "page") + " \u00b7 click or type to take over");
   clearTimeout(st.idle);
   st.idle = setTimeout(function () { release(); }, 6000);
 }
@@ -263,6 +310,7 @@ function release(say) {
   if (say) sign(say);
   if (st.sign) st.signT = setTimeout(function () { if (st.sign) st.sign.style.opacity = "0"; }, say ? 1200 : 0);
   if (st.cursor) { st.cursor.dot.style.opacity = "0"; st.cursor.ring.style.opacity = "0"; }
+  if (st.app) st.app.released(!!say);
 }
 
 // Where: an element's middle, or a point of the view. hit: what is there, as a click finds it.
@@ -275,11 +323,14 @@ function spot(o) {
     var x = (Math.max(0, r.left) + Math.min(innerWidth, r.right)) / 2, y = (Math.max(0, r.top) + Math.min(innerHeight, r.bottom)) / 2, h = topAt(x, y);
     // Something lies over it (or it wraps, so its middle is not its own): the element itself takes the click.
     if (!h || !(el.contains(h) || (el.getRootNode() !== d && el.getRootNode().contains(h)))) h = el;
+    if (o.op !== "over" && o.op !== "drag") may(h);
     return { x: x, y: y, el: el, hit: h, rect: r };
   }
   if (typeof o.x !== "number" || typeof o.y !== "number") throw new Error("say where: ref, text, or x and y");
   if (o.x < 0 || o.y < 0 || o.x >= innerWidth || o.y >= innerHeight) throw new Error("the point " + Math.round(o.x) + ", " + Math.round(o.y) + " is outside the page's view (" + innerWidth + " x " + innerHeight + ")");
-  return { x: o.x, y: o.y, hit: topAt(o.x, o.y) || d.documentElement };
+  var hit = topAt(o.x, o.y) || d.documentElement;
+  if (o.op !== "over" && o.op !== "drag") may(hit);
+  return { x: o.x, y: o.y, hit: hit };
 }
 
 // The pointer. Its id is one no real pointer has, so a page's setPointerCapture(e.pointerId) works on it (kept here) and
@@ -341,9 +392,18 @@ function select(a, b) {
   if (text(b.n)) { if (a.n === b.n) b.n.setSelectionRange(Math.min(a.i, b.i), Math.max(a.i, b.i), a.i > b.i ? "backward" : "forward"); return; }
   if (!text(a.n)) getSelection().setBaseAndExtent(a.n, a.i, b.n, b.i);
 }
+// Down and up with the right button, then the menu's own event. True: the page answered it with a menu.
+function rightClick(at) {
+  var el = at.hit, x = { button: 2, buttons: 2 }, u = { button: 2, buttons: 0 };
+  may(el); pulse();
+  if (fire(el, "pointerdown", at, x)) fire(el, "mousedown", at, x);
+  fire(el, "pointerup", at, u); fire(el, "mouseup", at, u); fire(el, "auxclick", at, u);
+  return !fire(el, "contextmenu", at, u);
+}
 function down(at, count) {
   capture();
   var el = at.hit;
+  may(el);
   if (el.closest && el.closest(":disabled")) throw new Error(said(el.closest(":disabled")) + " can't be clicked: it is disabled");
   st.btn = { hit: el };
   pulse();
@@ -365,6 +425,7 @@ function down(at, count) {
   }
 }
 function up(at, count) {
+  may(at.hit);
   var b = st.btn || { hit: at.hit }, el = st.cap || at.hit, dd = b.dnd;
   if (dd) { if (dd.ok) dnd(at.hit, "drop", at); dnd(dd.src, "dragend", at); st.btn = null; st.cap = null; return; }
   st.btn = null;
@@ -417,22 +478,49 @@ function keyInit(k, m) {
   else if (PUNCT[k]) { code = PUNCT[k][0]; n = PUNCT[k][1]; }
   return { key: k, code: code, keyCode: n, which: n, bubbles: true, cancelable: true, composed: true, view: w, ctrlKey: !!m.Control, shiftKey: !!m.Shift, altKey: !!m.Alt, metaKey: !!m.Meta };
 }
+// The browser's own editing goes where the real caret is. In the app that may be Carl's (his draft): only once the caret
+// and the focus are really in the agent's editor, for this step, else nothing is typed.
+function exec(cmd, ui, v) {
+  if (st.app) {
+    var el = active(), n = getSelection().anchorNode;
+    if (!el.isContentEditable || !n || !el.contains(n)) throw new Error("the caret could not be put there: nothing was typed");
+    st.real.focus.call(el, { preventScroll: true });
+    if (!getSelection().anchorNode || !el.contains(getSelection().anchorNode) || !st.app.inside(el)) throw new Error("the caret could not be put there: nothing was typed");
+  }
+  return d.execCommand(cmd, ui || false, v);
+}
+// An editor on the browser's EditContext (Monaco): the text goes to that, told as the browser tells it.
+function update(el, a, b, t) {
+  var c = el.editContext, at = a + t.length;
+  c.updateText(a, b, t); c.updateSelection(at, at);
+  c.dispatchEvent(new TextUpdateEvent("textupdate", { updateRangeStart: a, updateRangeEnd: b, text: t, selectionStart: at, selectionEnd: at }));
+}
+function writable(el) { return text(el) || el.isContentEditable || !!el.editContext || el.tagName === "INPUT"; }
 function insert(el, t) {
+  may(el);
+  if (el.editContext) { var c = el.editContext; update(el, Math.min(c.selectionStart, c.selectionEnd), Math.max(c.selectionStart, c.selectionEnd), t); return; }
   if (text(el)) {
     if (el.readOnly || el.disabled) return;
-    if (!virtual() && d.execCommand("insertText", false, t)) return;
+    if (!virtual() && exec("insertText", false, t)) return;
     if (!el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType: "insertText", data: t }))) return;
     el.setRangeText(t, el.selectionStart, el.selectionEnd, "end");
     el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: t }));
-  } else if (el.isContentEditable) d.execCommand("insertText", false, t);
+  } else if (el.isContentEditable) exec("insertText", false, t);
   else if (el.tagName === "INPUT" && "value" in el && /^(email|number)$/.test(el.type)) {
     // These give no caret: at the end.
-    if (!virtual() && d.execCommand("insertText", false, t)) return;
+    if (!virtual() && exec("insertText", false, t)) return;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, el.value + t);
     el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText", data: t }));
   }
 }
 function erase(el, fwd, word) {
+  may(el);
+  if (el.editContext) {
+    var c = el.editContext, s = Math.min(c.selectionStart, c.selectionEnd), e = Math.max(c.selectionStart, c.selectionEnd);
+    if (s === e) { if (fwd) e = Math.min(c.text.length, e + 1); else s = Math.max(0, s - 1); }
+    if (s < e) update(el, s, e, "");
+    return;
+  }
   if (text(el)) {
     if (el.readOnly || el.disabled) return;
     var a = el.selectionStart, b = el.selectionEnd, v = el.value;
@@ -443,7 +531,7 @@ function erase(el, fwd, word) {
     el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: fwd ? "deleteContentForward" : "deleteContentBackward" }));
   } else if (el.isContentEditable) {
     if (word && getSelection().isCollapsed) getSelection().modify("extend", fwd ? "forward" : "backward", "word");
-    d.execCommand(fwd ? "forwardDelete" : "delete");
+    exec(fwd ? "forwardDelete" : "delete");
   } else if (el.tagName === "INPUT" && /^(email|number)$/.test(el.type)) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, fwd ? el.value : el.value.slice(0, -1));
     el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "deleteContentBackward" }));
@@ -464,6 +552,7 @@ function moveCaret(el, k, m) {
 }
 function caretEnd() {
   var el = active();
+  if (el.editContext) { key("Control+End"); return; }
   if (text(el)) el.setSelectionRange(el.value.length, el.value.length);
   else if (el.isContentEditable) { var s = getSelection(); s.selectAllChildren(el); s.collapseToEnd(); }
 }
@@ -481,6 +570,9 @@ function key(combo) {
   parts.forEach(function (p) { m[p] = 1; });
   if (m.Shift && /^[a-z]$/.test(k)) k = k.toUpperCase();
   var el = active(), i = keyInit(k, m), mod = m.Control || m.Meta || m.Alt, did = "";
+  may(el);
+  var no = st.app && st.app.refuseKey(i);
+  if (no) throw new Error(no);
   var mods = ["Control", "Shift", "Alt", "Meta"].filter(function (x) { return m[x]; });
   mods.forEach(function (x) { el.dispatchEvent(new KeyboardEvent("keydown", { key: x, code: x + "Left", keyCode: { Control: 17, Shift: 16, Alt: 18, Meta: 91 }[x], bubbles: true, cancelable: true, composed: true, view: w })); });
   var go = el.dispatchEvent(new KeyboardEvent("keydown", i));
@@ -492,7 +584,7 @@ function key(combo) {
 }
 // What a browser does by itself with a key the page let through: this script is the keyboard here, it binds nothing.
 function byDefault(el, k, m, mod) {
-  var ed = el.isContentEditable, field = ed || text(el) || el.tagName === "INPUT" && /^(email|number)$/.test(el.type);
+  var ed = el.isContentEditable, field = ed || text(el) || !!el.editContext || el.tagName === "INPUT" && /^(email|number)$/.test(el.type);
   if ((m.Control || m.Meta) && !m.Alt && k.length === 1) return command(el, k.toUpperCase(), m, ed, field);
   if (DEFAULTS[k]) return DEFAULTS[k](el, m, mod);
   if (field) {
@@ -502,23 +594,24 @@ function byDefault(el, k, m, mod) {
 }
 function command(el, K, m, ed, field) {
   if (K === "A") { if (text(el)) el.select(); else getSelection().selectAllChildren(ed ? el : d.body); }
-  else if (field && /^[ZY]$/.test(K)) d.execCommand(K === "Y" || m.Shift ? "redo" : "undo");
+  else if (field && /^[ZY]$/.test(K)) { if (st.app && !ed) return "pressed Control+" + K + " (undo in a plain field is not reached here)"; exec(K === "Y" || m.Shift ? "redo" : "undo"); }
   else if (/^[CXV]$/.test(K)) return "pressed " + (m.Control ? "Control+" : "Meta+") + K + " (the page saw it; the clipboard is not reached)";
 }
+function scroller(s) { for (; s && s !== d.body; s = s.parentElement) if (s.scrollHeight > s.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(s).overflowY)) return s; return null; }
 function scrollKey(el, k, m) {
   var page = innerHeight * 0.9, by = { ArrowDown: 40, ArrowUp: -40, PageDown: page, PageUp: -page, " ": m.Shift ? -page : page, Home: -1e7, End: 1e7 }[k];
   if (!by) return;
-  for (var s = el; s && s !== d.body; s = s.parentElement) if (s.scrollHeight > s.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(s).overflowY)) { s.scrollBy(0, by); return; }
-  scrollBy(0, by);
+  (scroller(el) || w).scrollBy(0, by);
 }
 function eraseKey(fwd) {
-  return function (el, m, mod) { if (text(el) || el.isContentEditable || el.tagName === "INPUT") erase(el, fwd, mod); };
+  return function (el, m, mod) { if (writable(el)) erase(el, fwd, mod); };
 }
 var DEFAULTS = {
   Enter: function (el, m, mod) {
     var tag = el.tagName;
-    if (tag === "TEXTAREA") { if (!mod) insert(el, "\n"); }
-    else if (el.isContentEditable) { if (!mod) d.execCommand(m.Shift ? "insertLineBreak" : "insertParagraph"); }
+    if (el.editContext) { if (!mod) el.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType: m.Shift ? "insertLineBreak" : "insertParagraph" })); }
+    else if (tag === "TEXTAREA") { if (!mod) insert(el, "\n"); }
+    else if (el.isContentEditable) { if (!mod) exec(m.Shift ? "insertLineBreak" : "insertParagraph"); }
     else if (/^(BUTTON|A|SUMMARY)$/.test(tag)) el.click();
     else if (tag === "INPUT") { if (/^(button|submit|reset)$/.test(el.type)) el.click(); else return submit(el); }
   },
@@ -532,14 +625,14 @@ var DEFAULTS = {
   Delete: eraseKey(true),
   " ": function (el, m, mod) {
     if (mod) return;
-    if (text(el) || el.isContentEditable) insert(el, " ");
+    if (text(el) || el.isContentEditable || el.editContext) insert(el, " ");
     else if (/^(BUTTON|SUMMARY|INPUT)$/.test(el.tagName)) el.click();
     else scrollKey(el, " ", m);
   }
 };
 function write(c) {
   var el = active();
-  if (!(text(el) || el.isContentEditable || el.tagName === "INPUT")) throw new Error("nothing to write in has the caret: click a field first, or say which (ref or text)");
+  if (!writable(el)) throw new Error("nothing to write in has the caret: click a field first, or say which (ref or text)");
   if (c === "\n") { key("Enter"); return; }
   // A letter past the keyboard's (an accent, an emoji) comes in as text, as from an input method.
   if (c.length === 1 && c.charCodeAt(0) < 127) key(/[A-Z]/.test(c) ? "Shift+" + c : c);
@@ -613,6 +706,7 @@ try {
   else if (o.op === "read") out = read();
   // The agent's own step: the input recorder (src/pageInput.ts) marks what it does by: "agent", not Carl's.
   else if (/^(click|type|down|up|key|write)$/.test(o.op)) {
+    var step = w.__vcAgentStep;
     w.__vcAgentStep = 1;
     try {
       if (o.op === "click") out = click(o);
@@ -621,7 +715,7 @@ try {
       else if (o.op === "up") { var u = spot(o); up(u, 1); out = { did: said(u.hit) }; }
       else if (o.op === "key") out = { did: key(o.key) || "pressed " + o.key };
       else { write(o.char); out = { did: "wrote" }; }
-    } finally { w.__vcAgentStep = 0; }
+    } finally { w.__vcAgentStep = step || 0; }
   }
   else if (o.op === "over" || o.op === "drag") { var m = spot(o); over(m, o.op === "drag"); out = { did: said(m.el || m.hit) }; }
   else if (o.op === "caretEnd") { caretEnd(); out = { did: "caret at the end" }; }
@@ -645,6 +739,14 @@ return JSON.stringify(out);
 export function driverJs(): string {
   return `function(o){${PAGE_JS.replace("__TEXT_MAX__", () => String(TEXT_MAX)).replace("__ELEMENTS_MAX__", () => String(ELEMENTS_MAX)).replace("__SECRET__", () => SECRET_FIELD_JS)}}`;
 }
+
+/** Carl's own click or key in a frame of the app, told to the app (at most every 300 ms, nothing of what it was): it ends
+ *  a run in the app's own window (src/appDrive.ts), which can't see into the frame. `post` sends the message up. */
+export const HAND_JS = (post: string) => `(function(){var n=0;["pointerdown","keydown"].forEach(function(t){addEventListener(t,function(e){var a=Date.now();if(e.isTrusted&&a-n>300){n=a;${post}({vcHand:1})}},true)})})();`;
+
+/** In a vault page's head (src/pageHead.ts): the app's steps, run only for the app's own window. The script comes with
+ *  the first step the page has none for (need), so a page nobody drives carries only this. */
+export const PAGE_DRIVE_BRIDGE = `<script>(function(){var P=window.parent,D=null;if(P===window)return;addEventListener("message",function(e){var q=e.data&&e.data.vcDrive;if(!q||e.source!==P||!q.op||typeof q.op!=="object")return;e.stopImmediatePropagation();if(q.js)D=(0,eval)("("+q.js+")");P.postMessage({vcDriven:String(q.id),answer:D?D(q.op):null,need:!D},"*")},true);${HAND_JS('(function(m){P.postMessage(m,"*")})')}})();</script>`;
 
 /** The script for one step, ready for web_embed_eval: an expression whose value is the step's answer as JSON text. */
 export function driveScript(op: DriveOp & { hold?: string }): string {
@@ -680,9 +782,9 @@ export function answerText(raw: unknown): string | null {
 const str = (x: unknown, n: number) => String(x ?? "").slice(0, n);
 
 /** A read as the workspace noun shows it (panes[].page), bounded again: the page is not trusted to keep the caps. */
-export function seenOf(a: Record<string, unknown>): WebPageSeen {
+export function seenOf(a: Record<string, unknown>, max = ELEMENTS_MAX): WebPageSeen {
   const text = str(a.text, TEXT_MAX);
-  const elements = Array.isArray(a.elements) ? a.elements.slice(0, ELEMENTS_MAX).map((e) => str(e, 240)) : [];
+  const elements = Array.isArray(a.elements) ? a.elements.slice(0, max).map((e) => str(e, 240)) : [];
   const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? Math.max(0, Math.round(x)) : 0);
   const sc = (a.scroll ?? {}) as { y?: unknown; max?: unknown };
   const vw = (a.view ?? {}) as { width?: unknown; height?: unknown };
@@ -708,7 +810,7 @@ export function pickOf(p: unknown, pane: string): WebPick | null {
 
 /** What the agent asks for, one step (box:workspace webPage: a do of its own, or one of `steps`). */
 export type WebStep =
-  | ({ do: "click" | "doubleClick" | "hover" } & Spot)
+  | ({ do: "click" | "doubleClick" | "rightClick" | "hover" } & Spot)
   | ({ do: "drag"; to: Spot } & Spot)
   | ({ do: "type"; value: string; enter?: boolean } & Spot)
   /** Typed key by key at the caret, at a person's pace (speed: characters a second); a spot is clicked first. */
@@ -718,7 +820,7 @@ export type WebStep =
   /** ms, or until the page shows text (ms: how long at most). */
   | { do: "wait"; ms: number; text?: string };
 export type WebStepDo = WebStep["do"];
-export const WEB_STEP_DO: readonly WebStepDo[] = ["click", "doubleClick", "hover", "drag", "type", "write", "press", "scroll", "wait"];
+export const WEB_STEP_DO: readonly WebStepDo[] = ["click", "doubleClick", "rightClick", "hover", "drag", "type", "write", "press", "scroll", "wait"];
 /** A run's bounds: how many steps, and how long it may take (the box waits this long for the answer). */
 export const RUN_MAX = { steps: 60, ms: 90_000 } as const;
 const WRITE_SPEED = 20;

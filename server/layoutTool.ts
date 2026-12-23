@@ -121,7 +121,8 @@ function parseOps(a: Record<string, unknown>): Op[] | string {
     // pane: needed to put a file in a pane; left out of a page (in place of the active pane's), of a closePane with no
     // split (the one file or page) and of webPage (the active pane's page).
     if (action === "closePane" || action === "openInPane" || action === "webPage") {
-      if (o.pane !== undefined && o.pane !== "left" && o.pane !== "right") return `${action}: pane is "left" or "right".`;
+      // (webPage: also "app", the app's own window: src/appDrive.ts.)
+      if (o.pane !== undefined && o.pane !== "left" && o.pane !== "right" && !(action === "webPage" && o.pane === "app")) return `${action}: pane is "left" or "right"${action === "webPage" ? ', or "app" (the app\'s own window)' : ""}.`;
       if (o.pane !== undefined) op.pane = o.pane;
     }
     if (action === "openInPane") {
@@ -138,6 +139,7 @@ function parseOps(a: Record<string, unknown>): Op[] | string {
     if (action === "webPage") {
       if (!PAGE_DO.includes(String(o.do))) return `webPage needs do: ${PAGE_DO.join(", ")}.`;
       op.do = o.do;
+      if (o.pane === "app" && ["back", "forward", "reload", "browser", "select"].includes(String(o.do))) return `webPage: ${String(o.do)} is for a web page, not the app's own window (pane: "app").`;
       if (o.id !== undefined) {
         if (typeof o.id !== "string" || !o.id.trim()) return "webPage's id is a background page's, from layout.background.";
         if (o.pane !== undefined) return "webPage takes pane (a page on screen) or id (a page in the background), not both.";

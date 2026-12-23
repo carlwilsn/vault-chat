@@ -30,6 +30,7 @@ import { LAPTOP_IDLE_MS, startAttentionBeat, type AttentionBeat } from "./attent
 import { invoke } from "@tauri-apps/api/core";
 import { imageMime } from "./imageMime";
 import { vlog } from "./debugLog";
+import { agentActs } from "./agentStep";
 import { projectForSend } from "./projects";
 import { useStore, type ChatAttachment, type ChatMessage, type FileUpload, type LiveTool } from "./store";
 import { readBoxConfig, boxSyncNow } from "./vaultSync";
@@ -1340,6 +1341,8 @@ export const newChatTriesNow = () => newChatTries();
 
 export async function boxSend(opts: { text: string; contextPreamble?: string; attachments?: ChatAttachment[]; uploads?: FileUpload[]; convId?: string | null }): Promise<boolean> {
   if (!boxChatOn() || !session) return false;
+  // Nothing the agent does in the window sends as Carl, whatever control it came through (src/appDrive.ts refuses the known ones).
+  if (agentActs()) return false;
   const sess = session;
   const s = useStore.getState();
   const vault = s.vaultPath!;
@@ -1518,7 +1521,7 @@ export async function boxRetry(conv: string | null): Promise<boolean> {
 
 /** Answer a question the box's agent asked (AskUser). False = not box mode. */
 export async function boxAnswer(convId: string, text: string): Promise<boolean> {
-  if (!boxChatOn() || !session) return false;
+  if (!boxChatOn() || !session || agentActs()) return false;
   const sess = session;
   const clientId = newClientId();
   sess.addOutgoing(convId, { id: clientId, text });
