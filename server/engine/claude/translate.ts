@@ -624,15 +624,22 @@ export class ClaudeTranslator {
   private workerNotice(m: any): Emit[] {
     const taskId = String(m.task_id ?? "");
     const status = String(m.status ?? "");
-    const summary = String(m.summary ?? "");
+    // In the live stream `summary` is the worker's own report: its words say nothing about its state ("the 2 background
+    // workers are still running" in a final report was read as an interim notice, and a finished worker called dead,
+    // 12-22). Only Claude Code's own sentence about it does; else its live background work says it
+    // waits, unless the report is marked as the final one (2.1.356; 2.1.276 has no mark).
+    const said = String(m.summary ?? "");
+    const summary = /^Agent "[\s\S]*" ([^"]*)$/.exec(said)?.[1] ?? (said.startsWith("This agent has not reported yet: ") ? said : "");
+    const report = m.summary_is_report === true;
     // Its final report ends it; an interim "not reported yet" keeps it live. Before the
     // ambient check: a task that ended is over whatever its notice is flagged as.
     if (finalNotice(status, summary)) this.running.delete(taskId);
-    const kind = noticeKind(status, summary, m.reason);
-    if (taskId && kind) this.views.set(taskId, { status: kind === "interim" ? "interim" : kind === "finished" ? "completed" : kind === "failed" ? "failed" : "stopped", at: Date.now(), ...(m.reason ? { reason: String(m.reason) } : {}), ...(kind === "finished" && /\bfinished\s*$/.test(summary) ? { final: true } : {}) });
+    let kind = noticeKind(status, summary, m.reason);
+    if (taskId && kind) this.views.set(taskId, { status: kind === "interim" ? "interim" : kind === "finished" ? "completed" : kind === "failed" ? "failed" : "stopped", at: Date.now(), ...(m.reason ? { reason: String(m.reason) } : {}), ...(kind === "finished" && (report || /\bfinished\s*$/.test(summary)) ? { final: true } : {}) });
     if (kind === "finished") this.workerViews(); // its own background work still running: interim, not done
+    if (this.views.get(taskId)?.status === "interim") kind = "interim";
     if (m.ambient || m.skip_transcript || this.silent.has(taskId)) return [];
-    const text = workerNoticeText(this.tasks.get(taskId) ?? "", status, summary, m.reason);
+    const text = workerNoticeText(this.tasks.get(taskId) || said, status, kind === "interim" ? "waiting on its own background work" : summary, m.reason);
     const key = `${taskId}\n${text}`;
     if (!text || this.noticed.has(key)) return [];
     this.noticed.add(key);

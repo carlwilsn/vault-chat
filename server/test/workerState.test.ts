@@ -191,4 +191,40 @@ describe("the translator's view of a worker's own background work", () => {
     t.step(sys({ subtype: "task_notification", task_id: "w1", status: "completed", summary: "some new wording" }) as any);
     expect(t.workerViews()[0]).toMatchObject({ children: 1, view: { status: "interim" } });
   });
+  // Claude Code 2.1.356's own stream for this (captured 12-22), ids shortened, the reports as that worker wrote them.
+  const waits = () => [
+    sys({ subtype: "background_tasks_changed", tasks: [{ task_id: "w1", task_type: "local_agent", description: "Ship the fix" }] }),
+    sys({ subtype: "task_started", task_id: "w1", tool_use_id: "t1", description: "Ship the fix", is_backgrounded: true, task_type: "local_agent" }),
+    sys({ subtype: "background_tasks_changed", tasks: [{ task_id: "w1", task_type: "local_agent", description: "Ship the fix" }, { task_id: "b1", task_type: "local_bash", description: "wait", parent_task_id: "w1" }] }),
+    sys({ subtype: "task_started", task_id: "b1", owned_by_subagent: true, tool_use_id: "t2", description: "wait", parent_task_id: "w1", task_type: "local_bash" }),
+    sys({ subtype: "task_updated", task_id: "w1", patch: { status: "completed" } }),
+    sys({ subtype: "task_notification", task_id: "w1", tool_use_id: "t1", status: "completed", summary: "It is not on the box yet; I will confirm when it lands." }),
+    sys({ subtype: "background_tasks_changed", tasks: [{ task_id: "b1", task_type: "local_bash", description: "wait", parent_task_id: "w1" }], waiting_task_ids: ["w1"] }),
+    sys({ subtype: "task_updated", task_id: "b1", patch: { status: "completed" } }),
+    sys({ subtype: "task_notification", task_id: "b1", owned_by_subagent: true, tool_use_id: "t2", status: "completed", summary: 'Background command "wait" completed (exit code 0)' }),
+    sys({ subtype: "background_tasks_changed", tasks: [], waiting_task_ids: ["w1"] }),
+  ];
+  const goesOn = (marked: boolean) => [
+    sys({ subtype: "background_tasks_changed", tasks: [{ task_id: "w1", task_type: "local_agent", description: "Ship the fix" }] }),
+    sys({ subtype: "task_started", task_id: "w1", tool_use_id: "t1", description: "Ship the fix", is_backgrounded: true, task_type: "local_agent" }),
+    sys({ subtype: "task_updated", task_id: "w1", patch: { status: "completed" } }),
+    sys({ subtype: "task_notification", task_id: "w1", tool_use_id: "t1", status: "completed", summary: "The server is healthy and the 2 background workers are still running.", ...(marked ? { summary_is_report: true } : {}) }),
+    sys({ subtype: "background_tasks_changed", tasks: [] }),
+  ];
+  it.each([["in one server", false, true], ["with a server update while it waited", true, true], ["from a Claude Code that does not mark reports (2.1.276)", true, false]])("a worker that waited, went on by itself and finished is finished, whatever words its report uses: %s", (_, swap, marked) => {
+    let t = new ClaudeTranslator();
+    expect(waits().flatMap((m) => t.step(m as any))).toEqual([{ kind: "workerNotice", taskId: "w1", text: expect.stringMatching(/^Worker NOT finished.*Ship the fix$/), noticeKind: "interim" }]);
+    expect(t.workerViews()).toEqual([{ id: "w1", title: "Ship the fix", view: expect.objectContaining({ status: "interim" }), children: 0 }]);
+    // Had it died here, its chat is told after a minute.
+    expect(stallOf(t.workerViews()[0]!, facts(finished), at(30) + STALL_MS)).toMatch(/background work.*ended/);
+    if (swap) {
+      const was = JSON.parse(JSON.stringify(t.snapshot()));
+      (t = new ClaudeTranslator()).restore(was);
+    }
+    const said = goesOn(marked).flatMap((m) => t.step(m as any));
+    expect(said).toEqual([{ kind: "workerNotice", taskId: "w1", text: "Worker finished: Ship the fix", noticeKind: "finished" }]);
+    expect(t.workerViews()[0]).toMatchObject({ children: 0, view: { status: "completed" } });
+    expect(stallOf(t.workerViews()[0]!, facts(finished), at(30) + 10 * 60_000)).toBeNull();
+    expect(t.takeRunning().workers).toEqual([]);
+  });
 });

@@ -1,5 +1,5 @@
 // No silent dead worker (report 37, lever 4), end to end: the real engine, backend and Claude Code CLI against the
-// scripted API, three chats each with a real background worker:
+// scripted API, four chats each with a real background worker:
 //  - A's worker stops to wait on its own background command (an interim notice), then the chat's Claude Code process
 //    is killed under it (12-02, chat-move: its Monitor died with an update and it sat 1.7 h): the chat is woken and
 //    told to resume that worker by name. While its command lives, it is never flagged.
@@ -7,6 +7,8 @@
 //    hook, it stopped and sat 82 min): its chat is woken within about a minute.
 //  - C's worker queues a ship request: the box waits for the result itself and, when it lands, wakes the chat to
 //    resume the worker with it (no worker sits in a wait loop).
+//  - D's worker waits on its own command, goes on by itself when that ends, and finishes with a report that says
+//    "still running" (12-22: read as an interim notice, then as a dead worker): its chat is never woken.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -119,7 +121,7 @@ beforeAll(async () => {
     const recent = chatText({ messages: body.messages.slice(-3) });
     // A worker's request carries its task as text (its first message, or after a copy of its chat's context).
     const all = chatText(body);
-    const worker = ["A", "B", "C"].find((k) => all.includes(`WORKER-${k}: do the task`));
+    const worker = ["A", "B", "C", "D"].find((k) => all.includes(`WORKER-${k}: do the task`));
     // The workers.
     if (worker === "A") {
       if (!called(body, "Bash")) return { toolCall: { name: "Bash", args: { command: `sleep 600 # ${MARK}`, description: "wait on my own step", run_in_background: true } } };
@@ -138,13 +140,19 @@ beforeAll(async () => {
       at.cStopped ??= Date.now();
       return { text: "Submitted." };
     }
+    if (worker === "D") {
+      if (!called(body, "Bash")) return { toolCall: { name: "Bash", args: { command: "sleep 3", description: "wait on my own step", run_in_background: true } } };
+      if (!recent.includes("<task-notification>")) return { text: "I will confirm when it lands." };
+      at.dDone ??= Date.now();
+      return { text: "It landed; the 2 background workers are still running." };
+    }
     // The chats.
-    for (const k of ["A", "B", "C"]) {
+    for (const k of ["A", "B", "C", "D"]) {
       // Each chat's "you" layer (after Carl's words) names the other chats' messages too.
       if (!mine.split("<you")[0]!.includes(`Start worker ${k}.`)) continue;
       if (!called(body, "Agent")) return { toolCall: { name: "Agent", args: { description: `worker ${k}`, prompt: `WORKER-${k}: do the task, then report.`, subagent_type: "general-purpose", run_in_background: true } } };
-      if (/Your worker "worker [ABC]"|Resume each of these Agent-tool workers|Ship result for t1/.test(all) && !woke[k]) {
-        woke[k] = all.slice(all.search(/Your worker "worker [ABC]"|Resume each of these Agent-tool workers|Ship result for t1/));
+      if (/Your worker "worker [ABCD]"|Resume each of these Agent-tool workers|Ship result for t1/.test(all) && !woke[k]) {
+        woke[k] = all.slice(all.search(/Your worker "worker [ABCD]"|Resume each of these Agent-tool workers|Ship result for t1/));
         at[`woke${k}`] = Date.now();
       }
       return { text: "OK." };
@@ -198,8 +206,8 @@ describe.skipIf(process.platform !== "linux")("a worker that stops, is refused o
     // A first chat takes the parked process the backend warms (its first request is not the test's to script).
     await engine.message({ text: "Hello.", convId: "dwork-warm" });
     await until(async () => (await readConv(vault, "dwork-warm"))?.state === "idle", patient(60_000), "the warm-up chat");
-    const [a, b, c] = [await conv("A"), await conv("B"), await conv("C")];
-    await until(() => !!(at.aStopped && at.bStopped && at.cStopped), patient(120_000), "the three workers to stop");
+    const [a, b, c, d] = [await conv("A"), await conv("B"), await conv("C"), await conv("D")];
+    await until(() => !!(at.aStopped && at.bStopped && at.cStopped && at.dDone), patient(120_000), "the four workers to stop");
 
     // C: the hook told the worker the box waits, and its wait is a durable ship wake.
     expect(woke.cHook).toContain("the box now waits for");
@@ -232,6 +240,10 @@ describe.skipIf(process.platform !== "linux")("a worker that stops, is refused o
     // A, a minute and more into its wait with its command alive, was never flagged.
     expect(Date.now() - at.aStopped).toBeGreaterThan(60_000);
     expect(woke.A).toBeUndefined();
+    // D finished more than a minute ago: finished, and never called dead.
+    await until(() => Date.now() - at.dDone > 70_000, 80_000, "D's minute");
+    expect((claude as any).live.get((await readConv(vault, d)).threadId).translator.workerViews()).toEqual([expect.objectContaining({ children: 0, view: expect.objectContaining({ status: "completed" }) })]);
+    expect(woke.D).toBeUndefined();
 
     // A: its chat's Claude Code is killed under the waiting worker; the chat is told to resume it by name.
     const sleeper = Number(spawnSync("pgrep", ["-f", `sleep 600 # ${MARK}`], { encoding: "utf8" }).stdout.split("\n").find(Boolean) ?? 0);
