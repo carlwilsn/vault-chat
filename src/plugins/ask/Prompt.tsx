@@ -44,11 +44,13 @@ export type AskPromptProps = {
   editable?: boolean;
   onAccept: (result: string, proposal?: EditProposal) => void;
   onCancel: () => void;
+  /** Stands in this element, in the flow of the text (an editor that makes room for it: src/askPlace.ts); else over the page. */
+  host?: HTMLElement;
   /** Send it and go on (Ctrl+Enter): the answer lands in the note by itself (src/livenote/asks.ts). */
   onSend?: (prompt: string) => void;
 };
 
-export function AskPrompt({ request, editable = false, onAccept, onCancel, onSend }: AskPromptProps) {
+export function AskPrompt({ request, host, editable = false, onAccept, onCancel, onSend }: AskPromptProps) {
   // The popover belongs to the file and conversation that opened it, not a
   // later viewer/project selection. File context and conversation owner differ.
   const [origin] = useState(() => {
@@ -153,7 +155,7 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel, onSen
   const [pinnedTop, setPinnedTop] = useState<number | null>(null);
 
   useEffect(() => {
-    const t = setTimeout(() => inputRef.current?.focus(), 0);
+    const t = setTimeout(() => inputRef.current?.focus({ preventScroll: !!host }), 0);
     return () => clearTimeout(t);
   }, []);
 
@@ -647,7 +649,7 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel, onSen
   // started, and move the popup.
   const onDragPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const t = e.target as HTMLElement;
-    if (t.closest("textarea, input, button, a")) return;
+    if (host || t.closest("textarea, input, button, a")) return;
     if (e.button !== 0) return;
     const originX = e.clientX;
     const originY = e.clientY;
@@ -693,7 +695,7 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel, onSen
     const result = resultRef.current;
     if (!popup || !result) return;
     const popupRect = popup.getBoundingClientRect();
-    setPinnedTop(popupRect.top - drag.y);
+    if (!host) setPinnedTop(popupRect.top - drag.y);
     dragged.current = true;
     const startY = e.clientY;
     const startHeight = result.getBoundingClientRect().height;
@@ -709,7 +711,7 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel, onSen
       const pRect = p.getBoundingClientRect();
       const otherHeight = pRect.height - r.getBoundingClientRect().height;
       const viewportCap = window.innerHeight - pRect.top - otherHeight - 8;
-      const cap = Math.min(contentCap, viewportCap);
+      const cap = host ? contentCap : Math.min(contentCap, viewportCap);
       setResultMaxHeight(Math.max(60, Math.min(desired, cap)));
     };
     const onUp = () => {
@@ -749,7 +751,7 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel, onSen
             references: l.attachedMentions.map((m) => ({ name: m.name, path: m.rel })),
             captured: l.extraImages.map((i) => ({ source: i.sourcePath ?? null, anchor: i.sourceAnchor ?? null })),
             capturing: l.capturing,
-            position: { moved: dragged.current, left: Math.round(l.placement.left + l.drag.x), top: l.pinnedTop !== null ? Math.round(l.pinnedTop + l.drag.y) : l.placement.top !== undefined ? Math.round(l.placement.top + l.drag.y) : null, answerHeight: l.resultMaxHeight },
+            position: host ? { moved: false, left: Math.round(host.getBoundingClientRect().left), top: Math.round(host.getBoundingClientRect().top), answerHeight: l.resultMaxHeight } : { moved: dragged.current, left: Math.round(l.placement.left + l.drag.x), top: l.pinnedTop !== null ? Math.round(l.pinnedTop + l.drag.y) : l.placement.top !== undefined ? Math.round(l.placement.top + l.drag.y) : null, answerHeight: l.resultMaxHeight },
           };
         },
         more: {
@@ -769,13 +771,14 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel, onSen
           capture: () => live.current.captureRegion(),
           removeImage: (a) => live.current.removeExtraImage(Number(a.index)),
           move: (a) => {
+            if (host) throw new Error("this box stands in the note, under the line it was asked from");
             dragged.current = true;
             setDrag((d) => ({ x: d.x + Number(a.dx ?? 0), y: d.y + Number(a.dy ?? 0) }));
           },
           resize: (a) => {
             const r = resultRef.current;
             const p = popupRef.current;
-            if (p) setPinnedTop((t) => t ?? p.getBoundingClientRect().top - live.current.drag.y);
+            if (p && !host) setPinnedTop((t) => t ?? p.getBoundingClientRect().top - live.current.drag.y);
             dragged.current = true;
             const cap = r ? Math.min(r.scrollHeight, window.innerHeight - 80) : 600;
             setResultMaxHeight(Math.max(60, Math.min(Number(a.height), cap)));
@@ -807,8 +810,8 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel, onSen
   return createPortal(
     <div
       ref={popupRef}
-      className="fixed z-50 w-[416px] max-w-[90vw] rounded-md border border-border bg-card shadow-xl flex flex-col"
-      style={{
+      className={cn("flex flex-col rounded-md border border-border bg-card", host ? "w-full max-w-[640px] font-sans text-[13px] leading-normal whitespace-normal text-foreground cursor-default" : "fixed z-50 w-[416px] max-w-[90vw] shadow-xl")}
+      style={host ? { visibility: capturing ? "hidden" : undefined } : {
         left: placement.left + drag.x,
         top:
           pinnedTop != null
@@ -871,7 +874,9 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel, onSen
           value={prompt}
           onChange={(e) => onPromptChange(e.target.value)}
           placeholder={
-            proposal
+            host && streaming
+              ? ""
+              : proposal
               ? "Refine, or Enter to accept…"
               : result
                 ? "Follow-up…"
@@ -879,7 +884,8 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel, onSen
                   ? "Ask or tell it what to do with the selection…"
                   : "Ask, or tell it what to do here…"
           }
-          disabled={streaming}
+          disabled={streaming && !host}
+          readOnly={streaming} // (in the text it keeps the cursor: Enter accepts what comes, Esc stops it)
           className="flex-1 min-w-0 resize-none overflow-y-auto bg-transparent p-1 text-[13px] text-foreground outline-none placeholder:text-muted-foreground/60"
         />
         {!streaming && prompt.trim() && (
@@ -978,13 +984,15 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel, onSen
             maxHeight:
               resultMaxHeight != null
                 ? `${resultMaxHeight}px`
-                : "calc(20 * 1lh + 1rem)",
+                : host ? "calc(14 * 1lh + 1rem)" : "calc(20 * 1lh + 1rem)",
           }}
         >
           {error ? (
             <span className="text-destructive">{error}</span>
           ) : (
             <>
+              {/* (several stand in one note: each says what it was asked) */}
+              {host && lastPrompt && <div data-el="ask-question" className="mb-1 text-muted-foreground">{lastPrompt}</div>}
               {streaming && !result && (
                 <div className="flex items-center gap-2 text-muted-foreground">
                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -1043,7 +1051,7 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel, onSen
         </div>
       )}
     </div>,
-    document.body,
+    host ?? document.body,
   );
 }
 

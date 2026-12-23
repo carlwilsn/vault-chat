@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
-import { keymap, type EditorView } from "@codemirror/view";
+import { EditorView, keymap } from "@codemirror/view";
 import { markdown } from "@codemirror/lang-markdown";
 import { history, undo } from "@codemirror/commands";
 import { ensureSyntaxTree } from "@codemirror/language";
@@ -18,6 +18,7 @@ const { codeBlocks } = await import("../../src/codeBlocks.ts");
 const { inCode, noteField } = await import("../../src/livenote/editor.ts");
 const { isLiving, pythonBlocks } = await import("../../src/livenote/blocks.ts");
 const { longestWord } = await import("../../src/livenote/style.ts");
+const { askAt, askPlaces, closeAsk, openAsk } = await import("../../src/askPlace.ts");
 const { topFor } = await import("../../src/modeSpot.ts");
 
 /** An editor with no screen. `|` in the text is the cursor. */
@@ -134,4 +135,22 @@ test("reading and editing meet: what was in the window is there again, at the he
   assert.equal(topFor([{ id: "head1", y: 0 }, { id: "head2", y: 2000 }], spot), 800, "none in the window: as far along between the two around it");
   assert.equal(topFor([{ id: "p:x1", y: 40 }], spot), null, "nothing in common");
   assert.equal(topFor([], { ...spot, top: 0 }), 0);
+});
+
+test("a Ctrl+K box stands under the line it was asked from, or under the whole block, and goes with it", () => {
+  const doc = "# T\n\nfirst words here\n\n```python run\nx = 1\ny = 2\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nlast\n";
+  let state = EditorState.create({ doc, extensions: [markdown({ extensions: [Table] }), askPlaces()] });
+  ensureSyntaxTree(state, doc.length, 5000);
+  const at = (t: string) => askAt(state, state.doc.toString().indexOf(t));
+  assert.equal(state.sliceDoc(0, at("words here")).split("\n").pop(), "first words here");
+  assert.equal(state.sliceDoc(at("x = 1") - 3, at("x = 1")), "```", "under the whole of a code block");
+  assert.equal(state.sliceDoc(at("| a |") - 9, at("| a |")), "| 1 | 2 |", "and of a table");
+  const host = (id: number) => ({ id } as unknown as HTMLElement);
+  const boxes = () => { const out: [number, number][] = []; for (const set of state.facet(EditorView.decorations)) if (typeof set !== "function") for (const i = set.iter(); i.value; i.next()) out.push([(i.value.spec.widget as { place: { id: number } }).place.id, i.from]); return out; };
+  state = state.update({ effects: [openAsk.of({ id: 1, pos: doc.indexOf("first") + 5, host: host(1) }), openAsk.of({ id: 2, pos: doc.indexOf("first") + 16, host: host(2) })] }).state;
+  assert.deepEqual(boxes(), [[2, at("first")], [1, at("first")]], "two on one line: one under the other, the newest first");
+  state = state.update({ changes: { from: 0, insert: "An agent wrote this.\n\n" } }).state;
+  assert.deepEqual(boxes().map((b) => b[1]), [at("first"), at("first")]);
+  state = state.update({ effects: closeAsk.of(2) }).state;
+  assert.deepEqual(boxes().map((b) => b[0]), [1]);
 });

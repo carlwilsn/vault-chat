@@ -71,7 +71,7 @@ span.ln-placed { display: block; }
 .ln-note-embed { border-left: 2px solid hsl(var(--border)); padding: 2px 0 2px 16px; overflow: auto; margin: 0; max-width: none; }
 .ln-missing { font-style: italic; }
 /* An ask sent from here, until its answer lands. */
-.ln-ask { display: flex; align-items: baseline; gap: 10px; font: 12.5px/20px Inter, system-ui, sans-serif; color: hsl(var(--muted-foreground)); padding: 3px 0 3px 12px; margin: 2px 0; border-left: 2px solid hsl(var(--foreground) / 0.35); }
+.ln-ask { display: flex; align-items: baseline; gap: 10px; font: 12.5px/20px Inter, system-ui, sans-serif; color: hsl(var(--muted-foreground)); padding: 5px 0 5px 12px; border-left: 2px solid hsl(var(--foreground) / 0.35); }
 .ln-ask[data-state="working"] { animation: ln-ask 1.6s ease-in-out infinite alternate; }
 @keyframes ln-ask { from { border-left-color: hsl(var(--foreground) / 0.12); } to { border-left-color: hsl(var(--foreground) / 0.6); } }
 .ln-ask > span:first-child { color: hsl(var(--foreground)); }
