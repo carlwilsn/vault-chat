@@ -6,6 +6,7 @@ import { openTerminal } from "./terminal";
 import type { FileEntry } from "./store";
 import "allotment/dist/style.css";
 import { FileTree } from "./FileTree";
+import { AppCorner, AppStrip, LeftPanel } from "./apps/AppMenu";
 import { MarkdownArea } from "./MarkdownArea";
 import { Titlebar } from "./Titlebar";
 import { AutoHideTitlebar } from "./AutoHideTitlebar";
@@ -725,7 +726,9 @@ export default function App() {
     <>
     <div className="relative h-full w-full bg-background flex flex-col">
       <AutoHideTitlebar><Titlebar /></AutoHideTitlebar>
-      <div ref={outerRef} className="flex-1 min-h-0">
+      <div className="flex-1 min-h-0 flex">
+      <AppStrip />
+      <div ref={outerRef} className="flex-1 min-w-0">
         {/* Viewer navigation cannot replace the conversation's React owner.
             Refit file-tree widths through Allotment, not a React remount. A vault
             key here remounted ChatPane, discarded its draft and reader scroll,
@@ -746,7 +749,7 @@ export default function App() {
           }}
         >
           <Allotment.Pane preferredSize={Math.min(fitWidth, panelMax)} minSize={narrow ? 120 : 160} maxSize={leftMax} visible={!leftCollapsed}>
-            <FileTree />
+            <LeftPanel><FileTree /></LeftPanel>
           </Allotment.Pane>
           {/* The tiles: low enough that Files + tiles + Chats fit a narrow window side by side (the strip scrolls). */}
           <Allotment.Pane minSize={tilesGone ? 0 : 200} priority={LayoutPriority.High}>
@@ -761,6 +764,8 @@ export default function App() {
           </Allotment.Pane>
         </Allotment>
       </div>
+      </div>
+      <AppCorner />
       {overlays}
       {host}
     </div>

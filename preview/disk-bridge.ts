@@ -11,6 +11,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, watch, writeFileSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { fsCommands } from "../server/commands/fs";
+import { AppHost } from "../server/apps/host";
+import { appsRoute } from "../server/apps/routes";
+import { workersSource } from "../server/apps/workers";
 import { NoteRunner } from "../server/livenote/runner";
 import { pythonRoute } from "../server/livenote/routes";
 import { NoteAsks } from "../server/livenote/ask";
@@ -49,7 +52,9 @@ let n = 0;
 const waiters = new Set<() => void>();
 watch(VAULT, { recursive: true }, (_e, f) => {
   const rel = String(f ?? "").replace(/\\/g, "/");
-  if (!rel || rel.startsWith(".git") || Date.now() - (own.get(rel) ?? 0) < 400) return;
+  if (!rel || rel.startsWith(".git") || rel.endsWith(".tmp")) return;
+  apps.changed(rel); // (every write, the page's own too: an app's state is what the file says)
+  if (Date.now() - (own.get(rel) ?? 0) < 400) return;
   if (changed.length && changed[changed.length - 1]!.rel === rel && !waiters.size) return;
   changed.push({ n: ++n, rel });
   for (const w of [...waiters]) w();
@@ -122,7 +127,17 @@ const noteAsks = arg("asks") || arg("mail") ? new NoteAsks({
   env: () => Object.fromEntries(Object.entries(process.env).filter(([k]) => k === "CLAUDE_CONFIG_DIR" || !/^CLAUDE|KEY|TOKEN|SECRET/.test(k))),
   log: (l) => appendFileSync(join(resolve(arg("state")!), "asks.jsonl"), JSON.stringify({ at: new Date().toISOString(), ...l }) + "\n"),
 }) : undefined;
-for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => (runner.closeAll(), process.exit(0)));
+/** The vault's apps (server/apps/host.ts): real, as the runner above. --vaults '{"Research":"/dir"}': where a copy may go. */
+const wrote = (paths: string[]) => {
+  for (const rel of paths) (own.set(rel, Date.now()), changed.push({ n: ++n, rel }));
+  for (const w of [...waiters]) w();
+};
+// --workers '{"configDir":…,"threads":…,"events":[…],"ships":…}': the box's own agents, read only (server/apps/workers.ts).
+const sources = arg("workers") ? { "box:workers": workersSource(JSON.parse(arg("workers")!)) } : {};
+const apps = new AppHost({ vault: VAULT, stateDir: join(resolve(arg("state", join(VAULT, "..", "disk-bridge-state"))!), "apps"), wrote, log: console.error, sources });
+apps.start();
+const VAULTS = JSON.parse(arg("vaults", "{}")!) as Record<string, string>;
+for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => (runner.closeAll(), apps.close(), process.exit(0)));
 
 /** Ctrl+K's side thread. This test instance is signed in to no model, so a request is put in --ask <dir>/<id>.json and
  *  whoever answers it (an agent beside the preview) writes <id>.answer.json: {text, proposals: [{newText, …}]}. */
@@ -168,10 +183,12 @@ createServer(async (req, res) => {
       const b = readFileSync(p);
       return json(res, 200, { path: relative(VAULT, p), size: b.length, mtimeMs: statSync(p).mtimeMs, base64: b.toString("base64") });
     }
-    if (url.pathname === "/caps") return json(res, 200, ["/api/v1/vault/file", "/api/v1/python/", "/api/v2/live/", ...(ASK ? ["/api/v1/side"] : [])]);
+    if (url.pathname === "/caps") return json(res, 200, ["/api/v1/vault/file", "/api/v1/python/", "/api/v2/live/", "/api/v2/apps/", ...(ASK ? ["/api/v1/side"] : [])]);
     if (url.pathname.startsWith("/api/v1/side")) return await side(req, res, url);
     const vc = await pythonRoute(runner, VAULT, req.method ?? "GET", url, () => body(req), noteAsks);
     if (vc) return json(res, vc.status, vc.body);
+    const ap = await appsRoute(apps, req.method ?? "GET", url.pathname, () => body(req), VAULTS);
+    if (ap) return json(res, ap.status, ap.body);
     // A page in the vault, as the box admits it: only what every page has (no services asked, none given).
     if (url.pathname === "/api/v2/live/manifest") return json(res, 200, { caps: [], refused: [], hash: "preview" });
     if (url.pathname === "/api/v2/live/token") return json(res, 200, { token: "preview", exp: Date.now() + 3_600_000 });

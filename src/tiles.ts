@@ -13,6 +13,7 @@
 //  - The actions below change the spots and the store together (the UI and the agent's box:workspace call the same
 //    ones, src/layoutOps.ts); changes the store makes on its own (a click in the file tree, a file deleted) are reconciled into the spots.
 import { create } from "zustand";
+import { appName } from "./apps/model";
 import { useStore, type Pane } from "./store";
 import type { Draft } from "./plugins/composer/draft";
 import { ZOOM_STEP, setZoomOf, zoomOf } from "./plugins/viewer/zoom";
@@ -498,6 +499,27 @@ export function openBeside(what: TileWhat, from: string): string | null {
   return openAt(what, oldest.id);
 }
 
+/**
+ * Open something without closing or covering what is on screen (an app, Carl 12-22): on screen already, its tile is
+ * focused; nothing on screen, the whole viewer; an empty spot, there; else the roomiest tile gives half of itself (two
+ * halves make three columns). Null when four tiles are open: there is no room, and nothing changes.
+ */
+export function openApart(what: TileWhat, from?: string | null): string | null {
+  const have = existingTile(what);
+  if (have) return focusTile(have.id, true), have.id;
+  const c = slots();
+  if (!c.some((s) => s.content)) return placeTile(what);
+  const empty = [...c].sort(byPlace).find((s) => !s.content);
+  if (empty) return openAt(what, empty.id);
+  if (c.length === 1) return openAt(what, SPOTS.right);
+  if (twoHalves(c)) return openAt(what, { x: 2, y: 0, w: 1, h: 2, t: 3 });
+  const tall = [...c].filter((s) => s.rect.h === 2).sort((a, b) => Number(b.id === from) - Number(a.id === from) || b.rect.x - a.rect.x)[0];
+  const wide = c.find((s) => s.rect.w === 2);
+  if (tall) return openAt(what, { ...tall.rect, y: 1, h: 1 });
+  if (wide) return openAt(what, { ...wide.rect, x: 1, w: 1 });
+  return null;
+}
+
 /** Open something filling the viewer (a file or chat dropped in the center box, as a tile dragged there: fillTile):
  *  every other tile closes. Open already: that tile fills. */
 export function openFilling(what: TileWhat): string {
@@ -815,7 +837,7 @@ export function tileTitle(c: TileContent): string {
   const s = useStore.getState();
   if (c.type === "chat") return c.chatId === "main" ? "Main" : s.conversations.find((x) => x.id === c.chatId)?.title || "New chat";
   const file = c.paneId ? s.panes.find((p) => p.id === c.paneId)?.file : s.currentFile;
-  return (file ?? "").split(/[\\/]/).pop() || "Empty";
+  return appName(file) ?? ((file ?? "").split(/[\\/]/).pop() || "Empty");
 }
 
 // ------------------------------------------------------------------ reconcile: the store changed by another path

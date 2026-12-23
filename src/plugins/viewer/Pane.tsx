@@ -37,6 +37,7 @@ import { isWebAddress } from "../../webPane";
 import { WebPane } from "./WebPane";
 import { NotePageEmbed } from "../../InlineHtmlFrame";
 import { isHtmlSrc } from "../../inlineHtml";
+import { appName } from "../../apps/model";
 
 function resolveRelative(baseFile: string, rel: string): string {
   const sep = baseFile.includes("\\") ? "\\" : "/";
@@ -657,7 +658,8 @@ function FilePane({ paneId }: Props) {
     );
   }
 
-  const relPath = vcRoot(file).split("/").slice(-3).join(" › ");
+  const app = appName(file);
+  const relPath = app ?? vcRoot(file).split("/").slice(-3).join(" › ");
   const showActiveOutline = !tile && inSplit && isActive; // a tile shows focus without a box
   const { kind, ext } = keys!;
   // A view / edit toggle where Ctrl+E edits the type (markdown and .tex by default: rendered prose / compiled PDF vs.
@@ -666,7 +668,7 @@ function FilePane({ paneId }: Props) {
   // elsewhere — which broke the inline-edit Accept button: the floating popup outlived the editor, but its dispatch had
   // no view to dispatch into and silently no-op'd. Per-pane mode is the user's intent for what each pane shows;
   // activation is a separate axis.
-  const showToggle = canEdit && !top?.alwaysEdits;
+  const showToggle = canEdit && !top?.alwaysEdits && !(app && mode === "view");
   const toggleHere = () => {
     if (paneId && !isActive) setActivePane(paneId);
     toggleMode();

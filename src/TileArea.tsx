@@ -16,6 +16,7 @@ import { Transcript } from "./plugins/chat/Transcript";
 import { ChatScope } from "./chatScope";
 import { _boxChatSession } from "./boxChat";
 import { treeDrag } from "./dnd";
+import { noteSpotAt, putInNote } from "./apps/noteDrop";
 import { cn } from "./lib/utils";
 import { HEAD_CONTROLS } from "./TileTitle";
 import { pressToDrag, tileDrag, type TileDragWhat } from "./tileDrag";
@@ -113,7 +114,9 @@ function targetAt(area: HTMLElement, x: number, y: number, dragged: string | nul
 }
 
 /** A drag of something not on screen yet: a chat with no tile, "+ New chat" or a project row (a tile: no). */
-const freshDrag = (w: TileDragWhat) => w.kind === "newChat" || (w.kind === "chat" && !onScreen({ chat: w.chatId })) || (w.kind === "page" && !onScreen({ file: w.path })) || (w.kind === "web" && !onScreen({ file: w.url }));
+const freshDrag = (w: TileDragWhat) => w.kind === "newChat" || (w.kind === "chat" && !onScreen({ chat: w.chatId })) || (w.kind === "page" && !onScreen({ file: w.path })) || (w.kind === "web" && !onScreen({ file: w.url })) || (w.kind === "app" && !onScreen({ file: appPath(w.app) }));
+
+const appPath = (id: string) => `${(useStore.getState().vaultPath ?? "").replace(/[\\/]+$/, "")}/${id}`;
 
 /** Dev only: where a drop landed, for the preview's interaction recorder (preview/runtime/record.ts). */
 const devDrop = (detail: Record<string, unknown>) => {
@@ -132,6 +135,7 @@ export function TileArea() {
   const split = useTiles((t) => t.split);
   const areaRef = useRef<HTMLDivElement>(null);
   const [target, setTarget] = useState<Target>(null);
+  const [noteLine, setNoteLine] = useState<{ left: number; top: number; width: number } | null>(null);
 
   // Drags: the file tree's (dnd.ts treeDrag) and chats' / tiles' (tileDrag.ts).
   useEffect(() => {
@@ -154,6 +158,13 @@ export function TileArea() {
       setTarget(d ? at(d.x, d.y, null, true, !onScreen({ file: d.path })) : null);
     };
     const offTreeMove = treeDrag.subscribe(treeMoved);
+    // An app over a note's words: a line of it (src/apps/noteDrop.ts); over the note's title row, its margins or the
+    // viewer's edges: a spot, as a file. Over its own menu: the menu's.
+    const inNote = (d: { what: TileDragWhat; x: number; y: number } | null) => {
+      const r = d?.what.kind === "app" ? areaRef.current?.getBoundingClientRect() : null;
+      return d && r && d.x > r.left + 40 && d.x < r.right - 40 && d.y < r.bottom - 40 ? noteSpotAt(d.x, d.y) : null;
+    };
+    const overMenu = (d: { what: TileDragWhat; x: number; y: number }) => d.what.kind === "app" && document.elementsFromPoint(d.x, d.y).some((e) => e.closest("[data-app-menu]"));
     let lifted: HTMLElement | null = null;
     const tileMoved = () => {
       const d = tileDrag.current();
@@ -164,7 +175,9 @@ export function TileArea() {
         lifted = areaRef.current?.querySelector<HTMLElement>(`[data-tile="${id}"]`) ?? null;
         if (lifted) lifted.dataset.lifted = "1";
       }
-      setTarget(d ? at(d.x, d.y, id, true, freshDrag(d.what)) : null);
+      const t = d && !overMenu(d) ? at(d.x, d.y, id, true, freshDrag(d.what)) : null, note = t && inNote(d);
+      setNoteLine(note ? note.box : null);
+      setTarget(note ? null : t);
     };
     const offTileMove = tileDrag.subscribe(tileMoved);
     const offTreeDrop = treeDrag.onDrop((d) => {
@@ -187,10 +200,19 @@ export function TileArea() {
     });
     const offTileDrop = tileDrag.onDrop((d) => {
       const id = d.what.kind === "tile" ? d.what.tileId : null;
-      const t = at(d.x, d.y, id, false, freshDrag(d.what));
+      if (overMenu(d)) return false;
+      const t = at(d.x, d.y, id, false, freshDrag(d.what)), note = t && inNote(d);
       zone = null;
       setTarget(null);
+      setNoteLine(null);
       if (!t) return false;
+      if (d.what.kind === "app") {
+        // In a note, a line of it; anywhere else what a file dropped there does (openAt / openFilling).
+        const path = appPath(d.what.app);
+        if (note) putInNote(note, `![${d.what.title}](app:${encodeURIComponent(d.what.title)})`);
+        else void readForPane(path).then((text) => (t.fill ? openFilling({ file: path, text }) : openAt({ file: path, text }, t.spot)), (err) => console.error("[tiles] app drop failed:", err));
+        return true;
+      }
       devDrop({ kind: d.what.kind, ...(d.what.kind === "chat" ? { chat: d.what.chatId } : d.what.kind === "tile" ? { moved: d.what.tileId } : d.what.kind === "page" ? { path: d.what.path.split("/").slice(-2).join("/") } : d.what.kind === "web" ? { url: d.what.url } : { place: d.what.place }), title: d.what.title, spot: spotName(t.spot) });
       if (d.what.kind === "page") {
         // A page from a chat: the agent's own openInPane at that spot (one path; it reads the box's copy of a page
@@ -264,6 +286,7 @@ export function TileArea() {
         </div>
       )}
       <SettingsModal />
+      {noteLine && <div data-el="note-drop-line" className="fixed pointer-events-none z-[998] h-0.5 rounded bg-primary" style={{ left: noteLine.left, top: noteLine.top - 1, width: noteLine.width }} />}
       {target && (
         <div
           data-el="tile-drop-preview"

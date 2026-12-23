@@ -1,0 +1,93 @@
+<!doctype html>
+<script type="application/json" id="app">
+{"name":"Village","about":"The agents at work now: who is where, and whether anyone is stuck","state":"box:workers","icon":"M3 11l5-4 5 4v8H3zM13 13l4-3 4 3v6h-8M7 19v-4h2v4"}
+</script>
+<script id="actions">
+const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
+const has = (s, ...k) => s.workers.filter((w) => k.includes(w.state));
+function answer(s) {
+  const stuck = has(s, "stuck");
+  return stuck.length ? `${many(stuck.length, "is", "are")} stuck` : s.workers.length ? "Nobody is stuck" : "Nobody is at work";
+}
+function counts(s) {
+  return [[has(s, "working").length, "at work"], [has(s, "waiting").length, "waiting"], [has(s, "checks").length, "in final checks"], [has(s, "shipped").length, "shipped"],
+    [has(s, "done").length, "finished"], [has(s, "failed").length, "failed"], [has(s, "cutoff").length, "cut off"], [has(s, "stopped").length, "stopped"]].filter((x) => x[0]).map((x) => x.join(" ")).join(", ");
+}
+actions({
+  read: {
+    glance: { about: "Is anyone stuck, and how many do what", args: {}, run: (s) => `${answer(s)}. ${counts(s)}` },
+    who: { about: "Everyone in one state, with what each is doing", args: { state: "text?: stuck, working, waiting, checks, shipped, done, failed, cutoff, stopped" }, run: (s, a) => s.workers.filter((w) => !a.state || w.state === a.state).map((w) => ({ title: w.title, project: w.place, state: w.state, says: w.says, doing: w.doing })) },
+  },
+});
+</script>
+<style>
+:root{--ok:#3f8f5f;--hut:color-mix(in srgb,var(--fg) 55%,var(--bg))}
+.top{margin-bottom:14px}.top.bad h1{color:var(--red)}h1{font-size:24px}
+.places{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:22px 26px}
+.place{min-width:0;display:flex;flex-direction:column}
+.place h2{margin:0;font-size:14px}
+.scene{display:flex;align-items:flex-start;flex-wrap:wrap;gap:8px 4px;padding-top:6px}
+.hut,.who svg{display:block;overflow:visible;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.hut{width:84px;height:70px;stroke:var(--hut);stroke-width:1.6;border-bottom:1.5px solid var(--hut)}
+.hut .pane{fill:var(--bg)}.hut.lit .pane{fill:#f3c14f;stroke:#b98a22}
+.smoke{opacity:0}.lit .smoke{animation:up 3.6s linear infinite}.lit .smoke+.smoke{animation-delay:1.8s}
+.who{all:unset;box-sizing:border-box;cursor:pointer;width:92px;text-align:center;border-radius:8px;padding-bottom:4px}
+.who:hover{background:var(--tint)}.who:focus-visible,.who[aria-pressed=true]{outline:1.5px solid color-mix(in srgb,var(--fg) 45%,transparent)}
+.who svg{width:100%;height:70px;border-bottom:1.5px solid var(--hut);stroke:var(--fg);stroke-width:1.6}
+.who b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:500;font-size:12.5px;line-height:1.25;padding:5px 3px 0;overflow-wrap:anywhere}
+.who i{font-style:normal;font-size:12px;color:var(--soft)}
+.stuck i,.failed i{color:var(--red);font-weight:600}.shipped i{color:var(--ok)}
+.body{fill:var(--c)}.head{fill:var(--bg)}.dot{fill:var(--fg);stroke:none}.flag{fill:var(--red);stroke:var(--red)}.good{fill:var(--ok);stroke:var(--ok)}
+.stopped svg,.cutoff svg,.failed svg{opacity:.55}.cutoff .body,.stopped .body,.failed .body{fill:var(--bg);stroke-dasharray:3 3}
+.arm{transform-origin:46px 40px;transform-box:view-box}
+.working .arm{animation:knock .9s ease-in-out infinite}.stuck .arm{animation:wave 1.1s ease-in-out infinite}
+.waiting .sand{animation:turn 4s ease-in-out infinite;transform-origin:70px 53px;transform-box:view-box}
+.done .z{animation:up 3.6s linear infinite}
+@keyframes knock{50%{transform:rotate(-38deg)}}@keyframes wave{50%{transform:rotate(16deg)}}@keyframes turn{0%,80%{transform:none}100%{transform:rotate(180deg)}}
+@keyframes up{0%{opacity:0;transform:none}30%{opacity:.8}100%{opacity:0;transform:translate(4px,-9px)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+[pop]{width:330px}[pop] h1{font-size:16px;margin-bottom:2px}[pop] dl{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;margin:10px 0 0}[pop] dt{color:var(--soft)}[pop] dd{margin:0;overflow-wrap:anywhere}
+[pop] .st{font-weight:600}[pop] .st.stuck,[pop] .st.failed{color:var(--red)}[pop] .st.shipped{color:var(--ok)}
+.key{margin-top:20px}
+</style>
+<script>
+const NAME = { working: "at work", waiting: "waiting", stuck: "stuck", checks: "in final checks", shipped: "shipped", done: "finished", failed: "failed", stopped: "stopped", cutoff: "cut off" };
+const ENDED = ["done", "shipped", "stopped", "cutoff", "failed"], HOUR = 3600000;
+const num = (id) => [...id].reduce((n, c) => Math.imul(n ^ c.charCodeAt(0), 2654435761) >>> 0, 7);
+const HATS = ["", "M30 21q8-9 16 0z", "M31 20h14M34 20v-6h8v6", "M31 20q7-13 14 0", "M33 17l5-7 5 7z"];
+// One figure, its pose by its state. The colour and hat are the worker's own, the same every time.
+function figure(w) {
+  const n = num(w.id), sit = w.state === "waiting" || w.state === "done", y = sit ? 8 : 0;
+  const things = {
+    working: html`<g class="arm"><path d="M46 40l12-4M58 41v-10M54 31h8"/></g><path d="M60 69v-14h18v14M57 55h24"/>`,
+    stuck: html`<g class="arm"><path d="M46 40l9-14v-17"/><path class="flag" d="M55 9l16 5-16 5z"/></g>`,
+    waiting: html`<path d="M46 50l8 3"/><g class="sand"><path d="M65 45h10M65 61h10M66 45q0 6 4 8q-4 2-4 8M74 45q0 6-4 8q4 2 4 8"/></g>`,
+    checks: html`<path d="M46 40l6 6M62 69v-44h20v44M62 32h20M67 47l4 4 7-9"/>`,
+    shipped: html`<path d="M46 40l9-6M55 44v-24"/><path class="good" d="M55 20l15 5-15 5z"/>`,
+    done: html`<path class="z" d="M54 20h6l-6 7h6"/><path d="M46 50l6 5"/>`,
+  }[w.state] ?? html`<path d="M46 40l5 11"/>`;
+  return html`<svg viewBox="0 0 92 70" style="--c:hsl(${(n >>> 7) % 360} 42% 62%)" aria-hidden="true">
+    ${sit ? html`<path d="M22 69v-9h24v9M33 60h17v9"/>` : html`<path d="M34 54v15M42 54v15"/>`}
+    <g transform="translate(0 ${y})"><path class="body" d="M30 54v-13q0-7 8-7t8 7v13z"/><path d="M30 41l-6 9"/><circle class="head" cx="38" cy="25" r="8"/><circle class="dot" cx="${sit ? 37 : 40}" cy="25" r="1.1"/><circle class="dot" cx="${sit ? 42 : 44}" cy="25" r="1.1"/><path class="body" d="${HATS[n % 5]}"/></g>
+    ${things}</svg>`;
+}
+const hut = (lit) => html`<svg class="hut ${lit ? "lit" : ""}" viewBox="0 0 84 70" aria-hidden="true"><path class="smoke" d="M61 16q-3-3 0-6"/><path class="smoke" d="M61 16q3-3 0-6"/><path d="M12 69V38M70 69V38M5 42l36-27 36 27M57 27v-9h8v15M20 69V50h13v19"/><path class="pane" d="M45 48h14v12H45zM52 48v12M45 54h14"/></svg>`;
+const person = (w, ui) => html`<button class="who ${w.state}" id="w${w.id}" key="${w.id}" set="${{ open: ui.open === w.id ? null : w.id }}" aria-pressed="${String(ui.open === w.id)}">${figure(w)}<b>${w.title}</b><i>${NAME[w.state]}</i></button>`;
+view((s, ui) => {
+  const old = (w) => ENDED.includes(w.state) && s.at - w.lastAt > HOUR, hidden = ui.all ? [] : s.workers.filter(old), shown = s.workers.filter((w) => !hidden.includes(w));
+  const rank = { stuck: 0, failed: 1, cutoff: 2, working: 3, waiting: 4, checks: 5 }, places = new Map();
+  for (const w of [...shown].sort((a, b) => (rank[a.state] ?? 6) - (rank[b.state] ?? 6))) places.set(w.place, [...(places.get(w.place) ?? []), w]);
+  const o = shown.find((w) => w.id === ui.open), stuck = has(s, "stuck");
+  return html`<div class="top ${stuck.length ? "bad" : ""}"><h1>${answer(s)}</h1>
+      ${stuck.map((w) => html`<div><b>${w.title}</b>: ${w.says.charAt(0).toLowerCase() + w.says.slice(1)}</div>`)}
+      <div class="soft">${counts({ workers: shown }) || "No agent has worked in the last hour."}</div></div>
+    <div class="places">${[...places].map(([p, l]) => html`<section class="place" key="p-${p}"><h2>${p === "main" ? "Main" : p}</h2><div class="scene">${hut(l.some((w) => w.state === "working"))}${l.map((w) => person(w, ui))}</div></section>`)}</div>
+    ${hidden.length || ui.all ? html`<div class="key"><button class="bare" set="${{ all: !ui.all }}">${ui.all ? "Only the last hour" : `${many(hidden.length, "more", "more")} ended over an hour ago`}</button></div>` : ""}
+    ${o ? html`<div pop="#w${o.id}" close="${{ open: null }}" key="pop"><h1>${o.title}</h1>
+      <div class="st ${o.state}">${o.says}</div>${o.sure ? "" : html`<small>It has said nothing about it since, so this may be out of date.</small>`}
+      <dl>${o.doing ? html`<dt>${ENDED.includes(o.state) ? "Last step" : "Doing"}</dt><dd>${o.doing}</dd>` : ""}
+      ${o.said ? html`<dt>It said</dt><dd>${o.said}</dd>` : ""}
+      <dt>For</dt><dd>${o.chat || "a chat with no name here"}</dd>
+      <dt>Started</dt><dd>${fmtTime(o.startedAt)}, ${many(o.steps, "step", "steps")}${o.files ? `, ${many(o.files, "file", "files")} changed` : ""}</dd></dl></div>` : ""}`;
+});
+</script>

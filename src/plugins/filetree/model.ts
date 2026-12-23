@@ -7,6 +7,8 @@
 // under them (FileEntry.hidden). A line `**/<name>` is a name pattern (`*` and `?` allowed): every file or folder of
 // that name, anywhere, is hidden too ("hide the assets folders"). The listing does not know those lines; the tree
 // applies them (visibleItems), and the Hidden files list (Titlebar) shows and removes them like any other line.
+import { openerOf } from "../../apps/client";
+import { openAppTile } from "../../apps/open";
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, type FileEntry } from "../../store";
@@ -210,6 +212,7 @@ export function resolvePath(raw: unknown): { path: string; entry: FileEntry | nu
 /** Show a file in the viewer (an unreadable one by its path only), as clicking its row does. */
 export async function openFile(f: Pick<FileEntry, "path" | "is_dir">): Promise<void> {
   if (f.is_dir) return;
+  if (openerOf(f.path)) return void ((await openAppTile({ file: f.path })) && tell("opened", { path: relOf(f.path) }));
   const content = isUnreadableAsText(f.path) ? "" : await invoke<string>("read_text_file", { path: f.path });
   S().setCurrentFile(f.path, content);
   tell("opened", { path: relOf(f.path) });
