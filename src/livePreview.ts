@@ -27,6 +27,7 @@ import { markdownHtml } from "./mdHtml";
 import { isHtmlSrc } from "./inlineHtml";
 import { isLiving, noteStyle, placeOf, type Place } from "./livenote/blocks";
 import { canSit, guestOf, heightOf, pageGuest, pageKey, sit, stand, type Drawn } from "./livenote/guests";
+import { calmBlock, calmTable, forget, remember, strutsOf } from "./calmSource";
 import { applyPlace, beside } from "./livenote/place";
 import { drawFence, fenceOf, languageOf, wrapFence, type Fence } from "./codeBlocks";
 import { changedRev, onFileChanged, useChangedFiles } from "./changedFiles";
@@ -47,7 +48,7 @@ class RenderedBlockWidget extends WidgetType {
   }
   private end = () => {};
   private gone = false;
-  destroy() { this.gone = true; this.end(); }
+  destroy(wrap: HTMLElement) { this.gone = true; this.end(); forget(wrap); }
   toDOM(view: EditorView) {
     const wrap = document.createElement("div");
     // Spacing is PADDING on the wrapper, not margin on the table: CodeMirror
@@ -65,6 +66,7 @@ class RenderedBlockWidget extends WidgetType {
       else if (n) { const t = setTimeout(() => fill(n - 1), 50); this.end = () => clearTimeout(t); }
     };
     fill(20);
+    remember(wrap, this.src);
     return wrap;
   }
   ignoreEvent() {
@@ -346,10 +348,30 @@ class MathWidget extends WidgetType {
     } catch {
       el.textContent = this.src;
     }
+    if (this.display) remember(el, this.src);
     return el;
+  }
+  destroy(el: HTMLElement) {
+    if (this.display) forget(el);
   }
   ignoreEvent() {
     return false;
+  }
+}
+
+/** Before the words of a formula the cursor is in: the height the formula gave its line. */
+class StrutWidget extends WidgetType {
+  constructor(readonly html: string) {
+    super();
+  }
+  eq(o: StrutWidget) {
+    return o.html === this.html;
+  }
+  toDOM() {
+    const el = document.createElement("span");
+    el.className = "cm-tex-strut";
+    el.innerHTML = this.html;
+    return el;
   }
 }
 
@@ -569,6 +591,7 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
           widgetBlocks.push([nFrom, nTo]);
           return false;
         }
+        (name === "Table" ? calmTable : calmBlock)(doc, nFrom, nTo, dedentBlock(doc.sliceString(nFrom, nTo)), builder);
         return;
       }
 
@@ -581,20 +604,24 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
     },
   });
 
+  // A block widget only when the formula owns its lines; inside a list
+  // item or a quote (`1. $$…`, `> $$…`) a display widget sits in the line.
+  const ownLines = (m: MathSpan) => /^[ \t]*$/.test(doc.sliceString(doc.lineAt(m.from).from, m.from)) && /^[ \t]*$/.test(doc.sliceString(m.to, doc.lineAt(m.to).to));
   for (const m of math) {
     if (widgetBlocks.some(([a, b]) => m.from >= a && m.to <= b)) continue;
     if (spanActive(m.from, m.to)) {
       // The cursor is in this formula: its source, tokenised. Other formulas
       // on the same line stay rendered.
       applyTexTokens(builder, doc, m.from, m.to);
+      if (!m.display) {
+        const strut = strutsOf(texForRender(m, text));
+        if (strut) builder.push(Decoration.widget({ widget: new StrutWidget(strut), side: -1 }).range(m.from));
+      } else if (ownLines(m)) calmBlock(doc, m.from, m.to, texForRender(m, text), builder);
       continue;
     }
     const tex = texForRender(m, text);
     if (m.display) {
-      // A block widget only when the formula owns its lines; inside a list
-      // item or a quote (`1. $$…`, `> $$…`) a display widget sits in the line.
-      const lead = doc.sliceString(doc.lineAt(m.from).from, m.from);
-      const block = /^[ \t]*$/.test(lead) && /^[ \t]*$/.test(doc.sliceString(m.to, doc.lineAt(m.to).to));
+      const block = ownLines(m);
       builder.push(Decoration.replace({ widget: new MathWidget(tex, true), block }).range(m.from, m.to));
     } else {
       builder.push(Decoration.replace({ widget: new MathWidget(tex, false) }).range(m.from, m.to));
