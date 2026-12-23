@@ -233,9 +233,16 @@ function publishTextViewport(
 type Props = { paneId?: string };
 const NO_CHAIN: readonly never[] = [];
 
-/** A pane: a web page (its address in the pane's place, src/webPane.ts) or a vault file. */
+/** A pane: a web page (its address in the pane's place, src/webPane.ts) or a vault file.
+ *  Its id comes from the place, a moment after the store (its own React root: ./mountPane.tsx). On a split or unsplit
+ *  it can be drawn in between, its id no longer the store's (none with panes there, or a pane that is gone): it keeps
+ *  what it shows until its new id is here, or a web page would be thrown away for the other file and load again. */
 export function Pane({ paneId }: Props) {
-  const file = useStore((s) => (paneId ? s.panes.find((p) => p.id === paneId)?.file : s.currentFile) ?? null);
+  const now = useStore((s) => (paneId ? s.panes.find((p) => p.id === paneId)?.file : s.panes.length ? undefined : s.currentFile));
+  const current = useStore((s) => s.currentFile);
+  const last = useRef<string | null>(null);
+  if (now !== undefined) last.current = now;
+  const file = now !== undefined ? now : (last.current ?? current);
   return isWebAddress(file) ? <WebPane paneId={paneId} url={file} /> : <FilePane paneId={paneId} />;
 }
 

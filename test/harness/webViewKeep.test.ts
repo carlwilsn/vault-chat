@@ -169,3 +169,39 @@ test("the pane drawn in the app's tree (app/viewer off): the same for both kinds
   await nativeViewKept("app tree");
   await frameKept("app tree");
 });
+
+test("split and unsplit drawn before the pane has its new id (its own root redraws first): the page stays the same", async () => {
+  const { Pane } = await import("../../src/plugins/viewer/Pane.tsx");
+  for (const page of [PAGE, DEV]) {
+    useStore.setState({ panes: [], currentFile: page, currentContent: "", splitDirection: null, activePaneId: null });
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el as unknown as HTMLElement);
+    const draw = (paneId?: string) => root.render(createElement(Pane, { paneId }));
+    const body = () => el.querySelector('[data-el="web-pane-body"]');
+    draw();
+    await waitFor("the page", () => !!body());
+    const first = body(), id = embedIds()[0];
+    const same = (what: string) => {
+      assert.ok(body() === first, `${page}: ${what}: not made again`);
+      assert.equal(embedIds()[0], id, `${page}: ${what}: the same view`);
+    };
+    const other = `${vault}/notes.md`;
+    const pane = (id: string, file: string) => ({ id, file, content: "", mode: "view" as const });
+    useStore.setState({ panes: [pane("a", page), pane("b", other)], splitDirection: "horizontal", activePaneId: "b", currentFile: other, currentContent: "" });
+    await tick(60);
+    same("split, no id yet");
+    draw("a");
+    await tick(60);
+    same("split, its id here");
+    useStore.setState({ panes: [], splitDirection: null, activePaneId: null, currentFile: page, currentContent: "" });
+    await tick(60);
+    same("unsplit, its old id still");
+    draw();
+    await tick(60);
+    same("unsplit");
+    root.unmount();
+    el.remove();
+    await tick(40);
+  }
+});
