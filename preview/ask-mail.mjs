@@ -10,7 +10,8 @@ const mine = () => readdirSync(at("claimed")).filter((f) => f.endsWith(`.${who}.
 const beat = () => { for (const f of mine()) try { utimesSync(at("claimed", f), new Date(), new Date()); } catch {} };
 const show = (f) => { const j = JSON.parse(readFileSync(f, "utf8")); console.log(`ID ${j.id}\n\n${j.prompt}`); };
 beat();
-if (cmd === "rules") { console.log(readFileSync(at("rules.txt"), "utf8")); process.exit(0); }
+const rules = readFileSync(at("rules.txt"), "utf8"), read = at("done", `rules.${who}.txt`), fresh = () => existsSync(read) && readFileSync(read, "utf8") === rules;
+if (cmd === "rules") { writeFileSync(read, rules); console.log(rules); process.exit(0); }
 if (cmd === "wait") {
   const had = mine()[0];
   if (had) { console.log("You still hold this one. Finish it first."); show(at("claimed", had)); process.exit(0); }
@@ -22,6 +23,7 @@ if (cmd === "wait") {
       try { utimesSync(at("new", f), new Date(), new Date()); renameSync(at("new", f), to); } catch { continue; } // another was first
       log(f.slice(0, -5), "claimed");
       rmSync(at("idle", who), { force: true });
+      if (!fresh()) { writeFileSync(read, rules); console.log(`THE RULES ARE NOW:\n${rules}\n`); }
       show(to);
       process.exit(0);
     }

@@ -71,3 +71,5 @@ span.ln-placed { display: block; }
 .ln-ask-say { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.75; }
 .ln-ask button { border: 0; background: none; color: inherit; cursor: pointer; padding: 0 6px; font: inherit; opacity: 0.6; }
 .ln-ask button:hover { opacity: 1; }
+/* room under the last line once asks are sent from here (asks.ts) */
+.ln-asked { padding-bottom: 50vh; }

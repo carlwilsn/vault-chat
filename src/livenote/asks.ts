@@ -114,7 +114,7 @@ function land(view: EditorView, key: number, e: Edit): boolean {
     const l = doc.lineAt(p);
     if (p !== l.from || p === doc.length) p = p === l.from && !l.length ? p : l.to;
     const before = doc.sliceString(Math.max(0, p - 2), p), after = doc.sliceString(p, p + 2), body = e.newText.replace(/^\n+|\s+$/g, "");
-    const list = /^\s*(?:[-*+]|\d+[.)]|\|)\s?/, up = p ? doc.lineAt(p === l.from && p ? p - 1 : p).text : "";
+    const list = /^\s*(?:(?:[-*+]|\d+[.)])\s|\|)/, up = p ? doc.lineAt(p === l.from && p ? p - 1 : p).text : "";
     const tight = list.test(body) && list.test(up);
     const lead = p === 0 ? "" : tight ? (before.endsWith("\n") ? "" : "\n") : before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
     const here = p === head && !doc.lineAt(head).length;
@@ -126,7 +126,9 @@ function land(view: EditorView, key: number, e: Edit): boolean {
     changes = small(from, doc.sliceString(from, to), e.newText);
   }
   const set = state.changes(changes), had = new Set(pythonBlocks(doc.toString()).map((b) => b.code));
-  view.plugin(still)?.hold();
+  // Most of the page is new ("pull it together"): it is read from its top. Else his line stays where it is.
+  const anew = t0 - f0 > doc.length * 0.6;
+  if (!anew) view.plugin(still)?.hold();
   const sel = state.selection.main, empty = !doc.lineAt(head).length;
   view.dispatch({
     changes: set,
@@ -134,11 +136,13 @@ function land(view: EditorView, key: number, e: Edit): boolean {
     selection: EditorSelection.single(set.mapPos(sel.anchor, empty ? 1 : -1), set.mapPos(sel.head, empty ? 1 : -1)),
     effects: [drop.of(key), did.of({ prompt: a.prompt, removed: (e.removed ?? "").slice(0, 4000), inserted: inserted.trim().slice(0, 4000) })],
     annotations: isolateHistory.of("full"),
-    userEvent: "input.ask",
+    userEvent: "ask", // (not "input": the guards on typing would drop an answer that moves a code block)
   });
+  if (view.state.field(field).asks.some((x) => x.key === key)) throw new Error("the editor did not take the answer");
+  if (anew) requestAnimationFrame(() => (view.scrollDOM.scrollTop = 0));
   // The code it brought runs: he asked for its answer.
   const file = view.state.field(currentFileField, false) ?? "", runs = pythonBlocks(view.state.doc.toString()).flatMap((b, i) => (had.has(b.code) ? [] : [i]));
-  if (runs.length) setTimeout(() => { view.plugin(still)?.hold(); void sessionOf(file)?.run(runs); }, 60);
+  if (runs.length) setTimeout(() => { if (!anew) view.plugin(still)?.hold(); void sessionOf(file)?.run(runs); }, 60);
   return true;
 }
 
@@ -168,6 +172,10 @@ export function sendAsk(view: EditorView, prompt: string, at: { from: number; to
     if (s.error || !s.edit) return fail(s.error ?? "nothing came back");
     if (!land(view, key, s.edit)) return tries < 2 ? go(tries + 1) : fail("the same words kept changing");
   };
+  // Sent from low on the screen: its line goes up to the middle, once, so there is room to see the answer under it.
+  view.contentDOM.parentElement!.classList.add("ln-asked");
+  const y = view.coordsAtPos(at.to)?.top, box = view.scrollDOM.getBoundingClientRect();
+  if (y !== undefined && y > box.top + box.height * 0.6) view.scrollDOM.scrollTop += y - box.top - box.height * 0.45;
   void go(0).catch((e) => view.dom.isConnected && view.dispatch({ effects: say.of({ key, failed: String((e as Error).message ?? e) }) }));
 }
 export const noteAsks = (): Extension => [field, still];
