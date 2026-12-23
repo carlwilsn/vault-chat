@@ -128,7 +128,7 @@ function kids(o,n){
   }
   while(at){c=at.nextSibling;o.removeChild(at);at=c;}
 }
-function fresh(x){if(x.nodeType!==1)return;var l=[x].concat([].slice.call(x.querySelectorAll("input,textarea,select")));l.forEach(function(e){if(e.tagName==="INPUT"||e.tagName==="TEXTAREA")e.__v=e.tagName==="INPUT"?e.getAttribute("value"):e.textContent;});var f=x.matches("[autofocus]")?x:x.querySelector("[autofocus]");if(f)setTimeout(function(){f.focus();if(f.select&&f.hasAttribute("selectall"))f.select();},0);}
+function fresh(x){if(x.nodeType!==1)return;var l=[x].concat([].slice.call(x.querySelectorAll("input,textarea,select")));l.forEach(function(e){if(e.tagName==="INPUT"||e.tagName==="TEXTAREA")e.__v=e.tagName==="INPUT"?e.getAttribute("value"):e.textContent;});var f=x.matches("[autofocus]")?x:x.querySelector("[autofocus]");if(f)setTimeout(function(){var k=D.getElementById("vc-ask");if(k&&!k.hidden&&k.contains(D.activeElement))return;f.focus();if(f.select&&f.hasAttribute("selectall"))f.select();},0);}
 function show(h){var t=D.createElement("template");t.innerHTML=h;kids(root,t.content);}
 
 // ---- the state: the file as the box last said, and Carl's actions still on their way shown on top of it
