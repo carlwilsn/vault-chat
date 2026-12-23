@@ -86,7 +86,7 @@ class Worker {
       for (let i; (i = buf.indexOf("\n")) >= 0; buf = buf.slice(i + 1)) this.heard(JSON.parse(buf.slice(0, i)));
     });
     this.p.on("error", (e) => this.end(e.message));
-    this.p.on("close", (code, sig) => this.end(/heap out of memory|allocation failed/i.test(this.err) ? `it went over its memory limit (${memoryMB} MB)` : `it stopped (${sig ?? code})`));
+    this.p.on("close", (code, sig) => this.end(/out of memory|allocation failed/i.test(this.err) || code === 134 || code === 133 || sig === "SIGABRT" || sig === "SIGTRAP" ? `it went over its memory limit (${memoryMB} MB)` : `it stopped (${sig ?? code})`));
     this.ready = this.send({ op: "load", name, code, kernel: KERNEL }, { use: async () => null }).then((r) => r.actions as ActionInfo[]);
     this.ready.catch(() => {});
   }
