@@ -1,0 +1,103 @@
+// The mockup's answers to Ctrl+K, by a real Claude Code (disk-bridge.ts --asks <model>): the box in a note (Enter), and the
+// box inside an app. An ask sent with Ctrl+Enter goes to server/livenote/ask.ts, the real thing. The real box answers these
+// two through server/engine/claude/side.ts, which needs a whole server; this is the short way for a test instance.
+// Without --asks (or a mailbox) nothing answers, and every one of them says OFF at once.
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createSdkMcpServer, query, tool, type Query } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
+import type { AppHost } from "../server/apps/host";
+import { proposeEditSpec, resolveProposal, type EditDoc } from "../server/engine/proposeEdit";
+import { appsNoun } from "../server/model/apps";
+import type { EditProposal } from "../server/engine/backend";
+
+export const OFF = "Answers aren't switched on in this mockup yet. Your question is kept.";
+export type Claude = { model: string; cli?: string; env: () => NodeJS.ProcessEnv; cwd: string; effort?: "low" | "medium" | "high" };
+const said = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
+const failed = (t: string) => ({ ...said(t), isError: true });
+
+const base = (c: Claude) => ({
+  cwd: c.cwd, model: c.model, env: c.env(), settingSources: [], ...(c.effort ? { effort: c.effort } : {}), ...(c.cli ? { pathToClaudeCodeExecutable: c.cli } : {}),
+  tools: ["WebSearch", "WebFetch"], includePartialMessages: true, maxTurns: 24,
+});
+/** Its words as they come; the last whole answer at the end. Throws what went wrong. */
+async function follow(q: Query, on: (text: string) => void, session?: (id: string) => void): Promise<string> {
+  let text = "";
+  for await (const m of q) {
+    if ("session_id" in m && m.session_id) session?.(m.session_id);
+    if (m.type === "stream_event" && !m.parent_tool_use_id) {
+      const e = m.event as { type: string; delta?: { type: string; text?: string }; content_block?: { type: string } };
+      if (e.type === "content_block_start" && e.content_block?.type === "text" && text) text += "\n\n";
+      if (e.type === "content_block_delta" && e.delta?.type === "text_delta") on((text += e.delta.text ?? ""));
+    }
+    if (m.type === "result") {
+      if (m.is_error) throw new Error("result" in m ? String(m.result).slice(0, 300) : m.subtype);
+      if ("result" in m && m.result.trim()) text = m.result;
+    }
+  }
+  return text.trim();
+}
+
+const NOTE = `You answer Ctrl+K in a note app: Carl typed a few words into a small box beside the text he has open. FILE below is that text; his cursor or selection is marked. Asked for a change, call ProposeEdit once (he sees it and accepts or rejects), then say in one short line what it does. Asked a question, answer in a few plain sentences. A living note's code is a \`\`\`python run block; its output is made by the app, never written by you. A page style is a <!-- style ... --> comment at the top of the note, holding CSS for page, h1, h2, p, pre and so on. An app stands in a note as ![Name](app:Name "height=400").`;
+
+type Side = { v: number; text: string; done: boolean; error: string | null; proposals: EditProposal[]; session?: string; q?: Query; wake: Set<() => void> };
+/** /api/v1/side, as the page asks it (src/boxChat.ts boxSide). */
+export function claudeSide(c: Claude) {
+  const runs = new Map<string, Side>();
+  let n = 0;
+  const state = (r: Side) => ({ v: r.v, text: r.text, done: r.done, error: r.error, proposals: r.proposals });
+  return {
+    start(b: { text?: string; system?: string; side?: string | null; doc?: EditDoc; editable?: boolean; images?: string[] }) {
+      const old = b.side ? runs.get(b.side) : undefined, id = old ? b.side! : `side-${Date.now()}-${++n}`;
+      const r: Side = { v: (old?.v ?? 0) + 1, text: "", done: false, error: null, proposals: [], session: old?.session, wake: new Set() };
+      runs.set(id, r);
+      const bump = () => { r.v++; for (const w of [...r.wake]) w(); };
+      const doc = b.doc, edits = createSdkMcpServer({ name: "note", alwaysLoad: true, tools: [
+        tool("ProposeEdit", proposeEditSpec.description, { action: z.enum(["replace", "insert", "delete"]), newText: z.string().optional(), startLine: z.number().int().optional(), endLine: z.number().int().optional(), oldText: z.string().optional(), afterLine: z.number().int().optional(), beforeLine: z.number().int().optional(), note: z.string().optional() }, async (a) => {
+          const p = resolveProposal(doc ?? null, a);
+          if (!p.ok) return failed(p.error);
+          r.proposals = [p.proposal];
+          bump();
+          return said("He sees it now.");
+        }),
+      ] });
+      const lines = doc ? doc.text.split("\n").map((l, i) => `${i + 1}| ${l.slice(0, 2000)}`).join("\n") : "", at = (o: number) => doc!.text.slice(0, o).split("\n").length;
+      const words = [b.text ?? "", doc && `FILE (the "N| " are line numbers, not part of it):\n${lines}\n\n${doc.from < doc.to ? `He selected lines ${at(doc.from)} to ${at(doc.to)}` : `His cursor is on line ${at(doc.to)}`}.`].filter(Boolean).join("\n\n");
+      const pictures = (b.images ?? []).flatMap((u) => { const m = /^data:(image\/(?:png|jpeg|gif|webp));base64,(.+)$/.exec(u); return m ? [{ type: "image" as const, source: { type: "base64" as const, media_type: m[1] as "image/png", data: m[2]! } }] : []; });
+      const prompt = pictures.length ? (async function* () { yield { type: "user" as const, parent_tool_use_id: null, session_id: "", message: { role: "user" as const, content: [...pictures, { type: "text" as const, text: words }] } }; })() : words;
+      const q = (r.q = query({ prompt, options: { ...base(c), systemPrompt: b.system ?? NOTE, ...(b.editable && doc ? { mcpServers: { note: edits } } : {}), allowedTools: ["WebSearch", "WebFetch", "mcp__note"], ...(r.session ? { resume: r.session } : {}) } }));
+      void follow(q, (t) => ((r.text = t), bump()), (s) => (r.session = s)).then((t) => (r.text = t || r.text), (e) => { if (!r.error) r.error = String((e as Error).message ?? e).slice(0, 300); }).finally(() => ((r.done = true), bump()));
+      return { id, ...state(r) };
+    },
+    async poll(id: string, after: number, ms: number) {
+      const r = runs.get(id);
+      if (!r) return null;
+      if (r.v <= after && !r.done) await new Promise<void>((ok) => { const w = () => (r.wake.delete(w), clearTimeout(t), ok()), t = setTimeout(w, ms); r.wake.add(w); });
+      return state(r);
+    },
+    stop(id: string) { const r = runs.get(id); if (r && !r.done) ((r.error = "stopped"), void r.q?.interrupt().catch(() => {})); },
+  };
+}
+
+const APP = `You answer Ctrl+K inside a small app that stands in Carl's notes. He typed a few words into it. Do it with the app's own actions (Do; About says which there are): he can take each back. When he asks for a change to the app itself, call Guide once, read its page with Page, and change it with EditPage. Then answer in one short plain sentence: what you did, or the answer. No headings, no lists of what you tried.`;
+/** Ctrl+K inside an app: its actions and its page, nothing else. */
+export async function claudeApp(c: Claude, host: AppHost, vault: string, a: { app: string; file: string | null; text: string; ui: string; state: string }): Promise<string> {
+  const acts = appsNoun(host).actions!, run = async (k: string, x: Record<string, unknown>) => { const r = await acts[k]!.run(x, "agent"); return r.ok ? said(r.text ?? "Done.") : failed(r.text ?? "It did not work."); };
+  const page = () => join(vault, host.find(a.app).id), name = z.string().describe("the app's name");
+  const tools = createSdkMcpServer({ name: "apps", alwaysLoad: true, tools: [
+    tool("About", "An app's actions with their arguments.", { app: name }, (x) => run("about", x)),
+    tool("Do", "Do one of an app's actions.", { app: name, action: z.string(), args: z.record(z.string(), z.unknown()).optional() }, (x) => run("do", { ...x, ...(a.file && x.app === a.app ? { file: a.file } : {}) })),
+    tool("Guide", "How an app's page is written.", {}, () => run("guide", {})),
+    tool("Page", `The page of ${a.app}.`, {}, async () => said(readFileSync(page(), "utf8"))),
+    tool("EditPage", `Change the page of ${a.app}: oldText (must occur once) becomes newText. It is checked, and put back when it is not sound.`, { oldText: z.string(), newText: z.string() }, async (x) => {
+      const was = readFileSync(page(), "utf8");
+      if (was.split(x.oldText).length !== 2) return failed("oldText must occur exactly once in the page.");
+      writeFileSync(page(), was.replace(x.oldText, () => x.newText));
+      const r = await host.check(a.app);
+      if (r.ok) return said("Changed, and it is sound.");
+      writeFileSync(page(), was);
+      return failed(`Not changed: ${r.problems.join("; ")}`);
+    }),
+  ] });
+  return follow(query({ prompt: `THE APP: ${a.app}${a.file ? ` (showing ${a.file})` : ""}\nNOW: ${new Date().toString()}\nWHAT IT SHOWS (its view's own memory): ${a.ui}\nITS STATE:\n${a.state}\n\nHE SAYS: ${a.text}`, options: { ...base(c), systemPrompt: APP, persistSession: false, mcpServers: { apps: tools }, allowedTools: ["WebSearch", "WebFetch", "mcp__apps"] } }), () => {});
+}

@@ -19,6 +19,7 @@ import { pythonRoute } from "../server/livenote/routes";
 import { NoteAsks } from "../server/livenote/ask";
 import { within } from "../server/livenote/within";
 import { askMail } from "./askMail";
+import { claudeApp, claudeSide, OFF, type Claude } from "./claudeAsks";
 
 const arg = (k: string, d?: string) => {
   const i = process.argv.indexOf(`--${k}`);
@@ -99,11 +100,12 @@ const json = (res: ServerResponse, status: number, v: unknown) => {
 };
 const MIME: Record<string, string> = { ".mp4": "video/mp4", ".webm": "video/webm", ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".mp3": "audio/mpeg" };
 
+let net = process.argv.includes("--net");
 /** The box's own runner and routes, not a stand-in: what server/http.ts serves, on this folder. */
 const runner = new NoteRunner({
   here: resolve(import.meta.dirname, "../server/livenote"),
   stateDir: resolve(arg("state", join(VAULT, "..", "disk-bridge-state"))!),
-  net: () => process.argv.includes("--net"),
+  net: () => net, // (off until he turns it on in the bar at the top of the mockup, or --net)
   // Connected services: --services <file> {name: {host, header?, env?, notes}}. The key itself is read from the environment
   // by its name, never from the file.
   services: () => {
@@ -120,11 +122,16 @@ const runner = new NoteRunner({
     for (const w of [...waiters]) w();
   },
 });
-/** Asks sent from a note, answered by a real Claude Code (--asks <model>), signed in as this shell is. */
+/** Who answers Ctrl+K: a real Claude Code (--asks <model>), signed in by the CLAUDE_CONFIG_DIR this process alone is given;
+ *  or, for tests, whoever reads the mailboxes (--mail, --ask); or nobody, and each question is told so at once. */
+const claude: Claude | null = arg("asks") ? {
+  model: arg("asks")!, cli: arg("cli"), cwd: VAULT, effort: arg("effort") as "low" | undefined,
+  env: () => Object.fromEntries(Object.entries(process.env).filter(([k]) => k === "CLAUDE_CONFIG_DIR" || !/^CLAUDE|KEY|TOKEN|SECRET/.test(k))),
+} : null;
+const sides = claude && claudeSide(claude);
 const noteAsks = arg("asks") || arg("mail") ? new NoteAsks({
   ...(arg("mail") ? { by: askMail(resolve(arg("mail")!)) } : {}), // a test hookup: agents somebody else runs answer, through this folder
-  wrote: (paths) => wrote(paths), runner, vault: VAULT, model: () => arg("asks")!, effort: () => arg("effort") as "low" | undefined, cli: arg("cli"),
-  env: () => Object.fromEntries(Object.entries(process.env).filter(([k]) => k === "CLAUDE_CONFIG_DIR" || !/^CLAUDE|KEY|TOKEN|SECRET/.test(k))),
+  wrote: (paths) => wrote(paths), runner, vault: VAULT, model: () => claude!.model, effort: () => claude!.effort, cli: claude?.cli, env: () => claude!.env(),
   log: (l) => appendFileSync(join(resolve(arg("state")!), "asks.jsonl"), JSON.stringify({ at: new Date().toISOString(), ...l }) + "\n"),
 }) : undefined;
 /** The vault's apps (server/apps/host.ts): real, as the runner above. --vaults '{"Research":"/dir"}': where a copy may go. */
@@ -136,7 +143,9 @@ const wrote = (paths: string[]) => {
 const sources = arg("workers") ? { "box:workers": workersSource(JSON.parse(arg("workers")!)) } : {};
 // Ctrl+K inside an app: as the side thread below, a file in --ask <dir>/apps that whoever answers (server/apps/cli.mjs
 // asks) takes; its `listening` file says someone does.
-async function askAgent(q: object): Promise<string> {
+async function askAgent(q: Parameters<typeof claudeApp>[3]): Promise<string> {
+  if (claude) return claudeApp(claude, apps, VAULT, q);
+  if (!arg("ask")) throw new Error(OFF);
   const dir = join(arg("ask", "/nowhere")!, "apps"), ear = join(dir, "listening");
   if (!existsSync(ear) || Date.now() - statSync(ear).mtimeMs > 60_000) throw new Error("No agent is listening in this mockup now.");
   const f = join(dir, `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
@@ -154,7 +163,13 @@ for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => (runner.clos
 const ASK = arg("ask");
 let asks = 0;
 async function side(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
-  if (!ASK) return json(res, 503, { error: "no model is signed in on this test instance" });
+  if (sides) {
+    const [, , , , id, stop] = url.pathname.split("/");
+    if (req.method === "POST") return json(res, 200, id ? (stop && sides.stop(id), { ok: true }) : sides.start(await body(req)));
+    const s = await sides.poll(id!, Number(url.searchParams.get("after") ?? 0), 20_000);
+    return s ? json(res, 200, s) : json(res, 404, { error: "that question is gone" });
+  }
+  if (!ASK) return json(res, 503, { error: OFF });
   if (req.method === "POST" && url.pathname === "/api/v1/side") {
     const id = `ask${++asks}-${Date.now()}`;
     mkdirSync(ASK, { recursive: true });
@@ -193,7 +208,13 @@ createServer(async (req, res) => {
       const b = readFileSync(p);
       return json(res, 200, { path: relative(VAULT, p), size: b.length, mtimeMs: statSync(p).mtimeMs, base64: b.toString("base64") });
     }
-    if (url.pathname === "/caps") return json(res, 200, ["/api/v1/vault/file", "/api/v1/python/", "/api/v2/live/", "/api/v2/apps/", ...(ASK ? ["/api/v1/side"] : [])]);
+    if (url.pathname === "/caps") return json(res, 200, ["/api/v1/vault/file", "/api/v1/python/", "/api/v2/live/", "/api/v2/apps/", "/api/v1/side"]);
+    // The mockup's own bar (scenarios/disk.ts): whether note code may use the internet, and who answers Ctrl+K.
+    if (url.pathname === "/mockup") {
+      if (req.method === "POST") net = (await body(req)).net === true;
+      return json(res, 200, { net, answers: claude ? "on" : arg("mail") || ASK ? "test" : "off" });
+    }
+    if (url.pathname === "/api/v1/python/ask" && !noteAsks) return json(res, 503, { error: OFF });
     if (url.pathname.startsWith("/api/v1/side")) return await side(req, res, url);
     const vc = await pythonRoute(runner, VAULT, req.method ?? "GET", url, () => body(req), noteAsks);
     if (vc) return json(res, vc.status, vc.body);

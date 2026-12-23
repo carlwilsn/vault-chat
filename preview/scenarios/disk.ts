@@ -45,7 +45,7 @@ async function follow(): Promise<void> {
 /** The mockup's own switch, not the app's: where the app menu stands. */
 async function menuSwitch(): Promise<void> {
   const m = await import(/* @vite-ignore */ "/src/apps/menuPlace.ts" as string);
-  const box = document.createElement("label");
+  const box = document.createElement("div");
   box.dataset.el = "mockup-switch";
   box.style.cssText = "position:fixed;left:50%;top:4px;transform:translateX(-50%);z-index:75;display:flex;gap:6px;align-items:center;font:12px var(--font-sans,Inter,system-ui);color:hsl(var(--muted-foreground));background:hsl(var(--card));border:1px dashed hsl(var(--border));border-radius:7px;padding:3px 8px";
   const pick = document.createElement("select");
@@ -54,6 +54,17 @@ async function menuSwitch(): Promise<void> {
   pick.onchange = () => m.setMenuPlace(pick.value);
   box.append("Mockup: app menu", pick);
   document.body.append(box);
+  // Whether code in notes may use the internet (off until he says so), and whether Ctrl+K is answered.
+  type Now = { net: boolean; answers: "on" | "off" | "test" };
+  const tick = document.createElement("input"), net = document.createElement("label"), says = document.createElement("span");
+  tick.type = "checkbox";
+  net.style.cssText = "display:flex;gap:4px;align-items:center";
+  net.append(tick, "Internet for note code");
+  const show = (s: Now) => { tick.checked = s.net; says.textContent = { on: "", off: "Ctrl+K answers: off", test: "Ctrl+K answers: test" }[s.answers]; };
+  const get = async (b?: object) => { const r = await fetch(`${VIA}/mockup`, b ? { method: "POST", body: JSON.stringify(b) } : undefined); if (r.ok) (box.append(net, says), show((await r.json()) as Now)); };
+  tick.onchange = () => void get({ net: tick.checked });
+  void get();
+  setInterval(() => document.hidden || void get().catch(() => {}), 5000);
 }
 
 export const diskScenarios: Scenario[] = [
