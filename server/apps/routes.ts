@@ -1,0 +1,44 @@
+// The apps' routes on the box (server/apps/host.ts). Asked by the app (never by a page itself: a page's calls come
+// through src/liveBridge.ts, which says which page and which file it is) and by the agent.
+//   POST /api/v2/apps/list     {}                                     → {apps}
+//   POST /api/v2/apps/describe {app}                                  → {id, name, about, state, actions}
+//   POST /api/v2/apps/act      {app, file?, action, args, who, …}     → {result, state, id}
+//   POST /api/v2/apps/wait     {client, subs: [{app, file, after}], ms} → {changes}   a long poll
+//   POST /api/v2/apps/undo     {app, file?, id?, who}                 → {undone, state}
+//   POST /api/v2/apps/acts     {app}                                  → {acts}
+//   POST /api/v2/apps/set      {app, on?, uses?, memoryMB?, …}        → {apps}        Carl's switches
+//   POST /api/v2/apps/opener   {file}                                 → {app}
+import type { AppHost, Sub } from "./host";
+
+export async function appsRoute(host: AppHost, method: string, path: string, body: () => Promise<any>): Promise<{ status: number; body: unknown } | null> {
+  const m = /^\/api\/v2\/apps\/(list|describe|act|wait|leave|undo|acts|set|opener)$/.exec(path);
+  if (!m) return null;
+  if (method !== "POST") return { status: 405, body: { error: "POST only" } };
+  const b = (await body()) ?? {};
+  const str = (v: unknown) => (typeof v === "string" && v ? v : null);
+  const who = str(b.who) ?? "agent";
+  try {
+    switch (m[1]) {
+      case "list": return { status: 200, body: { apps: host.list() } };
+      case "describe": return { status: 200, body: await host.describe(String(b.app ?? "")) };
+      case "opener": return { status: 200, body: { app: host.opener(String(b.file ?? "")) } };
+      case "acts": return { status: 200, body: { acts: host.acts(String(b.app ?? "")).slice(-50) } };
+      case "undo": return { status: 200, body: await host.undo(String(b.app ?? ""), str(b.file), Number(b.id) || null, who) };
+      case "leave": return host.leave(String(b.client ?? "")), { status: 200, body: { ok: true } };
+      case "set": {
+        const { on, uses, memoryMB, perHour, asksPerDay } = b;
+        host.set(String(b.app ?? ""), JSON.parse(JSON.stringify({ on, uses, memoryMB, perHour, asksPerDay })));
+        return { status: 200, body: { apps: host.list() } };
+      }
+      case "wait": return { status: 200, body: { changes: await host.wait(String(b.client ?? "?"), (Array.isArray(b.subs) ? b.subs : []).slice(0, 100) as Sub[], Math.min(25_000, Math.max(0, Number(b.ms ?? 0)))) } };
+      default: {
+        const c = { who, ...(str(b.tz) ? { tz: b.tz as string } : {}), ...(Number(b.now) ? { now: Number(b.now) } : {}), ...(Number(b.seed) ? { seed: Number(b.seed) } : {}) };
+        const r = str(b.from) ? await host.actFrom(b.from, String(b.app ?? ""), String(b.action ?? ""), b.args, c) : await host.act(String(b.app ?? ""), str(b.file), String(b.action ?? ""), b.args, c);
+        return { status: 200, body: r };
+      }
+    }
+  } catch (e) {
+    // Said to whoever asked, in words: the action did not happen.
+    return { status: 422, body: { error: String((e as Error)?.message ?? e) } };
+  }
+}

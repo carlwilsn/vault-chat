@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Calendar</title>
+<!-- A week and a month over one .ics file in the vault (an app: the file is Carl's and outlives this page).
+     The file: the one the note names ("file=Plans.ics"), else calendar.ics beside this page.
+     Every change is made to the file's own text, line by line, so whatever this page does not know stays as it was. -->
+<meta name="vc-file" content="calendar.ics">
+<meta name="vc-frame" content="height=560">
+<style>
+:root{--rule:color-mix(in srgb,var(--vc-fg,#222) 11%,transparent);--soft:var(--vc-muted,#6b6b6b);--bg:var(--vc-bg,#fafafa);--fg:var(--vc-fg,#1f1f1f);--now:#d0443e;--hour:46px;--gut:46px}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:13px/1.35 var(--vc-font,Inter,system-ui,sans-serif);color:var(--fg);background:var(--bg);display:flex;flex-direction:column;overflow:hidden;-webkit-user-select:none;user-select:none}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid color-mix(in srgb,var(--fg) 45%,transparent);outline-offset:1px;border-radius:4px}
+header{display:flex;align-items:center;gap:6px;padding:10px 12px 8px;flex:none}
+h1{font-size:17px;font-weight:600;letter-spacing:-.01em;margin:0 auto 0 4px;white-space:nowrap}
+h1 span{font-weight:400;color:var(--soft)}
+header button{height:28px;padding:0 10px;border-radius:6px;color:var(--soft)}
+header button:hover{background:color-mix(in srgb,var(--fg) 6%,transparent);color:var(--fg)}
+.arrow{width:28px;padding:0!important;font-size:17px;line-height:1}
+.views{display:flex;border:1px solid var(--rule);border-radius:7px;margin-left:4px}
+.views button{height:26px}
+.views [aria-pressed=true]{color:var(--fg);font-weight:600;background:color-mix(in srgb,var(--fg) 7%,transparent)}
+main{flex:1;min-height:0;position:relative;display:flex;flex-direction:column}
+
+.heads{display:grid;flex:none;padding-left:var(--gut);border-bottom:1px solid var(--rule);scrollbar-gutter:stable;overflow:hidden}
+.dayhead{text-align:center;color:var(--soft);font-size:11.5px;padding:2px 0 5px;display:flex;gap:5px;justify-content:center;align-items:center}
+.dayhead b{font-size:15px;font-weight:500;color:var(--fg);min-width:24px;height:24px;line-height:24px;border-radius:12px}
+.today b{background:var(--now);color:#fff;font-weight:600;padding:0 5px}
+.allday{position:relative;flex:none;margin-left:var(--gut);border-bottom:1px solid var(--rule);min-height:8px}
+.allday::before{content:"all day";position:absolute;right:100%;top:4px;width:var(--gut);text-align:right;padding-right:7px;font-size:10.5px;color:var(--soft)}
+.allday.none::before{content:""}
+.scroll{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;position:relative}
+.grid{position:relative;height:calc(var(--hour)*24);margin-left:var(--gut)}
+.hr{position:absolute;left:0;right:0;border-top:1px solid var(--rule);pointer-events:none}
+.hr i{position:absolute;right:100%;top:-8px;width:var(--gut);text-align:right;padding-right:7px;font:11px/16px var(--vc-font,Inter,system-ui,sans-serif);color:var(--soft);white-space:nowrap}
+.col{position:absolute;top:0;bottom:0;border-left:1px solid var(--rule)}
+.col.weekend{background:color-mix(in srgb,var(--fg) 2.2%,transparent)}
+.nowline{position:absolute;height:0;border-top:1.5px solid var(--now);z-index:5;pointer-events:none}
+.nowline::before{content:"";position:absolute;left:-4px;top:-4.5px;width:7px;height:7px;border-radius:50%;background:var(--now)}
+
+.ev{--c:#3f76ad;position:absolute;overflow:hidden;border-radius:4px;padding:2px 5px 2px 8px;font-size:12px;line-height:1.28;cursor:pointer;z-index:2;
+  background:linear-gradient(var(--c),var(--c)) left/3px 100% no-repeat,color-mix(in srgb,var(--c) 17%,var(--bg));color:color-mix(in srgb,var(--c) 46%,var(--fg));touch-action:none}
+.ev:hover{background:linear-gradient(var(--c),var(--c)) left/3px 100% no-repeat,color-mix(in srgb,var(--c) 25%,var(--bg))}
+.ev b{font-weight:600;display:block;overflow:hidden;text-overflow:ellipsis}
+.ev small{font-size:11px;opacity:.85;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ev.short b,.ev.short small{display:inline;white-space:nowrap}
+.ev.short{white-space:nowrap;padding-top:0;padding-bottom:0}
+.ev.bar{height:20px;line-height:20px;padding-top:0;padding-bottom:0;white-space:nowrap}
+.ev.bar b{display:inline}
+.ev.off b{text-decoration:line-through;font-weight:400}
+.ev.sel{box-shadow:0 0 0 1.5px var(--c);z-index:4}
+.ev.lift{box-shadow:0 4px 14px #0003;z-index:9;cursor:grabbing}
+.ev .grip{position:absolute;left:0;right:0;bottom:0;height:7px;cursor:ns-resize}
+.ev.from{opacity:.35}
+
+.month{flex:1;display:grid;grid-template-rows:auto;min-height:0}
+.wk{display:grid;grid-template-columns:repeat(7,1fr);position:relative;border-bottom:1px solid var(--rule);min-height:0;overflow:hidden}
+.wk:last-child{border-bottom:0}
+.cell{border-left:1px solid var(--rule);min-width:0}
+.cell:first-child{border-left:0}
+.cell.out{color:var(--soft);background:color-mix(in srgb,var(--fg) 2.2%,transparent)}
+.cell>button{display:block;margin:3px 3px 0 auto;min-width:22px;height:21px;border-radius:11px;font-size:12px;padding:0 5px}
+.cell>button:hover{background:color-mix(in srgb,var(--fg) 8%,transparent)}
+.cell.today>button{background:var(--now);color:#fff;font-weight:600}
+.mheads{display:grid;grid-template-columns:repeat(7,1fr);border-bottom:1px solid var(--rule);color:var(--soft);font-size:11.5px;text-align:center;padding-bottom:4px;flex:none}
+.line{--c:#3f76ad;position:absolute;height:18px;line-height:18px;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;padding:0 3px 0 11px;border-radius:4px;touch-action:none}
+.line::before{content:"";position:absolute;left:3px;top:6.5px;width:5px;height:5px;border-radius:50%;background:var(--c)}
+.line time{color:var(--soft);margin-right:4px}
+.line:hover{background:color-mix(in srgb,var(--fg) 6%,transparent)}
+.month .ev.bar{height:18px;line-height:18px;font-size:11.5px}
+.more{position:absolute;height:17px;line-height:17px;font-size:11px;color:var(--soft);text-align:left;padding-left:6px;white-space:nowrap}
+.more:hover{color:var(--fg)}
+.drop{background:color-mix(in srgb,var(--fg) 7%,transparent)!important}
+
+.pop{position:absolute;z-index:30;width:296px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;background:var(--bg);border:1px solid color-mix(in srgb,var(--fg) 18%,transparent);border-radius:9px;box-shadow:0 10px 34px #0000002e;padding:11px 13px 10px;scrollbar-width:thin}
+.pop input,.pop textarea,.pop select{width:100%;background:transparent;border:0;border-bottom:1px solid var(--rule);padding:5px 0;border-radius:0;color-scheme:inherit}
+.pop input:focus,.pop textarea:focus,.pop select:focus{outline:0;border-bottom-color:var(--fg)}
+.pop select option{background:var(--bg);color:var(--fg)}
+.pop .t{font-size:16px;font-weight:600;padding-top:2px}
+.pop .row{display:flex;gap:10px;align-items:center}
+.pop .row input[type=time]{width:88px;flex:none}
+.pop label.k{display:flex;align-items:center;gap:6px;color:var(--soft);white-space:nowrap;padding:5px 0}
+.pop label.k input{width:auto;margin:0;accent-color:var(--fg)}
+.pop textarea{resize:none;height:46px;display:block}
+.dots{display:flex;gap:9px;padding:10px 0 9px}
+.dots button{width:16px;height:16px;border-radius:50%;background:var(--c)}
+.dots [aria-pressed=true]{box-shadow:0 0 0 2px var(--bg),0 0 0 3.5px var(--c)}
+.pop footer{display:flex;gap:6px;justify-content:flex-end;padding-top:3px;flex-wrap:wrap}
+.pop footer button{height:28px;padding:0 11px;border-radius:6px;border:1px solid var(--rule);white-space:nowrap}
+.pop footer button:hover{background:color-mix(in srgb,var(--fg) 6%,transparent)}
+.pop footer .do{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.pop footer .do:hover{background:color-mix(in srgb,var(--fg) 85%,var(--bg))}
+.pop footer .del{margin-right:auto;border-color:transparent;padding:0 6px;color:var(--now)}
+.pop p{margin:2px 0 9px;color:var(--soft)}
+.pop .warn{color:var(--now);margin:8px 0 6px}
+#toast{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);background:var(--fg);color:var(--bg);border-radius:8px;padding:7px 13px;z-index:40;display:flex;gap:12px;max-width:calc(100% - 24px)}
+#toast button{font-weight:600;text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
+#toast[hidden]{display:none}
+.msg{margin:auto;max-width:400px;padding:24px;text-align:center;line-height:1.5;-webkit-user-select:text;user-select:text}
+.msg b{font-weight:600;display:block;font-size:15px;margin-bottom:4px}
+.msg span{color:var(--soft)}
+.msg button{margin-top:14px;height:30px;padding:0 14px;border:1px solid var(--rule);border-radius:7px}
+@media(max-width:560px){:root{--gut:40px}h1{font-size:15px;margin-left:0}header{padding:8px 8px 6px;gap:2px}header button{padding:0 8px}.line{padding-left:9px;font-size:11px}.line::before{left:1px}.line time{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title"></h1>
+  <button id="today" title="Today (T)">Today</button>
+  <button class="arrow" id="prev" aria-label="Earlier">‹</button>
+  <button class="arrow" id="next" aria-label="Later">›</button>
+  <div class="views"><button id="vweek" title="Week (W)">Week</button><button id="vmonth" title="Month (M)">Month</button></div>
+</header>
+<main id="main"></main>
+<div id="toast" hidden role="status"></div>
+
+<script id="ics">
+// The .ics file (RFC 5545), read and changed as text. No page in here: test/apps/ics.test.ts runs this same script.
+// scan(text): every event with the place of each of its lines. A change replaces only the lines it is about.
+var ICS=(function(){
+"use strict";
+var DAY=864e5,WD=["SU","MO","TU","WE","TH","FR","SA"];
+function fold(line,nl){ // at most 75 bytes a line, never inside a character
+  var enc=new TextEncoder(),out="",n=0;
+  for(var ch of line){var b=enc.encode(ch).length;if(n+b>75){out+=nl+" ";n=1;}out+=ch;n+=b;}
+  return out;
+}
+function esc(s){return String(s).replace(/\\/g,"\\\\").replace(/;/g,"\\;").replace(/,/g,"\\,").replace(/\r?\n/g,"\\n");}
+function unesc(s){return s.replace(/\\([\\;,nN])/g,function(_,c){return c==="n"||c==="N"?"\n":c;});}
+function splitLine(s){ // NAME;PARAM=x;PARAM="y:z":value
+  var q=false,i=0;for(;i<s.length;i++){if(s[i]==='"')q=!q;else if(s[i]===":"&&!q)break;}
+  if(i>=s.length)return null;
+  var head=s.slice(0,i),parts=[],cur="";q=false;
+  for(var j=0;j<head.length;j++){if(head[j]==='"')q=!q;if(head[j]===";"&&!q){parts.push(cur);cur="";}else cur+=head[j];}
+  parts.push(cur);var p={};
+  for(var k=1;k<parts.length;k++){var e=parts[k].indexOf("=");if(e>0)p[parts[k].slice(0,e).toUpperCase()]=parts[k].slice(e+1).replace(/^"|"$/g,"");}
+  return {name:parts[0].toUpperCase(),params:p,value:s.slice(i+1)};
+}
+function scan(text){
+  var nl=/\r\n/.test(text)?"\r\n":/\n/.test(text)?"\n":"\r\n",at=0,lines=[],n=0;
+  if(text.charCodeAt(0)===0xFEFF)at=1;
+  while(at<text.length){
+    var e=text.indexOf("\n",at);e=e<0?text.length:e+1;n++;
+    var raw=text.slice(at,e).replace(/\r?\n$/,"");
+    if(/^[ \t]/.test(raw)&&lines.length){var l=lines[lines.length-1];l.s+=raw.slice(1);l.to=e;}
+    else lines.push({s:raw,from:at,to:e,no:n});
+    at=e;
+  }
+  var first=lines.find(function(l){return l.s.trim();});
+  if(!first)return {error:"it is empty",empty:true};
+  if(!/^BEGIN:VCALENDAR\s*$/i.test(first.s))return {error:"line "+first.no+" should be BEGIN:VCALENDAR, and is “"+first.s.slice(0,40)+"”"};
+  var stack=[],events=[],ev=null,end=-1,zones=[],bad=null;
+  for(var i=0;i<lines.length;i++){
+    var L=lines[i];if(!L.s.trim())continue;
+    var m=/^(BEGIN|END):(.+?)\s*$/i.exec(L.s);
+    if(m&&m[1].toUpperCase()==="BEGIN"){
+      stack.push({n:m[2].toUpperCase(),no:L.no});
+      if(stack.length===2&&stack[1].n==="VEVENT")ev={from:L.from,to:0,no:L.no,lines:[],close:0};
+    }else if(m){
+      var top=stack.pop();
+      if(!top||top.n!==m[2].toUpperCase())return {error:"line "+L.no+" ends "+m[2]+(top?", but "+top.n+" (line "+top.no+") is still open":", which never began")};
+      if(ev&&stack.length===1){ev.to=L.to;ev.close=L.from;events.push(ev);ev=null;}
+      if(!stack.length){end=L.from;break;}
+    }else{
+      var p=splitLine(L.s);
+      if(!p){if(!bad)bad=L.no;continue;}
+      p.from=L.from;p.to=L.to;p.no=L.no;
+      if(ev&&stack.length===2)ev.lines.push(p);
+      if(stack.length===2&&stack[1].n==="VTIMEZONE"&&p.name==="TZID")zones.push(p.value);
+    }
+  }
+  if(end<0)return {error:"it stops before END:VCALENDAR (the file may be cut off)"};
+  var out=[],broken=[];
+  events.forEach(function(e){
+    var g=function(k){return e.lines.find(function(l){return l.name===k;});},s=g("DTSTART"),st=s&&readTime(s);
+    var t=g("SUMMARY");
+    if(!st){broken.push({no:e.no,title:t?unesc(t.value):""});return;}
+    var x=g("DTEND"),en=x&&readTime(x),d=g("DURATION"),len;
+    if(st.kind==="date")len=en?Math.max(DAY,wall(en)-wall(st)):d?Math.max(DAY,duration(d.value)):DAY;
+    else len=en?Math.max(0,epoch(en)-epoch(st)):d?duration(d.value):0;
+    var r=g("RRULE"),rid=g("RECURRENCE-ID"),u=g("UID"),val=function(k){var l=g(k);return l?unesc(l.value):"";};
+    e.uid=u?u.value:"line-"+e.no;e.start=st;e.len=len;e.allDay=st.kind==="date";
+    e.title=val("SUMMARY");e.place=val("LOCATION");e.notes=val("DESCRIPTION");e.color=val("COLOR").toLowerCase();e.off=/^cancelled$/i.test(val("STATUS"));
+    e.rid=rid?readTime(rid):null;e.ridKey=e.rid?epoch(e.rid):null;e.rule=r?readRule(r.value):null;e.ruleText=r?r.value:"";
+    e.ex=[];e.also=[];
+    e.lines.forEach(function(l){if(l.name==="EXDATE"||l.name==="RDATE")l.value.split(",").forEach(function(v){var q=readTime({params:l.params,value:v});if(q)(l.name==="EXDATE"?e.ex:e.also).push(q);});});
+    out.push(e);
+  });
+  return {text:text,nl:nl,events:out,end:end,zones:zones,broken:broken,badLine:bad};
+}
+// ---- time. A time is read as written: a day, UTC, a zone's wall clock, or a plain wall clock ("floating").
+function readTime(l){
+  var m=/^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)?(Z)?)?$/.exec(l.value.trim());if(!m)return null;
+  var z=l.params.TZID;
+  return {kind:m[4]===undefined?"date":m[7]?"utc":z&&zoneOk(z)?"tz":"float",tz:z||null,y:+m[1],mo:+m[2],d:+m[3],h:+(m[4]||0),mi:+(m[5]||0),s:+(m[6]||0)};
+}
+var WIN={"Eastern Standard Time":"America/New_York","Central Standard Time":"America/Chicago","Mountain Standard Time":"America/Denver","Pacific Standard Time":"America/Los_Angeles","GMT Standard Time":"Europe/London","W. Europe Standard Time":"Europe/Berlin","Romance Standard Time":"Europe/Paris","UTC":"UTC"};
+var fmts={};
+function fmt(z){
+  z=WIN[z]||z;if(z in fmts)return fmts[z];
+  try{return fmts[z]=new Intl.DateTimeFormat("en-US",{timeZone:z,hourCycle:"h23",year:"numeric",month:"numeric",day:"numeric",hour:"numeric",minute:"numeric",second:"numeric"});}catch(e){return fmts[z]=null;}
+}
+function zoneOk(z){return !!fmt(z);}
+function wall(t){return Date.UTC(t.y,t.mo-1,t.d,t.h,t.mi,t.s);} // the wall clock as a plain number
+function wallIn(z,ms){var o={};fmt(z).formatToParts(new Date(ms)).forEach(function(p){o[p.type]=+p.value;});return Date.UTC(o.year,o.month-1,o.day,o.hour,o.minute,o.second);}
+function localWall(ms){var d=new Date(ms);return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate(),d.getHours(),d.getMinutes(),d.getSeconds());}
+function toEpoch(kind,tz,w){ // a wall clock → the moment
+  if(kind==="utc")return w;
+  if(kind==="tz"){var g=w-(wallIn(tz,w)-w);var g2=w-(wallIn(tz,g)-g);return g2;}
+  var d=new Date(w);return new Date(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate(),d.getUTCHours(),d.getUTCMinutes(),d.getUTCSeconds()).getTime();
+}
+function epoch(t){return toEpoch(t.kind,t.tz,wall(t));}
+function toWall(kind,tz,ms){return kind==="utc"?ms:kind==="tz"?wallIn(tz,ms):localWall(ms);}
+var p2=function(n){return (n<10?"0":"")+n;};
+function stamp(w,kind){var d=new Date(w),s=d.getUTCFullYear()+p2(d.getUTCMonth()+1)+p2(d.getUTCDate());return kind==="date"?s:s+"T"+p2(d.getUTCHours())+p2(d.getUTCMinutes())+p2(d.getUTCSeconds())+(kind==="utc"?"Z":"");}
+function timeLine(name,kind,tz,w){return name+(kind==="date"?";VALUE=DATE":kind==="tz"?";TZID="+(/[:;,]/.test(tz)?'"'+tz+'"':tz):"")+":"+stamp(w,kind);}
+function duration(v){var m=/^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(v.trim());return m&&m[1]!=="-"?((+(m[2]||0))*7+(+(m[3]||0)))*DAY+(+(m[4]||0))*36e5+(+(m[5]||0))*6e4+(+(m[6]||0))*1e3:0;}
+// ---- repeats
+function readRule(v){
+  var r={by:{}},ok=true;
+  v.split(";").forEach(function(p){var i=p.indexOf("="),k=p.slice(0,i).toUpperCase(),x=p.slice(i+1).toUpperCase();
+    if(k==="FREQ")r.freq=x;else if(k==="INTERVAL")r.every=Math.max(1,+x||1);else if(k==="COUNT")r.count=+x;else if(k==="WKST")r.wkst=x;
+    else if(k==="UNTIL")r.until=readTime({params:{},value:x});
+    else if(/^BY/.test(k))r.by[k.slice(2)]=x.split(",");});
+  r.every=r.every||1;var b=Object.keys(r.by),only=function(a){return b.every(function(k){return a.indexOf(k)>=0;});};
+  if(r.freq==="DAILY")ok=!b.length;
+  else if(r.freq==="WEEKLY")ok=only(["DAY"])&&(r.by.DAY||[]).every(function(d){return WD.indexOf(d)>=0;});
+  else if(r.freq==="MONTHLY")ok=only(["DAY","MONTHDAY"])&&!(r.by.DAY&&r.by.MONTHDAY);
+  else if(r.freq==="YEARLY")ok=only(["DAY","MONTH","MONTHDAY"])&&(!r.by.DAY||!!r.by.MONTH);
+  else ok=false;
+  r.drawn=ok;return r;
+}
+function monthDays(y,m,by,day){ // the days of a month a rule names
+  var last=new Date(Date.UTC(y,m+1,0)).getUTCDate(),out=[];
+  if(by.DAY)by.DAY.forEach(function(x){var q=/^([+-]?\d+)?(\w\w)$/.exec(x);if(!q)return;var w=WD.indexOf(q[2]),all=[];for(var d=1;d<=last;d++)if(new Date(Date.UTC(y,m,d)).getUTCDay()===w)all.push(d);var n=+q[1]||0;if(!n)out=out.concat(all);else{var h=n>0?all[n-1]:all[all.length+n];if(h)out.push(h);}});
+  else if(by.MONTHDAY)by.MONTHDAY.forEach(function(x){var d=+x<0?last+1+ +x:+x;if(d>=1&&d<=last)out.push(d);});
+  else if(day<=last)out.push(day);
+  return out.sort(function(a,b){return a-b;});
+}
+/** The wall-clock starts of an event's repeats, in order, up to `max` (a wall clock); f(w) returning false stops. */
+function starts(e,max,f){
+  var w0=wall(e.start),r=e.rule,n=0,t=w0%DAY,d0=new Date(w0);if(t<0)t+=DAY;
+  var until=r&&r.until?(r.until.kind==="utc"&&e.start.kind!=="date"?toWall(e.start.kind,e.start.tz,wall(r.until)):r.until.kind==="date"?wall(r.until)+DAY-1:wall(r.until)):Infinity;
+  if(!r||!r.drawn){f(w0);return;}
+  var give=function(w){if(w<w0)return true;if(w>until||w>max||(r.count&&n>=r.count))return false;n++;return f(w)!==false;};
+  if(r.freq==="DAILY"){for(var w=w0;give(w);w+=r.every*DAY);return;}
+  if(r.freq==="WEEKLY"){
+    var wk=WD.indexOf(r.wkst||"MO"),days=(r.by.DAY||[WD[d0.getUTCDay()]]).map(function(x){return (WD.indexOf(x)-wk+7)%7;}).sort(function(a,b){return a-b;});
+    for(var s=w0-((d0.getUTCDay()-wk+7)%7)*DAY;;s+=7*r.every*DAY)for(var i=0;i<days.length;i++)if(!give(s+days[i]*DAY))return;
+  }
+  var y=d0.getUTCFullYear(),m=d0.getUTCMonth(),guard=0;
+  for(;guard++<6000;){
+    var ms=r.freq==="MONTHLY"?[m]:(r.by.MONTH||[m+1]).map(function(x){return +x-1;}).sort(function(a,b){return a-b;});
+    for(var k=0;k<ms.length;k++){var ds=monthDays(y,ms[k],r.by,d0.getUTCDate());for(var j=0;j<ds.length;j++)if(!give(Date.UTC(y,ms[k],ds[j])+t))return;if(Date.UTC(y,ms[k],1)>Math.min(max,until))return;}
+    if(r.freq==="MONTHLY"){m+=r.every;y+=Math.floor(m/12);m%=12;}else y+=r.every;
+  }
+}
+/** What to draw between two moments: [{e, key, start, end, allDay, repeats}], days as local midnights. */
+function between(cal,a,b){
+  var out=[],moved={};
+  cal.events.forEach(function(e){if(e.ridKey!==null)(moved[e.uid]=moved[e.uid]||{})[e.ridKey]=1;});
+  cal.events.forEach(function(e){
+    var S=e.start,isRep=!!e.rule||e.also.length>0,skip={};e.ex.forEach(function(x){skip[epoch(x)]=1;});
+    var give=function(w){
+      var at=toEpoch(S.kind,S.tz,w),end;
+      if(e.ridKey===null&&(skip[at]||(moved[e.uid]&&moved[e.uid][at])))return true;
+      end=S.kind==="date"?toEpoch("date",null,w+e.len):at+e.len;
+      if(end>a||(end===at&&at>=a))if(at<b)out.push({e:e,uid:e.uid,rid:e.ridKey,at:at,wall:w,start:at,end:end,allDay:e.allDay,repeats:isRep,partOf:e.ridKey!==null});
+      return true;
+    };
+    starts(e,toWall(S.kind,S.tz,b)+DAY,give);
+    e.also.forEach(function(x){give(toWall(S.kind,S.tz,epoch(x)));});
+  });
+  return out.sort(function(x,y){return x.start-y.start||(y.end-y.start)-(x.end-x.start)||(x.e.title<y.e.title?-1:1);});
+}
+// ---- changes. Each takes the file's text as it is now and gives the new text (or throws, in words).
+function find(cal,uid,rid){return cal.events.find(function(e){return e.uid===uid&&(rid==null?e.ridKey===null:e.ridKey===rid);});}
+function must(text){var c=scan(text);if(c.error)throw new Error("the file is not a calendar now: "+c.error);return c;}
+function gone(){var e=new Error("That event is no longer in the file.");e.gone=true;return e;}
+function splice(text,edits){edits.sort(function(a,b){return b[0]-a[0]||b[1]-a[1];});edits.forEach(function(x){text=text.slice(0,x[0])+x[2]+text.slice(x[1]);});return text;}
+function setLines(cal,e,set){ // {NAME: whole line | null (gone)}: only those lines; a new one goes before END:VEVENT
+  var ed=[],nl=cal.nl;
+  Object.keys(set).forEach(function(k){
+    var have=e.lines.filter(function(l){return l.name===k;}),v=set[k];
+    have.forEach(function(l,i){ed.push([l.from,l.to,i===0&&v!=null?fold(v,nl)+nl:""]);});
+    if(!have.length&&v!=null)ed.push([e.close,e.close,fold(v,nl)+nl]);
+  });
+  return ed;
+}
+function touched(e,now){var s={},q=e.lines.find(function(l){return l.name==="SEQUENCE";});if(e.lines.some(function(l){return l.name==="LAST-MODIFIED";}))s["LAST-MODIFIED"]="LAST-MODIFIED:"+stamp(now,"utc");else s.DTSTAMP="DTSTAMP:"+stamp(now,"utc");if(q)s.SEQUENCE="SEQUENCE:"+((+q.value||0)+1);return s;}
+function words(p){var s={};if("title" in p)s.SUMMARY="SUMMARY:"+esc(p.title);if("place" in p)s.LOCATION=p.place?"LOCATION:"+esc(p.place):null;if("notes" in p)s.DESCRIPTION=p.notes?"DESCRIPTION:"+esc(p.notes):null;if("color" in p)s.COLOR=p.color?"COLOR:"+p.color:null;if("repeat" in p)s.RRULE=p.repeat?"RRULE:"+p.repeat:null;return s;}
+/** p.start/p.end: moments (a day: local midnights, the end not included); written the way the event was written. */
+function times(cal,e,p){
+  if(!("start" in p))return {};
+  var S=e&&e.start,z=null;
+  if(!p.allDay&&(!S||S.kind==="date")){var mine=Intl.DateTimeFormat().resolvedOptions().timeZone;z=cal.zones.find(function(x){return (WIN[x]||x)===mine;})||null;}
+  var kind=p.allDay?"date":S&&S.kind!=="date"?S.kind:z?"tz":"float",tz=S&&S.kind!=="date"?S.tz:z;
+  if(kind==="float"&&tz)tz=null;
+  var a=toWall(kind,tz,p.start),b=toWall(kind,tz,p.end);
+  return {DTSTART:timeLine("DTSTART",kind,tz,a),DTEND:timeLine("DTEND",kind,tz,b),DURATION:null,_:{kind:kind,tz:tz,wall:a}};
+}
+function add(text,p,now){
+  var cal=must(text),t=times(cal,null,p),L=["BEGIN:VEVENT","UID:"+p.uid,"DTSTAMP:"+stamp(now,"utc"),t.DTSTART,t.DTEND],w=words(p);
+  Object.keys(w).forEach(function(k){if(w[k]!=null)L.push(w[k]);});L.push("END:VEVENT");
+  var before=text[cal.end-1]==="\n"?"":cal.nl;
+  return text.slice(0,cal.end)+before+L.map(function(l){return fold(l,cal.nl)+cal.nl;}).join("")+text.slice(cal.end);
+}
+/** One event, one part of a repeat that already stands alone, or (at: null) a whole repeat by its words only. */
+function change(text,uid,rid,p,now){
+  var cal=must(text),e=find(cal,uid,rid);if(!e)throw gone();
+  var t=times(cal,e,p);delete t._;
+  return splice(text,setLines(cal,e,Object.assign({},t,words(p),touched(e,now))));
+}
+/** One of a repeat's days, changed alone: the event written again for that day (RECURRENCE-ID), all its other fields too. */
+function changeOne(text,uid,at,p,now){
+  var cal=must(text),e=find(cal,uid,null);if(!e)throw gone();
+  if(find(cal,uid,at))return change(text,uid,at,p,now);
+  var S=e.start,q=Object.assign({start:at,end:S.kind==="date"?toEpoch("date",null,toWall("date",null,at)+e.len):at+e.len,allDay:e.allDay},p),t=times(cal,e,q);delete t._;
+  var set=Object.assign({},t,words(p),touched(e,now),{RRULE:null,EXDATE:null,RDATE:null,"RECURRENCE-ID":timeLine("RECURRENCE-ID",S.kind,S.tz,toWall(S.kind,S.tz,at))});
+  var block=splice(text,setLines(cal,e,set).map(function(x){return x;})).slice(e.from);
+  // (the copy: every edit was inside the event, so it ends at its own END:VEVENT)
+  var c2=scan("BEGIN:VCALENDAR"+cal.nl+block.slice(0,endOf(block))+"END:VCALENDAR"+cal.nl);
+  if(c2.error)throw new Error(c2.error);
+  return text.slice(0,e.to)+(text[e.to-1]==="\n"?"":cal.nl)+block.slice(0,endOf(block))+text.slice(e.to);
+}
+function endOf(block){var re=/^(BEGIN|END):(\w+)[ \t]*\r?$/gim,m,d=0;while((m=re.exec(block))){d+=m[1].toUpperCase()==="BEGIN"?1:-1;if(d===0){var n=block.indexOf("\n",m.index);return n<0?block.length:n+1;}}return block.length;}
+/** Every day of a repeat: `at` moves to p.start, and all the others by as much. */
+function changeAll(text,uid,at,p,now){
+  var cal=must(text),e=find(cal,uid,null);if(!e)throw gone();
+  var S=e.start,edits=[],set=Object.assign({},words(p),touched(e,now));
+  if("start" in p){
+    var kind=p.allDay?"date":S.kind;
+    if((kind==="date")!==(S.kind==="date")&&e.rule)throw new Error("All day on or off can be changed for one day of a repeat, not for all of them here.");
+    var by=toWall(S.kind,S.tz,p.start)-toWall(S.kind,S.tz,at),days=Math.floor((toWall(S.kind,S.tz,p.start))/DAY)-Math.floor(toWall(S.kind,S.tz,at)/DAY),r=e.rule,len=S.kind==="date"?toWall("date",null,p.end)-toWall("date",null,p.start):p.end-p.start;
+    var w=wall(S)+by;
+    if(days&&r&&(r.freq==="MONTHLY"||r.freq==="YEARLY"||!r.drawn)&&Object.keys(r.by).length)throw new Error("This repeats by a rule like “the first Monday”: move one day of it, or change only its time.");
+    set.DTSTART=timeLine("DTSTART",S.kind,S.tz,w);
+    set.DTEND=timeLine("DTEND",S.kind,S.tz,S.kind==="date"?w+len:toWall(S.kind,S.tz,toEpoch(S.kind,S.tz,w)+len));set.DURATION=null;
+    var mv=function(t,name){return stamp(name==="UNTIL"&&t.kind==="utc"?toEpoch(S.kind,S.tz,toWall(S.kind,S.tz,wall(t))+by):wall(t)+by,t.kind);};
+    if(r&&!("repeat" in p)&&by){
+      var txt=e.ruleText;
+      if(days&&r.freq==="WEEKLY"&&r.by.DAY)txt=txt.replace(/BYDAY=[^;]*/i,"BYDAY="+r.by.DAY.map(function(d){return WD[(((WD.indexOf(d)+days)%7)+7)%7];}).join(","));
+      if(r.until)txt=txt.replace(/UNTIL=[^;]*/i,"UNTIL="+(r.until.kind==="date"?stamp(wall(r.until)+days*DAY,"date"):mv(r.until,"UNTIL")));
+      if(txt!==e.ruleText)set.RRULE="RRULE:"+txt;
+    }
+    if(by)cal.events.forEach(function(x){if(x.uid!==uid)return;x.lines.forEach(function(l){
+      if(!(l.name==="EXDATE"||l.name==="RDATE"&&x===e||l.name==="RECURRENCE-ID"&&x!==e))return;
+      var head=cal.text.slice(l.from,l.to).replace(/\r?\n[ \t]/g,"").replace(/\r?\n$/,"");head=head.slice(0,head.length-l.value.length);
+      edits.push([l.from,l.to,fold(head+l.value.split(",").map(function(v){var t=readTime({params:l.params,value:v});return t?(t.kind==="utc"?stamp(toEpoch(S.kind,S.tz,toWall(S.kind,S.tz,wall(t))+by),"utc"):stamp(wall(t)+by,t.kind)):v;}).join(","),cal.nl)+cal.nl]);
+    });});
+  }
+  return splice(text,edits.concat(setLines(cal,e,set)));
+}
+/** at: one day of a repeat; else the event (with all its days). */
+function remove(text,uid,rid,at,now){
+  var cal=must(text),e=find(cal,uid,null),one=rid!=null?find(cal,uid,rid):null;
+  if(rid!=null&&!one)throw gone();
+  if(at==null&&rid==null){var all=cal.events.filter(function(x){return x.uid===uid;});if(!all.length)throw gone();return splice(text,all.map(function(x){return [x.from,x.to,""];}));}
+  var ed=one?[[one.from,one.to,""]]:[];
+  if(e){var S=e.start,k=rid!=null?rid:at,v=timeLine("EXDATE",S.kind,S.tz,toWall(S.kind,S.tz,k));ed.push([e.close,e.close,fold(v,cal.nl)+cal.nl]);var t=touched(e,now);ed=ed.concat(setLines(cal,e,t));}
+  else if(!one)throw gone();
+  return splice(text,ed);
+}
+var EMPTY="BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//vault-chat//Calendar page//EN\r\nCALSCALE:GREGORIAN\r\nEND:VCALENDAR\r\n";
+return {scan:scan,between:between,add:add,change:change,changeOne:changeOne,changeAll:changeAll,remove:remove,EMPTY:EMPTY,fold:fold,DAY:DAY};
+})();
+</script>
+<script src="" data-page></script>
+</body>
+</html>
