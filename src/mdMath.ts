@@ -73,6 +73,9 @@ export function isMathLike(content: string): boolean {
   return false;
 }
 
+/** `${{rent:.0f}}` in a note: money, with the number from its code (src/livenote/format.ts VALUE), not math's opening sign. */
+const MONEY_VALUE = /^\$\{\{\s*(?:[^{}:|\\\n]+\.)?[A-Za-z_]\w*\s*(?::[^{}\n]*)?\}\}(?!\$)/;
+
 /** Strong math signals: enough to accept `$ x \to y $` with inner spaces. */
 const strongMath = (c: string) => /\\[A-Za-z]+|[\^_{}]/.test(c);
 
@@ -321,7 +324,7 @@ export function scanMath(src: string): MathScan {
 
     // A single `$`: math only with a closer that makes it math.
     let matched = false;
-    if (k + 1 < src.length && src[k + 1] !== "\n") {
+    if (k + 1 < src.length && src[k + 1] !== "\n" && !MONEY_VALUE.test(src.slice(k, k + 80))) {
       let from = k + 1;
       for (;;) {
         const close = findClose(from, "$", li, table, false);
