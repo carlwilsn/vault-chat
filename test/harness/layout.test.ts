@@ -682,6 +682,13 @@ test("webBar (Carl 12-10, 12-23): a web tile's title row is hidden by default; S
   r = await api.layout.apply({ op: "webBar", pane: "right", hidden: true });
   assert.equal(tiles(r.layout).find((t) => t.file === PAGE).barHidden, true);
   assert.equal(await back(structuredClone(tiles(r.layout))), true);
+
+  // Shown, then moved to another spot (not a swap): still shown.
+  r = await api.layout.apply({ op: "webBar", pane: "right", hidden: false });
+  r = await api.layout.apply({ op: "moveTile", tile: tiles(r.layout).find((t) => t.file === PAGE).tile, spot: "bottom-right" });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const moved = tiles(r.layout).find((t) => t.file === PAGE);
+  assert.deepEqual([moved.spot, moved.barHidden], ["bottom-right", false]);
 });
 
 test("the docked chat panel (Carl 11-26): the list overlay alone, a closed tile's neighbours fill in, the dock's chat moves into a tile and Ctrl+Shift+B opens a new one", async () => {

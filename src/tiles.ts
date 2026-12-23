@@ -254,7 +254,8 @@ export function snapTo(slots: Slot[], from: string | null, to: Rect, content?: T
     else shrunk.push({ ...s, rect: rectsOf(rest, thirds)[0]! });
   }
   const id = src?.id ?? newId("t_");
-  const placed = [...kept, ...shrunk, { id, rect: { ...to }, content: moving }];
+  // A moved tile stays itself (its zoom, its Show bar), as in a swap.
+  const placed = [...kept, ...shrunk, { ...src, id, rect: { ...to }, content: moving }];
   const taken = new Set(placed.flatMap((s) => cellsOf(s.rect)));
   // The room left (the old spot's, what `to` cut out of empty spots, a shrunk tile's leftover) as the fewest empty spots.
   const pieces: Slot[] = rectsOf(ALL_CELLS.filter((c) => !taken.has(c)), thirds).map((rect) => ({ id: newId("t_"), rect, content: null }));
