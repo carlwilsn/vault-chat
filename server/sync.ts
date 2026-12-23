@@ -17,11 +17,12 @@ import { basename, dirname, join } from "node:path";
 import { loadConfig } from "./config";
 import { releaseExcludedBig } from "./lfsAttrs";
 import { masterDir, masterRepoNames, repoPaths, startMasterProjects, triggerProject, flushProject } from "./master";
-import { runGit, git, withRepoLock, abortStuckMergeOrRebase, stageForCommit, onStageResult, sameRepo, ensureLfsFilter, ARCHIVE_RE, AGENT_IDENTITY_ARGS, type StageResult } from "./git";
+import { runGit, git, withRepoLock, abortStuckMergeOrRebase, stageForCommit, onStageResult, sameRepo, ensureLfsFilter, lfsHooksOffArgs, ARCHIVE_RE, AGENT_IDENTITY_ARGS, type StageResult } from "./git";
 
 /** The box's branch in the hub, written only by the box. */
 const BOX_BRANCH = "box";
 const ALERT_AFTER_MS = 10 * 60_000;
+const NO_REMOTE_REF = /couldn't find remote ref|could not find remote ref/i;
 
 /** The branches one synced repo uses. A vault: the working copy on `box`, the laptop's `master`. A project under
  * the vault-chat folder (server/master.ts): the working copy on its own main branch (Keep merges there), pushed to
@@ -263,6 +264,12 @@ exit 0
           // pushed master, box starts from it.
           const f = await runGit(vault, ["fetch", "-q", bare, `+refs/heads/${this.HUB}:${this.HUB_REF}`]);
           if (f.code !== 0) {
+            // Only "the laptop has not pushed yet" is fine; a hub that can't be read is a failure like any other.
+            if (!NO_REMOTE_REF.test(f.stderr)) {
+              const error = `git fetch ${this.HUB} (exit ${f.code}): ${f.stderr.trim()}`;
+              s.steps.fetch = { ok: false, at: Date.now(), error };
+              throw new Error(error);
+            }
             s.steps.push = { ok: true, at: Date.now(), detail: "no commits yet" };
             return;
           }
@@ -277,7 +284,7 @@ exit 0
         try {
           const r = await runGit(vault, ["fetch", "-q", bare, `+refs/heads/${this.HUB}:${this.HUB_REF}`]);
           if (r.code !== 0) {
-            if (/couldn't find remote ref|could not find remote ref/i.test(r.stderr)) {
+            if (NO_REMOTE_REF.test(r.stderr)) {
               s.steps.fetch = { ok: true, at: Date.now(), detail: `no ${this.HUB} in the bare repo yet` };
               s.steps.fastForward = { ok: true, at: Date.now(), detail: "nothing to fast-forward to" };
               return;
@@ -358,7 +365,7 @@ exit 0
   private async pushBox(): Promise<void> {
     const s = this.status;
     try {
-      const r = await runGit(this.vault, ["push", "-q", this.bare, `refs/heads/${this.BRANCH}:refs/heads/${BOX_BRANCH}`], {
+      const r = await runGit(this.vault, [...(await lfsHooksOffArgs(this.vault)), "push", "-q", this.bare, `refs/heads/${this.BRANCH}:refs/heads/${BOX_BRANCH}`], {
         env: { VC_PUSHER: "box" },
       });
       if (r.code !== 0) throw new Error(`git push ${this.BRANCH === BOX_BRANCH ? BOX_BRANCH : `${this.BRANCH} → ${BOX_BRANCH}`} (exit ${r.code}): ${r.stderr.trim()}`);

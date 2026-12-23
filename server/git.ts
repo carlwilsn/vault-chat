@@ -3,7 +3,7 @@
 // hard timeout that kills the whole child tree (lib.rs:3528 run_git_timeout),
 // never-prompt env, and the "no file over 50 MB" staging rule.
 import { spawn } from "node:child_process";
-import { realpathSync, statSync, rmSync, readFileSync, appendFileSync, mkdirSync, existsSync } from "node:fs";
+import { realpathSync, statSync, rmSync, readFileSync, readdirSync, appendFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { killTree } from "./commands/proc";
 import { LFS_MIN_BYTES, lfsFilterConfig, releaseExcludedBig, syncLfsAttributes, writeLfsFilterScript } from "./lfsAttrs";
@@ -231,6 +231,45 @@ export async function stageForCommit(repo: string, gitArgs: string[] = [], opts:
   // Unstaged again, whatever ignore rules say about them (a pathspec naming an ignored path makes `add` fail).
   await runGit(repo, ["reset", "-q", "--", ...NEVER_STAGED]);
   return res;
+}
+
+/** A hook Git LFS installs (every command line is `command -v git-lfs …` or `git lfs …`): the rule of
+ * src-tauri/src/box_sync.rs is_lfs_hook. */
+export function isLfsHook(body: string): boolean {
+  return body
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"))
+    .every((l) => l.startsWith("command -v git-lfs") || l.startsWith("git lfs ") || l.startsWith("git-lfs "));
+}
+
+/** `-c core.hooksPath=<empty>` when every hook in `<repo>/.git/hooks` is Git LFS's and no core.hooksPath is set:
+ * a real git-lfs that once ran in a box repo (a system-wide `git lfs install`) leaves a pre-push hook that fails
+ * on every push to the hub, a local path ("batch request: missing protocol"); the box's LFS objects travel by
+ * its own /git LFS endpoint, never by that hook. Otherwise nothing (a hook of Carl's runs). */
+export async function lfsHooksOffArgs(repo: string): Promise<string[]> {
+  const dir = join(repo, ".git", "hooks");
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  let any = false;
+  for (const n of names) {
+    if (n.endsWith(".sample")) continue;
+    const p = join(dir, n);
+    try {
+      if (!statSync(p).isFile()) continue;
+      if (!isLfsHook(readFileSync(p, "utf8"))) return [];
+    } catch {
+      return [];
+    }
+    any = true;
+  }
+  if (!any) return [];
+  if ((await runGit(repo, ["config", "--get", "core.hooksPath"])).stdout.trim()) return [];
+  return ["-c", `core.hooksPath=${join(repo, ".git", "vault-chat-no-hooks").replace(/\\/g, "/")}`];
 }
 
 const lfsConfigured = new Map<string, string>();
