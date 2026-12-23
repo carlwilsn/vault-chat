@@ -10,7 +10,7 @@ import { currentFileField, embedFacet, setCurrentFileEffect } from "../livePrevi
 import { isVc, noteStyle, placeOf, placeWords, pythonBlocks, runInfo, type Block, type Place } from "./blocks";
 import { embedHeight, embedKind, mountEmbed } from "./embeds";
 import { cmKey } from "../shortcuts";
-import { keepPlace, lookAt } from "../keepPlace";
+import { glide, keepPlace, lookAt } from "../keepPlace";
 import { applyPlace, beside } from "./place";
 import { mountControls, mountResult, resultHeight, type ResultView } from "./resultView";
 import { holdSession, sessionOf } from "./session";
@@ -45,7 +45,6 @@ class RunWidget extends WidgetType {
 /** A run started with the keys: its output comes into view when it lands, as far as the block itself can stay in view.
  *  The page glides there, so he sees where things went. Over once he does anything else. */
 const following = new WeakMap<EditorView, { key: number; top: number; till: number; soon?: boolean }>();
-const GLIDE = 160;
 function follow(view: EditorView, host: HTMLElement, key: number): void {
   const f = following.get(view), n = indexOf(view, key), at = view.scrollDOM;
   if (!f || f.key !== key || !host.isConnected) return;
@@ -54,23 +53,15 @@ function follow(view: EditorView, host: HTMLElement, key: number): void {
   // Once the editor has measured what just changed: a scroll in the middle of that it would take back.
   if (f.soon) return;
   f.soon = true;
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let last = 0, left = GLIDE;
-  const step = (now: number) => {
-    const b = view.state.field(noteField).blocks[indexOf(view, key)];
-    if (following.get(view) !== f || !host.isConnected || !b || Math.abs(at.scrollTop - f.top) > 2) return void (f.soon = false);
-    // (asked again at each frame: more may have come out meanwhile)
-    const pane = at.getBoundingClientRect(), top = view.coordsAtPos(b.from)?.top ?? pane.top;
-    const by = Math.min(host.getBoundingClientRect().bottom + 20 - pane.bottom, top - pane.top - 24);
-    const dt = last ? now - last : 16;
-    last = now;
-    if (by > 1) at.scrollTop += still || dt >= left ? by : Math.max(1, by * (1 - ((left - dt) / left) ** 2));
-    f.top = at.scrollTop;
-    left -= dt;
-    if (by > 1 && left > 0 && !still) requestAnimationFrame(step);
-    else f.soon = false;
-  };
-  setTimeout(() => requestAnimationFrame(step), 40);
+  setTimeout(() => {
+    f.soon = false;
+    glide(view, () => {
+      const b = view.state.field(noteField).blocks[indexOf(view, key)];
+      if (following.get(view) !== f || !host.isConnected || !b) return 0;
+      const pane = at.getBoundingClientRect(), top = view.coordsAtPos(b.from)?.top ?? pane.top;
+      return Math.min(host.getBoundingClientRect().bottom + 20 - pane.bottom, top - pane.top - 24);
+    }, () => (f.top = at.scrollTop));
+  }, 40);
 }
 
 /** Each result as drawn, by its block's number. What is around it may be laid out anew (it goes from the side to the

@@ -33,6 +33,7 @@ import { edits } from "./merge3";
 // switching between files quickly.
 import { enterEditor, heldEditor, leaveEditor } from "./modeSpot";
 import { ExternalSet, keepPlace, placeKeeper } from "./keepPlace";
+import { askPlaces, closeAsk, openAsk } from "./askPlace";
 import { askBoxes } from "./plugins/ask/view";
 
 async function savePastedImageToDisk(
@@ -196,6 +197,8 @@ const liveTheme = EditorView.theme({
   },
   ".cm-cb-panel .cm-quote": { borderLeft: "0", paddingLeft: "0", color: "inherit" },
   ".cm-line.cm-cb-tail": { background: "hsl(var(--muted) / 0.6)", padding: "0 calc(1rem + 12px)", minWidth: "0", width: "auto" },
+  // A Ctrl+K box in the text (src/askPlace.ts): room around it that the editor measures.
+  ".cm-ask-place": { display: "flow-root", padding: "6px 0 10px", caretColor: "auto" },
   ".cm-line.cm-cb-open": { padding: "0 calc(1rem + 12px)", minWidth: "0", width: "auto", whiteSpace: "break-spaces" },
   ".cm-line.cm-cb-fence": { height: "0", lineHeight: "0", fontSize: "0" },
   ".cm-cb-name": {
@@ -300,7 +303,7 @@ type InlineEditContext = InlineEditRequest & {
   to: number;
 };
 /** An open Ctrl+K box, and what has happened to the text since it opened: its edit lands where it was asked for. */
-type OpenEdit = { id: number; ctx: InlineEditContext; since: ChangeDesc | null };
+type OpenEdit = { id: number; ctx: InlineEditContext; since: ChangeDesc | null; /** Where it is drawn: in the text, under its line (src/askPlace.ts). */ host: HTMLElement };
 let editSeq = 0;
 /** What goes with an editor's text when he looks at the page and comes back (src/modeSpot.ts). */
 const KEEP = { history: historyField };
@@ -340,7 +343,10 @@ export function LiveEditor({
   openEdits.current = inlineEdits;
   const setInlineEdit = (ctx: InlineEditContext) => {
     const unused = askBoxes().slice(-1)[0]?.[1].read().asked === null; // (opened and nothing asked: that one moves here)
-    setInlineEdits((l) => [...(unused ? l.slice(0, -1) : l), { id: ++editSeq, ctx, since: null }]);
+    const id = ++editSeq, host = document.createElement("div"), old = unused ? openEdits.current.slice(-1) : [];
+    host.className = "cm-ask-place";
+    viewRef.current?.dispatch({ effects: [...old.map((o) => closeAsk.of(o.id)), openAsk.of({ id, pos: ctx.to, host })] });
+    setInlineEdits((l) => [...l.filter((o) => !old.includes(o)), { id, ctx, since: null, host }]);
   };
 
   // Refs so the once-built paste handler (extensions useMemo has empty
@@ -378,6 +384,7 @@ export function LiveEditor({
       indentUnit.of("    "),
       markdown({ extensions: [Table, DisplayMath] }),
       placeKeeper,
+      askPlaces(),
       currentFileField,
       livePreviewField,
       codeBlocks(fencesIn),
@@ -536,8 +543,9 @@ export function LiveEditor({
   }, [value]);
 
   const closeInlineEdit = (id: number) => {
+    const view = viewRef.current;
+    if (view) keepPlace(view, () => (view.focus(), view.dispatch({ effects: closeAsk.of(id) })));
     setInlineEdits((l) => l.filter((o) => o.id !== id));
-    viewRef.current?.focus();
   };
   const acceptInlineEdit = ({ id, ctx, since }: OpenEdit, result: string, proposal?: EditProposal) => {
     const view = viewRef.current;
@@ -557,6 +565,7 @@ export function LiveEditor({
           changes: { from: at.from, to: at.to, insert: result },
           ...(here ? { selection: { anchor: at.from + result.length } } : {}),
           annotations: isolateHistory.of("full"),
+          effects: closeAsk.of(id),
         }),
       );
     }
@@ -570,6 +579,7 @@ export function LiveEditor({
         <InlineEditPrompt
           key={o.id}
           request={o.ctx}
+          host={o.host}
           editable
           onAccept={(result, proposal) => acceptInlineEdit(o, result, proposal)}
           onCancel={() => closeInlineEdit(o.id)}
