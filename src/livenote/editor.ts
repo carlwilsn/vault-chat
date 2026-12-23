@@ -225,7 +225,7 @@ const placer = ViewPlugin.define((view) => {
     const l = state.doc.lineAt(view.posAtDOM(el)), src = el.dataset.src ?? el.querySelector<HTMLElement>("[data-src]")?.dataset.src;
     for (const m of l.text.matchAll(/!\[[^\]\n]*\]\((<[^>\n]+>|[^)\n"]+?)(?:\s+"([^"\n]*)")?\)/g)) {
       if (src && m[1]!.replace(/^<|>$/g, "") !== src) continue;
-      const h = /height=\d+/.exec(m[2] ?? "")?.[0], end = l.from + m.index + m[0].length - 1, start = l.from + m.index + m[0].indexOf(m[1]!) + m[1]!.length;
+      const h = (m[2] ?? "").match(/(?:height|file)=\S+/g)?.join(" "), end = l.from + m.index + m[0].length - 1, start = l.from + m.index + m[0].indexOf(m[1]!) + m[1]!.length;
       return { from: start, to: end, now: placeOf(m[2]), write: (p) => (p || h ? ` "${[p && placeWords(p), h].filter(Boolean).join(" ")}"` : "") };
     }
     return null;

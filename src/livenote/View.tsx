@@ -79,7 +79,7 @@ export function EmbedImg({ plain: Plain, ...props }: ComponentPropsWithoutRef<"i
   if (own && !isVc(ctx.file))
     return (
       <Placed place={place}>
-        <Plain {...props} title={kind === "page" ? props.title?.match(/height=\d+/)?.[0] : undefined} />
+        <Plain {...props} title={kind === "page" ? props.title?.match(/(?:height|file)=\S+/g)?.join(" ") : undefined} />
       </Placed>
     );
   return <Embed file={ctx.file} src={props.src as string} alt={props.alt} title={props.title} />;

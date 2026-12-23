@@ -75,7 +75,7 @@ function sortRows<T extends { path: string; name: string; is_dir: boolean }>(row
 export type Place = { side: "left" | "right" | "center"; width?: number };
 /** `right`, `left 40%`, `center 60%` (an image's title, or what follows `run`). Null: any other text. */
 export function placeOf(text: string | null | undefined): Place | null {
-  const m = /^\s*(left|right|center)(?:\s+(\d{1,3})%?)?\s*$/i.exec((text ?? "").replace(/(^|\s)height=\d+(px)?(?=\s|$)/i, " "));
+  const m = /^\s*(left|right|center)(?:\s+(\d{1,3})%?)?\s*$/i.exec((text ?? "").replace(/(^|\s)(?:height=\d+(?:px)?|file=\S+)(?=\s|$)/gi, " "));
   if (!m) return null;
   const w = m[2] ? Math.min(100, Math.max(10, Number(m[2]))) : undefined;
   return { side: m[1]!.toLowerCase() as Place["side"], ...(w ? { width: w } : {}) };

@@ -187,6 +187,9 @@ export function liveAskText(page: string, system: string, prompt: string): strin
 /** The host app's only need: a JSON POST to the box (authenticated as the app). */
 export type LiveHost = {
   post(path: string, body: unknown): Promise<{ status: number; json: any }>;
+  /** Writes a page's own data file (vault-relative path) and tells whoever else shows it; follows its changes (vc.file). */
+  writeFile?(path: string, text: string): Promise<void>;
+  onFile?(path: string, fn: () => void): () => void;
   /** A vault file's bytes (vault-relative path): vc.media. Absent: a host with no files for pages. */
   readFile?(path: string): Promise<Uint8Array | null>;
   /** Follow a chat as it is shown (null: the one active now): vc.chat.subscribe (src/pageChat.ts). Returns the undo. */
@@ -207,6 +210,14 @@ const MEDIA_TYPES: Record<string, string> = {
   mp4: "video/mp4", m4v: "video/mp4", mov: "video/mp4", webm: "video/webm", mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", oga: "audio/ogg", m4a: "audio/mp4",
   json: "application/json", txt: "text/plain", csv: "text/csv", md: "text/markdown",
 };
+/** The most text a page writes to its file at once. */
+const FILE_MAX = 5_000_000;
+/** The files a page was given: what the note names, then what its own meta names. */
+export const FILE_ATTR = "data-vc-file";
+export function ownFiles(f: { getAttribute(k: string): string | null; srcdoc?: string }): string[] {
+  const given = f.getAttribute(FILE_ATTR), meta = /<meta\s+name=["']vc-file["']\s+content=["']([^"']+)["']/i.exec(f.srcdoc ?? "")?.[1];
+  return [...new Set([given, ...(meta ?? "").split(",").map((x) => x.trim())].filter((x): x is string => !!x))];
+}
 /** A page's file by its name relative to the page (its folder or below; never climbing out), as a vault path; else null. */
 export function pageFilePath(page: string, ref: string): string | null {
   const r = ref.replace(/\\/g, "/").replace(/^\.\//, "");
@@ -503,6 +514,21 @@ vc.media=function(ref){
     var id=call({op:"media",ref:ref},[],function(m){delete wait[id];if(m.ev==="error"){delete mcache[ref];rej(new Error(m.error||"no such file"));}else res(URL.createObjectURL(new Blob([m.buf],{type:m.mime||""})));});
   });});
 };
+// vc.file(name?): the page's own data file, beside it: read(), bytes(), write(text), watch(fn). The name defaults to the
+// one it was opened on. write() is refused when the file changed since this page read it (an agent, another copy of the
+// page): it answers with the text there now, and change(fn) runs fn(text) → text again on that until it is in.
+vc.file=function(name){
+  var last=null;
+  function ask(m){return ready.then(function(){return new Promise(function(res,rej){var id=call(Object.assign({ref:name||""},m),[],function(r){delete wait[id];if(r.ev==="error")rej(new Error(r.error));else res(r);});});});}
+  var f={
+    read:function(){return ask({op:"file-read"}).then(function(r){return last=r.text;});},
+    bytes:function(){return ask({op:"file-read",raw:true}).then(function(r){return r.buf;});},
+    write:function(text){return ask({op:"file-write",text:String(text),base:last}).then(function(r){last=r.text;return {ok:r.ok,text:r.text};});},
+    change:async function(fn){for(var i=0;i<8;i++){var t=last===null?await f.read():last,n=fn(t);if(n===t||n==null)return t;var r=await f.write(n);if(r.ok)return r.text;}throw new Error("the file keeps changing");},
+    watch:function(fn){f.read().catch(function(){return last="";}).then(function(t){fn(t);});ready.then(function(){var id=call({op:"file-watch",ref:name||""},[],function(r){if(r.ev==="file"&&r.text!==last){last=r.text;fn(r.text);}});});return f;}
+  };
+  return f;
+};
 // vc.chat.subscribe(fn): the chat this page is shown with, as it streams (src/pageChat.ts): fn({type:"user",id,text}),
 // fn({type:"reply",text,delta,reset?}), fn({type:"done",text}). Returns the unsubscribe.
 vc.chat=function(fn){return vc.chat.subscribe(fn);};
@@ -701,6 +727,8 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
   const asking = new Map<string, Promise<boolean>>();
   const declined = new Set<string>();
 
+  /** One write to a page's file at a time: its look at what is there and the write are one step. */
+  const writing = new Map<string, Promise<void>>();
   const frameOf = (w: MessageEventSource | null): HTMLIFrameElement | null => {
     if (!w) return null;
     for (const f of Array.from(doc.querySelectorAll<HTMLIFrameElement>(`iframe[${LIVE_ATTR}]`))) if (f.contentWindow === w) return f;
@@ -960,6 +988,30 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
           },
           (e) => fail(id, `vc.media: ${String((e as Error)?.message ?? e)}`),
         );
+        return;
+      }
+      case "file-read":
+      case "file-write":
+      case "file-watch": {
+        // vc.file: the data file this page stands on, and only that: the one the note names ("file=week.ics") or the page's
+        // own <meta name="vc-file">, read from what the app put in the frame, not from what the page says now.
+        if (!isId(d.id)) return;
+        const id = d.id, own = ownFiles(f), ref = String(d.ref || own[0] || "");
+        const at = own.includes(ref) ? pageFilePath(page, ref) : null;
+        if (!at || !host.readFile) return void fail(id, `vc.file: this page was not given ${ref ? `the file ${ref}` : "a file"}`);
+        const read = async () => new TextDecoder().decode((await host.readFile!(at).catch(() => null)) ?? new Uint8Array());
+        if (d.op === "file-read" && d.raw) return void host.readFile(at).then((b) => (b ? reply(f, { id, ev: "file", buf: b.slice().buffer }) : fail(id, `vc.file: no file ${ref}`)), (e) => fail(id, String(e)));
+        if (d.op === "file-read") return void read().then((text) => reply(f, { id, ev: "file", text }));
+        if (d.op === "file-watch") return void (host.onFile && st.subs.set(id, host.onFile(at, () => void read().then((text) => reply(f, { id, ev: "file", text })))));
+        if (typeof d.text !== "string" || d.text.length > FILE_MAX || !host.writeFile || /\.(?:html?|md|markdown)$/i.test(at)) return void fail(id, "vc.file: a data file, up to 5 MB of text");
+        const text = d.text, base = typeof d.base === "string" ? d.base : null;
+        const turn = (writing.get(at) ?? Promise.resolve()).then(async () => {
+          const now = await read();
+          if (now !== (base ?? "")) return reply(f, { id, ev: "file", ok: false, text: now });
+          await host.writeFile!(at, text);
+          reply(f, { id, ev: "file", ok: true, text });
+        }).catch((e) => fail(id, `vc.file: ${String((e as Error)?.message ?? e)}`));
+        writing.set(at, turn as Promise<void>);
         return;
       }
       case "chat-sub": {

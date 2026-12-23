@@ -149,10 +149,13 @@ createServer(async (req, res) => {
       const b = readFileSync(p);
       return json(res, 200, { path: relative(VAULT, p), size: b.length, mtimeMs: statSync(p).mtimeMs, base64: b.toString("base64") });
     }
-    if (url.pathname === "/caps") return json(res, 200, ["/api/v1/vault/file", "/api/v1/python/", ...(ASK ? ["/api/v1/side"] : [])]);
+    if (url.pathname === "/caps") return json(res, 200, ["/api/v1/vault/file", "/api/v1/python/", "/api/v2/live/", ...(ASK ? ["/api/v1/side"] : [])]);
     if (url.pathname.startsWith("/api/v1/side")) return await side(req, res, url);
     const vc = await pythonRoute(runner, VAULT, req.method ?? "GET", url, () => body(req));
     if (vc) return json(res, vc.status, vc.body);
+    // A page in the vault, as the box admits it: only what every page has (no services asked, none given).
+    if (url.pathname === "/api/v2/live/manifest") return json(res, 200, { caps: [], refused: [], hash: "preview" });
+    if (url.pathname === "/api/v2/live/token") return json(res, 200, { token: "preview", exp: Date.now() + 3_600_000 });
     json(res, 404, { error: `the bridge has no ${url.pathname}` });
   } catch (e) {
     json(res, 500, { error: typeof e === "string" ? e : String((e as Error)?.message ?? e) });
