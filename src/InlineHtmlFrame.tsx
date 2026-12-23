@@ -84,7 +84,7 @@ function useFrameHeight(frame: React.RefObject<HTMLIFrameElement | null>, hint: 
 
 const focusFrame = (f: HTMLIFrameElement | null) => { f?.focus(); try { f?.contentWindow?.focus(); } catch { /* sandboxed: the page focuses itself on click */ } };
 
-function Frame({ doc, title, live, conv, hint, fallback, big, drag }: { doc: string; title: string; live?: string; conv?: string | null; hint: FrameHint | null; fallback?: FrameHint | null; big: boolean; drag: number | null }) {
+function Frame({ doc, title, live, file, conv, hint, fallback, big, drag }: { doc: string; title: string; live?: string; file?: string; conv?: string | null; hint: FrameHint | null; fallback?: FrameHint | null; big: boolean; drag: number | null }) {
   const ref = useRef<HTMLIFrameElement | null>(null);
   const h = useFrameHeight(ref, hint, drag, fallback);
   return (
@@ -99,6 +99,7 @@ function Frame({ doc, title, live, conv, hint, fallback, big, drag }: { doc: str
       data-el="chat-html"
       {...{ [PAGE_FRAME_ATTR]: "" }}
       {...(live ? { "data-vc-live": live } : {})}
+      {...(file ? { "data-vc-file": file } : {})}
       {...(live && conv ? { [LIVE_CONV_ATTR]: conv } : {})}
       className={`w-full block border-0 bg-background ${big ? "flex-1 min-h-0" : ""}`}
       style={big ? undefined : { height: h }}
@@ -352,7 +353,7 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
         // A page that declares an in-process mount runs in the app itself (src/mountHost.ts), not in a frame.
         <PluginMount html={live.html ?? ""} path={pagePath ?? localPathFromUrl(src)} className="block bg-background" />
       ) : (
-        <Frame doc={doc} title={title} live={pagePath ?? undefined} conv={convId} hint={hint} fallback={fallback} big={big} drag={drag} />
+        <Frame doc={doc} title={title} live={pagePath ?? undefined} file={/(?:^|\s)file=(\S+)/.exec(sizeHint ?? "")?.[1]} conv={convId} hint={hint} fallback={fallback} big={big} drag={drag} />
       )}
       {!big && !inProcess && (
         <span className="block h-1.5 cursor-ns-resize bg-muted/40 hover:bg-muted border-t border-border/40 touch-none" data-el="chat-html-resize" title="Drag to resize" onPointerDown={startDrag} onDoubleClick={() => setDrag(null)} />

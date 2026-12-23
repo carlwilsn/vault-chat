@@ -17,7 +17,7 @@ async function disk(cmd: string, args: Record<string, unknown>): Promise<unknown
   return j.ok;
 }
 /** The box's routes the bridge really serves; every other one is the preview's fake box. */
-const REAL = /^(?:\/vaults\/[^/]+)?(\/api\/v1\/(?:python\/|side|vault\/file).*)$/;
+const REAL = /^(?:\/vaults\/[^/]+)?(\/api\/(?:v2\/live\/(?:manifest|token)|v1\/(?:python\/|side|vault\/file)).*)$/;
 const boxCall = (cmd: "box_get_json" | "box_post_json", method: string) => async (a: Record<string, any>) => {
   const u = new URL(String(a.url));
   const m = REAL.exec(u.pathname + u.search);
