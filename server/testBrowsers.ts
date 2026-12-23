@@ -9,7 +9,8 @@
 // starter gone, is ended once nothing has been connected to it for ten minutes. Only headless ones, and only in a chat's
 // own unit or a unit Chromium made for itself: never the ship gate's (vc-gate-warm.service), a job's or Carl's own.
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import SOURCE from "./deploy/test-browser.sh?raw";
 
@@ -85,6 +86,16 @@ function inUse(pid: number): boolean {
   }
 }
 
+/** Remove an ended browser's profile. Its last processes may still be writing there (ENOTEMPTY): try again,
+ *  then leave it. Never throws: this runs in a timer, where a throw ends the server and every chat with it. */
+export async function dropProfile(dir: string, remove: typeof rm = rm): Promise<void> {
+  try {
+    await remove(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  } catch (e) {
+    console.warn(`[browsers] left ${dir} behind: ${(e as Error).message}`);
+  }
+}
+
 /** End the left-behind browsers unused for `idleMs`; `seen` keeps since when, between calls. */
 export function sweepBrowsers(seen: Map<string, number>, idleMs = IDLE_MS, now = Date.now()): number {
   let ended = 0;
@@ -103,7 +114,7 @@ export function sweepBrowsers(seen: Map<string, number>, idleMs = IDLE_MS, now =
     }
     ended++;
     const profile = p.args.find((a) => a.startsWith("--user-data-dir="))?.slice(16) ?? "";
-    if (/^\/tmp\/[^/]/.test(profile) && !profile.includes("..")) setTimeout(() => rmSync(profile, { recursive: true, force: true }), 2000).unref();
+    if (/^\/tmp\/[^/]/.test(profile) && !profile.includes("..")) setTimeout(() => dropProfile(profile), 2000).unref();
     console.log(`[browsers] ended a test browser its script left open (pid ${p.pid}, unused for ${Math.round((now - since) / 60_000)} min, ${dirname(p.unit).split("/").pop()})`);
   }
   for (const k of seen.keys()) if (!left.has(k)) seen.delete(k);

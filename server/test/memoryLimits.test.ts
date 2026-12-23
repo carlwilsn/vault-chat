@@ -9,7 +9,7 @@ import { cleanup, tmp, waitFor } from "./helpers";
 import { PREFIX_SOURCE, unitArgs } from "../engine/claude/relay";
 import { endedText } from "../engine/claude/backend";
 import { claudeCliEnv } from "../engine/claude/cliEnv";
-import { isLeftBehind } from "../testBrowsers";
+import { dropProfile, isLeftBehind } from "../testBrowsers";
 
 const LAUNCHER = join(__dirname, "..", "deploy", "test-browser.sh");
 
@@ -57,6 +57,16 @@ describe("the sweep for browsers that went around the launcher", () => {
     expect(isLeftBehind(p({ unit: "0::/u/app.slice/vc-job-x.service" }))).toBe(false);
     expect(isLeftBehind(p({ args: ["/x/chromium", "https://example.com"] }))).toBe(false);
     expect(isLeftBehind(p({ args: ["/x/chromium", "--type=renderer", "--headless=new"] }))).toBe(false);
+  });
+  // 2026-12-23: a profile still being written threw ENOTEMPTY in the sweep's timer and ended the server.
+  it("a profile that cannot be removed is left, and ends nothing", async () => {
+    const full = async () => { throw Object.assign(new Error("ENOTEMPTY: directory not empty"), { code: "ENOTEMPTY" }); };
+    await expect(dropProfile("/tmp/x", full)).resolves.toBeUndefined();
+    const dir = join(tmp("profile"), "p");
+    mkdirSync(join(dir, "Default"), { recursive: true });
+    writeFileSync(join(dir, "Default", "History"), "x");
+    await dropProfile(dir);
+    expect(existsSync(dir)).toBe(false);
   });
 });
 
