@@ -44,7 +44,6 @@ export function controlsIn(root: string, file: string): Control[] {
   }
   // Plain .ts: DOM controls, one per line, named on that line or the one above. A string of page script (a page's own
   // injected code, e.g. src/pageInput.ts) is no control of the app's: it lives in the page.
-  if (file === "src/apps/base.ts") return []; // (page script from first line to last: an app's own runtime)
   const lines = s.split("\n");
   const out: Control[] = [];
   lines.forEach((line, i) => {

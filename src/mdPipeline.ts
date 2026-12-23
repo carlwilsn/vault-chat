@@ -96,6 +96,7 @@ export function safeUrl(url: string, key = "href"): string {
   const probe = v.replace(/[\u0000-\u0020]/g, "");
   if (/^[a-zA-Z]:[\\/]/.test(probe)) return v;
   if (/^data:image\/(?:png|jpe?g|gif|webp|bmp|svg\+xml|avif);/i.test(probe)) return key === "src" ? v : "";
+  if (key === "src" && /^app:[^/:]/i.test(probe)) return v; // an app of this vault, embedded (src/apps); only a note draws it
   const colon = probe.indexOf(":");
   if (colon === -1) return v;
   const slash = probe.indexOf("/");

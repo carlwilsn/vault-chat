@@ -3,6 +3,7 @@
 // table as cells; HTML a block made runs in a frame with no access to the app, the vault or the network.
 import type { Output, Result } from "./blocks";
 import type { Row, NoteSession } from "./session";
+import { guessesOf } from "./trust";
 
 const el = (tag: string, cls = "", text?: string) => {
   const e = document.createElement(tag);
@@ -31,26 +32,30 @@ export function resultHeight(r: Result | null, width = 720): number {
 export type ResultView = { destroy(): void };
 
 /** The block's one control, in its panel's corner: how its last run went, and Run (Stop while it runs). */
-export function mountControls(host: HTMLElement, session: NoteSession, index: () => number): ResultView {
+export function mountControls(host: HTMLElement, session: NoteSession, index: () => number, pressed: () => void = () => {}): ResultView {
   host.classList.add("ln-controls");
   const run = el("button", "ln-run") as HTMLButtonElement;
   run.type = "button";
   run.dataset.offer = "box:python.run";
   const say = el("span", "ln-say");
   host.replaceChildren(say, run);
-  let rev = "?", tick: ReturnType<typeof setInterval> | undefined;
+  let rev = "?", tick: ReturnType<typeof setInterval> | undefined, soon: ReturnType<typeof setTimeout> | undefined, waited = false;
   run.addEventListener("mousedown", (e) => (e.preventDefault(), e.stopPropagation())); // the cursor stays where he types
   run.addEventListener("click", (e) => { // data-offer="box:python.run"
     e.preventDefault();
     e.stopPropagation();
     const i = index();
     if (i < 0) return;
+    pressed();
     if (session.rows[i]?.live) void session.stop();
     else void session.run([i]);
   });
   const draw = () => {
     const row = session.rows[index()];
     if (!row || row.rev === rev) return;
+    // A run over in a blink only shows its new time: Stop and "running" come once there is something to wait for.
+    if (!row.live) (clearTimeout(soon), (soon = undefined), (waited = false));
+    else if (!waited) return void (soon ??= setTimeout(() => ((waited = true), draw()), 200));
     rev = row.rev;
     host.dataset.state = row.live ? row.live.status : row.why ? "stale" : row.result ? (row.result.ok ? "ok" : "failed") : "new";
     run.textContent = row.live ? "Stop" : "Run";
@@ -62,16 +67,17 @@ export function mountControls(host: HTMLElement, session: NoteSession, index: ()
   };
   const off = session.subscribe(draw);
   draw();
-  return { destroy: () => (off(), clearInterval(tick)) };
+  return { destroy: () => (off(), clearInterval(tick), clearTimeout(soon)) };
 }
 
-/** Draw what block `index()` of the session gave into `host`, and keep it current. `resized`: its height may have changed. */
-export function mountResult(host: HTMLElement, session: NoteSession, index: () => number, resized: () => void = () => {}): ResultView {
+/** Draw what block `index()` of the session gave into `host`, and keep it current. `resized`: its height may have changed.
+ *  `change`: does what it is given, which will change the height (the editor keeps his place meanwhile). */
+export function mountResult(host: HTMLElement, session: NoteSession, index: () => number, resized: () => void = () => {}, change: (f: () => void) => void = (f) => f()): ResultView {
   host.classList.add("ln-result");
   host.dataset.el = "ln-result";
   const outs = el("div", "ln-outs");
   host.replaceChildren(outs);
-  let rev = "?", at = "", drawn: Output[] = [], nodes: { node: HTMLElement; off?: () => void }[] = [], said: HTMLElement | null = null;
+  let rev = "?", at = "", drawn: Output[] = [], nodes: Drawn[] = [], said: HTMLElement | null = null, on: HTMLElement | null = null;
   const drop = (from = 0) => {
     for (const n of nodes.splice(from)) (n.off?.(), n.node.remove());
     drawn = drawn.slice(0, from);
@@ -86,12 +92,14 @@ export function mountResult(host: HTMLElement, session: NoteSession, index: () =
     said?.remove();
     said = null;
     if (session.error?.index === i) host.prepend((said = el("div", "ln-note", session.error.text)));
-    // While it runs with nothing out yet, the last output stays (dimmed): the page does not jump.
-    const live = row.live && row.live.out.length > 0;
-    const out = live ? row.live!.out : row.result?.out ?? [];
-    const when = live ? "live" : row.result?.at ?? "";
+    // While it runs, what the last run gave stays (dimmed) until the new run gives its own in that place, and the whole
+    // keeps its height: the page changes once, not down and up again.
+    const fresh = row.live?.out ?? [], last = row.result?.out ?? [];
+    const out = row.live ? [...fresh, ...last.slice(fresh.length)] : last;
+    const when = fresh.length ? "live" : row.result?.at ?? "";
+    if (!row.live) outs.style.minHeight = "";
+    else if (fresh.length && at !== "live" && drawn.length) outs.style.minHeight = `${outs.offsetHeight}px`;
     host.classList.toggle("ln-empty", !out.length && !said);
-    outs.classList.toggle("ln-old", !!row.why || (!!row.live && !live));
     let same = 0;
     while (same < out.length && same < drawn.length && sameOut(drawn[same]!, out[same]!, when === at)) same++;
     // The last text still growing: its words are appended, not redrawn.
@@ -104,20 +112,27 @@ export function mountResult(host: HTMLElement, session: NoteSession, index: () =
       drawn[same] = { ...n };
       same++;
     }
+    // The same kind of thing in the same place (a chart drawn again): it changes where it stands, when the new one is ready.
+    for (; same < out.length && same < drawn.length && drawn[same]!.type === out[same]!.type && nodes[same]!.next?.(out[same]!, when); same++) drawn[same] = { ...out[same]! };
     drop(same);
     for (const o of out.slice(same)) {
-      const d = one(o, session, when, resized);
+      const d = one(o, session, when, resized, change);
       nodes.push(d);
       drawn.push({ ...o });
       outs.append(d.node);
     }
     at = when;
+    on?.remove();
+    const g2 = out.length ? guessesOf(session.codes.slice(0, i + 1))[i]! : [];
+    if (g2.length) host.append((on = el("div", "ln-note ln-guesses", `Stands on ${g2.length === 1 ? "a guess" : `${g2.length} guesses`}: ${g2.map((x) => x.replace(/_/g, " ")).join(", ")}`)));
+    nodes.forEach((d, i) => d.node.classList.toggle("ln-old", row.live ? i >= fresh.length : !!row.why));
     resized();
   }
-  const off = session.subscribe(draw);
+  const off = session.subscribe(() => session.rows[index()]?.rev !== rev && change(draw));
   draw();
   return { destroy: () => (off(), drop()) };
 }
+type Drawn = { node: HTMLElement; off?: () => void; /** Shows `o` instead, in the same element; false: it cannot. */ next?: (o: Output, at: string) => boolean };
 /** A finished run's output is the live one it was: the same chart is not drawn twice. */
 const sameOut = (a: Output, b: Output, sameRun: boolean) =>
   a === b || (a.type === b.type && (a.type === "image" && b.type === "image" ? (sameRun && !!a.file && a.file === b.file && a.narrow?.file === b.narrow?.file) || (!!a.data && !!b.data && a.data === b.data) : JSON.stringify(a) === JSON.stringify(b)));
@@ -125,13 +140,14 @@ const sameOut = (a: Output, b: Output, sameRun: boolean) =>
 function words(row: Row): string {
   const { live, result: r } = row;
   if (live) return live.say ?? (live.status === "waiting" ? "waiting" : `running${live.since && Date.now() - live.since > 1500 ? `, ${time(Math.round((Date.now() - live.since) / 1000) * 1000)}` : ""}`);
-  if (!r) return "";
+  if (!r) return "not run yet";
   if (row.why === "edited") return "changed since it ran";
   if (row.why === "above") return "out of date: code above it changed";
+  if (row.why) return `out of date: ${row.why} changed`;
   return r.ok ? time(r.ms) : "";
 }
 
-function one(o: Output, session: NoteSession, at: string, resized: () => void): { node: HTMLElement; off?: () => void } {
+function one(o: Output, session: NoteSession, at: string, resized: () => void, change: (f: () => void) => void): Drawn {
   if (o.type === "text") {
     const pre = el("pre", `ln-text${o.name === "stderr" ? " ln-err" : ""}`, screen(o.text));
     return { node: pre };
@@ -142,26 +158,44 @@ function one(o: Output, session: NoteSession, at: string, resized: () => void): 
     img.alt = "Chart from this block";
     box.append(img);
     // A small place gets the drawing made for it: the same chart, its words still readable.
-    let now: object | null = null;
+    let now: object | null = null, wide = 0, of: Output = o;
     const pick = () => {
-      const wide = box.clientWidth, p = o.narrow && wide > 0 && wide < (o.narrow.w + (o.w ?? 0)) / 2 ? { ...o.narrow, mime: o.mime } : o;
-      if (now && (p === o) === (now === o)) return;
-      now = p === o ? o : p;
-      if (p.w && p.h) {
+      wide = box.clientWidth || wide;
+      const small = o.type === "image" && o.narrow && wide > 0 && wide < (o.narrow.w + (o.w ?? 0)) / 2 ? o.narrow : null;
+      const p = small ? { ...small, mime: (o as Extract<Output, { type: "image" }>).mime } : (o as Extract<Output, { type: "image" }>);
+      if (now === (small ?? o)) return;
+      const first = !now, mine = (now = small ?? o);
+      const size = () => {
+        if (!p.w || !p.h) return;
         img.width = p.w;
         img.style.aspectRatio = `${p.w} / ${p.h}`; // its place is held before it loads
-      }
-      const mine = now;
-      session.picture(p, at).then((u) => mine === now && (img.src = u), () => box.replaceChildren(el("span", "ln-note", `The picture ${o.file ?? ""} is not here. Run the block again.`)));
+      };
+      const seen = first && session.pictureSeen(p, at);
+      if (first) size();
+      else if (of === o) change(size); // (only the room changed: the drawing for it takes its place now, and fills it in a moment)
+      of = o;
+      if (seen) return void (img.src = seen);
+      session.picture(p, at).then(
+        async (u) => {
+          if (u === img.src) return size();
+          // The old drawing stays until the new one can be shown at once.
+          const ready = new Image();
+          ready.src = u;
+          await ready.decode().catch(() => {});
+          if (mine === now) first ? (img.src = u) : change(() => (size(), (img.src = u)));
+        },
+        () => mine === now && box.replaceChildren(el("span", "ln-note", `The picture ${p.file ?? ""} is not here. Run the block again.`)),
+      );
     };
     img.onload = resized;
+    if (o.w && o.h) (img.width = o.w), (img.style.aspectRatio = `${o.w} / ${o.h}`); // (its room is there from the first moment)
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(pick);
     if (ro) ro.observe(box);
     else pick();
-    return { node: box, off: () => ro?.disconnect() };
+    return { node: box, off: () => ro?.disconnect(), next: (n, when) => img.isConnected && ((o = n), (at = when), pick(), true) };
   }
   if (o.type === "table") return { node: tableNode(o) };
-  if (o.type === "html") return htmlFrame(o.html, resized);
+  if (o.type === "html") return htmlFrame(o.html, resized, change);
   const box = el("div", "ln-error");
   box.append(el("div", "ln-error-head", `${o.name}${o.message ? `: ${plain(o.message)}` : ""}`));
   if (o.hint) box.append(el("div", "ln-note", o.hint));
@@ -204,7 +238,7 @@ export function tableNode(o: Extract<Output, { type: "table" }>): HTMLElement {
 /** HTML a block made (a plotly chart, a styled table): scripts may run in it, but its origin is opaque (no app, no vault,
  *  no storage) and its policy lets nothing in or out over the network. */
 const FRAME_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:";
-function htmlFrame(html: string, resized: () => void): { node: HTMLElement; off: () => void } {
+function htmlFrame(html: string, resized: () => void, change: (f: () => void) => void): Drawn {
   const f = el("iframe", "ln-frame") as HTMLIFrameElement;
   f.setAttribute("sandbox", "allow-scripts");
   f.title = "Output of this block";
@@ -214,7 +248,7 @@ function htmlFrame(html: string, resized: () => void): { node: HTMLElement; off:
     const h = e.source === f.contentWindow && Number((e.data as { lnHeight?: unknown } | null)?.lnHeight);
     if (h && Number.isFinite(h)) {
       const px = `${Math.min(1200, Math.max(24, h))}px`;
-      if (f.style.height !== px) (f.style.height = px), resized();
+      if (f.style.height !== px) change(() => (f.style.height = px)), resized();
     }
   };
   addEventListener("message", hear);

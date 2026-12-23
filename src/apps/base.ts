@@ -259,6 +259,7 @@ W.drag=function(sel,h){
   });
 };
 var sayT=0;
+// data-offer="box:apps.undo"
 W.say=function(t,o){o=o||{};toast.replaceChildren(D.createTextNode(t));if(o.undo){var b=D.createElement("button");b.textContent="Undo";b.onclick=function(){toast.hidden=true;app.undo(o.undo===true?null:o.undo);};toast.append(b);}toast.hidden=false;clearTimeout(sayT);sayT=setTimeout(function(){toast.hidden=true;},o.ms||(o.undo?7000:4500));};
 var T=function(o){return new Intl.DateTimeFormat("en-US",o);},ft=T({hour:"numeric",minute:"2-digit"}),fd=T({weekday:"short",month:"short",day:"numeric"});
 W.fmt={
@@ -315,6 +316,7 @@ function go(el){
     if(typeof r==="string"&&r)say(r,{undo:W.app.last});
   },function(e){say(text(e).replace(/^./,function(c){return c.toUpperCase();}));});
 }
+// data-offer="box:apps.do"
 D.addEventListener("click",function(e){
   var el=e.target.closest&&e.target.closest("[do],[set],[open-file]");if(!el||!root.contains(el)||/^(FORM|INPUT|SELECT|TEXTAREA)$/.test(el.tagName))return;
   if(el.hasAttribute("open-file")){W.app.open(env.file,{as:"text"});return;}
@@ -322,6 +324,7 @@ D.addEventListener("click",function(e){
 });
 // (The frame may not submit forms, so a form is sent here: its button, or Enter in a field.)
 W.send=function(f){if(!f.reportValidity())return;if(f.hasAttribute("do")||f.hasAttribute("set"))go(f);f.dispatchEvent(new CustomEvent("sent",{bubbles:true}));};
+// data-offer="box:apps.do"
 D.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest("button");if(b&&b.form&&b.type==="submit"&&!b.hasAttribute("do")&&!b.hasAttribute("set")){e.preventDefault();send(b.form);}});
 D.addEventListener("change",function(e){var el=e.target;if(/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)&&el.hasAttribute("do"))go(el);});
 D.addEventListener("keydown",function(e){
@@ -341,7 +344,7 @@ function place(){
   p.style.left=Math.max(8,Math.min(x,innerWidth-w-8))+"px";p.style.top=Math.max(8,Math.min(y,innerHeight-h-8))+"px";
 }
 function shut(){var p=pop();if(!p||!p.hasAttribute("close"))return false;var ev=new CustomEvent("shut",{cancelable:true,bubbles:true});if(!p.dispatchEvent(ev))return true;W.set(JSON.parse(p.getAttribute("close")));return true;}
-D.addEventListener("pointerdown",function(e){var p=pop();if(p&&!p.contains(e.target)&&!toast.contains(e.target)&&shut()){e.stopPropagation();e.preventDefault();var no=function(x){x.stopPropagation();x.preventDefault();};D.addEventListener("click",no,true);setTimeout(function(){D.removeEventListener("click",no,true);},350);}},true);
+D.addEventListener("pointerdown",function(e){var p=pop();if(p&&!p.contains(e.target)&&!toast.contains(e.target)&&shut()){e.stopPropagation();e.preventDefault();var no=function(x){x.stopPropagation();x.preventDefault();};document.addEventListener("click",no,true);setTimeout(function(){D.removeEventListener("click",no,true);},350);}},true);
 addEventListener("resize",place);
 // ---- a list put in order by hand: <ul sort="move"><li key="…">: runs move {id, to}
 function sorting(){

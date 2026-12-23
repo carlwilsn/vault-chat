@@ -21,6 +21,7 @@ import { loadVaultNorthStar } from "../../meta";
 import { contextImageFor, flushActivity, recordActivity } from "../../activity";
 import { editSummary } from "../../activityCore";
 
+import { chordText } from "../../shortcuts";
 import { askChanged, emitAskEvent, nextAskId, registerAskBox, shownProposal, type InlineEditAnchor, type InlineEditRequest } from "./view";
 
 const POPOVER_WIDTH = 416;
@@ -43,9 +44,11 @@ export type AskPromptProps = {
   editable?: boolean;
   onAccept: (result: string, proposal?: EditProposal) => void;
   onCancel: () => void;
+  /** Send it and go on (Ctrl+Enter): the answer lands in the note by itself (src/livenote/asks.ts). */
+  onSend?: (prompt: string) => void;
 };
 
-export function AskPrompt({ request, editable = false, onAccept, onCancel }: AskPromptProps) {
+export function AskPrompt({ request, editable = false, onAccept, onCancel, onSend }: AskPromptProps) {
   // The popover belongs to the file and conversation that opened it, not a
   // later viewer/project selection. File context and conversation owner differ.
   const [origin] = useState(() => {
@@ -364,7 +367,10 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
         });
       }
     } catch (e: any) {
-      if (!ac.signal.aborted) setError(e?.message ?? String(e));
+      if (!ac.signal.aborted) {
+        setError(e?.message ?? String(e));
+        setPrompt((now) => now || currentPrompt); // (nothing answered it: his words are still there to send again)
+      }
     } finally {
       setStreaming(false);
       abortRef.current = null;
@@ -529,6 +535,13 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
       e.preventDefault();
       e.stopPropagation();
       cancel();
+      return;
+    }
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && onSend && prompt.trim()) {
+      e.preventDefault();
+      e.stopPropagation();
+      emitAskEvent("asked", { id: boxId, prompt: prompt.trim() });
+      onSend(prompt.trim());
       return;
     }
     if (e.key === "Enter" && !e.shiftKey) {
@@ -1017,7 +1030,7 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
           )}
         </div>
         <span className="opacity-70">
-          On the box · Enter · Esc
+          {onSend ? `Enter: answer here · ${chordText("Mod+Enter")}: send it and go on · Esc` : "On the box · Enter · Esc"}
         </span>
       </div>
       {(streaming || result || error) && (

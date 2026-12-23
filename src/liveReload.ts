@@ -8,7 +8,7 @@
 // round-trips each save): a text that is the buffer, the editor's base, or
 // one of its recent saves is an echo and changes nothing. A pane with unsaved
 // typing is never overwritten: a real outside change is merged into it
-// (src/merge3.ts) when the two touch different lines, and only a real
+// (src/merge3.ts) when the two touch different lines (in a note, different words), and only a real
 // conflict shows the header's "Changed … — Reload · Keep mine", naming the
 // source when it is known (the agent's write, a merge from the box) and
 // "outside the editor" otherwise.
@@ -22,6 +22,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "./store";
 import { fileKind, isUnreadableAsText } from "./fileKind";
 import { merge3 } from "./merge3";
+import { isNote } from "./livenote/blocks";
 import { noteChanged } from "./changedFiles";
 
 const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -126,7 +127,7 @@ export function settleOpenFile(path: string, text: string, source: ChangeSource)
   }
   const merges: [EditorHooks, string][] = [];
   for (const r of dirty) {
-    const m = r.hooks ? merge3(r.hooks.base(), r.hooks.buffer(), text) : null;
+    const m = r.hooks ? merge3(r.hooks.base(), r.hooks.buffer(), text, isNote(path)) : null;
     if (m === null) {
       setDiskChanged(path, source);
       return;

@@ -249,6 +249,16 @@ export function viewerOffers(): Offers {
       },
     },
     actions: {
+      savePdf: {
+        description: "Save the note open in view mode as a PDF beside it, its code left out (the header's PDF button).",
+        args: { type: "object", properties: { path: { type: "string", description: "Vault-relative." } }, required: ["path"], additionalProperties: false },
+        run: async (a: Record<string, unknown>) => ({ said: await (await import("../../livenote/paper")).savePdf(openFor(a).file) }),
+      },
+      hideCode: {
+        description: "Read a note without its code, or with it again (the header's Hide code).",
+        args: { type: "object", properties: { path: { type: "string", description: "Vault-relative." }, hide: { type: "boolean" } }, required: ["path", "hide"], additionalProperties: false },
+        run: async (a: Record<string, unknown>) => ((await import("../../livenote/View")).hideCode(openFor(a).file, a.hide === true), { hidden: a.hide === true }),
+      },
       open: {
         description:
           "Open a vault file in the viewer (vault: a file of another vault, by its name, which opens as the workspace first; pane: left / right puts it in that pane of a split, turning split on when one other file is open), optionally at a place (page, line, heading, text, anchor, cell, as its type takes them), the way Show does; answers where it landed. An open file is only scrolled.",

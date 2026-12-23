@@ -5,11 +5,12 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { onFileChanged } from "../changedFiles";
 import { localPathFromUrl, safeUrl } from "../mdPipeline";
 import { useStore } from "../store";
-import { placeOf, vcText } from "./blocks";
+import { placeOf, pythonBlocks, vcText } from "./blocks";
 import { applyPlace } from "./place";
 import { appsKnown, openerOf } from "../apps/client";
 import { vcResolve } from "./paths";
-import { tableNode } from "./resultView";
+import { mountResult, tableNode } from "./resultView";
+import { holdSession } from "./session";
 
 export type EmbedKind = "youtube" | "pdf" | "video" | "audio" | "table" | "page" | "note" | "image" | "web" | "text" | "app";
 const EXT: Record<string, EmbedKind> = {
@@ -166,11 +167,27 @@ export function mountEmbed(host: HTMLElement, o: { src: string; alt: string; tit
           box.innerHTML = markdownHtml(text.replace(/^---\n[\s\S]*?\n---\n/, ""), "note"); // the viewer's own sanitised pipeline
           host.style.minHeight = "";
           host.replaceChildren(box);
+          // What its code gave, as saved: the numbers and charts without the code. It runs there, not here.
+          const blocks = pythonBlocks(text);
+          if (blocks.length) {
+            held?.release();
+            for (const v of views.splice(0)) v.destroy();
+            const h = (held = holdSession(vcText(path)));
+            h.session.setCodes(blocks.map((b) => b.code));
+            box.querySelectorAll("pre:has(> code.ln-run-code)").forEach((pre, i) => {
+              const at = document.createElement("div");
+              pre.replaceWith(at);
+              views.push(mountResult(at, h.session, () => i, resized));
+            });
+          }
           resized();
         } catch {
           missing();
         }
       };
+      let held: ReturnType<typeof holdSession> | null = null;
+      const views: { destroy(): void }[] = [];
+      offs.push(() => (held?.release(), views.forEach((v) => v.destroy())));
       offs.push(onFileChanged(vcText(path), () => void draw()));
       await draw();
     } else {

@@ -3,6 +3,9 @@
 //   ```python run            a code block that runs: only a block that says `run` ever does
 //   ```python run right 45%  … with its output at the right and the words that follow beside it
 //   ![label](file "left")    an image, chart, video, PDF, page … placed left, right or center, with a width
+//   share(rate=0.12)         in a block: gives other notes a value or a table; use("Rates").rate reads it there, and that
+//                            note says it is out of date once the value changes
+//   api("weather").get(…)    in a block: a service connected by name; its key stays on the box
 //   <!-- style … -->         how the page looks: ordinary CSS (src/livenote/style.ts); the words never change
 //
 //   Name.files/              made by the first run: results.jsonl (what each block gave, one line per block),
@@ -84,9 +87,9 @@ export const placeWords = (p: Place | null): string => (p ? `${p.side}${p.width 
 
 const RUN = /^(?:python3?|py)[ \t]+run\b[ \t]*(.*)$/i;
 /** A fence's first line (after its marks): does it run, and where does its output stand. */
-export function runInfo(info: string): { place: Place | null } | null {
+export function runInfo(info: string): { place: Place | null; live: boolean } | null {
   const m = RUN.exec(info.trim());
-  return m ? { place: placeOf(m[1]) } : null;
+  return m ? { place: placeOf(m[1]!.replace(/\blive\b/i, " ")), live: /\blive\b/i.test(m[1]!) } : null;
 }
 export type Block = {
   /** Offsets of the whole block, its fence lines too. */
@@ -95,6 +98,8 @@ export type Block = {
   line: number;
   code: string;
   place: Place | null;
+  /** `run live`: it runs again by itself when a file or note it read changes. */
+  live: boolean;
 };
 const FENCE = /^([ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}|~{3,})(.*)$/;
 
@@ -116,7 +121,7 @@ export function pythonBlocks(text: string): Block[] {
     const line = text.slice(at, text[end - 1] === "\r" ? end - 1 : end), f = FENCE.exec(line);
     if (open) {
       if (f && f[2]![0] === open.mark[0] && f[2]!.length >= open.mark.length && !f[3]!.trim()) {
-        if (open.run) out.push({ from: open.from, to: end, line: open.line, code: open.code.join("\n"), place: open.run.place });
+        if (open.run) out.push({ from: open.from, to: end, line: open.line, code: open.code.join("\n"), place: open.run.place, live: open.run.live });
         open = null;
       } else if (open.run) open.code.push(bare(line, open.pre));
     } else if (f && !(f[2]![0] === "`" && f[3]!.includes("`"))) open = { pre: f[1]!.replace(/[^>\s]/g, " "), mark: f[2]!, from: at, line: n, run: runInfo(f[3]!), code: [] };
@@ -134,6 +139,11 @@ export function noteStyle(text: string): { css: string; from: number; to: number
   return { css: text.slice(i + 10, end), from: i, to: end + 3 };
 }
 
+/** Does this note use any of its powers (code that runs, a look of its own, something placed)? Any other note is drawn
+ *  exactly as notes always were. */
+export const isLiving = (text: string): boolean =>
+  /(?:```|~~~)[ \t]*py(?:thon3?)?[ \t]+run\b/i.test(text) || /\]\([^)\n]*"[^"\n]*\b(?:left|right|center)\b[^"\n]*"\)/i.test(text) || noteStyle(text) !== null;
+
 // ---------------------------------------------------------------- results
 
 export type Output =
@@ -145,7 +155,7 @@ export type Output =
   | { type: "error"; name: string; message: string; lines: { line: number; text: string; block?: number }[]; trace: string; hint?: string };
 export type Names = { defs: string[]; uses: string[] };
 /** One line of results.jsonl. `sig`: what it ran on (its code and, through the names it reads, the blocks before it). */
-export type Result = Names & { id: string; n: number; code: string; sig: string; ok: boolean; ms: number; at: string; out: Output[] };
+export type Result = Names & { id: string; n: number; code: string; sig: string; ok: boolean; ms: number; at: string; out: Output[]; /** The notes it used (use()), and what each shared then. */ from?: Record<string, string>; /** Numbers its earlier runs said and this one no longer does (trust.ts). */ was?: string[] };
 
 export function parseResults(text: string): Result[] {
   const out: Result[] = [];
@@ -153,7 +163,7 @@ export function parseResults(text: string): Result[] {
     if (!l.trim() || /^[<=>]{7}/.test(l)) continue; // (a merge's marks: the lines themselves still read)
     try {
       const r = JSON.parse(l) as Result;
-      if (r && typeof r.id === "string" && typeof r.code === "string" && !out.some((x) => x.id === r.id)) out.push(r);
+      if ([r?.id, r?.code].every((x) => typeof x === "string") && !out.some((x) => x.id === r.id)) out.push(r);
     } catch { /* one bad line loses one result, not the note */ }
   }
   return out;

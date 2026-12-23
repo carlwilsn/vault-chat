@@ -2,12 +2,15 @@
 // the viewer's rendered markdown; the page's own style, for both modes; and Run all in the header. A note that uses none
 // of it is drawn exactly as before.
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ComponentType, type ReactNode } from "react";
+import { shortcutHint } from "../shortcuts";
 import { isNote, isVc, noteStyle, placeOf, pythonBlocks, type Place } from "./blocks";
 import { embedKind, mountEmbed } from "./embeds";
 import { applyPlace } from "./place";
 import { mountControls, mountResult } from "./resultView";
 import { holdSession, type NoteSession } from "./session";
-import { scopeCss } from "./style";
+import { isMark, mountValue } from "./values";
+import { longestWord, scopeCss } from "./style";
+import { useStore } from "../store";
 
 type Ctx = { file: string; session: NoteSession | null };
 const CodeContext = createContext<Ctx | null>(null);
@@ -23,7 +26,7 @@ export function NoteCode({ file, content, children }: { file: string; content: s
     setSession(h.session);
     return () => h.release();
   }, [file, runs]);
-  useLayoutEffect(() => session?.setCodes(blocks.map((b) => b.code)), [session, blocks]);
+  useLayoutEffect(() => session?.setCodes(blocks.map((b) => b.code), blocks.map((b) => b.live)), [session, blocks]);
   const ctx = useMemo(() => ({ file, session: session?.file === file ? session : null }), [session, file]);
   return <CodeContext.Provider value={ctx}>{children}</CodeContext.Provider>;
 }
@@ -66,6 +69,12 @@ function Running({ session, code, place, children }: { session: NoteSession; cod
     </>
   );
 }
+/** {{rate:.2f}} in the words (src/livenote/values.ts). */
+export function NoteValue({ value, children }: { value?: unknown; children?: ReactNode }) {
+  const ctx = useContext(CodeContext), ref = useRef<HTMLSpanElement | null>(null), said = String(value ?? ""), ours = said.startsWith("{{") || isMark(said);
+  useLayoutEffect(() => (ctx && ref.current && ours ? mountValue(ref.current, said, ctx.file) : undefined), [ctx, said]);
+  return ours ? <span ref={ref} /> : <data value={said}>{children}</data>;
+}
 type Coded = HTMLElement & { lnCode?: string };
 const placeKey = (p: Place | null) => (p ? `${p.side}${p.width ?? ""}` : "");
 
@@ -102,23 +111,68 @@ function Embed({ file, src, alt, title }: { file: string; src: string; alt?: str
 }
 
 let pages = 0;
+/** The notes read without their code (this window's memory): the header's button and app/viewer's hideCode set it. */
+const bare = new Set<string>(), bareFns = new Set<() => void>();
+export function hideCode(file: string, on: boolean): void {
+  if (on) bare.add(file);
+  else bare.delete(file);
+  for (const f of bareFns) f();
+}
+const useBare = (file: string) => useSyncExternalStore((f) => (bareFns.add(f), () => void bareFns.delete(f)), () => bare.has(file), () => false);
+/** The style as he writes it, once he pauses and its braces close: a rule half typed would take the rest of the page's look
+ *  away, and every letter of a colour would be a colour. */
+function useSettled(css: string, file: string): string {
+  const [now, set] = useState({ css, file });
+  const mine = now.file === file ? now.css : css;
+  useEffect(() => {
+    if (now.file === file && now.css === css) return;
+    if (now.file !== file) return set({ css, file });
+    if (css.split("{").length !== css.split("}").length) return;
+    const t = setTimeout(() => set({ css, file }), 250);
+    return () => clearTimeout(t);
+  }, [css, file, now]);
+  return mine;
+}
 /** The page's own look: the note's `<!-- style … -->`, kept to this page (src/livenote/style.ts). Wraps either mode. */
-export function NotePage({ content, children }: { content: string; children: ReactNode }) {
-  const [id] = useState(() => `p${++pages}`);
-  const css = useMemo(() => noteStyle(content)?.css ?? "", [content]);
-  const text = useMemo(() => (css ? scopeCss(css, `[data-ln-page="${id}"]`) : ""), [css, id]);
+export function NotePage({ file, content, children }: { file: string; content: string; children: ReactNode }) {
+  const [id] = useState(() => `p${++pages}`), isBare = useBare(file), viewing = useStore((st) => st.mode) === "view", noCode = isBare && viewing;
+  const css = useSettled(useMemo(() => noteStyle(content)?.css ?? "", [content]), file);
+  const word = css ? longestWord(content) : 0;
+  const text = useMemo(() => (css ? scopeCss(css, `[data-ln-page="${id}"]`, word) : ""), [css, id, word]);
   return (
-    <div data-ln-page={id} className="flex-1 min-h-0 flex flex-col">
+    <div data-ln-page={id} data-ln-nocode={noCode ? "" : undefined} className="flex-1 min-h-0 flex flex-col">
       {text && <style>{text}</style>}
       {children}
     </div>
   );
 }
 
-/** In the header, only when the note has code that runs: Run all, or Stop while it runs. */
+/** In the header, only when the note has code that runs: Run all, or Stop while it runs. And, for a note with code or a
+ *  look of its own, in the view: the page as a PDF beside it. */
 export function NoteRunAll({ file, content }: { file: string; content: string }) {
   const runs = useMemo(() => isNote(file) && pythonBlocks(content).length > 0, [file, content]);
-  return runs ? <RunAll file={file} /> : null;
+  const paper = useMemo(() => runs || !!noteStyle(content), [runs, content]);
+  const view = useStore((st) => st.mode) === "view";
+  const [said, setSaid] = useState("");
+  const noCode = useBare(file);
+  return (
+    <>
+      {paper && view && (
+        <button type="button" data-offer="app/viewer.savePdf" disabled={said === "Printing…"} className="text-[11px] text-muted-foreground hover:text-foreground transition-colors" title="Save this page as a PDF beside the note (the code left out)" onClick={(e) => {
+          e.stopPropagation();
+          setSaid("Printing…");
+          void import("./paper").then((m) => m.savePdf(file)).then(setSaid, (x) => setSaid(String((x as Error).message ?? x)));
+        }}>{said || "PDF"}</button>
+      )}
+      {runs && view && (
+        <button type="button" data-offer="app/viewer.hideCode" className="text-[11px] text-muted-foreground hover:text-foreground transition-colors" title="Read the page without its code, or with it" onClick={(e) => {
+          e.stopPropagation();
+          hideCode(file, !noCode);
+        }}>{noCode ? "Show code" : "Hide code"}</button>
+      )}
+      {runs && <RunAll file={file} />}
+    </>
+  );
 }
 function RunAll({ file }: { file: string }) {
   const [s, setS] = useState<NoteSession | null>(null);
@@ -130,9 +184,15 @@ function RunAll({ file }: { file: string }) {
   const busy = useSyncExternalStore((f) => s?.subscribe(f) ?? (() => {}), () => !!s?.busy);
   const on = useSyncExternalStore((f) => s?.subscribe(f) ?? (() => {}), () => !!s && s.kernel !== "off");
   const cls = "text-[11px] text-muted-foreground hover:text-foreground transition-colors";
+  const late = useSyncExternalStore((f) => s?.subscribe(f) ?? (() => {}), () => (s?.updating ? "Updating…" : s?.over.filter((n) => n.stale).map((n) => n.note.replace(/^.*\/|\.md$/g, "")).join(", ") ?? ""));
   return (
     <span className="flex items-center gap-3" data-el="ln-run-all">
-      <button type="button" onMouseDown={(e) => e.preventDefault() /* the keys stay with the note */} data-offer="box:python.run" className={cls} title={busy ? "Stop what is running" : "Run every block, top to bottom (Ctrl+Shift+Enter)"} onClick={(e) => (e.stopPropagation(), busy ? void s?.stop() : void s?.run("all"))}>
+      {late && (
+        <button type="button" onMouseDown={(e) => e.preventDefault()} data-offer="box:python.update" className={`${cls} max-w-[340px] truncate`} title="These notes use what this one shares, and it changed since they ran. Run them again, in order." onClick={(e) => (e.stopPropagation(), void s?.updateOver())}>
+          {s?.updating ? late : `Update ${late}`}
+        </button>
+      )}
+      <button type="button" onMouseDown={(e) => e.preventDefault() /* the keys stay with the note */} data-offer="box:python.run" className={cls} title={busy ? "Stop what is running" : `Run every block, top to bottom (${shortcutHint("note.runAll")})`} onClick={(e) => (e.stopPropagation(), busy ? void s?.stop() : void s?.run("all"))}>
         {busy ? "Stop" : "Run all"}
       </button>
       {on && !busy && (

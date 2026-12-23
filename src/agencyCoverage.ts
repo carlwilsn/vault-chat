@@ -113,7 +113,7 @@ export const COVERAGE: Record<string, Coverage> = {
 };
 
 /** State ids that are not app plugins: the change lines, vault pages' records, the box's own offers. */
-export const OTHER_STATE = ["app/changes", "page", "box:settings", "box:notes", "box:alerts", "box:pages", "box:workspace", "box:jobs", "box:chats", "box:links", "box:logs", "box:perf", "box:history", "box:queue", "box:python"];
+export const OTHER_STATE = ["app/changes", "page", "box:settings", "box:notes", "box:alerts", "box:pages", "box:workspace", "box:jobs", "box:chats", "box:links", "box:logs", "box:perf", "box:history", "box:queue", "box:python", "box:apps"];
 
 /** The share of rows whose thing on screen is state (a row with a gap counts half), of the rows that draw something. */
 export function coveragePercent(rows: Record<string, Coverage> = COVERAGE, prefix = ""): number {
@@ -145,5 +145,4 @@ export const EXEMPT_REASONS: readonly string[] = [
   "a markdown checkbox (a GFM task box): ticking writes the file, which the agent edits as a file",
   "a menu's container: it only keeps a click from reaching the tree (its items name their offers)",
   "Copy path: puts a path on Carl's clipboard; the agent reads the path from the chat itself",
-  "a program app's own bar: letting a program run, and which version, is Carl's click alone",
 ];

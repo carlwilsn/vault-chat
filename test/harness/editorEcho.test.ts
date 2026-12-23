@@ -18,7 +18,7 @@ const NOTE = `${vault}/What's left.md`;
 const { useStore } = await import("../../src/store.ts");
 const live = await import("../../src/liveReload.ts");
 const { EditorWrites } = await import("../../src/editorWrites.ts");
-const { merge3 } = await import("../../src/merge3.ts");
+const { merge3, edits } = await import("../../src/merge3.ts");
 const S = () => useStore.getState();
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 const notice = () => live.useLiveFiles.getState().diskChanged[NOTE];
@@ -151,4 +151,28 @@ test("merge3: separate lines merge, the same or adjacent lines conflict, identic
   assert.equal(merge3(b, "a\nB\nc\nd\ne\n", "a\nB\nc\nd\ne\n"), "a\nB\nc\nd\ne\n");
   assert.equal(merge3(b, "a\nc\nd\ne\n", "a\nb\nc\nd\n"), "a\nc\nd\n", "deletions on both ends");
   assert.equal(merge3("", "x\n", "y\n"), null);
+});
+
+test("merge3 in a note: changes beside each other both stay; in one line the words decide", () => {
+  const b = "One day.\n\nThe rest are level.\n\nLast.\n";
+  const near = (o: string, t: string) => merge3(b, o, t, true);
+  assert.equal(near(b.replace("level.", "level. Mine"), b.replace("level.\n", "level.\nTheirs.\n")), b.replace("level.\n", "level. Mine\nTheirs.\n"), "the very next line");
+  assert.equal(near(b.replace("level.", "level. Mine"), b.replace("The rest", "The other rest")), b.replace("The rest are level.", "The other rest are level. Mine"), "other words of his line");
+  assert.equal(near(b.replace("level", "flat"), b.replace("level", "even")), null, "the same word twice: a conflict");
+  assert.equal(merge3("end", "end, and mine", "end\n\nTheirs.\n", true), "end, and mine\n\nTheirs.\n", "both at the end of the note");
+  assert.equal(near("Mine.\n" + b, "Theirs.\n" + b), "Mine.\nTheirs.\n" + b, "whole lines at one place: both");
+  assert.equal(near(b.replace("The rest are level.\n", ""), b.replace("level", "even")), null, "he removed what was changed");
+});
+
+test("edits: each difference by itself, so what stands between two of them is not touched", () => {
+  const go = (a: string, e: { from: number; to: number; insert: string }[]) => [...e].reverse().reduce((s, x) => s.slice(0, x.from) + x.insert + s.slice(x.to), a);
+  const a = "# T\n\nOne two three.\n\nHis line.\n\nFour.\n";
+  const b = "# T\n\nNew one.\n\nOne two 3.\n\nHis line.\n\nFour.\n\nNew two.\n";
+  const e = edits(a, b), his = a.indexOf("His line.");
+  assert.equal(go(a, e), b);
+  assert.ok(e.every((x) => x.to < his || x.from > his + 9), "nothing touches his line");
+  let seed = 7;
+  const r = (n: number) => (seed = (seed * 16807) % 2147483647) % n;
+  const text = () => Array.from({ length: r(9) }, () => ["a b", "a", "", "c d e", "b"][r(5)]).join("\n");
+  for (let i = 0; i < 400; i++) { const x = text(), y = text(); assert.equal(go(x, edits(x, y)), y, JSON.stringify([x, y])); }
 });

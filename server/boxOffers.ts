@@ -34,6 +34,8 @@ export type BoxOfferDeps = {
   /** The box's state dir (its logs live in <stateDir>/logs). */
   stateDir?: string;
   /** The asking conversation's workers and jobs (box:jobs, server/model/jobs.ts). */
+  /** The vault's apps (server/apps/host.ts): no box:apps without it. */
+  apps?: import("./apps/host").AppHost;
   jobs?: JobsCtl;
   /** Carl's chats and projects (box:chats, server/model/chats.ts). */
   chats?: ChatsCtl;
@@ -76,7 +78,7 @@ const str = (description: string) => ({ type: "string", description });
 export function boxOffers(d: BoxOfferDeps): BoxOffer[] {
   const out: BoxOffer[] = [
     // The nouns moved into the model (server/model/): each is a box offer of the same name.
-    ...nouns({ vault: d.vault, emit: d.emit, ackMs: d.ackMs, vaults: d.vaults, conv: d.conv, jobs: d.jobs, chats: d.chats, dev: d.dev }).map(nounOffer),
+    ...nouns({ vault: d.vault, emit: d.emit, ackMs: d.ackMs, vaults: d.vaults, conv: d.conv, jobs: d.jobs, chats: d.chats, apps: d.apps, dev: d.dev }).map(nounOffer),
     {
       id: "box:links",
       name: "Devices",

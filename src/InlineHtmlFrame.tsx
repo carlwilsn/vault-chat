@@ -399,8 +399,9 @@ export function NotePageEmbed({ path, alt, sizeHint }: { path: string; alt?: str
 }
 
 /** NotePageEmbed in an element of its own (the live editor's widget, src/livePreview.ts PageWidget). */
-export function mountNotePage(el: HTMLElement, path: string, alt?: string, sizeHint?: string): { unmount(): void } {
+export function mountNotePage(el: HTMLElement, path: string, alt?: string, sizeHint?: string): { unmount(): void; show(path: string, alt?: string, sizeHint?: string): void } {
   const root = createRoot(el);
-  root.render(createElement(NotePageEmbed, { path, alt, sizeHint }));
-  return root;
+  const show = (path: string, alt?: string, sizeHint?: string) => root.render(createElement(NotePageEmbed, { path, alt, sizeHint }));
+  show(path, alt, sizeHint);
+  return { unmount: () => root.unmount(), show };
 }
