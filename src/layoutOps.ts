@@ -8,7 +8,7 @@
 import { useStore } from "./store";
 import { onZoomMoved } from "./plugins/viewer/zoom";
 import { PANE_SIDES, relToVault, sideOf } from "./paneLayout";
-import { readForPane } from "./boxFiles";
+import { isBoxPath, readForPane } from "./boxFiles";
 import { SPOTS, spotName, rectEq, zoomTile, setWebBar, closeTile, ensureChatTile, ensureTilesStarted, fileTilesInPlace, fillTile, findLeaf, findSlot, focusTile, moveTile, newChatAt, openAt, openBeside, openFilling, placeTile, restoreTiles, restoredFrom, setSplit, takeMigration, tileAtSide, tilesFromLegacy, tileOfPane, tilesForLayout, useTiles, type Rect, type SavedTiles, type TileWhat } from "./tiles";
 import type { HostLayout, LayoutOp, LayoutOpResult, LayoutResult, PaneSide, WebPageSeen } from "./layoutTypes";
 import { isPicking, isWebAddress, navigateWebPane, openWebInPane, paneKey, webPageAct } from "./webPane";
@@ -364,7 +364,7 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
           what = { chat: op.chat };
         } else if (typeof op.path === "string" && op.path) {
           const vault = st().vaultPath ?? "";
-          const abs = /^([a-zA-Z]:)?[\\/]/.test(op.path) ? op.path : `${vault.replace(/[\\/]+$/, "")}/${op.path}`;
+          const abs = /^([a-zA-Z]:)?[\\/]/.test(op.path) || isBoxPath(op.path) ? op.path : `${vault.replace(/[\\/]+$/, "")}/${op.path}`;
           // This disk's copy, else the box's (not synced yet, or machine-local: .vault-chat/local/), as a chat's page.
           what = { file: abs, text: await readForPane(abs) };
         } else return no("openInPane needs a path or a chat");

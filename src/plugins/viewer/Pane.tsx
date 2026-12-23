@@ -11,12 +11,12 @@ import { noteSaved } from "../../editorState";
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ComponentPropsWithoutRef, MouseEvent as ReactMouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { isBoxPath, readTextAt, writeTextAt } from "../../boxFiles";
+import { chatFileOf, isBoxPath, readTextAt, writeTextAt } from "../../boxFiles";
 import { editorWrites } from "../../saveBeforeSend";
 import { FileText, Eye, Pencil, X } from "lucide-react";
 import { useStore } from "../../store";
 import { EDITOR_CHAIN, ViewerBody, type ViewerProps } from "./builtins";
-import { editable, subscribeViewers, viewerChain, viewersVersion } from "../../viewerRegistry";
+import { editable, subscribeViewers, viewerById, viewerChain, viewersVersion } from "../../viewerRegistry";
 import { VAULT_PANE_MIME } from "../../dnd";
 import { InlineEditPrompt, type InlineEditRequest } from "../../InlineEditPrompt";
 import { fileKind } from "../../fileKind";
@@ -273,9 +273,12 @@ function FilePane({ paneId }: Props) {
   // pane. Ctrl+E switches an editable type to the source editor; code's viewer is the editor itself.
   useSyncExternalStore(subscribeViewers, viewersVersion, viewersVersion);
   const keys = file ? fileKind(file) : null;
-  const chain = keys ? viewerChain(keys.kind, keys.ext) : NO_CHAIN;
+  // Another vault's file, opened from a chat's link, is read-only: its source is drawn, never the editor.
+  const chatFile = chatFileOf(file);
+  const readOnly = !!chatFile && (keys?.kind === "code" || keys?.kind === "tex") ? viewerById("app:code:highlight") : null;
+  const chain = useMemo(() => (readOnly ? [readOnly] : keys ? viewerChain(keys.kind, keys.ext) : NO_CHAIN), [readOnly, keys?.kind, keys?.ext, viewersVersion()]);
   const top = chain[0];
-  const canEdit = !!keys && editable(keys.kind);
+  const canEdit = !!keys && !chatFile && editable(keys.kind);
   const editing = !!keys && ((canEdit && mode === "edit") || !!top?.alwaysEdits);
 
   const lastSaved = useRef<string>(content);
@@ -359,7 +362,7 @@ function FilePane({ paneId }: Props) {
     // cause the new file's content to be saved against the previous
     // file's path — which is how daily.md once ended up with
     // boosting-loop.md's content.
-    if (value === content) return;
+    if (value === content || chatFile) return;
     lastUserValue.current = value;
     // What's in view changed with the typing (a paste, an edit): voice's
     // follow-along sees it now, not at the next scroll.
@@ -651,7 +654,7 @@ function FilePane({ paneId }: Props) {
     );
   }
 
-  const relPath = file.split("/").slice(-3).join(" › ");
+  const relPath = (chatFile?.rel ?? file).split("/").slice(-3).join(" › ");
   const showActiveOutline = !tile && inSplit && isActive; // a tile shows focus without a box
   const { kind, ext } = keys!;
   // A view / edit toggle where Ctrl+E edits the type (markdown and .tex by default: rendered prose / compiled PDF vs.

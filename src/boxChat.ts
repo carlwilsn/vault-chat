@@ -209,6 +209,20 @@ export async function fetchBoxFile(link: Link, rel: string, convId?: string): Pr
   return out;
 }
 
+/** Where a file a chat names is: in the vault that owns the conversation (the box says which, as for its pictures), never
+ *  the open one by default. `here`: that vault is the open one. Throws when the box does not answer. */
+export async function statChatFile(link: Link, rel: string, convId: string): Promise<{ path: string | null; here: boolean }> {
+  const r = await invoke<HttpResult>("box_get_json", { url: `${link.url}${vaultPath(link, `/api/v1/vault/file?path=${encodeURIComponent(rel)}&convId=${encodeURIComponent(convId)}&stat=1`)}`, token: link.token, timeoutMs: 10_000 });
+  if (r.status !== 200 && r.status !== 403 && r.status !== 404) throw new Error(`HTTP ${r.status}`);
+  let d: { path?: unknown; here?: unknown } = {};
+  try {
+    d = JSON.parse(r.body || "{}") as typeof d;
+  } catch {
+    /* no JSON: not found */
+  }
+  return { path: r.status === 200 && typeof d.path === "string" ? d.path : null, here: d.here === true };
+}
+
 async function httpPost(link: Link, path: string, payload: Record<string, unknown>, retry: readonly number[] = ONE_RETRY_MS): Promise<{ ok: boolean; error?: string; data?: Record<string, unknown>; network?: boolean; status?: number }> {
   let r: HttpResult;
   try {

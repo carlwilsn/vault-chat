@@ -17,6 +17,7 @@ import { localPathFromUrl } from "../../mdPipeline";
 import { planDone } from "../../planPlace";
 import { splitFilesLine } from "../../filesLine";
 import { FileChip, relInVault, resolveVaultFile } from "../../fileChip";
+import { openChatLink } from "../../chatLink";
 import { sendQueuedNow, unqueue } from "../composer/draft";
 import { useChatScope } from "../../chatScope";
 import { OpenRow, RowChat, rowKey, useRowOpen } from "../../rowOpen";
@@ -224,18 +225,27 @@ function textOf(n: ReactNode): string {
 }
 
 /** A link to a vault file (a reply's `[x](notes/a.md)`, a wiki link, Carl's @name) is a file chip (src/fileChip.tsx);
- *  any other link stays a link. */
-function ChatLink({ node: _n, href, children, ...rest }: ComponentPropsWithoutRef<"a"> & { node?: unknown }) {
+ *  any other link stays a link. `chat`: the conversation whose vault the link names a file in (src/chatLink.ts). */
+function VaultLink({ node: _n, href, children, chat, ...rest }: ComponentPropsWithoutRef<"a"> & { node?: unknown; chat?: string | null }) {
   useStore((s) => s.files);
-  const f = typeof href === "string" && !/^(https?|mailto|data|blob):/i.test(href) && !href.startsWith("#") ? resolveVaultFile(href) : null;
-  if (!f) return <a href={href} {...rest}>{children}</a>;
+  const local = typeof href === "string" && !/^(https?|mailto|data|blob):/i.test(href) && !href.startsWith("#");
+  const f = local ? resolveVaultFile(href) : null;
+  if (!f) return <a href={href} {...rest} {...(local && chat ? { "data-chat-link": chat } : {})}>{children}</a>;
   const text = textOf(children).trim();
   const name = f.path.replace(/\\/g, "/").split("/").pop() ?? "";
   const bare = !text || text === href || text === name || text.replace(/^@/, "") === name || f.path.replace(/\\/g, "/").endsWith(`/${text}`);
-  return <FileChip path={f.path} isDir={f.isDir} label={bare ? undefined : children} />;
+  return <FileChip path={f.path} isDir={f.isDir} label={bare ? undefined : children} onOpen={chat ? () => openChatLink(href!, chat) : undefined} />;
+}
+/** A reply's link: relative to the vault that owns the chat, as its pictures are (ChatImage). */
+function ChatLink(props: ComponentPropsWithoutRef<"a"> & { node?: unknown }) {
+  const scope = useChatScope();
+  const convId = useStore((s) => scope ?? s.activeConversationId);
+  return <VaultLink {...props} chat={convId} />;
 }
 
 export const chatComponents = { img: ChatMedia, p: ChatParagraph, a: ChatLink } as const;
+/** Carl's own message: his @names are files of the vault he had open (mentionLinks), not the chat's. */
+const userComponents = { ...chatComponents, a: VaultLink } as const;
 
 /** Carl's @name in his message as a link to the file (a chip once drawn): the path his send tracked (the message's
  *  "[attached: @name → path]" footer), else the vault file of that name. Code spans and blocks are left alone. */
@@ -437,7 +447,7 @@ function UserBubble({ message, index }: RowProps) {
               ))}
             </div>
           )}
-          {userText.text.trim() && <Markdown source={text} profile="user" components={chatComponents} />}
+          {userText.text.trim() && <Markdown source={text} profile="user" components={userComponents} />}
         </div>
         {message.waiting && (
           <div className="flex items-center gap-1.5 -mt-0.5">
@@ -777,7 +787,7 @@ function VoiceLine({ message, cont, index }: { message: ChatMessage; cont: boole
         <div className="max-w-[85%] rounded-2xl rounded-br-md bg-primary/90 text-primary-foreground px-3.5 py-2 text-[13px] leading-relaxed break-words overflow-hidden prose-user flex items-start gap-1.5">
           {mic}
           <div className="min-w-0 min-h-[1.625em]">
-            <Markdown source={message.display ?? message.content} profile="user" components={chatComponents} />
+            <Markdown source={message.display ?? message.content} profile="user" components={userComponents} />
           </div>
         </div>
       </div>

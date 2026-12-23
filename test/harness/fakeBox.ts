@@ -34,6 +34,8 @@ export class FakeBox {
   showVault = this.dir;
   /** The box's state dir for host build reports (POST /api/v1/host/build, the real server/hostBuild.ts); unset: 404. */
   hostBuildState: string | null = null;
+  /** Chats of a vault that is not open here: that vault's files. */
+  otherVaultChats = new Map<string, Map<string, Buffer>>();
   /** The box's own copies of vault files (GET /api/v1/vault/file, vault-relative path → bytes); others 404. */
   files = new Map<string, Buffer>();
   /** The box's vault for attachments (POST /api/v2/attachment, the real server/attachments.ts). */
@@ -276,8 +278,13 @@ export class FakeBox {
             return out.ok ? send(200, out) : send(out.status, { error: out.error });
           }
           if (route === "GET /api/v1/vault/file") {
-            const f = this.files.get(u.searchParams.get("path") ?? "");
-            return f ? send(200, { path: u.searchParams.get("path"), size: f.length, base64: f.toString("base64") }) : send(404, { error: "no" });
+            // With a chat: from the vault that owns it, saying whether that is the open one (server/http.ts vaultFileRoute).
+            const conv = u.searchParams.get("convId");
+            const away = conv ? this.otherVaultChats.get(conv) : undefined;
+            const at = conv ? { here: !away } : {};
+            const f = (away ?? this.files).get(u.searchParams.get("path") ?? "");
+            if (!f) return send(404, { error: "no", ...at });
+            return send(200, { path: u.searchParams.get("path"), size: f.length, ...at, ...(conv && u.searchParams.get("stat") === "1" ? {} : { base64: f.toString("base64") }) });
           }
           // Carl's settings: the box's real route over this feed (server/settings.ts).
           if (u.pathname === "/api/v2/settings") {

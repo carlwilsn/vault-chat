@@ -25,6 +25,26 @@ export function boxPathOf(abs: string): string {
   return `${BOX_PREFIX}${abs}`;
 }
 
+const CHAT_PREFIX = `${BOX_PREFIX}chat/`;
+
+/** A file of another vault that a chat's link names: `box:chat/<conversation>/<path in the vault that owns it>`. It is
+ *  read through the conversation (as the chat's pictures are), so it shows without opening that vault; read-only. */
+export function chatFilePath(convId: string, rel: string): string {
+  return `${CHAT_PREFIX}${encodeURIComponent(convId)}/${rel}`;
+}
+export function chatFileOf(p: string | null | undefined): { convId: string; rel: string } | null {
+  if (!p?.startsWith(CHAT_PREFIX)) return null;
+  const at = p.indexOf("/", CHAT_PREFIX.length);
+  return at < 0 ? null : { convId: decodeURIComponent(p.slice(CHAT_PREFIX.length, at)), rel: p.slice(at + 1) };
+}
+
+async function boxBytesOf(path: string): Promise<Uint8Array> {
+  const c = chatFileOf(path);
+  const bytes = await (c ? fetchBoxFile(await link(), c.rel, c.convId) : fetchBoxFile(await link(), boxAbs(path)));
+  if (!bytes) throw new Error(`${c?.rel ?? boxAbs(path)} could not be read from the box`);
+  return bytes;
+}
+
 async function link() {
   const l = await boxLinkFor(useStore.getState().vaultPath);
   if (!l) throw new Error("the box is not connected");
@@ -34,9 +54,7 @@ async function link() {
 /** A text file: from the box for a box path, else from this disk. */
 export async function readTextAt(path: string): Promise<string> {
   if (!isBoxPath(path)) return invoke<string>("read_text_file", { path });
-  const bytes = await fetchBoxFile(await link(), boxAbs(path));
-  if (!bytes) throw new Error(`${boxAbs(path)} could not be read from the box`);
-  return new TextDecoder().decode(bytes);
+  return new TextDecoder().decode(await boxBytesOf(path));
 }
 
 /** Write a text file: to the box for a box path, else to this disk. */
@@ -45,6 +63,7 @@ export async function writeTextAt(path: string, contents: string): Promise<void>
     await invoke("write_text_file", { path, contents });
     return;
   }
+  if (chatFileOf(path)) throw new Error("a file of another vault is read-only here");
   const r = await boxPost(await link(), "/api/v1/vault/file", { path: boxAbs(path), text: contents });
   if (!r.ok) throw new Error(r.error ?? "the box refused the write");
 }
@@ -69,12 +88,15 @@ const onDisk = async (path: string): Promise<boolean> => {
  * (liveReload.holdBoxCopy), so a PDF or image draws from it too. Text comes back; "" for what the viewer draws from bytes.
  */
 export async function readForPane(path: string): Promise<string> {
-  if (isBoxPath(path)) return readTextAt(path);
+  // What the viewer draws from bytes (a PDF, an image) is held for it (liveReload.readShownBytes).
+  if (isBoxPath(path)) return isUnreadableAsText(path) ? (holdBoxCopy(path, await boxBytesOf(path)) ?? "") : readTextAt(path);
   const vault = useStore.getState().vaultPath;
   const root = (vault ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
   const p = path.replace(/\\/g, "/");
   const rel = root && p.toLowerCase().startsWith(root.toLowerCase() + "/") ? p.slice(root.length + 1) : null;
-  if (rel === null || (await onDisk(path))) return isUnreadableAsText(path) ? "" : invoke<string>("read_text_file", { path });
+  const here = await onDisk(path);
+  if (rel === null && !here) throw new Error(`${path} is not on this laptop`);
+  if (rel === null || here) return isUnreadableAsText(path) ? "" : invoke<string>("read_text_file", { path });
   const l = await boxLinkFor(vault);
   const bytes = l ? await fetchBoxFile(l, rel).catch(() => null) : null;
   if (!bytes) throw new Error(`${rel} is not on this laptop and the box has no copy of it`);

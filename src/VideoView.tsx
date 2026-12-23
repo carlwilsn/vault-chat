@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { ExternalLink, FolderOpen, Film } from "lucide-react";
 import { openOutside } from "./opener";
 import { VideoPlayer } from "./VideoPlayer";
+import { isBoxPath } from "./boxFiles";
+import { readShownBytes } from "./liveReload";
 
 // Streams the file via Tauri's asset:// protocol so the browser does
 // range-request seeking and buffered playback.
@@ -19,7 +21,19 @@ import { VideoPlayer } from "./VideoPlayer";
 // with an "open with default app" button — xdg-open (Linux) / Finder (macOS)
 // / Explorer (Windows) will hand it off to VLC/mpv/QuickTime/etc.
 export function VideoView({ path }: { path: string }) {
-  const src = convertFileSrc(path);
+  // A file on the box (another vault's, from a chat's link) has no address on this disk: its bytes, held when it opened.
+  const [held, setHeld] = useState("");
+  useEffect(() => {
+    if (!isBoxPath(path)) return;
+    let url = "";
+    let gone = false;
+    void readShownBytes(path).then((b) => !gone && setHeld((url = URL.createObjectURL(new Blob([b.slice()], { type: /\.webm$/i.test(path) ? "video/webm" : "video/mp4" })))), () => {});
+    return () => {
+      gone = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [path]);
+  const src = isBoxPath(path) ? held : convertFileSrc(path);
   const name = path.split("/").pop() ?? path;
   const ext = name.includes(".")
     ? name.slice(name.lastIndexOf(".") + 1).toLowerCase()

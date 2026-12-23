@@ -558,7 +558,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
       const owner = at ? all.find(v => v.path === at) : null;
       if (!owner) return json(res, 404, { error: "conversation not found" });
       if (path === "/file") return serveVaultFile(req, res, owner.path, url);
-      return vaultFileRoute(res, owner.path, url.searchParams.get("path"));
+      // `here`: the owner is the vault the client has open. stat=1: where the file is, without its bytes (a chat's link).
+      return vaultFileRoute(res, owner.path, url.searchParams.get("path"), { here: owner.path === open.path, stat: url.searchParams.get("stat") === "1" });
     }
     return vaultFileRoute(res, folderVault(url.searchParams.get("path")), url.searchParams.get("path"));
   }
@@ -973,7 +974,8 @@ async function pollLog(res: ServerResponse, url: URL, vault: string): Promise<vo
 /** GET /api/v1/vault/file?path= → {path, size, mtimeMs, base64}: one file's
  * bytes, inside the vault only (realpath; never .git). */
 const VAULT_FILE_CAP = 25 * 1024 * 1024;
-function vaultFileRoute(res: ServerResponse, vault: string, p: string | null): void {
+function vaultFileRoute(res: ServerResponse, vault: string, p: string | null, chat?: { here: boolean; stat: boolean }): void {
+  const at = chat ? { here: chat.here } : {};
   if (!p || !p.trim()) return json(res, 400, { error: "missing path" });
   let abs: string;
   let rel: string;
@@ -982,19 +984,20 @@ function vaultFileRoute(res: ServerResponse, vault: string, p: string | null): v
   } catch (e) {
     // A file in a project's folder on the box (an absolute path): its path is its name.
     const hit = inProjectFolder(vault, p);
-    if (!hit) return json(res, 403, { error: "File access denied. Choose a file inside the vault or a project folder." });
+    if (!hit) return json(res, 403, { error: "File access denied. Choose a file inside the vault or a project folder.", ...at });
     abs = hit.abs;
     rel = hit.abs.split(sep).join("/");
   }
   try {
     const st = statSync(abs);
-    if (!st.isFile()) return json(res, 404, { error: "not a file" });
-    if (st.size > VAULT_FILE_CAP) return json(res, 413, { error: "file too large" });
-    return json(res, 200, { path: rel, size: st.size, mtimeMs: st.mtimeMs, base64: readFileSync(abs).toString("base64") });
+    if (!st.isFile()) return json(res, 404, { error: "not a file", ...at });
+    if (chat?.stat) return json(res, 200, { path: rel, size: st.size, mtimeMs: st.mtimeMs, ...at });
+    if (st.size > VAULT_FILE_CAP) return json(res, 413, { error: "file too large", ...at });
+    return json(res, 200, { path: rel, size: st.size, mtimeMs: st.mtimeMs, base64: readFileSync(abs).toString("base64"), ...at });
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === "EACCES" || code === "EPERM") return json(res, 403, { error: "File access denied. Check its permissions." });
-    if (code === "ENOENT" || code === "ENOTDIR") return json(res, 404, { error: "File not found. It may have moved or been removed." });
+    if (code === "ENOENT" || code === "ENOTDIR") return json(res, 404, { error: "File not found. It may have moved or been removed.", ...at });
     return json(res, 500, { error: "File could not be read. Try again or check its availability." });
   }
 }

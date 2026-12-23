@@ -1,8 +1,9 @@
 import { useEffect } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useStore } from "./store";
-import { isUnreadableAsText } from "./fileKind";
+import { isBoxPath, readForPane } from "./boxFiles";
+import { openChatLink, sayLink } from "./chatLink";
+import { isWebAddress } from "./webPane";
 import { openUrl, isExternalHref } from "./opener";
 import { askLinkChoice } from "./LinkChoice";
 import { localPathFromUrl } from "./mdPipeline";
@@ -18,6 +19,8 @@ function resolveRelative(baseFile: string, rel: string): string {
   }
   return baseParts.join(sep);
 }
+
+const nameOf = (p: string) => p.split(/[\\/]/).pop() || p;
 
 /** Where a click on `el` was. A key press on it (Enter: a click at 0,0) is at the element: under its first line, since a
  *  wrapped link's own box starts at the paragraph's left edge, not at the link. */
@@ -55,10 +58,18 @@ export async function tryOpenLink(href: string | null | undefined, from?: Elemen
     return true;
   }
 
+  // A file a chat's reply names is the conversation owner's, whatever is open here (src/chatLink.ts).
+  const chat = from?.closest?.("[data-chat-link]")?.getAttribute("data-chat-link");
+  if (chat) {
+    await openChatLink(href, chat);
+    return true;
+  }
+
   const { vaultPath, setCurrentFile } = useStore.getState();
   const tile = from?.closest?.("[data-tile-kind='file'][data-tile]")?.getAttribute("data-tile") ?? null;
-  // Relative to the note it is in (its pane's file), else the active one.
-  const currentFile = (tile && from?.closest?.("[data-file]")?.getAttribute("data-file")) || useStore.getState().currentFile;
+  // Relative to the note it is in (its pane's file), else the active one. A web page is no folder: then the vault's root.
+  const base = (tile && from?.closest?.("[data-file]")?.getAttribute("data-file")) || useStore.getState().currentFile;
+  const currentFile = isWebAddress(base) ? null : base;
 
   // Percent-escapes decoded: `[x](My%20Note.md)` (and a wiki link's
   // `[[My Note]]`) names the file "My Note.md".
@@ -78,7 +89,7 @@ export async function tryOpenLink(href: string | null | undefined, from?: Elemen
   // note in another folder, a path relative to some other note) opens the
   // vault file it names, matched by its path's tail.
   const candidates = [target];
-  const byName = findVaultFileByTail(cleaned);
+  const byName = isBoxPath(target) ? null : findVaultFileByTail(cleaned);
   if (byName && byName !== target) candidates.push(byName);
   if (tile) {
     const known = (p: string) => useStore.getState().files.some((f) => !f.is_dir && f.path === p);
@@ -86,20 +97,21 @@ export async function tryOpenLink(href: string | null | undefined, from?: Elemen
     const { relInVault } = await import("./fileChip");
     const { layoutOnLaptop } = await import("./layoutOnLaptop");
     const a = await layoutOnLaptop({ type: "layout", id: "", ops: [{ op: "openInPane", path: relInVault(path) || path, beside: tile }] });
-    if (!a.ok) console.error("[link] failed to open beside:", path, a.error);
+    if (!a.ok) {
+      console.error("[link] failed to open beside:", path, a.error);
+      void sayLink(`${nameOf(cleaned)} could not be opened`);
+    }
     return true;
   }
   for (const path of candidates) {
     try {
-      const content = isUnreadableAsText(path)
-        ? ""
-        : await invoke<string>("read_text_file", { path });
-      setCurrentFile(path, content);
+      setCurrentFile(path, await readForPane(path));
       return true;
     } catch (err) {
       if (path === candidates[candidates.length - 1]) console.error("[link] failed to open:", target, err);
     }
   }
+  void sayLink(`${nameOf(cleaned)} could not be opened`);
   return true;
 }
 

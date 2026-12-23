@@ -498,6 +498,25 @@ export function openBeside(what: TileWhat, from: string): string | null {
   return openAt(what, oldest.id);
 }
 
+/** Where a tile can open with none closed: a side first (a lone tile keeps the other half), then a third column, then a
+ *  half or a quarter cut from what is there. */
+const FREE_ORDER: SpotName[] = ["right", "right-third", "bottom", "bottom-right", "top-right", "bottom-left", "top-left", "bottom-right-third", "bottom-middle-third", "bottom-left-third"];
+/** Open something without closing or replacing any tile (a file link in a chat's reply): on screen already, its tile is
+ *  focused; an empty spot, there; else a new tile beside the others, which only shrink. Null: no room (nothing changes). */
+export function openFree(what: TileWhat): string | null {
+  const have = existingTile(what);
+  if (have) return focusTile(have.id, true), have.id;
+  const all = slots();
+  if (!all.some((s) => s.content)) return placeTile(what);
+  const empty = [...all].sort(byPlace).find((s) => !s.content);
+  if (empty) return openAt(what, empty.id);
+  for (const name of FREE_ORDER) {
+    const rect = SPOTS[name as keyof typeof SPOTS];
+    if (snapTo(all, null, rect, { type: "chat", chatId: "" })?.dropped.length === 0) return openAt(what, rect);
+  }
+  return null;
+}
+
 /** Open something filling the viewer (a file or chat dropped in the center box, as a tile dragged there: fillTile):
  *  every other tile closes. Open already: that tile fills. */
 export function openFilling(what: TileWhat): string {
@@ -726,7 +745,7 @@ export async function restoreTiles(saved: SavedTiles, d: { vault: string; read: 
   const cells = rects.flatMap((r) => cellsOf(r!));
   if (cells.length !== 12 || new Set(cells).size !== 12) return false;
   const st0 = useStore.getState();
-  const abs = (f: string) => (isUrl(f) || /^([a-zA-Z]:)?[\\/]/.test(f) ? f : `${d.vault.replace(/[\\/]+$/, "")}/${f}`);
+  const abs = (f: string) => (isUrl(f) || f.startsWith("box:") || /^([a-zA-Z]:)?[\\/]/.test(f) ? f : `${d.vault.replace(/[\\/]+$/, "")}/${f}`);
   const chats = new Set(st0.conversations.map((c) => c.id));
   // Each spot's content, read first (nothing changes until all is in hand).
   const got: ({ file: string; text: string } | { chat: string } | null)[] = [];

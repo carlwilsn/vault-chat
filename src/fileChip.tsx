@@ -109,7 +109,8 @@ export const chipIO = {
 type Menu = { x: number; y: number } | null;
 
 /** One chip. `path` is the laptop path of a vault file or folder; `label` defaults to its name. */
-export function FileChip({ path, isDir = false, label, className }: { path: string; isDir?: boolean; label?: ReactNode; className?: string }) {
+/** `onOpen`: what opens the file instead (a chat's reply: its own vault's file, in a free spot, src/chatLink.ts). */
+export function FileChip({ path, isDir = false, label, className, onOpen }: { path: string; isDir?: boolean; label?: ReactNode; className?: string; onOpen?: () => Promise<void> }) {
   const [menu, setMenu] = useState<Menu>(null);
   const rel = relInVault(path) || slash(path);
   const name = slash(path).split("/").pop() ?? path;
@@ -132,7 +133,7 @@ export function FileChip({ path, isDir = false, label, className }: { path: stri
     setMenu(null);
     void f().catch((err) => console.error("[chip]", err));
   };
-  const open = () => (isDir ? chipIO.reveal(path) : chipIO.open(rel));
+  const open = () => (isDir ? chipIO.reveal(path) : onOpen ? onOpen() : chipIO.open(rel));
   return (
     <>
       <span
@@ -168,7 +169,7 @@ export function FileChip({ path, isDir = false, label, className }: { path: stri
               Open
             </button>
             {!isDir && (
-              <button data-offer="box:workspace.openInPane" className="file-chip-item" onClick={run(() => chipIO.beside(rel))}>
+              <button data-offer="box:workspace.openInPane" className="file-chip-item" onClick={run(() => (onOpen ? onOpen() : chipIO.beside(rel)))}>
                 Open beside
               </button>
             )}

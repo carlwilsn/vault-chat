@@ -68,6 +68,19 @@ describe("chat media follows its existing log owner, not the viewer or project n
   it("same basename in both vaults: owner A bytes while viewing B, including replay", async () => {
     for (const viewer of [B.name, A.name, B.name]) expect(await bytes(await get(rel, "project-physics", viewer))).toBe("OWNER-A");
   });
+  it("a chat's link asks where its file is (stat=1): the owner's path, whether the owner is the open vault, no bytes", async () => {
+    const stat = async (p: string, vault: string) => {
+      const r = await fetch(`${base}/api/v1/vault/file?${new URLSearchParams({ path: p, vault, convId: "project-physics", stat: "1" })}`);
+      return { status: r.status, body: await r.json() };
+    };
+    const away = await stat(rel, B.name);
+    expect(away.status).toBe(200);
+    expect(away.body).toMatchObject({ path: rel, here: false });
+    expect(away.body.base64).toBeUndefined();
+    expect((await stat(rel, A.name)).body.here).toBe(true);
+    expect(await stat("gone.pdf", A.name)).toMatchObject({ status: 404, body: { here: true } });
+    expect((await stat("../outside", B.name)).status).toBe(403);
+  });
   it("unrelated chats and ordinary viewer file reads keep their own scope", async () => {
     expect(await bytes(await get(rel, "other-chat"))).toBe("VIEWER-B");
     expect(await bytes(await get(rel, null))).toBe("VIEWER-B");
