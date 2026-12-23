@@ -111,6 +111,14 @@ function Embed({ file, src, alt, title }: { file: string; src: string; alt?: str
 }
 
 let pages = 0;
+/** The notes read without their code (this window's memory): the header's button and app/viewer's hideCode set it. */
+const bare = new Set<string>(), bareFns = new Set<() => void>();
+export function hideCode(file: string, on: boolean): void {
+  if (on) bare.add(file);
+  else bare.delete(file);
+  for (const f of bareFns) f();
+}
+const useBare = (file: string) => useSyncExternalStore((f) => (bareFns.add(f), () => void bareFns.delete(f)), () => bare.has(file), () => false);
 /** The style as he writes it, once he pauses and its braces close: a rule half typed would take the rest of the page's look
  *  away, and every letter of a colour would be a colour. */
 function useSettled(css: string, file: string): string {
@@ -127,12 +135,12 @@ function useSettled(css: string, file: string): string {
 }
 /** The page's own look: the note's `<!-- style … -->`, kept to this page (src/livenote/style.ts). Wraps either mode. */
 export function NotePage({ file, content, children }: { file: string; content: string; children: ReactNode }) {
-  const [id] = useState(() => `p${++pages}`);
+  const [id] = useState(() => `p${++pages}`), isBare = useBare(file), viewing = useStore((st) => st.mode) === "view", noCode = isBare && viewing;
   const css = useSettled(useMemo(() => noteStyle(content)?.css ?? "", [content]), file);
   const word = css ? longestWord(content) : 0;
   const text = useMemo(() => (css ? scopeCss(css, `[data-ln-page="${id}"]`, word) : ""), [css, id, word]);
   return (
-    <div data-ln-page={id} className="flex-1 min-h-0 flex flex-col">
+    <div data-ln-page={id} data-ln-nocode={noCode ? "" : undefined} className="flex-1 min-h-0 flex flex-col">
       {text && <style>{text}</style>}
       {children}
     </div>
@@ -146,26 +154,21 @@ export function NoteRunAll({ file, content }: { file: string; content: string })
   const paper = useMemo(() => runs || !!noteStyle(content), [runs, content]);
   const view = useStore((st) => st.mode) === "view";
   const [said, setSaid] = useState("");
-  const [bare, setBare] = useState(true);
-  useEffect(() => setBare(true), [file]);
+  const noCode = useBare(file);
   return (
     <>
       {paper && view && (
-        <button type="button" data-offer="box:python.pdf" disabled={said === "Printing…"} className="text-[11px] text-muted-foreground hover:text-foreground transition-colors" title="Save this page as a PDF beside the note (the code left out)" onClick={(e) => {
+        <button type="button" data-offer="app/viewer.savePdf" disabled={said === "Printing…"} className="text-[11px] text-muted-foreground hover:text-foreground transition-colors" title="Save this page as a PDF beside the note (the code left out)" onClick={(e) => {
           e.stopPropagation();
           setSaid("Printing…");
           void import("./paper").then((m) => m.savePdf(file)).then(setSaid, (x) => setSaid(String((x as Error).message ?? x)));
         }}>{said || "PDF"}</button>
       )}
       {runs && view && (
-        <button type="button" data-offer="app/notes.code" className="text-[11px] text-muted-foreground hover:text-foreground transition-colors" title="Read the page without its code, or with it" onClick={(e) => {
+        <button type="button" data-offer="app/viewer.hideCode" className="text-[11px] text-muted-foreground hover:text-foreground transition-colors" title="Read the page without its code, or with it" onClick={(e) => {
           e.stopPropagation();
-          // The page this header is over: the nearest one around or beside the button.
-          let p: HTMLElement | null = e.currentTarget;
-          while (p && !p.querySelector("[data-ln-page]")) p = p.parentElement;
-          p?.querySelectorAll<HTMLElement>("[data-ln-page]").forEach((x) => x.toggleAttribute("data-ln-nocode", bare));
-          setBare(!bare);
-        }}>{bare ? "Hide code" : "Show code"}</button>
+          hideCode(file, !noCode);
+        }}>{noCode ? "Show code" : "Hide code"}</button>
       )}
       {runs && <RunAll file={file} />}
     </>

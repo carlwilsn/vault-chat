@@ -36,8 +36,23 @@ class Line extends WidgetType {
     x.title = a.failed ? "Take this line away" : "Stop this ask";
     x.dataset.offer = "app/ask.close";
     x.onmousedown = (ev) => ev.preventDefault();
+    // data-offer="app/ask.close"
     x.onclick = () => { stops.get(a.key)?.(); view.dispatch({ effects: drop.of(a.key) }); };
-    e.append(p, s, x);
+    e.append(p, s);
+    if (a.failed) { // his question stands here until he sends it again or takes it away
+      const again = document.createElement("button");
+      again.type = "button";
+      again.textContent = "Ask again";
+      again.onmousedown = (ev) => ev.preventDefault();
+      // data-offer="app/ask.submit"
+      again.onclick = () => {
+        const now = view.state.field(field).asks.find((o) => o.key === a.key);
+        view.dispatch({ effects: drop.of(a.key) });
+        if (now) sendAsk(view, now.prompt, { from: now.pos, to: now.pos });
+      };
+      e.append(again);
+    }
+    e.append(x);
     return e;
   }
   ignoreEvent() { return true; }
@@ -169,7 +184,7 @@ export function sendAsk(view: EditorView, prompt: string, at: { from: number; to
     const open = asks.filter((a) => a.key !== key && !a.failed).map((a) => a.prompt);
     view.dispatch({ effects: put.of({ key, prompt: name, pos, since: ChangeSet.empty(doc.length), say: "sent", at: t0 }) });
     const link = await boxLinkFor(useStore.getState().vaultPath);
-    const fail = (why: string) => void (view.dom.isConnected && view.dispatch({ effects: say.of({ key, failed: why }) }));
+    const fail = (why: string) => void (view.dom.isConnected && view.dispatch({ effects: name === prompt ? say.of({ key, failed: why }) : drop.of(key) })); // (a question he did not ask himself goes quietly)
     if (!link) return fail("this app is not connected to the box");
     const r = await boxPost(link, "/api/v1/python/ask", { note, prompt, doc: { text: doc.toString(), from, to: pos }, open, done, ...(tries ? { again: "The words you were changing were changed by somebody while you worked: this is the note now. Do it again on this." } : {}) });
     if (!r.ok || !r.data) return fail(r.error ?? "the box did not answer");

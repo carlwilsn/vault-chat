@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import { createRoot } from "react-dom/client";
 import { Maximize2 } from "lucide-react";
 import { inlineHtmlReport } from "../inlineHtml";
-import { appPageTheme, PAGE_FRAME_ATTR } from "../pageTheme";
+import { appPageTheme, PAGE_FRAME_ALLOW, PAGE_FRAME_ATTR } from "../pageTheme";
 import { useAppMode } from "../useAppMode";
 import { appShell } from "./base";
 import { APP_ATTR, APP_FILE_ATTR, APP_WHERE_ATTR } from "./bridge";
@@ -13,7 +13,7 @@ import { AppIcon } from "./AppIcon";
 import { openAppTile, relOf } from "./open";
 import { ProcessFrame } from "./ProcessFrame";
 
-export const useApps = () => useSyncExternalStore(subscribeApps, appsNow);
+export const useApps = () => useSyncExternalStore(subscribeApps, appsNow, appsNow);
 
 function Frame({ page, file, where, height }: { page: string; file?: string | null; where: "tile" | "note"; height?: number }) {
   const doc = useMemo(() => appShell(appPageTheme()), []);
@@ -36,6 +36,8 @@ function Frame({ page, file, where, height }: { page: string; file?: string | nu
     <iframe
       ref={ref}
       sandbox="allow-scripts"
+      allow={PAGE_FRAME_ALLOW}
+      allowFullScreen
       srcDoc={doc}
       referrerPolicy="no-referrer"
       title={appsNow().find((a) => a.id === page)?.name ?? "App"}

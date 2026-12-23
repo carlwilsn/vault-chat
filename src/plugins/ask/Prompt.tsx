@@ -21,6 +21,7 @@ import { loadVaultNorthStar } from "../../meta";
 import { contextImageFor, flushActivity, recordActivity } from "../../activity";
 import { editSummary } from "../../activityCore";
 
+import { chordText } from "../../shortcuts";
 import { askChanged, emitAskEvent, nextAskId, registerAskBox, shownProposal, type InlineEditAnchor, type InlineEditRequest } from "./view";
 
 const POPOVER_WIDTH = 416;
@@ -366,7 +367,10 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel, onSen
         });
       }
     } catch (e: any) {
-      if (!ac.signal.aborted) setError(e?.message ?? String(e));
+      if (!ac.signal.aborted) {
+        setError(e?.message ?? String(e));
+        setPrompt((now) => now || currentPrompt); // (nothing answered it: his words are still there to send again)
+      }
     } finally {
       setStreaming(false);
       abortRef.current = null;
@@ -1026,7 +1030,7 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel, onSen
           )}
         </div>
         <span className="opacity-70">
-          {onSend ? "Enter: answer here · Ctrl+Enter: send it and go on · Esc" : "On the box · Enter · Esc"}
+          {onSend ? `Enter: answer here · ${chordText("Mod+Enter")}: send it and go on · Esc` : "On the box · Enter · Esc"}
         </span>
       </div>
       {(streaming || result || error) && (

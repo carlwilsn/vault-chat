@@ -27,7 +27,6 @@ import { markdownHtml } from "./mdHtml";
 import { isHtmlSrc } from "./inlineHtml";
 import { isLiving, noteStyle, placeOf, type Place } from "./livenote/blocks";
 import { applyPlace, beside } from "./livenote/place";
-import { fillMarks } from "./livenote/values";
 import { drawFence, fenceOf, languageOf, wrapFence, type Fence } from "./codeBlocks";
 import { changedRev, onFileChanged, useChangedFiles } from "./changedFiles";
 
@@ -46,7 +45,8 @@ class RenderedBlockWidget extends WidgetType {
     return other.src === this.src && other.kind === this.kind;
   }
   private end = () => {};
-  destroy() { this.end(); }
+  private gone = false;
+  destroy() { this.gone = true; this.end(); }
   toDOM(view: EditorView) {
     const wrap = document.createElement("div");
     // Spacing is PADDING on the wrapper, not margin on the table: CodeMirror
@@ -60,7 +60,7 @@ class RenderedBlockWidget extends WidgetType {
     if (this.kind === "table") wrap.querySelectorAll("table").forEach((t) => t.classList.add("cm-table"));
     const fill = (n: number) => { // (a page just opened is drawn before the editor knows whose it is)
       const f = view.state.field(currentFileField, false);
-      if (f) this.end = fillMarks(wrap, f);
+      if (f) void import("./livenote/values").then((m) => { if (!this.gone) this.end = m.fillMarks(wrap, f); }); // (the store with it: not for a headless read of this file)
       else if (n) { const t = setTimeout(() => fill(n - 1), 50); this.end = () => clearTimeout(t); }
     };
     fill(20);

@@ -11,4 +11,4 @@ export function setMenuPlace(p: MenuPlace): void {
   try { localStorage.setItem("vc-app-menu", p); } catch { /* none */ }
   for (const f of fns) f();
 }
-export const useMenuPlace = () => useSyncExternalStore((f) => (fns.add(f), () => void fns.delete(f)), menuPlace);
+export const useMenuPlace = () => useSyncExternalStore((f) => (fns.add(f), () => void fns.delete(f)), menuPlace, menuPlace);
