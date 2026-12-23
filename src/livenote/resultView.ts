@@ -153,7 +153,7 @@ function one(o: Output, session: NoteSession, at: string, resized: () => void, c
     img.alt = "Chart from this block";
     box.append(img);
     // A small place gets the drawing made for it: the same chart, its words still readable.
-    let now: object | null = null, wide = 0, of = o;
+    let now: object | null = null, wide = 0, of: Output = o;
     const pick = () => {
       wide = box.clientWidth || wide;
       const small = o.type === "image" && o.narrow && wide > 0 && wide < (o.narrow.w + (o.w ?? 0)) / 2 ? o.narrow : null;

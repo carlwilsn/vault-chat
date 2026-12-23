@@ -322,6 +322,7 @@ const placer = ViewPlugin.define((view) => {
     const next = t.now?.side === side ? null : { side, ...(t.now?.width ? { width: t.now.width } : {}) };
     hide();
     view.dispatch({ changes: { from: t.from, to: t.to, insert: t.write(next) }, userEvent: "input.place" });
+    lookAt(view, () => t.from); // (what he moves stays under his pointer, not the line his cursor is on)
   };
   const hide = () => ((on = null), bar.remove());
   const over = (e: Event) => {
