@@ -155,3 +155,18 @@ export function unsearched(was: string, now: string, searches: string[]): string
   const words = (s: string) => new Set(s.toLowerCase().match(/[a-z]{4,}/g) ?? []), plain = words("figure number found find nothing could with from data source that this there about line looked have been"), asked = searches.map(words);
   return now.split("\n").filter((l) => /\b(?:no|nothing|none)\b[^.|\n]{0,40}\bfound\b|\bfound\s+(?:no|nothing|none)\b|\b(?:could\s*n[o']t|can\s*n[o']t|didn't|did not)\s+find\b|\bnot\s+found\b/i.test(l) && !was.includes(l.trim()) && ![...words(l)].some((w) => !plain.has(w) && asked.some((q) => q.has(w)))).map((l) => l.trim().slice(0, 160));
 }
+
+const letters = (s: string) => s.replace(/\]\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)/g, "]").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/** The page's lines of words (not code, tables' rules, or blank), as they stand. */
+const wordLines = (t: string) => t.replace(/^[ \t>]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t>]*\1[ \t]*$|(?![\s\S]))/gm, "").split("\n").filter((l) => letters(l).length > 2);
+const sentences = (l: string) => l.split(/(?<=[.!?])\s+/).map(letters).filter((s) => s.length > 2);
+/** Lines the person wrote (no answer put them there) of which a sentence is gone from the page. Words may be added to one, or it may move. */
+export function lostWords(before: string, after: string, answers: Set<string>): string[] {
+  const now = ` ${letters(after)} `;
+  return wordLines(before).filter((l) => !answers.has(letters(l)) && sentences(l).some((s) => !now.includes(` ${s} `))).map((l) => l.trim());
+}
+/** The lines an answer brings in as its own: none that holds the person's words. */
+export function answerLines(before: string, put: string, answers: Set<string>): string[] {
+  const theirs = wordLines(before).filter((l) => !answers.has(letters(l))).flatMap(sentences);
+  return wordLines(put).map(letters).filter((l) => !theirs.some((s) => ` ${l} `.includes(` ${s} `)));
+}

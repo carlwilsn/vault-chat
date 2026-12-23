@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createSdkMcpServer, query, tool, type Query } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { dataRoot, pythonBlocks } from "../../src/livenote/blocks";
-import { answered, linksIn, setNumbers, lostClashes, lostGuesses, twice, unsearched, urlKey } from "../../src/livenote/trust";
+import { answered, answerLines, lostWords, linksIn, setNumbers, lostClashes, lostGuesses, twice, unsearched, urlKey } from "../../src/livenote/trust";
 import { resolveProposal, type EditDoc } from "../engine/proposeEdit";
 import type { EditProposal } from "../engine/backend";
 import type { NoteRunner } from "./runner";
@@ -22,7 +22,7 @@ export const RULES = `You are in a note that two people are filling in while the
 Put exactly one edit into the note with Put, then stop. Be quick: they are waiting while talking.
 - The note is where they work something out. It must read as one page about their question, not as a list of replies. Write what is now known, in as few words as carry it: usually one to three short sentences, a small table, or a short list. Never restate the ask, never say what you did, no "Great question", no headings for a small answer.
 - Put it where it belongs: normally right after the line they asked from (CARET). If it settles, corrects or replaces something already on the page, change that text instead of adding a second version beside it. When they change their mind ("no, go back", "what if instead"), the page must end up saying what they now think: use WHAT THE LAST ASKS CHANGED to put text back.
-- What they typed themselves (short lines in their own voice, like "I hate overnight trains") stays word for word, also when your answer settles it: put yours under it. Only an ask to pull it together may fold it in.
+- What they typed themselves (short lines in their own voice, like "I hate overnight trains") stays word for word, also when your answer settles it and when the page is pulled together: put yours under it, or move theirs. An edit that loses one of their sentences is refused, unless they asked for it to go.
 - If your answer makes a number, a sentence or a chart elsewhere on the page wrong, let your edit reach over it and put it right, or say in your line what it changes.
 - A fact you did not know for sure is looked up (WebSearch, WebFetch) and carries its link. Use only links you opened or saw in a search result: the app knows which, and marks the ones nobody opened. For a fact the answer turns on, open the page.
 - A number nobody looked up is a guess and is written as one: [$127](guess "one motel room, halfway") in the words, motel = 127  # guess in code. The mark stays on it, through every rewrite, until somebody looks it up; an edit that drops it is refused. When you find what a guess on the page stands for, put it in its place, in the code too.
@@ -35,7 +35,7 @@ Put exactly one edit into the note with Put, then stop. Be quick: they are waiti
 - A number that follows from other numbers is computed with TryPython, not in your head. If they may want to change the numbers, or see a chart, put the code in the note as a \`\`\`python run block: the app runs it as soon as it lands and shows its output under it, so do not write the output yourself. Keep such a block short, its assumptions as named values at the top. Blocks above it share their variables with it: use them instead of repeating them. Otherwise leave the code out and write the answer. In a sentence that says a number the code makes, share it (share(rate=…)) and write {{rate:.2f}} there. A judgement that holds only for certain values starts with {{when level=0.95}} (a shared name): it then says by itself when they have changed.
 - An assumption you had to make is said in a few words.
 - Asked to pull it together: rewrite the page as one they would act on. First what to do, in a sentence or two, and what would overturn it. Then the choices side by side in one small table, counting the same nights, days and people in each, and checked against the question. Then why, in a few lines. Then what is still open: at most four things, only those that could change the decision, each something one of them can find out. The words before the numbers fit on one screen or so.
-- The numbers come last, in one python run block where every number stands once, at its newest value, and the choices are worked out the same way. A guess that was answered is gone, not told about. Nothing on the page says what it used to say. Every line they typed about themselves or what matters to them is still said. What was abandoned gets one line, and only if it explains the choice.`;
+- The numbers come last, in one python run block where every number stands once, at its newest value, and the choices are worked out the same way. A guess that was answered is gone, not told about. Nothing on the page says what it used to say. What was abandoned gets one line, and only if it explains the choice.`;
 
 const numbered = (t: string) => {
   const l = t.split("\n");
@@ -71,6 +71,18 @@ export class NoteAsks {
   private sources(root: string): Record<string, string> {
     const f = join(dataRoot(root), "sources.json");
     try { return isLink(f) ? {} : JSON.parse(readFileSync(f, "utf8")); } catch { return {}; }
+  }
+  /** The lines answers wrote, kept beside the note: every other line is the person's own, and no answer takes it away. */
+  private answers(root: string): Set<string> {
+    const f = join(dataRoot(root), "answers.json");
+    try { return new Set(isLink(f) ? [] : (JSON.parse(readFileSync(f, "utf8")) as string[])); } catch { return new Set(); }
+  }
+  private wroteLines(root: string, lines: string[]): void {
+    if (!lines.length) return;
+    const dir = dataRoot(root), f = join(dir, "answers.json");
+    ownDir(dir);
+    putFile(`${f}.tmp`, JSON.stringify([...new Set([...this.answers(root), ...lines])].slice(-2000)));
+    renameSync(`${f}.tmp`, f);
   }
   private saw(root: string, by: string, how: How, url: string, said = ""): void {
     const u = urlKey(url), all = this.sources(root), dir = dataRoot(root);
@@ -165,6 +177,9 @@ export class NoteAsks {
       if (clash.length) return `the page said its sources disagree, and the edit leaves that out: ${clash.join(" , ")}. Keep it, or say in the text how it was settled, with that link.`;
       const page = b.doc.text.slice(0, r.proposal.from) + now + b.doc.text.slice(r.proposal.to ?? r.proposal.from), after = pythonBlocks(page).map((x) => x.code), two = twice(now, after);
       if (two.length) return `a number is in two places, and they will drift apart. ${two.join(" | ")}`;
+      const mine = this.answers(root), chosen = b.doc.from < b.doc.to ? b.doc.text.slice(b.doc.text.lastIndexOf("\n", b.doc.from - 1) + 1, b.doc.to) : "";
+      const gone = /\b(?:remove|delete|rewrite|reword|rephrase|erase|shorten|translate|take out|get rid|clean up|fix (?:the |my )?(?:spelling|typos?|grammar|wording))\b/i.test(b.prompt) ? [] : lostWords(b.doc.text, page, mine).filter((l) => !chosen.includes(l));
+      if (gone.length) return `they typed this themselves, and the edit takes it away or changes it: ${gone.map((l) => JSON.stringify(l)).join(" ; ")}. Keep every sentence of it, in their words. You may move it, or add to it.`;
       const open = nudged ? [] : answered(now, codes.filter((c) => after.includes(c)));
       if (open.length) return (nudged = true), `your text gives sourced numbers, and the code still guesses: ${open.join(" | ")}. If you found what one of these stands for, let your edit reach the code and change that very line, with its source as the comment; no second set of numbers beside the first. If not, send the same edit again.`;
       // Code nobody has seen run does not land broken.
@@ -176,6 +191,7 @@ export class NoteAsks {
         ran = t?.ok !== false && !!t;
         if (t?.ok === false) return `its code fails: ${JSON.stringify({ error: t.error, out: t.out }).slice(0, 1500)}`;
       }
+      this.wroteLines(root, answerLines(b.doc.text, now, mine));
       run.edit = r.proposal;
       return null;
     };

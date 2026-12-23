@@ -44,7 +44,7 @@ test("a bad edit is told and can be put right; Python answers; stop and nobody e
   await run("a", ["wait", "2"]);
   assert.match(await run("a", ["python", id], "2+2"), /4/);
   assert.match(await run("a", ["replace", id, "40", "50"], "no"), /NOT DONE/);
-  assert.match(await run("a", ["replace", id, "1", "1"], "yes"), /in the note/);
+  assert.match(await run("a", ["replace", id, "1", "1"], "one, yes"), /in the note/);
   assert.equal((await end(id)).error, null);
   const s = send("stop me");
   await run("a", ["wait", "2"]);
@@ -95,4 +95,18 @@ test("a line past the end is the last line; a page opened and left out is asked 
   assert.match(await run("a", ["insert", id, "3"], says), /you opened https:\/\/m\.com\/other \(it said: 55 a day\)/);
   await run("a", ["unused", id, "https://m.com/other", "an average over all companies"]);
   assert.match(await run("a", ["insert", id, "3"], says), /in the note/);
+});
+test("a line the person typed is not taken away by an answer, unless they asked", async () => {
+  const { dir, asks, run } = setup(), text = "# Car?\n\nI have a car, she doesn't.\n", ask = (prompt: string, t = text) => asks.start(join(dir, "D.md"), { note: "D.md", prompt, doc: { text: t, from: t.length, to: t.length } }).id;
+  let id = ask("pull this together");
+  await run("a", ["wait", "2"]);
+  assert.match(await run("a", ["replace", id, "3", "3"], "Take the train."), /they typed this themselves.*I have a car, she doesn't/);
+  assert.match(await run("a", ["replace", id, "3", "3"], "Take the train."), /they typed this themselves/); // not the second time either
+  assert.match(await run("a", ["replace", id, "3", "3"], "Take the train.\n\nI have a car, she doesn't."), /in the note/);
+  id = ask("shorter", "# Car?\n\nTake the train.\n\nI have a car, she doesn't.\n");
+  await run("a", ["wait", "2"]);
+  assert.match(await run("a", ["replace", id, "3", "3"], "Train."), /in the note/); // an answer's own line may go
+  id = ask("delete the line about the car");
+  await run("a", ["wait", "2"]);
+  assert.match(await run("a", ["delete", id, "3", "3"]), /in the note/);
 });

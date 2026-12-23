@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { answered, given, guessesOf, guessesUnder, linksIn, lostClashes, lostGuesses, numbersIn, setNumbers, telling, twice, unsearched, unheld } from "./trust";
+import { answered, answerLines, lostWords, given, guessesOf, guessesUnder, linksIn, lostClashes, lostGuesses, numbersIn, setNumbers, telling, twice, unsearched, unheld } from "./trust";
 const code = (c: string) => `\`\`\`python run\n${c}\n\`\`\``;
 test("a guess stays a guess through a rewrite", () => {
   const was = `A motel is [$127](guess "one room").\n${code("motel = 127  # guess\nrate = 55")}`;
@@ -55,4 +55,12 @@ test("nothing found needs a search that had a word of it", () => {
   expect(unsearched("", row, ["CTA purple line express delays"])).toEqual([]);
   expect(unsearched(row, row, [])).toEqual([]);
   expect(unsearched("", "| L | not looked up |\nWe found the L is cheaper.", [])).toEqual([]);
+});
+
+test("what the person typed does not go; what an answer wrote may", () => {
+  const page = "# Train or car?\n\nJune 14 to August 20, Monday to Friday.\n\nPriya hates being late. I have a car, she doesn't.\n\nThe L is $175 each.\n\n```python run\ncar = 1\n```\n", wrote = new Set(answerLines("", "The L is $175 each.", new Set()));
+  const after = "# Train or car?\n\nJune 14 to August 20, Monday to Friday, every day.\n\nTake Metra.\n\n- Priya hates being late, and Metra is on time.\n";
+  expect(lostWords(page, after, wrote)).toEqual(["Priya hates being late. I have a car, she doesn't."]);
+  expect(lostWords(page, `${after}- I have a car, she doesn't.`, wrote)).toEqual([]);
+  expect(answerLines(page, after, wrote)).toEqual(["take metra"]); // the line that holds their words stays theirs
 });
