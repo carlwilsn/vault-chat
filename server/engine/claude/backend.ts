@@ -28,7 +28,7 @@ import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { readWorkers, recentRows, sessionDirs, stallOf, subagentDirs, transcriptFacts, type WorkerRow } from "./workers";
+import { modelCallOpen, readWorkers, recentRows, sessionDirs, stallOf, subagentDirs, transcriptFacts, type WorkerRow } from "./workers";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   ThreadUnknownError,
@@ -1253,6 +1253,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       // A ship request queued by this chat or one of its workers: the box waits for its result (engine.ts ship wakes).
       onToolDone: (tool, input, response, agentId) => [this.shipSubmitted(threadId, tool, input, response, agentId), this.endedNote(threadId)].filter(Boolean).join("\n\n") || null,
       onToolFailed: async () => this.endedNote(threadId),
+      onWorkerCompacting: (agentId) => translator.compactionStarted(agentId),
       onCommandEnded: (c) => {
         const live = this.live.get(threadId);
         if (live) (live.ended ??= []).push(c);
@@ -1699,7 +1700,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       if (at >= since) return "saw";
     }
     const f = transcriptFacts(file.raw, file.mtimeMs);
-    return (f.pending || f.inferring) && Date.now() - f.lastAt < 15 * 60_000 ? "busy" : null;
+    return (f.pending || modelCallOpen(f, this.live.get(threadId)?.translator.compactingSince(agentId))) && Date.now() - f.lastAt < 15 * 60_000 ? "busy" : null;
   }
 
   private reapIdle(): void {

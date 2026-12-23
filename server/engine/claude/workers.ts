@@ -29,6 +29,9 @@ export type TranscriptFacts = {
   endedClean: boolean;
   /** A model call is in flight: its newest entry is the request (an api-request line), with no answer after it. */
   inferring: boolean;
+  /** When its newest model call was written: its request, or the summary a compaction made (0: none). Not its answer:
+   *  a compaction starts within milliseconds of the last one, too close to tell two processes' stamps apart. */
+  calledAt: number;
   /** What it was asked: its first message, clipped (a restart's fresh session starts from it). */
   task: string;
 };
@@ -46,7 +49,7 @@ function brief(name: string, input: any): string {
 
 /** Facts from a transcript's text. Never throws: a torn last line (the file is being written) is skipped. */
 export function transcriptFacts(raw: string, mtimeMs: number): TranscriptFacts {
-  const f: TranscriptFacts = { startedAt: 0, lastAt: 0, toolCalls: 0, lastTool: null, pending: null, files: [], lastSaid: "", endedClean: false, inferring: false, task: "" };
+  const f: TranscriptFacts = { startedAt: 0, lastAt: 0, toolCalls: 0, lastTool: null, pending: null, files: [], lastSaid: "", endedClean: false, inferring: false, calledAt: 0, task: "" };
   const open = new Map<string, { name: string; at: number; brief: string }>();
   let last: "model" | "tool" | "other" = "other";
   for (const line of raw.split("\n")) {
@@ -65,6 +68,7 @@ export function transcriptFacts(raw: string, mtimeMs: number): TranscriptFacts {
     const content = Array.isArray(e?.message?.content) ? e.message.content : [];
     if (e?.type === "api-request") f.inferring = true;
     else if (e?.type === "assistant" || e?.type === "user") f.inferring = false;
+    if (at > f.calledAt && (e?.type === "api-request" || e?.subtype === "compact_boundary")) f.calledAt = at;
     if (e?.type === "assistant") {
       let called = false;
       for (const b of content) {
@@ -125,6 +129,15 @@ export const STUCK_TOOL_MS = 11 * 60_000;
 export const STUCK_CALL_MS = 5 * 60_000;
 
 /**
+ * Whether a model call of the worker is open: a request its transcript shows unanswered, or the summary of its own
+ * context. That call (40 to 80 s) is in no transcript until it ends: Claude Code says it starts (the PreCompact hook,
+ * `compacting`), and the next call written is its end, made or failed. Every "done nothing" alarm to 12-23 was one.
+ */
+export function modelCallOpen(f: TranscriptFacts, compacting?: number): boolean {
+  return f.inferring || (compacting ?? 0) > f.calledAt;
+}
+
+/**
  * Why a worker is dead while its chat thinks it is at work, or null. From what this process saw of it (its latest
  * notice, how many of its own background tasks are live, a call vault-chat refused it) and its transcript:
  *  - it stopped to wait on its own background work (an interim notice), that work has ended, and it did not go on;
@@ -134,13 +147,14 @@ export const STUCK_CALL_MS = 5 * 60_000;
  *    Bash's own 10-minute cap, or one model call open for 5 minutes.
  */
 export function stallOf(
-  w: { view: NonNullable<TaskView>; children: number; refused?: { at: number; why: string } | null },
+  w: { view: NonNullable<TaskView>; children: number; compacting?: number; refused?: { at: number; why: string } | null },
   f: TranscriptFacts,
   now: number,
 ): string | null {
   const quiet = now - f.lastAt;
   if (quiet < STALL_MS) return null;
-  const busy = !!f.pending || f.inferring;
+  const calling = modelCallOpen(f, w.compacting);
+  const busy = !!f.pending || calling;
   const st = w.view.status;
   if (st === "failed" || st === "stopped") return null;
   if (st === "completed") {
@@ -153,7 +167,7 @@ export function stallOf(
     return `stopped to wait on its own background work, and that work has ended without it going on (a wait or monitor that died?)`;
   }
   if (f.pending) return quiet >= STUCK_TOOL_MS ? `has been stuck on one tool call (${f.pending.name} ${f.pending.brief}) for ${Math.round(quiet / 60_000)} min` : null;
-  if (f.inferring) return quiet >= STUCK_CALL_MS ? `has been stuck on one model call for ${Math.round(quiet / 60_000)} min` : null;
+  if (calling) return quiet >= STUCK_CALL_MS ? `has been stuck on one model call for ${Math.round(quiet / 60_000)} min` : null;
   if (f.endedClean) return null; // its report is on the way (the notice follows the stop)
   return `has done nothing for ${Math.round(quiet / 60_000)} min: no tool call or model call open, and no report`;
 }

@@ -212,6 +212,8 @@ export class ClaudeTranslator {
   private views = new Map<string, NonNullable<TaskView>>();
   /** Which worker launched a background task (Claude Code's parent_task_id): a worker's own shells and monitors. */
   private parents = new Map<string, string>();
+  /** When each worker last began to summarize its own context (compactionStarted). */
+  private compactions = new Map<string, number>();
   /** The host asked for this turn to end (see expectInterrupt). */
   private stopping = false;
   /**
@@ -548,6 +550,7 @@ export class ClaudeTranslator {
       noticed: [...this.noticed].slice(-200),
       views: [...this.views],
       parents: [...this.parents],
+      compactions: [...this.compactions],
       schedules: this.schedules,
     };
   }
@@ -562,6 +565,7 @@ export class ClaudeTranslator {
     this.noticed = new Set(s.noticed ?? []);
     this.views = new Map(s.views ?? []);
     this.parents = new Map(s.parents ?? []);
+    this.compactions = new Map(s.compactions ?? []);
     this.schedules = (s.schedules ?? []).filter((x) => x && typeof x.until === "number");
   }
 
@@ -606,11 +610,22 @@ export class ClaudeTranslator {
     return out;
   }
 
+  /** A worker begins to summarize its own context: a model call its transcript does not show (workers.ts modelCallOpen). */
+  compactionStarted(id: string, at = Date.now()): void {
+    this.compactions.set(id, at);
+  }
+
+  /** When a worker last began to summarize its context (undefined: never). */
+  compactingSince(id: string): number | undefined {
+    return this.compactions.get(id);
+  }
+
   /**
-   * The workers this process knows of, for the box's watch (backend.ts watchWorkers): each with its latest notice
-   * and how many of its own background tasks (shells, monitors, agents it launched) are live now.
+   * The workers this process knows of, for the box's watch (backend.ts watchWorkers): each with its latest notice,
+   * how many of its own background tasks (shells, monitors, agents it launched) are live now, and when it last began
+   * to summarize its context.
    */
-  workerViews(): { id: string; title: string; view: NonNullable<TaskView>; children: number }[] {
+  workerViews(): { id: string; title: string; view: NonNullable<TaskView>; children: number; compacting?: number }[] {
     const kids = new Map<string, number>();
     for (const id of this.running) {
       const p = this.parents.get(id);
@@ -623,7 +638,7 @@ export class ClaudeTranslator {
     for (const [id, v] of this.views) if (v.status === "completed" && !v.final && (kids.get(id) ?? 0) > 0) this.views.set(id, { ...v, status: "interim" });
     return [...this.views]
       .filter(([id]) => !this.silent.has(id))
-      .map(([id, view]) => ({ id, title: this.tasks.get(id) || id, view, children: kids.get(id) ?? 0 }));
+      .map(([id, view]) => ({ id, title: this.tasks.get(id) || id, view, children: kids.get(id) ?? 0, ...(this.compactions.has(id) ? { compacting: this.compactions.get(id)! } : {}) }));
   }
 
   private workerNotice(m: any): Emit[] {
@@ -842,6 +857,8 @@ export type TranslatorSnapshot = {
   views: [string, NonNullable<TaskView>][];
   /** Which worker launched each background task (Claude Code's parent_task_id). */
   parents?: [string, string][];
+  /** When each worker last began to summarize its own context. */
+  compactions?: [string, number][];
   schedules: { kind: "wakeup" | "cron"; until: number }[];
 };
 

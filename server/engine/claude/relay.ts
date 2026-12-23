@@ -397,7 +397,9 @@ export class RelayProcess extends EventEmitter implements SpawnedProcess {
       if (Date.now() > deadline) return this.finish(1, null);
       await new Promise((r) => setTimeout(r, 50));
     }
-    const s = this.sock!;
+    // Let go of before any relay answered (kill() of a socket a dead relay left behind): nothing to read.
+    const s = this.sock;
+    if (!s) return;
     this.connected = true;
     s.setEncoding("utf8");
     let buf = "";

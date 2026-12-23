@@ -103,6 +103,8 @@ export type SessionOptions = {
    * Returning "" or nothing adds nothing.
    */
   onCompacted?: () => Promise<string>;
+  /** A worker begins to summarize its own context (nothing else says so: its messages and transcript are silent). */
+  onWorkerCompacting?: (agentId: string) => void;
   /** Every SDK message, in order. */
   onMessage: (m: SDKMessage) => void;
   /** The session ended (it threw, or the CLI exited). */
@@ -313,6 +315,17 @@ export class ClaudeSession {
   /** What the session asks the host for, and when. */
   private hooks(): NonNullable<Options["hooks"]> {
     const out: NonNullable<Options["hooks"]> = {};
+    out.PreCompact = [
+      {
+        hooks: [
+          async (input) => {
+            const { agent_id: agentId } = input as { agent_id?: string };
+            if (agentId) this.o.onWorkerCompacting?.(agentId);
+            return {};
+          },
+        ],
+      },
+    ];
     if (this.o.onCompacted) {
       out.SessionStart = [
         {

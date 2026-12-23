@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deriveState, formatWorker, formatWorkers, readWorkers, stallOf, STALL_MS, transcriptFacts, type TaskView } from "../engine/claude/workers";
+import { ClaudeSession } from "../engine/claude/session";
 import { ClaudeTranslator, noticeKind, workerNoticeText } from "../engine/claude/translate";
 
 const T0 = Date.parse("2026-11-14T10:00:00Z");
@@ -159,6 +160,40 @@ describe("stallOf", () => {
     expect(stallOf({ view: v("running"), children: 0 }, facts(working), at(10) + STALL_MS)).toMatch(/done nothing/);
     // Its report is on the way.
     expect(stallOf({ view: v("running"), children: 0 }, facts(finished), at(30) + STALL_MS)).toBeNull();
+  });
+});
+
+describe("a worker summarizing its own context (12-23: every \"done nothing\" alarm so far was one)", () => {
+  const apiReq = (s: number) => JSON.stringify({ type: "api-request", timestamp: iso(s) });
+  const boundary = (s: number) => JSON.stringify({ type: "system", subtype: "compact_boundary", timestamp: iso(s) });
+  const running = { view: { status: "running" as const, at: T0 }, children: 0 };
+  it("is at work while the summary is written, hung after 5 min, and weighed as before once the next call is written", () => {
+    const w = { ...running, compacting: at(10) + 5 };
+    expect(stallOf(w, facts(working), at(10) + 80_000)).toBeNull();
+    // ae8ee14f371f0641a, 12-23: it began within milliseconds of its last answer's own stamp.
+    const same = facts(working + apiReq(11) + "\n" + asst(20, [call("c", "Bash", {})]) + "\n" + user(20, result("c")) + "\n");
+    expect(stallOf({ ...running, compacting: at(20) - 8 }, same, at(20) + 80_000)).toBeNull();
+    expect(stallOf(w, facts(working), at(10) + 5 * 60_000)).toMatch(/model call/);
+    for (const next of [boundary(90), apiReq(90) + "\n" + asst(91, [call("d", "Bash", {})]) + "\n" + user(92, result("d"))]) {
+      const f = facts(working + next + "\n");
+      expect(stallOf(w, f, f.lastAt + STALL_MS)).toMatch(/done nothing/);
+    }
+  });
+  it("is heard from Claude Code's PreCompact hook, for a worker only (2.1.357 names it; the chat's own has no agent_id)", async () => {
+    const heard: string[] = [];
+    const session = new ClaudeSession({ cli: "x", cwd: "/", model: "haiku", configDir: "/", env: {}, onMessage: () => {}, onClosed: () => {}, onWorkerCompacting: (id) => heard.push(id) });
+    const [hook] = (session as any).hooks().PreCompact[0].hooks;
+    expect(await hook({ hook_event_name: "PreCompact", trigger: "auto", agent_id: "w1" })).toEqual({});
+    expect(await hook({ hook_event_name: "PreCompact", trigger: "auto" })).toEqual({});
+    expect(heard).toEqual(["w1"]);
+  });
+  it("is known across a server update", () => {
+    const t = new ClaudeTranslator();
+    t.step({ type: "system", subtype: "task_started", task_id: "w1", description: "x", task_type: "local_agent" } as any);
+    t.compactionStarted("w1", at(11));
+    const next = new ClaudeTranslator();
+    next.restore(JSON.parse(JSON.stringify(t.snapshot())));
+    expect(stallOf(next.workerViews()[0]!, facts(working), at(10) + 80_000)).toBeNull();
   });
 });
 
