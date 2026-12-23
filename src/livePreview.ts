@@ -66,14 +66,19 @@ class PageStyleWidget extends WidgetType {
   eq() {
     return true;
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const el = document.createElement("div");
     el.className = "cm-ln-style";
     el.textContent = "Page style";
+    el.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      view.dispatch({ selection: { anchor: view.posAtDOM(el) + 4 }, userEvent: "select.pointer" }); // in it: it opens
+      view.focus();
+    });
     return el;
   }
   ignoreEvent() {
-    return false;
+    return true;
   }
 }
 
@@ -496,8 +501,9 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
       // user's text) but reads as a quiet aside.
       if (name === "CommentBlock" || name === "Comment") {
         // The page's own look (`<!-- style … -->`): one quiet word until the cursor is in it.
-        const l = doc.lineAt(nFrom), e = doc.lineAt(nTo);
-        if (name === "CommentBlock" && l.from === nFrom && !rangeActive(nFrom, nTo) && noteStyle(doc.sliceString(nFrom, nTo))) {
+        // (a note opens with its cursor at the very start: that is not in it yet)
+        const l = doc.lineAt(nFrom), e = doc.lineAt(nTo), opened = nFrom === 0 && state.selection.ranges.length === 1 && state.selection.main.empty && state.selection.main.head === 0;
+        if (name === "CommentBlock" && l.from === nFrom && (opened || !rangeActive(nFrom, nTo)) && noteStyle(doc.sliceString(nFrom, nTo))) {
           builder.push(Decoration.replace({ widget: new PageStyleWidget(), block: true }).range(l.from, e.to));
           widgetBlocks.push([l.from, e.to]);
           return false;
@@ -660,7 +666,8 @@ export const livePreviewField = StateField.define<Preview>({
     if (tr.selection) {
       const prev = activeLineSet(tr.startState);
       const next = activeLineSet(tr.state);
-      if (!eqLineSet(prev, next)) return preview(tr.state, was.wraps, tr);
+      const start = (s: EditorState) => s.selection.main.head === 0; // (at the very start, a page's style stays shut)
+      if (!eqLineSet(prev, next) || (start(tr.startState) !== start(tr.state) && tr.state.sliceDoc(0, 4) === "<!--")) return preview(tr.state, was.wraps, tr);
     }
     return was;
   },

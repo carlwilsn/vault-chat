@@ -50,7 +50,7 @@ watch(VAULT, { recursive: true }, (_e, f) => {
   if (changed.length && changed[changed.length - 1]!.rel === rel && !waiters.size) return;
   changed.push({ n: ++n, rel });
   for (const w of [...waiters]) w();
-});
+}).on("error", (e: NodeJS.ErrnoException) => e.code !== "ENOENT" && console.error("[disk-bridge] watch:", e)); // (a folder gone before it could be read)
 
 const desktop: Record<string, (a: any) => unknown> = {
   path_exists: ({ path }) => existsSync(path),

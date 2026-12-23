@@ -170,7 +170,7 @@ const liveTheme = EditorView.theme({
     border: "1px solid hsl(var(--border) / 0.6)",
     borderRadius: "0.5rem",
   },
-  ".cm-cb-scroll": { overflowX: "auto", padding: "0 calc(1rem + 12px)" },
+  ".cm-cb-scroll": { overflowX: "auto", contain: "inline-size", padding: "0 calc(1rem + 12px)" },
   ".cm-line.cm-cb": {
     fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
     fontSize: "11.7px",

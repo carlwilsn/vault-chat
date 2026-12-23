@@ -16,6 +16,10 @@
 .ln-center { display: block; margin-left: auto; margin-right: auto; }
 .ln-center > img, .ln-center .ln-image img, .ln-center .cm-image-widget img { margin-left: auto; margin-right: auto; }
 span.ln-placed { display: block; }
+/* A page beside something: as wide as what is left there, its buttons on one line (its hint gives way). */
+.cm-page-widget:not(.ln-placed), .ln-embed:not(.ln-embed-image):not(.ln-placed) { display: flow-root !important; contain: inline-size; }
+.ln-beside button { white-space: nowrap; flex-shrink: 0; }
+.ln-beside [data-el="chat-html-hint"] { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ln-placed > img, .prose-md .ln-placed > img { margin-top: 0; margin-bottom: 0; width: 100%; }
 .cm-image-widget.ln-left, .cm-image-widget.ln-right, .cm-image-widget.ln-center { display: block !important; line-height: 1.5; }
 .cm-image-widget.ln-left img, .cm-image-widget.ln-right img, .cm-image-widget.ln-center img { width: 100%; max-height: none; }

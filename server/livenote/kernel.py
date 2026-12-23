@@ -359,7 +359,8 @@ def main():
     sys.modules["__main__"].__dict__.update(ns)
     ns = sys.modules["__main__"].__dict__
     sys._note_show = lambda: figures(out)
-    sys.path.insert(0, os.getcwd())
+    here = os.getcwd()
+    sys.path.insert(0, here)
     signal.signal(signal.SIGINT, signal.default_int_handler)
     out.send(ev="ready", python=sys.version.split()[0])
     commands = sys.stdin
@@ -386,6 +387,14 @@ def main():
             continue
         out.block, out.used, out.dropped, out.buf = m["id"], 0, 0, []
         t0, ok = time.time(), True
+        try:  # (the note's folder deleted and made again, as git does: this process still stands in the old one)
+            if not os.path.samefile(".", here):
+                os.chdir(here)
+        except OSError:
+            try:
+                os.chdir(here)
+            except OSError:
+                pass
         file = f"<block {m['n']}>"
         try:
             tree = ast.parse(m["code"], file)
