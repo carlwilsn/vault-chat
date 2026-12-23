@@ -590,7 +590,7 @@ export function LiveEditor({
           editable
           onAccept={(result, proposal) => acceptInlineEdit(o, result, proposal)}
           onCancel={() => closeInlineEdit(o.id)}
-            onSend={isNote(file) ? (prompt) => sendInlineEdit(o, prompt) : undefined}
+          onSend={isNote(file) ? (prompt) => sendInlineEdit(o, prompt) : undefined}
         />
       ))}
     </>
