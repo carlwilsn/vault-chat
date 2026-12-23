@@ -148,8 +148,9 @@ export function drawFence(doc: Text, f: Fence, typing: boolean, out: Range<Decor
 /** The panel around it, and in it the part that scrolls sideways. */
 export function wrapFence(doc: Text, f: Fence, typing: boolean, out: Range<BlockWrapper>[]): void {
   const from = typing || !f.own ? (f.first <= doc.lines ? doc.line(Math.min(f.first, doc.lines)).from : f.to) : f.from;
-  // (it ends inside its last line, so what stands after the block, a result, is outside it)
-  const last = doc.lineAt(f.to).from, to = Math.min(f.to, last + 1);
+  // (it ends inside its last line, so what stands after the block, a result, is outside it; and as far in as it can, or the
+  // editor takes the end for a changed one on every key typed in the code, and draws the closing line again)
+  const last = doc.lineAt(f.to).from, to = Math.min(f.to, Math.max(last + 1, f.to - 1));
   if (to <= from) return;
   const run = /^(python|py|python3)\s+run\b/i.test(f.info);
   const indent = f.prefix.length ? `margin-left:${(f.prefix.length * 0.3).toFixed(2)}em` : "";
