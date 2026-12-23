@@ -284,7 +284,7 @@ W.app={
   open:function(path,o){return ask("open",{path:path,opts:o||null});},
   ask:function(t){return ask("agent",{text:t,ui:JSON.stringify(ui).slice(0,2000)});},
   // Web pages in tiles (a declaration with "web": true): tabs [{id, url, title, seen}], on(fn) when they change.
-  web:{tabs:[],open:function(u){return ask("web",{do:"open",url:u});},close:function(id){return ask("web",{do:"close",tile:id});},on:function(f){webOn=f;if(app.web.tabs.length)f(app.web.tabs);}},
+  web:{tabs:[],open:function(u){return ask("web",{do:"open",url:u});},close:function(id){return ask("web",{do:"close",tile:id});},act:function(id,what){return ask("web",{do:what,tile:id});},on:function(f){webOn=f;if(app.web.tabs.length)f(app.web.tabs);}},
   bytes:function(name){return ask("bytes",{name:name}).then(function(r){return r.buf;});},
   describe:function(){return K.describe();},last:0
 };

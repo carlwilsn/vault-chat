@@ -150,7 +150,7 @@ const CSP = [
   "media-src 'self' data: blob:",
   "connect-src 'self' ws://127.0.0.1:* ws://localhost:* data: blob:",
   "worker-src 'self' blob:",
-  "frame-src 'self' blob: data: about: https://www.youtube-nocookie.com http://localhost:* https://*.ts.net:*",
+  "frame-src 'self' blob: data: about: https://www.youtube-nocookie.com http://localhost:* https://*.ts.net:*" + (process.env.VC_PREVIEW_WEB === "1" ? " https:" : ""), // (VC_PREVIEW_WEB: a mockup that shows real sites, webEmbed.ts)
   "child-src 'self' blob: data:",
   "frame-ancestors http://127.0.0.1:* http://localhost:*",
 ].join("; ");

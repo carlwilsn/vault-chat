@@ -18,6 +18,7 @@ import { NoteRunner } from "../server/livenote/runner";
 import { pythonRoute } from "../server/livenote/routes";
 import { NoteAsks } from "../server/livenote/ask";
 import { within } from "../server/livenote/within";
+import { webLook } from "./webLook";
 import { askMail } from "./askMail";
 import { claudeApp, claudeSide, OFF, type Claude } from "./claudeAsks";
 
@@ -208,6 +209,7 @@ createServer(async (req, res) => {
       const b = readFileSync(p);
       return json(res, 200, { path: relative(VAULT, p), size: b.length, mtimeMs: statSync(p).mtimeMs, base64: b.toString("base64") });
     }
+    if (url.pathname === "/web") return process.argv.includes("--web") ? json(res, 200, await webLook(url.searchParams.get("url") ?? "")) : json(res, 404, { error: "no web here" });
     if (url.pathname === "/caps") return json(res, 200, ["/api/v1/vault/file", "/api/v1/python/", "/api/v2/live/", "/api/v2/apps/", "/api/v1/side"]);
     // The mockup's own bar (scenarios/disk.ts): whether note code may use the internet, and who answers Ctrl+K.
     if (url.pathname === "/mockup") {

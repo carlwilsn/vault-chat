@@ -4,7 +4,7 @@ import { useStore } from "../store";
 import { appLiveHost } from "../liveBridgeApp";
 import { insideVault, vaultRelative } from "../liveBridge";
 import { closeTile, openApart, useTiles } from "../tiles";
-import { isWebAddress } from "../webPane";
+import { isWebAddress, paneKey, webPaneHandle } from "../webPane";
 import { registerViewer } from "../viewerRegistry";
 import { followApps, installAppBridge } from "./bridge";
 import { appByName, appsNow, openerOf, setApps, subscribeApps, type AppInfo } from "./client";
@@ -57,6 +57,13 @@ export function installApps(): void {
       on: (fn) => { let was = ""; const look = () => { const t = JSON.stringify(webTabs()); if (t !== was) (was = t), fn(); }; const a = useStore.subscribe(look), b = useTiles.subscribe(look); return () => (a(), b()); },
       async open(url, from) { if (openApart({ file: url, text: "" }, from.closest<HTMLElement>("[data-tile]")?.dataset.tile) === null) throw new Error("four tiles are open, so there is no room; close one first"); },
       close: (id) => void closeTile(id),
+      async act(id, what) {
+        const c = useTiles.getState().slots.find((t) => t.id === id)?.content, h = c?.type === "file" ? webPaneHandle(paneKey(c.paneId)) : null;
+        if (!h?.live) throw new Error(h?.why ? `that page is only a link here: ${h.why}` : "that page is not open");
+        if (what !== "read") return void (await h.act(what));
+        const a = await h.drive?.({ op: "read" });
+        return { text: String(a?.text ?? "").slice(0, 20_000) };
+      },
     },
     async open(path, opts, from) {
       const app = /^app:/i.test(path) || appByName(path) ? path.replace(/^app:/i, "") : undefined;

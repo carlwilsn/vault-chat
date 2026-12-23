@@ -16,7 +16,7 @@ export type AppBridgeHost = {
   /** Open a vault file as a click in the file list would, never in place of another tile. */
   open(path: string, o: { as?: string } | null, from: HTMLIFrameElement | null): Promise<unknown>;
   /** The web pages in tiles now, for an app that declares "web". */
-  web?: { tabs(): WebTab[]; on(fn: () => void): () => void; open(url: string, from: HTMLIFrameElement): Promise<void>; close(id: string): void };
+  web?: { tabs(): WebTab[]; on(fn: () => void): () => void; open(url: string, from: HTMLIFrameElement): Promise<void>; close(id: string): void; act(id: string, what: "back" | "forward" | "reload" | "read"): Promise<unknown> };
 };
 export type WebTab = { id: string; url: string; title: string };
 /** What the window itself follows (the file list, the dot on a row): the box's own list of apps. */
@@ -145,6 +145,8 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
       // a key of Carl's.
       case "web":
         if (!host.web || !surfs(l)) return answer(Promise.reject(new Error("this app does not say it opens web pages")));
+        // (these name no address, so they carry nothing out: the agent's own steps come this way, by the app's state)
+        if (/^(back|forward|reload|read)$/.test(String(m.do))) return answer(host.web.act(String(m.tile), m.do));
         if (!win.navigator.userActivation?.isActive) return answer(Promise.reject(new Error("that takes a click of Carl's")));
         if (m.do === "close") return answer(Promise.resolve(host.web.close(String(m.tile))));
         return answer(/^https?:\/\/[^\s]+$/i.test(String(m.url)) ? host.web.open(String(m.url), f) : Promise.reject(new Error("that is not a web address")));
