@@ -2863,6 +2863,11 @@ export class Engine {
       }
       return;
     }
+    if (e.kind === "commandEnded") {
+      const convId = this.byThread.get(e.threadId);
+      if (convId) void this.notice(convId, e.text, "warn");
+      return;
+    }
     if (e.kind === "workCut") {
       // A thread's runtime died with background work running (a crash, a kill): taken up again in a moment, by
       // this server, or by the next one when this one is going down (the wake is durable).

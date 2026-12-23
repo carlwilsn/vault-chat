@@ -8,7 +8,7 @@
 // its own per check is the fallback: the page's verdict (the harness writes it
 // into #vc-result) and a 2× PNG.
 //
-// The browser: $VC_HEADLESS_BROWSER, else chromium / google-chrome / chrome /
+// The browser: $VC_HEADLESS_BROWSER (on the box the launcher every test browser goes through: server/testBrowsers.ts), else chromium / google-chrome / chrome /
 // msedge on PATH, the Nix store, or the usual Windows and macOS locations.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -88,13 +88,17 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The browser, started; a failed spawn shows up as a DevTools port that never comes, never as a crash. */
 function launch(bin: string, profile: string, w: number, h: number): ChildProcess {
-  const p = spawn(bin, flags(profile, w, h), { windowsHide: true, stdio: "ignore" });
+  // (The launcher waits this long for room, then exits 75: within the 6 s a first start gets.)
+  const p = spawn(bin, flags(profile, w, h), { windowsHide: true, stdio: "ignore", env: { ...process.env, VC_BROWSER_WAIT: "4" } });
   p.on("error", () => {});
   return p;
 }
 
+/** The launcher's exit 75 (server/deploy/test-browser.sh). */
+const NO_ROOM = "the box already has as many test browsers open as it allows; try again when one has closed";
+
 /** The DevTools port (and the browser's websocket path) a browser started with `--remote-debugging-port=0` wrote into its profile. */
-async function devtoolsPort(profile: string, deadline: number): Promise<{ port: number; path: string }> {
+async function devtoolsPort(profile: string, deadline: number, proc?: ChildProcess): Promise<{ port: number; path: string }> {
   for (;;) {
     // Looked at before the deadline is: a wait that overran (this process was busy) still sees a port
     // the browser wrote in time, instead of killing a browser that started fine and launching another.
@@ -104,6 +108,7 @@ async function devtoolsPort(profile: string, deadline: number): Promise<{ port: 
     } catch {
       /* not yet */
     }
+    if (proc?.exitCode === 75) throw new Error(NO_ROOM);
     if (Date.now() > deadline) throw new Error("the headless browser did not start");
     await sleep(100);
   }
@@ -297,20 +302,21 @@ async function startWarm(bin: string): Promise<Warm> {
     // profile, after a few seconds rather than the whole wait.
     let found: { port: number; path: string };
     try {
-      found = await devtoolsPort(join(dir, "profile"), Date.now() + 6_000);
+      found = await devtoolsPort(join(dir, "profile"), Date.now() + 6_000, proc);
     } catch {
       proc.kill("SIGKILL");
       headlessStats.launches++;
       headlessStats.retries++;
       proc = launch(bin, join(dir, "profile2"), WIDGET_W, WIDGET_H);
-      found = await devtoolsPort(join(dir, "profile2"), Date.now() + 15_000);
+      found = await devtoolsPort(join(dir, "profile2"), Date.now() + 15_000, proc);
     }
     const { port, path } = found;
     const url = path ? `ws://127.0.0.1:${port}${path}` : (((await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()) as any).webSocketDebuggerUrl as string);
     const conn = await Conn.open(url);
-    // The browser's own process id (SystemInfo: the "browser" process), else the one we started.
+    // The browser's own process id, where the one we started may only be a launcher that hands off (Windows). Elsewhere
+    // ours is the one to end, and the browser may count its processes in a namespace of its own (test-browser.sh).
     let pid: number | null = proc.pid ?? null;
-    try {
+    if (process.platform === "win32") try {
       const info = await conn.call("SystemInfo.getProcessInfo", {}, undefined, Date.now() + 3000);
       const b = (info?.processInfo ?? []).find((p: { type?: string; id?: number }) => p.type === "browser");
       if (typeof b?.id === "number" && b.id > 0) pid = b.id;
@@ -424,8 +430,8 @@ async function warmCheck(bin: string, html: string, o: HeadlessOpts): Promise<He
 // ---------------------------------------------------------------- one browser per check (the fallback)
 
 /** A DevTools connection to the first page of a browser started on `profile`. */
-async function connectPage(profile: string, deadline: number): Promise<Conn> {
-  const { port } = await devtoolsPort(profile, deadline);
+async function connectPage(profile: string, deadline: number, proc?: ChildProcess): Promise<Conn> {
+  const { port } = await devtoolsPort(profile, deadline, proc);
   let page: any = null;
   while (!page) {
     if (Date.now() > deadline) throw new Error("the headless browser has no page");
@@ -451,13 +457,13 @@ async function oneShot(bin: string, html: string, o: HeadlessOpts): Promise<Head
     // Not raced against the launcher exiting: on Windows msedge.exe hands off to its browser process and exits 0.
     // A cold first start sometimes never opens its DevTools port: one more launch, on a fresh profile.
     try {
-      cdp = await connectPage(join(dir, "profile"), Math.min(deadline, Date.now() + 15_000));
+      cdp = await connectPage(join(dir, "profile"), Math.min(deadline, Date.now() + 15_000), proc);
     } catch {
       proc.kill("SIGKILL");
       headlessStats.launches++;
       headlessStats.retries++;
       proc = launch(bin, join(dir, "profile2"), o.w, o.h);
-      cdp = await connectPage(join(dir, "profile2"), deadline);
+      cdp = await connectPage(join(dir, "profile2"), deadline, proc);
     }
     const c = cdp;
     const r = await runPage({ call: (m, p) => c.call(m, p, undefined, deadline), on: (ev, fn) => c.on(ev, fn) }, page, o);
@@ -519,11 +525,11 @@ export async function openPage(w: number, h: number, timeoutMs = 30_000): Promis
   let cdp: Conn;
   try {
     try {
-      cdp = await connectPage(join(dir, "profile"), Math.min(deadline, Date.now() + 15_000));
+      cdp = await connectPage(join(dir, "profile"), Math.min(deadline, Date.now() + 15_000), proc);
     } catch {
       proc.kill("SIGKILL");
       proc = launch(bin, join(dir, "profile2"), w, h);
-      cdp = await connectPage(join(dir, "profile2"), deadline);
+      cdp = await connectPage(join(dir, "profile2"), deadline, proc);
     }
   } catch (e) {
     proc.kill("SIGKILL");

@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 
 const CANDIDATES = [
   process.env.PREVIEW_BROWSER,
+  process.env.VC_HEADLESS_BROWSER, // the box: its test-browser launcher (server/testBrowsers.ts)
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
   "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
   "C:/Program Files/Google/Chrome/Application/chrome.exe",
@@ -35,7 +36,8 @@ export async function launch({ width = 1400, height = 900, headless = true, reco
   // The installed Edge first (current Chromium, like WebView2 — pdf.js 5 needs
   // ES2025 APIs older builds lack), then Chrome, then a given/bundled binary.
   let browser;
-  const tries = [{ channel: "msedge" }, { channel: "chrome" }, { executablePath: browserPath() }, {}];
+  const own = process.env.PREVIEW_BROWSER || process.env.VC_HEADLESS_BROWSER;
+  const tries = own ? [{ executablePath: own }] : [{ channel: "msedge" }, { channel: "chrome" }, { executablePath: browserPath() }, {}];
   for (const t of tries) {
     try {
       // Muted always: a preview never plays sound through the laptop's speakers (a voice check would).

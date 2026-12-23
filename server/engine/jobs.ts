@@ -245,6 +245,8 @@ export function jobArgv(env: JobEnv, cwd: string, id: string, shell: string, tim
     `--working-directory=${cwd}`,
     `--property=RuntimeMaxSec=${timeoutS}`,
     `--property=MemoryMax=${memory}`,
+    // Without it a job past its ceiling goes on in swap, and the box crawls.
+    "--property=MemorySwapMax=2G",
     "--property=CPUWeight=20",
     "--property=IOWeight=20",
     "--property=Type=exec",

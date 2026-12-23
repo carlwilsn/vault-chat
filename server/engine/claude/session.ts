@@ -15,7 +15,7 @@
 import { BUILTIN_TOOL_NAMES, prewarm, query, type ModelInfo, type SpareProcess, type Options, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
 import type { Effort } from "../backend";
-import type { RelayHost, RelayProcess } from "./relay";
+import type { EndedCommand, RelayHost, RelayProcess } from "./relay";
 
 /** Ask a CLI what models it has, with no message sent and no session kept. Null: it did not answer. */
 export async function askModels(o: { cli: string; cwd: string; env: Record<string, string | undefined> }, timeoutMs = 60_000): Promise<ModelInfo[] | null> {
@@ -93,6 +93,10 @@ export type SessionOptions = {
   onWrote?: (w: { tool: string; file?: string; cwd?: string; agentId?: string }) => Promise<string | void>;
   /** After a Bash call (the chat's or a worker's, `agentId`): text to hand back to the caller (additionalContext), or null. */
   onToolDone?: (tool: string, input: Record<string, unknown>, response: unknown, agentId?: string) => string | null;
+  /** A Bash call failed: what the host knows about why, for the model. */
+  onToolFailed?: () => Promise<string>;
+  /** The kernel ended one of the session's commands: the chat's memory was used up (relay.ts). */
+  onCommandEnded?: (c: EndedCommand) => void;
   settingSources?: Options["settingSources"];
   /**
    * Claude Code summarised the session: what the host wants put back into it.
@@ -158,7 +162,7 @@ export class ClaudeSession {
       disallowedTools: [...(this.o.disallowedTools ?? CLAUDE_BUILTINS_OFF)],
       settingSources: this.o.settingSources ?? [],
       settings: JSON.stringify({ autoMemoryEnabled: false }),
-      ...(this.o.onCompacted || this.o.onPrompt || this.o.onToolUse || this.o.onWrote || this.o.onToolDone ? { hooks: this.hooks() } : {}),
+      ...(this.o.onCompacted || this.o.onPrompt || this.o.onToolUse || this.o.onWrote || this.o.onToolDone || this.o.onToolFailed ? { hooks: this.hooks() } : {}),
       ...this.spawner(),
     };
   }
@@ -174,6 +178,7 @@ export class ClaudeSession {
       spawnClaudeCodeProcess: (so) => {
         const a = this.o.attach;
         this.proc = a ? relay.attach(a.id, a.from) : relay.spawn(so);
+        this.proc.on("commandEnded", (c: EndedCommand) => this.o.onCommandEnded?.(c));
         return this.proc;
       },
     };
@@ -290,7 +295,7 @@ export class ClaudeSession {
       settings: JSON.stringify({ autoMemoryEnabled: false }),
       // Two hooks, both for context the session would otherwise miss: what a
       // summary dropped, and memory that changed after the session read it.
-      ...(this.o.onCompacted || this.o.onPrompt || this.o.onToolUse || this.o.onWrote || this.o.onToolDone ? { hooks: this.hooks() } : {}),
+      ...(this.o.onCompacted || this.o.onPrompt || this.o.onToolUse || this.o.onWrote || this.o.onToolDone || this.o.onToolFailed ? { hooks: this.hooks() } : {}),
       ...this.spawner(),
     };
     const q = (this.q = query({ prompt: this.input(), options }));
@@ -369,6 +374,19 @@ export class ClaudeSession {
               }
               const additionalContext = [wrote, done].filter(Boolean).join("\n\n");
               return additionalContext ? { hookSpecificOutput: { hookEventName: "PostToolUse" as const, additionalContext } } : {};
+            },
+          ],
+        },
+      ];
+    }
+    if (this.o.onToolFailed) {
+      out.PostToolUseFailure = [
+        {
+          matcher: "Bash",
+          hooks: [
+            async () => {
+              const additionalContext = (await (this.o.onToolFailed?.() ?? Promise.resolve("")).catch(() => "")) || "";
+              return additionalContext ? { hookSpecificOutput: { hookEventName: "PostToolUseFailure" as const, additionalContext } } : {};
             },
           ],
         },

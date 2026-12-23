@@ -705,7 +705,7 @@ export async function recordCli(): Promise<void> {
 export async function recordUITool(shell: string[] | null | undefined, vault: string, a: Record<string, unknown>, o: { entry?: string[]; cwd?: string; browserOnly?: boolean; signal?: AbortSignal; /** Every registered vault's folder. */ vaults?: string[] } = {}): Promise<string> {
   const entry = o.entry ?? [process.execPath, process.argv[1] ?? "", "record-ui"];
   const seconds = Math.min(MAX_SECONDS, Math.max(1, Number(a?.seconds) || 4));
-  const r = await runSandboxed(shell, entry, { cwd: o.cwd ?? vault, timeoutMs: (seconds + 120) * 1000, stdin: JSON.stringify({ ...(a ?? {}), vault, browserOnly: o.browserOnly === true, vaults: o.vaults ?? [vault] }), extraEnv: { TMPDIR: "/tmp" }, signal: o.signal });
+  const r = await runSandboxed(shell, entry, { cwd: o.cwd ?? vault, timeoutMs: (seconds + 120) * 1000, stdin: JSON.stringify({ ...(a ?? {}), vault, browserOnly: o.browserOnly === true, vaults: o.vaults ?? [vault] }), extraEnv: { TMPDIR: "/tmp", ...(process.env.VC_HEADLESS_BROWSER ? { VC_HEADLESS_BROWSER: process.env.VC_HEADLESS_BROWSER } : {}) }, signal: o.signal });
   if ("refused" in r) return `RecordUI is unavailable: ${r.refused}`;
   const line = r.out.split("@@vc-record@@")[1];
   let res: RecordOut | null = null;

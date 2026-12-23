@@ -1,12 +1,18 @@
 # vault-chat-sessions.slice — where the box's Claude Code sessions run, each under a relay of its own
 # (vc-session-<id>.service, started by the server with systemd-run: server/engine/claude/relay.ts). Out of the
 # server's own unit, so an update's hand-over (or a stop) of the server never ends a running session, its
-# background workers or their shells: the next server attaches to them. The memory limits the server unit had for
-# them, now here. Installed and refreshed by vault-chat-update.sh; systemd creates the slice when the first
-# session starts.
+# background workers or their shells: the next server attaches to them. Installed and refreshed by
+# vault-chat-update.sh; systemd creates the slice when the first session starts.
+#
+# The limit for all of them together. Each has its own (relay.ts: 6G and 2G of swap for its commands), which ends a
+# runaway; this one is the backstop for several at once, so one chat at its limit leaves 3G here for the rest (an idle
+# chat takes 0.1-0.3G). No MemoryHigh: at 6G it slowed every chat for one chat's runaway and never ended anything
+# (2026-12-22: 269,000 throttles, no kill, 13G pushed to swap). 15.3G in the box: the other 6G are the server's, the
+# ship gate's and the system's.
 [Unit]
 Description=vault-chat's Claude Code sessions (they outlive server updates)
 
 [Slice]
-MemoryHigh=6G
-MemoryMax=7G
+MemoryHigh=infinity
+MemoryMax=9G
+MemorySwapMax=5G

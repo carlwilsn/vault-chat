@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { median, percentile } from "./perf-baseline.mjs";
 
-const CHROMIUM = process.env.CHROMIUM || "/run/current-system/sw/bin/chromium";
+const CHROMIUM = process.env.CHROMIUM || process.env.VC_HEADLESS_BROWSER || "/run/current-system/sw/bin/chromium";
 const FORBIDDEN_PORTS = new Set(["8848", "8857"]);
 const TEXT = "the quick brown fox jumps over the lazy dog 0123456789 ";
 

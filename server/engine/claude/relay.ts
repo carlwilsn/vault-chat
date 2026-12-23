@@ -18,10 +18,16 @@
 // to seq are read: forget them), {pause: 1} (stop sending; answered {paused: seq}), {resume: 1}. Relay -> server:
 // {s: seq, l: line} (one stdout line), {paused: seq}, {x: [code, signal]} (the CLI exited). The environment (the
 // sign-in) travels only in the spawn frame: never argv, a file or the relay's own environment.
+//
+// The relay's unit is also the chat's memory limit (2026-12-22: one worker's leaked browsers took 6 GB of RAM and 13 GB
+// of swap, and every chat crawled for 40 minutes; the slice they share only slowed them). In the unit, `cli` holds the
+// relay and Claude Code, and `tools` every shell command the chat runs, each in a group of its own (CLAUDE_CODE_SHELL_
+// PREFIX puts it there). When `tools` reaches its limit the kernel ends the whole command that uses the most, never
+// Claude Code, and the relay says which: {ended: {cmd, mb, limitMb, own}} (own: this chat's limit, not all chats').
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,13 +44,72 @@ const ORPHAN_MS = Number(process.argv[3]) || 600000;
 const CAP = 256 * 1024 * 1024;
 let child = null, exit = null, client = null, paused = false, sentTo = 0, seq = 0, bytes = 0, partial = "", timer = null;
 const lines = [];
+// The chat's commands: {max, swap, prefix, shell} (argv), where they run, and the ones the kernel ended.
+const LIMIT = process.argv[4] ? JSON.parse(process.argv[4]) : null;
+const LABEL = sock.replace(/\.sock$/, "");
+let tools = null, ended = [], kills = 0, own = 0, beat = 0;
+const told = new Map();
+const read = (f) => { try { return fs.readFileSync(f, "utf8"); } catch { return ""; } };
+const num = (f, k) => Number((new RegExp("^" + k + " (\\d+)", "m").exec(read(f)) || [])[1]) || 0;
+const mb = (f) => (Number(read(f)) || 0) / 1048576;
+const setUp = () => {
+  if (!LIMIT) return;
+  try {
+    const at = "/sys/fs/cgroup" + /^0::(.*)$/m.exec(fs.readFileSync("/proc/self/cgroup", "utf8"))[1];
+    if (!at.endsWith("/cli")) return;
+    const unit = at.slice(0, -4);
+    fs.writeFileSync(unit + "/cgroup.subtree_control", "+memory");
+    fs.mkdirSync(unit + "/tools", { recursive: true });
+    fs.writeFileSync(unit + "/tools/memory.max", LIMIT.max);
+    fs.writeFileSync(unit + "/tools/memory.swap.max", LIMIT.swap);
+    fs.writeFileSync(unit + "/tools/cgroup.subtree_control", "+memory");
+    tools = unit + "/tools";
+    setInterval(watch, 500);
+  } catch {}
+};
+// What Claude Code was asked to run, out of the line it gives the shell.
+const command = (text) => {
+  const i = text.lastIndexOf("&& eval "), j = text.lastIndexOf("&& pwd -P");
+  if (i < 0 || j < i) return text.trim().slice(0, 300);
+  const c = text.slice(i + 8, j).replace(/<\s*\/dev\/null\s*$/, "").trim();
+  return (c.startsWith("'") ? c.replace(/^'|'$/g, "").replaceAll("'\"'\"'", "'") : c).slice(0, 300);
+};
+const watch = () => {
+  const n = num(tools + "/memory.events", "oom_kill"), sweep = ++beat % 20 === 0;
+  if (n === kills && !sweep) return;
+  kills = n;
+  const o = num(tools + "/memory.events.local", "oom"), mine = o > own;
+  own = o;
+  let names = [];
+  try { names = fs.readdirSync(tools).filter((c) => /^c\d+$/.test(c)); } catch {}
+  for (const c of names) {
+    const d = tools + "/" + c, k = num(d + "/memory.events", "oom_kill");
+    if (k > (told.get(c) || 0)) {
+      told.set(c, k);
+      ended.push({ cmd: command(read(LABEL + "." + c)), mb: Math.round(mb(d + "/memory.peak") + mb(d + "/memory.swap.peak")), limitMb: Math.round(mb(tools + "/memory.max")), own: mine });
+    }
+    // Empty for a while (a command joins its group just after it makes it): gone.
+    try {
+      if (num(d + "/cgroup.events", "populated") || Date.now() - fs.statSync(d).ctimeMs < 10000) continue;
+      fs.rmdirSync(d);
+      told.delete(c);
+      fs.unlinkSync(LABEL + "." + c);
+    } catch {}
+  }
+  flush();
+};
 const send = (o) => { if (client && !client.destroyed) client.write(JSON.stringify(o) + "\n"); };
 const flush = () => {
   if (!client || paused) return;
   for (const [s, l] of lines) if (s > sentTo) { send({ s, l }); sentTo = s; }
+  for (const e of ended.splice(0)) send({ ended: e });
   if (exit) send({ x: exit });
 };
-const done = () => { try { fs.unlinkSync(sock); } catch {} process.exit(0); };
+const done = () => {
+  try { fs.unlinkSync(sock); } catch {}
+  try { for (const f of fs.readdirSync(LABEL.replace(/[^/]*$/, ""))) if (f.startsWith(LABEL.split("/").pop() + ".c")) fs.unlinkSync(LABEL.replace(/[^/]*$/, "") + f); } catch {}
+  process.exit(0);
+};
 const arm = () => {
   clearTimeout(timer);
   if (client) return;
@@ -55,6 +120,8 @@ const arm = () => {
   }, exit ? 5000 : ORPHAN_MS);
 };
 const out = (d) => {
+  // Claude Code reports a killed command at once: the reason goes ahead of its report.
+  if (tools) watch();
   partial += d;
   let i;
   while ((i = partial.indexOf("\n")) >= 0) {
@@ -69,7 +136,7 @@ const out = (d) => {
 };
 const start = (o) => {
   try {
-    child = spawn(o.command, o.args || [], { cwd: o.cwd, env: o.env, stdio: ["pipe", "pipe", "pipe"] });
+    child = spawn(o.command, o.args || [], { cwd: o.cwd, env: tools ? { ...o.env, CLAUDE_CODE_SHELL_PREFIX: LIMIT.prefix, CLAUDE_CODE_SHELL: (o.env || {}).CLAUDE_CODE_SHELL || LIMIT.shell, VC_TOOLS_GROUP: tools, VC_TOOLS_LABEL: LABEL } : o.env, stdio: ["pipe", "pipe", "pipe"] });
   } catch (e) {
     exit = [127, null];
     return flush();
@@ -97,6 +164,7 @@ const handle = (c, m) => {
   if (m.pause) { paused = true; send({ paused: sentTo }); }
   if (m.resume) { paused = false; flush(); }
 };
+setUp();
 try { fs.unlinkSync(sock); } catch {}
 const server = net.createServer((c) => {
   if (client) client.destroy();
@@ -123,6 +191,45 @@ const server = net.createServer((c) => {
 server.listen(sock, () => arm());
 process.on("SIGTERM", () => { if (child && !exit) child.kill("SIGTERM"); setTimeout(done, 5000).unref(); });
 `;
+
+/** What Claude Code runs each shell command through ($1: the command line): a group of its own under the chat's `tools`,
+ *  ended whole when the memory runs out, and first in line for it. A command it cannot place runs as before. */
+export const PREFIX_SOURCE = `#!/bin/sh
+# vault-chat (server/engine/claude/relay.ts): one shell command of a chat, in a memory group of its own.
+d=$VC_TOOLS_GROUP/c$$
+{
+  mkdir -p "$d" && echo 1 >"$d/memory.oom.group"
+  printf %s "$*" >"$VC_TOOLS_LABEL.c$$"
+  echo $$ >"$d/cgroup.procs"
+  echo 800 >/proc/self/oom_score_adj
+} 2>/dev/null
+exec "$CLAUDE_CODE_SHELL" -c "$*"
+`;
+
+/**
+ * A chat's memory limits. Measured over 144 finished sessions, 12-09 to 12-22 (their units' peaks in the journal): real
+ * work, several workers testing and building at once, peaked at 5.8 GB of RAM and 1.7 GB of swap; the two runaways took
+ * 12 and 13 GB of swap. So its commands get 6 GB and 2 GB of swap (without a swap limit a runaway only moves to swap and
+ * is never ended), and the unit 1 GB of each on top for Claude Code itself (0.1-0.3 GB). All chats together:
+ * vault-chat-sessions.slice.
+ */
+const LIMITS = {
+  tools: { max: process.env.VC_CHAT_MEMORY_MAX || "6G", swap: process.env.VC_CHAT_SWAP_MAX || "2G" },
+  unit: ["MemoryMax=7G", "MemorySwapMax=3G"],
+};
+
+/** A command the kernel ended because the chat's (`own`) or all chats' memory was used up. */
+export type EndedCommand = { cmd: string; mb: number; limitMb: number; own: boolean };
+
+/** The unit a relay runs in: `cli` for the relay and Claude Code, room beside it for `tools`. OOMPolicy=continue: systemd's
+ *  default ends the whole unit, the chat with it, when the kernel ends any process in it. */
+export const unitArgs = (id: string): string[] => [
+  "--user", "--quiet", "--collect", `--unit=vc-session-${id}`, "--slice=vault-chat-sessions.slice",
+  ...["KillMode=control-group", "TimeoutStopSec=15", "OOMPolicy=continue", "Delegate=memory pids", "DelegateSubgroup=cli", ...LIMITS.unit].flatMap((p) => ["-p", p]),
+];
+
+/** The shell Claude Code would pick (zsh, else bash, on the PATH), named so the prefix runs the same one. */
+const shellOf = (path = process.env.PATH ?? ""): string => ["zsh", "bash"].flatMap((n) => path.split(":").map((d) => join(d, n))).find((f) => existsSync(f)) ?? "/bin/sh";
 
 /** How relays are started: their own systemd unit (the box: out of the server's cgroup, so the server's exit and its
  *  unit's stop never reach them) or a detached process (a server not run by systemd: tests, a dev box). */
@@ -190,19 +297,25 @@ export class RelayHost {
     }
   }
 
-  private launch(id: string): void {
-    if (!this.script) {
-      const hash = createHash("sha256").update(RELAY_SOURCE).digest("hex").slice(0, 12);
-      this.script = join(this.dir, `relay-${hash}.mjs`);
-      if (!existsSync(this.script)) writeFileSync(this.script, RELAY_SOURCE, { mode: 0o600 });
+  /** A file of this folder named by its content, written once. */
+  private place(name: string, ext: string, source: string, mode: number): string {
+    const file = join(this.dir, `${name}-${createHash("sha256").update(source).digest("hex").slice(0, 12)}${ext}`);
+    if (!existsSync(file)) {
+      writeFileSync(`${file}.${process.pid}`, source, { mode });
+      renameSync(`${file}.${process.pid}`, file);
     }
+    return file;
+  }
+
+  private launch(id: string): void {
+    this.script ||= this.place("relay", ".mjs", RELAY_SOURCE, 0o600);
     const orphanMs = String(Number(process.env.VC_RELAY_ORPHAN_MS) || 600_000);
     const argv = [this.script, this.sockOf(id), orphanMs];
     let p: ChildProcess;
     if (runner === "systemd") {
       p = spawn(
         "systemd-run",
-        ["--user", "--quiet", "--collect", `--unit=vc-session-${id}`, "--slice=vault-chat-sessions.slice", "-p", "KillMode=control-group", "-p", "TimeoutStopSec=15", "--", process.execPath, ...argv],
+        [...unitArgs(id), "--", process.execPath, ...argv, JSON.stringify({ ...LIMITS.tools, prefix: this.place("command", ".sh", PREFIX_SOURCE, 0o700), shell: shellOf() })],
         { stdio: ["ignore", "ignore", "pipe"] },
       );
       let err = "";
@@ -218,7 +331,7 @@ export class RelayHost {
   }
 }
 
-type Frame = { s?: number; l?: string; paused?: number; x?: [number | null, NodeJS.Signals | null] };
+type Frame = { s?: number; l?: string; ended?: EndedCommand; paused?: number; x?: [number | null, NodeJS.Signals | null] };
 
 /** The CLI under a relay, as the Agent SDK sees a process. */
 export class RelayProcess extends EventEmitter implements SpawnedProcess {
@@ -323,6 +436,7 @@ export class RelayProcess extends EventEmitter implements SpawnedProcess {
       w?.(f.paused);
       return;
     }
+    if (f.ended) return void this.emit("commandEnded", f.ended);
     if (Array.isArray(f.x)) this.finish(f.x[0], f.x[1]);
   }
 

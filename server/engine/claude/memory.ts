@@ -21,6 +21,11 @@ import { statSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { MEMORY_REL, loadedMemory, memoryPath } from "../../context/memory";
 
+/** How a script gets a browser on the box (server/testBrowsers.ts, server/deploy/test-browser.sh). */
+export const TEST_BROWSER_RULE = `# Test browsers
+
+A script that needs a browser runs \`chromium\` from the PATH (Playwright, Puppeteer: executablePath = $CHROMIUM), never one by its /run/current-system or /nix/store path. It closes, with its profile, when the script or command that started it ends, however it ends; at most 6 are open on the box at once, and one more waits 20 s, then fails. For a check or a recording RecordUI is enough. A chat's commands share 6 GB of memory: past it, the biggest is ended.`;
+
 /** What the file looked like when a session last carried it. */
 export type MemoryMark = { mtimeMs: number; size: number } | null;
 
@@ -55,6 +60,8 @@ export function writeClaudeMd(configDir: string, vault: string): MemoryMark {
     `@${path}`,
     "",
     ...(mem?.note ? [`> ${mem.note}`, ""] : []),
+    // Here, not in the role prompt: a chat's workers read this file and not that prompt.
+    ...(process.platform === "linux" ? [TEST_BROWSER_RULE, ""] : []),
   ].join("\n");
   writeFileSync(join(configDir, "CLAUDE.md"), body);
   return memoryMark(vault);

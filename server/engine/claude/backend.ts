@@ -54,7 +54,7 @@ import { ruleOnToolUse, onCallStep, externalPath as rulePath } from "./filePolic
 import { ClaudeSideRuns } from "./side";
 import { memoryUpdate, writeClaudeMd, type MemoryMark } from "./memory";
 import { ClaudeTranslator, type Emit, type TranslatorSnapshot } from "./translate";
-import type { RelayHost } from "./relay";
+import type { EndedCommand, RelayHost } from "./relay";
 import { previewBeside } from "../../previewBeside";
 import { checkedBeside } from "../../checksBeside";
 import { notePlanLimit, refreshPlanUsage } from "../../planUsage";
@@ -227,6 +227,15 @@ type ThreadState = {
   keysToldAt?: number;
 };
 
+const gb = (mb: number): string => `${Math.max(0.1, mb / 1024).toFixed(1).replace(/\.0$/, "")} GB`;
+
+/** The one plain line about a command the kernel ended for memory. */
+export function endedText(c: EndedCommand): string {
+  const cmd = c.cmd.replace(/\s+/g, " ").slice(0, 100);
+  const why = c.own ? `this chat's commands reached their ${gb(c.limitMb)} memory limit` : "all chats together reached the box's memory limit for them";
+  return `Ended a command: ${why}, and it was using the most (about ${gb(c.mb)})${cmd ? `: ${cmd}` : ""}. The chat and its other work kept running.`;
+}
+
 /** One message pushed into a session's input, and the user entry it will become. */
 type Pushed = {
   /** What the feed shows (Carl's words, without the host's context). */
@@ -256,6 +265,8 @@ type Live = {
   thinking?: string;
   /** When its process's environment (keys included) was read: 0 when unknown (handed over by an older server). */
   envAt: number;
+  /** Its commands ended at the memory limit, not yet told to the model (endedNote). */
+  ended?: EndedCommand[];
   /** The key change it was told it cannot use yet (it had work running), so that is said once. */
   keysNoted?: number;
 };
@@ -1240,14 +1251,21 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         return [checked, preview].filter(Boolean).join("\n");
       },
       // A ship request queued by this chat or one of its workers: the box waits for its result (engine.ts ship wakes).
-      onToolDone: (tool, input, response, agentId) => this.shipSubmitted(threadId, tool, input, response, agentId),
+      onToolDone: (tool, input, response, agentId) => [this.shipSubmitted(threadId, tool, input, response, agentId), this.endedNote(threadId)].filter(Boolean).join("\n\n") || null,
+      onToolFailed: async () => this.endedNote(threadId),
+      onCommandEnded: (c) => {
+        const live = this.live.get(threadId);
+        if (live) (live.ended ??= []).push(c);
+        this.log(`thread ${threadId}: a command was ended at the memory limit (${c.mb} MB, ${c.own ? "its own limit" : "all chats'"}): ${c.cmd.slice(0, 120)}`);
+        this.ev({ kind: "commandEnded", threadId, text: endedText(c) });
+      },
       onPrompt: async () => {
         const live = this.live.get(threadId);
         if (!live) return "";
         const keys = this.keysNote(threadId, live);
         const update = memoryUpdate(this.o.vault, live.memory);
         if (update) live.memory = update.mark;
-        return [keys, update?.text ?? ""].filter(Boolean).join("\n\n");
+        return [keys, update?.text ?? "", this.endedNote(threadId)].filter(Boolean).join("\n\n");
       },
       onMessage: (m) => {
         if (this.live.get(threadId)?.session === session) this.onMessage(threadId, m);
@@ -1737,6 +1755,12 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     t.keysToldAt = changed;
     this.save();
     return `Carl's saved API keys changed since this chat began; your shell has them as they are now: ${names}. Use them by name; never print their values.`;
+  }
+
+  /** The commands of this chat ended at the memory limit that the model has not been told of, once. */
+  private endedNote(threadId: string): string {
+    const all = this.live.get(threadId)?.ended?.splice(0) ?? [];
+    return all.length ? `vault-chat: ${all.map(endedText).join("\n")}\nDo not simply run it again: have it use less memory first (fewer browsers, tests or workers at once), and close what it opens.` : "";
   }
 
   private closeLive(threadId: string): void {

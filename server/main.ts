@@ -18,6 +18,7 @@ import { loadKeyStore, hasKey, keyValue, saveKeys, keyNames, CLAUDE_CODE_KEY } f
 import { hostname, userInfo } from "node:os";
 import { setLegacySource, signal, signalLog, convLog, setSharedClock, setFeedVaults, prereadConvLog } from "./convlog/log";
 import { installTerminalCommand } from "./terminalCommand";
+import { installTestBrowser, startBrowserSweep } from "./testBrowsers";
 import { endOwnProcesses, promote, runsAsOwnUnit, takeOwnership } from "./owner";
 import { enableRelays } from "./engine/claude/relay";
 import type { FileLocalStorage } from "./shims/globals";
@@ -84,6 +85,9 @@ async function main(): Promise<void> {
   setLegacySource(legacySource);
   // Every vault's log takes its seqs from one clock: the clients read one feed over all of them (GlobalFeed).
   setSharedClock(join(cfg.stateDir, "convlog-clock"));
+  // Before the engine: every chat's shell gets it.
+  installTestBrowser(cfg.stateDir);
+  startBrowserSweep();
   // Carl's plan usage (the context ring's popover): the last box's answer at once, then read again when stale.
   const plan = await import("./planUsage");
   plan.keepPlanUsageIn(join(cfg.stateDir, "plan-usage.json"));

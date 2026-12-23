@@ -3,6 +3,8 @@
 // names: ELEVENLABS_API_KEY, TAVILY_API_KEY, ...) reach the agent's shell.
 // Values go only into the child's environment, never a log or an event.
 
+import { dirname } from "node:path";
+
 export interface CliEnvInput {
   /** process.env of the server (deployment overrides). */
   processEnv: NodeJS.ProcessEnv;
@@ -19,10 +21,16 @@ export function claudeCliEnv(i: CliEnvInput): NodeJS.ProcessEnv {
   // Carl's subscription sign-in (the API key takes precedence), so with a
   // sign-in present it stays out of the CLI's env (StartJob jobs still get it).
   if (i.token) delete keys.ANTHROPIC_API_KEY;
+  // The box's test-browser launcher (server/testBrowsers.ts): `chromium` in its shells, and the browser of every
+  // vault-chat checkout's own tools there.
+  const browser = i.processEnv.VC_HEADLESS_BROWSER;
+  const launcher = browser && /\/bin\/test-browser\/chromium$/.test(browser) ? browser : null;
+  const path = i.processEnv.PATH ?? "/run/current-system/sw/bin";
   return {
     // Re-read at every session start: a key saved since reaches the next session.
     ...keys,
-    PATH: i.processEnv.PATH ?? "/run/current-system/sw/bin",
+    PATH: launcher ? `${dirname(launcher)}:${path}` : path,
+    ...(launcher ? { VC_HEADLESS_BROWSER: launcher, CHROMIUM: launcher, PREVIEW_BROWSER: launcher } : {}),
     HOME: i.configDir,
     // Claude Code's config and credentials. vault-chat keeps its own, so a
     // session never sees Carl's plugins, skills or agents; VC_CLAUDE_CONFIG_DIR
