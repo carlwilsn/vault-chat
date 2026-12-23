@@ -8,7 +8,7 @@
 // Served: the vault's file commands (server/commands/fs.ts, the box's own ports, plus the few desktop ones), files as
 // bytes, a long poll of changes made by anyone but the page (as the box's file_changed), and the box's `.vc` routes.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, watch, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { fsCommands } from "../server/commands/fs";
 import { AppHost } from "../server/apps/host";
@@ -51,15 +51,37 @@ const own = new Map<string, number>();
 const changed: { n: number; rel: string }[] = [];
 let n = 0;
 const waiters = new Set<() => void>();
-watch(VAULT, { recursive: true }, (_e, f) => {
-  const rel = String(f ?? "").replace(/\\/g, "/");
+const touched = (rel: string) => {
   if (!rel || rel.startsWith(".git") || rel.endsWith(".tmp")) return;
   apps.changed(rel); // (every write, the page's own too: an app's state is what the file says)
   if (Date.now() - (own.get(rel) ?? 0) < 400) return;
   if (changed.length && changed[changed.length - 1]!.rel === rel && !waiters.size) return;
   changed.push({ n: ++n, rel });
   for (const w of [...waiters]) w();
-}).on("error", (e: NodeJS.ErrnoException) => e.code !== "ENOENT" && console.error("[disk-bridge] watch:", e)); // (a folder gone before it could be read)
+};
+// Each folder on its own: Node's recursive watch hears nothing more of a file once it was replaced by a rename (as apps save).
+const watched = new Map<string, FSWatcher>();
+function follow(dir: string, told: boolean): void {
+  if (watched.has(dir) || /(^|\/)(\.git|node_modules)$/.test(dir)) return;
+  try {
+    const w = watch(dir, (_e, f) => {
+      const p = join(dir, String(f ?? ""));
+      if (!f) return;
+      touched(relative(VAULT, p).replace(/\\/g, "/"));
+      const is = lstatSync(p, { throwIfNoEntry: false });
+      if (!is) for (const [d, x] of [...watched]) if (d === p || d.startsWith(p + "/")) x.close(), watched.delete(d); // (gone; one of its name may come again)
+      if (is?.isDirectory() && !watched.has(p)) follow(p, true);
+    });
+    w.on("error", () => (w.close(), watched.delete(dir)));
+    watched.set(dir, w);
+    w.on("close", () => watched.get(dir) === w && watched.delete(dir));
+    for (const k of readdirSync(dir, { withFileTypes: true })) {
+      if (k.isDirectory()) follow(join(dir, k.name), told);
+      else if (told) touched(relative(VAULT, join(dir, k.name)).replace(/\\/g, "/")); // written before its folder was followed
+    }
+  } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") console.error("[disk-bridge] watch:", e); }
+}
+setTimeout(() => follow(VAULT, false), 0); // (once the apps below are there)
 
 const desktop: Record<string, (a: any) => unknown> = {
   path_exists: ({ path }) => existsSync(path),
