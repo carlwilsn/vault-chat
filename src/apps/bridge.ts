@@ -129,7 +129,7 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
         return void call("may", { app: l.page, name: m.name }).then(async ({ path }) => {
           const b = await host.readFile(path);
           if (!b) throw new Error(`there is no ${m.name} beside this app`);
-          const buf = b.slice().buffer;
+          const buf = b.byteLength === b.buffer.byteLength ? b.buffer : b.slice().buffer;
           send(f, { id: m.id, value: { buf } }, [buf]);
         }).catch((err) => send(f, { id: m.id, error: String(err?.message ?? err) }));
     }

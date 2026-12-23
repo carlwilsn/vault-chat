@@ -1,4 +1,5 @@
 // The app window's side of apps: the bridge to the box, opening one in a tile, the viewer of the files they open.
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "../store";
 import { appLiveHost } from "../liveBridgeApp";
@@ -39,7 +40,9 @@ export function installApps(): void {
   installAppBridge({
     vault,
     post: (path, body) => appLiveHost.post(path, body),
-    readFile: (path) => appLiveHost.readFile!(path),
+    // The file's own bytes over the window's file address (a game's data is tens of MB: as a command's answer it would
+    // come as a list of numbers).
+    readFile: async (path) => { const r = await fetch(convertFileSrc(`${vault()}/${path}`)); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; },
     async open(path, opts, from) {
       const app = /^app:/i.test(path) || appByName(path) ? path.replace(/^app:/i, "") : undefined;
       if (!(await openAppTile(app ? { app } : { file: path, text: opts?.as === "text" }, from))) throw new Error("four tiles are open, so there is no room; close one first");
