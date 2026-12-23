@@ -12,7 +12,7 @@
 import { spawn, type ChildProcess, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { connect, createServer, type Server } from "node:net";
+import { connect, createServer, type Server, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Program } from "../../src/apps/model";
@@ -26,7 +26,7 @@ export type RunState = {
   command?: string; reads?: string[];
   version?: Version | null; versions?: Version[];
 };
-type Run = { child: ChildProcess; server: Server; port: number; up: boolean; log: string; asked: number; tree: string | null; key: string; dir: string };
+type Run = { child: ChildProcess; server: Server; port: number; up: boolean; log: string; asked: number; tree: string | null; key: string; dir: string; /** Live pages of it (their websockets). */ open: Set<Socket> };
 
 const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
 /** Folders no app's program may be given: they hold keys, or everything. */
@@ -43,9 +43,22 @@ export class Programs {
   private timer: NodeJS.Timeout;
   /** `shown`: whether a window shows this app now. `ports`: the loopback ports to hand out (0: any free one). */
   constructor(private o: { stateDir: string; ports?: number[]; keepMs?: number; changed: () => void }) {
-    this.timer = setInterval(() => { for (const [id, r] of this.runs) if (Date.now() - r.asked > (o.keepMs ?? 15_000)) this.stop(id); }, 2000);
+    this.timer = setInterval(() => { for (const [id, r] of this.runs) if (r.open.size) r.asked = Date.now(); else if (Date.now() - r.asked > (o.keepMs ?? 15_000)) this.stop(id); }, 2000);
     this.timer.unref();
+    for (const x of o.ports ?? []) if (x) this.park(x);
   }
+  /** A port of its own that no program has now still answers: what gives a port its address on Carl's other devices
+   *  (server/devProxy.ts) looks at who listens, every 15 s, and a program is there sooner than that. */
+  private parked = new Map<number, Server>();
+  private park(port: number): void {
+    if (this.shut || this.parked.has(port)) return;
+    const s = createServer((c) => { c.on("error", () => {}); c.end("HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nNo program is running here now."); });
+    s.on("error", () => this.parked.delete(port));
+    s.listen(port, "127.0.0.1");
+    s.unref();
+    this.parked.set(port, s);
+  }
+  private shut = false;
   private oks(): Record<string, string> { try { return JSON.parse(readFileSync(join(this.o.stateDir, "programs.json"), "utf8")); } catch { return {}; } }
   private picks(): Record<string, string> { try { return JSON.parse(readFileSync(join(this.o.stateDir, "versions.json"), "utf8")); } catch { return {}; } }
   versions(repo: string): Version[] {
@@ -101,10 +114,14 @@ export class Programs {
     const server = createServer({ allowHalfOpen: true }, (a) => {
       const b = connect({ path: sock, allowHalfOpen: true });
       a.pipe(b); b.pipe(a);
+      // A live page of it stands open somewhere (its socket does): shown, also in a window of its own.
+      a.once("data", (d) => { if (/^upgrade: *websocket/im.test(d.toString("latin1"))) (r.open.add(a), a.once("end", () => a.destroy()), a.once("close", () => r.open.delete(a))); });
       for (const [x, y] of [[a, b], [b, a]] as const) (x.on("error", () => y.destroy()), x.on("close", () => y.destroy()));
     });
-    const r: Run = { child, server, port, up: false, log: "", asked: Date.now(), tree, key, dir };
+    const r: Run = { child, server, port, up: false, log: "", asked: Date.now(), tree, key, dir, open: new Set() };
     server.on("error", (e) => (this.ended.set(id, { why: e.message, log: r.log }), this.stop(id)));
+    this.parked.get(port)?.close();
+    this.parked.delete(port);
     server.listen(port, "127.0.0.1", () => { r.port = (server.address() as { port: number }).port; });
     for (const s of [child.stdout!, child.stderr!]) s.on("data", (d) => (r.log = (r.log + d).slice(-6000)));
     child.on("error", (e) => (r.log += e.message));
@@ -128,10 +145,11 @@ export class Programs {
     if (why) this.ended.set(id, { why, log: "" });
     this.runs.delete(id);
     r.child.kill("SIGKILL"); // (--die-with-parent takes the rest)
-    r.server.close();
+    for (const c of r.open) c.destroy();
+    r.server.close(() => r.port && this.o.ports?.includes(r.port) && this.park(r.port));
     rmSync(r.dir, { recursive: true, force: true });
     this.o.changed();
   }
   running(id: string): { pid: number; mb: number } | null { const r = this.runs.get(id); return r?.child.pid ? { pid: r.child.pid, mb: treeMB(r.child.pid) } : null; }
-  close(): void { clearInterval(this.timer); for (const id of [...this.runs.keys()]) this.stop(id); }
+  close(): void { this.shut = true; clearInterval(this.timer); for (const s of this.parked.values()) s.close(); for (const id of [...this.runs.keys()]) this.stop(id); }
 }

@@ -2,6 +2,7 @@
 // after it is not. The page it serves has an origin of its own, so it reaches nothing of vault-chat's.
 import { useEffect, useRef, useState } from "react";
 import type { AppInfo } from "./client";
+import { cn } from "../lib/utils";
 import { appLiveHost } from "../liveBridgeApp";
 
 type Version = { id: string; name: string; at: number; commit: string; subject: string };
@@ -34,7 +35,9 @@ export function ProcessFrame({ app }: { app: AppInfo }) {
     void ask();
     return () => { on = false; clearTimeout(t); };
   }, [app.id]);
-  const v = r?.version;
+  const v = r?.version, at = `${location.protocol}//${location.hostname}:${r?.port}${r?.path ?? "/"}`;
+  // The box's https addresses (server/devProxy.ts) let no page of another port stand in a page: it would stay blank.
+  const apart = location.hostname.endsWith(".ts.net");
   return (
     <div className="absolute inset-0 flex flex-col text-[13px]" data-el="program" data-state={r?.state ?? "asking"}>
       {r?.versions && v && (
@@ -46,8 +49,15 @@ export function ProcessFrame({ app }: { app: AppInfo }) {
         </div>
       )}
       <div className="relative flex-1">
-        {r?.state === "up" ? (
-          <iframe key={`${r.port}|${v?.id}`} src={`${location.protocol}//${location.hostname}:${r.port}${r.path ?? "/"}`} title={app.name} data-el="program-frame" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads" referrerPolicy="no-referrer" allow="clipboard-write" className="absolute inset-0 h-full w-full border-0" />
+        {r?.state === "up" && apart ? (
+          <div className="mx-auto max-w-[460px] px-6 pt-[14vh] text-muted-foreground">
+            <p className="mb-2 text-[15px] font-medium text-foreground">{app.name} is running</p>
+            <p className="mb-3">From this address it opens in a window of its own. It runs while this tile or that window is open.</p>
+            <a data-offer="box:apps.run" className={cn(button, "inline-block")} href={at} target="_blank" rel="noopener noreferrer">Open {app.name}</a>
+            <p className="mt-3 select-text break-all text-[12px]">{at}</p>
+          </div>
+        ) : r?.state === "up" ? (
+          <iframe key={`${r.port}|${v?.id}`} src={at} title={app.name} data-el="program-frame" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads" referrerPolicy="no-referrer" allow="clipboard-write" className="absolute inset-0 h-full w-full border-0" />
         ) : (
           <div className="mx-auto max-w-[460px] px-6 pt-[14vh] text-muted-foreground">
             {error ? <p>{error}</p> : r?.state === "ask" ? (

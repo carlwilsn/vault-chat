@@ -1,5 +1,6 @@
 import { mkdirSync, mkdtempSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -43,3 +44,23 @@ test("a program that breaks says why; folders that hold keys are refused", async
   expect(await until(() => ps.open("c", join(dir, "app"), p), "ended")).toMatchObject({ state: "ended", why: "it ended by itself (3)", log: "the reason\n" });
   expect(ps.open("d", join(dir, "app"), prog("true", ["/home/someone/.ssh"]), { yes: true }).why).toMatch(/keys|not there/);
 }, 20_000);
+test("a port of its own answers before and after a program has it; an open page of it keeps it running", async () => {
+  ps.close();
+  const free = () => new Promise<number>((r) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as { port: number }).port; s.close(() => r(p)); }); });
+  const port = await free(), get = () => fetch(`http://127.0.0.1:${port}/`, { headers: { connection: "close" } }).then(async (r) => `${r.status} ${await r.text()}`);
+  ps = new Programs({ stateDir: join(dir, "st"), keepMs: 1200, ports: [port], changed: () => {} });
+  await new Promise((r) => setTimeout(r, 100));
+  expect(await get()).toMatch(/^503 No program/);
+  writeFileSync(join(dir, "app", "s.mjs"), `import{createServer}from"http";const s=createServer((q,r)=>r.end("hi")).listen(process.env.PORT,"127.0.0.1");s.on("upgrade",(q,c)=>{c.on("error",()=>{});c.write("HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\n\\r\\n")})`);
+  const p = prog("exec node s.mjs");
+  await until(() => ps.open("p", join(dir, "app"), p, { yes: true }), "up");
+  expect(await get()).toBe("200 hi");
+  const c = connect(port, "127.0.0.1", () => c.write("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"));
+  c.on("error", () => {});
+  await new Promise((r) => setTimeout(r, 5000));
+  expect(ps.running("p")).not.toBeNull();
+  c.destroy();
+  await new Promise((r) => setTimeout(r, 4500));
+  expect(ps.running("p")).toBeNull();
+  expect(await get()).toMatch(/^503 No program/);
+}, 30_000);
