@@ -224,8 +224,11 @@ createServer(async (req, res) => {
     if (url.pathname === "/raw") {
       const p = toDisk(url.searchParams.get("path"));
       const b = readFileSync(p); // (first: a file that is not there must not throw after the head is sent, which ends the bridge)
-      res.writeHead(200, { "content-type": MIME[extname(p).toLowerCase()] ?? "application/octet-stream" });
-      return void res.end(b);
+      const type = MIME[extname(p).toLowerCase()] ?? "application/octet-stream", r = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "");
+      if (!r || Number(r[1]) >= b.length) return void (res.writeHead(200, { "content-type": type, "accept-ranges": "bytes" }), res.end(b));
+      const from = Number(r[1]), to = Math.min(r[2] ? Number(r[2]) : b.length - 1, b.length - 1); // (a part: how a film is moved through)
+      res.writeHead(206, { "content-type": type, "accept-ranges": "bytes", "content-range": `bytes ${from}-${to}/${b.length}`, "content-length": to - from + 1 });
+      return void res.end(b.subarray(from, to + 1));
     }
     if (url.pathname === "/watch") {
       const after = Number(url.searchParams.get("after") ?? -1);

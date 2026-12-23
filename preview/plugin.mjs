@@ -212,11 +212,12 @@ export function previewPlugin(opts) {
           try {
             const up = await fetch(process.env.VC_REALBOX + url.pathname.slice("/__realbox".length) + url.search, {
               method: req.method,
-              headers: { "Content-Type": "application/json" },
+              headers: { "Content-Type": "application/json", ...(req.headers.range ? { range: req.headers.range } : {}) },
               body: req.method === "GET" || req.method === "HEAD" ? undefined : Buffer.concat(chunks),
             });
             res.statusCode = up.status;
             res.setHeader("content-type", up.headers.get("content-type") ?? "application/json");
+            for (const h of ["accept-ranges", "content-range"]) if (up.headers.get(h)) res.setHeader(h, up.headers.get(h));
             return void res.end(Buffer.from(await up.arrayBuffer()));
           } catch (e) {
             res.statusCode = 502;
