@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { waitAck, type Ack } from "./show";
 import { loopbackUrl } from "./devProxy";
 import { stepsMs, webStepOf, webStepsOf, WEB_STEP_DO, type WebStepDo } from "../src/webDrive";
+import { checkScreenImage, type ScreenImage } from "./screenTool";
 import { controlDown, laptopElsewhere, noteAnswer, unansweredNote, vaultName } from "./deviceLink";
 
 const OPS = ["openLeftPanel", "closeLeftPanel", "openRightPanel", "closeRightPanel", "closePane", "openInPane", "webPage", "split", "focus", "chatSidebar", "resize", "signOutOfSites", "openChat", "moveTile", "zoom", "newChat", "autoHideTitleBar", "webBar", "page", "newWindow", "closeWindow", "background"] as const;
@@ -166,6 +167,7 @@ function parseOps(a: Record<string, unknown>): Op[] | string {
         op.took = stepsMs(s);
       } else if (o.do === "select" && o.ref !== undefined && !(typeof o.ref === "string" && /^e\d{1,6}$/.test(o.ref))) return 'webPage\'s ref is one the page\'s read gave, like "e12".';
       if (o.do !== "steps") for (const k of args) op[k] = o[k];
+      if (o.look === true) op.look = true;
     }
     if (action === "split") {
       if (typeof o.on !== "boolean") return `${action} needs on: true or false.`;
@@ -392,7 +394,7 @@ export function flushStored(): void {
   }
 }
 
-export async function layoutTool(d: LayoutDeps, args: Record<string, unknown>): Promise<{ ok: boolean; text: string; layout?: unknown }> {
+export async function layoutTool(d: LayoutDeps, args: Record<string, unknown>): Promise<{ ok: boolean; text: string; layout?: unknown; images?: ScreenImage[] }> {
   const ops = parseOps(args);
   if (typeof ops === "string") return { ok: false, text: ops };
   // Which window (window: 2, a New window; left out: the main window). Opening and closing windows is the main one's.
@@ -460,7 +462,9 @@ export async function layoutTool(d: LayoutDeps, args: Record<string, unknown>): 
   const data = (last.data ?? {}) as { layout?: unknown };
   if (!data.layout) return { ok: false, text: `The laptop answered without a layout${last.error ? `: ${last.error}` : ""} (an older app?). Nothing is confirmed.` };
   keep(data.layout, open);
-  if (d.brief) return { ok: allOk && last.ok, text: [ops.length ? (allOk ? "Applied." : "Not everything applied:") : "Read the layout from the screen.", ...done, ...(open !== undefined ? [`Open chat (read back from the chat list): ${JSON.stringify(open)}`] : [])].join("\n"), layout: data.layout };
+  const picture = last.image && ops.some((o) => o.look) ? checkScreenImage(last.image) : null;
+  const images = picture && typeof picture !== "string" ? { images: [{ data: picture.data, mimeType: picture.mimeType }] } : {};
+  if (d.brief) return { ...images, ok: allOk && last.ok, text: [ops.length ? (allOk ? "Applied." : "Not everything applied:") : "Read the layout from the screen.", ...done, ...(open !== undefined ? [`Open chat (read back from the chat list): ${JSON.stringify(open)}`] : [])].join("\n"), layout: data.layout };
   const text = [
     ops.length ? (allOk ? "Applied." : "Not everything applied:") : "Layout now:",
     ...done,
@@ -469,5 +473,5 @@ export async function layoutTool(d: LayoutDeps, args: Record<string, unknown>): 
     "Layout (read back from the screen):",
     JSON.stringify(data.layout),
   ].join("\n");
-  return { ok: allOk && last.ok, text, layout: data.layout };
+  return { ...images, ok: allOk && last.ok, text, layout: data.layout };
 }

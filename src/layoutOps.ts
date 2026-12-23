@@ -513,7 +513,7 @@ export async function applyLayoutOps(ops: LayoutOp[], io: LayoutIO): Promise<Lay
   const results: LayoutOpResult[] = [];
   if (ops.length) appRead = null;
   for (const op of ops) {
-    let r: { ok: boolean; note?: string; error?: string };
+    let r: Omit<LayoutOpResult, "op">;
     try {
       r = await applyOne(op, io);
     } catch (e) {

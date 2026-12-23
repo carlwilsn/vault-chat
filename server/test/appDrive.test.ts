@@ -161,6 +161,16 @@ describe.skipIf(!findBrowser())("the agent in the app's own window", () => {
     for (const k of ["Enter", " "]) await no({ op: "key", key: k }, /only Carl presses/);
     await ev("chat.focus();0");
     await no({ op: "write", char: "x" }, /composer is Carl's/);
+    // Held, a key repeats: not onto his button when the focus moves there meanwhile, nor a shortcut of his.
+    await ok({ op: "click", text: "Plain" });
+    await ok({ op: "keys", keys: ["Enter"], ms: 1500 });
+    await ev(`document.querySelector('[data-offer="app/titlebar.acceptReady"]').focus();0`);
+    await sleep(700);
+    expect(await ev("log.join()")).toBe("");
+    await ok({ op: "click", text: "Plain" });
+    await no({ op: "keys", keys: ["Control", "d"], ms: 100 }, /voice\.toggle/);
+    await no({ op: "routine", code: "return function(){}", ms: 5000 }, /not here/);
+    await step({ op: "release" });
     // Enter in a field whose form's button is his.
     await ok({ op: "click", text: "Ask" });
     await no({ op: "key", key: "Enter" }, /only Carl presses/);

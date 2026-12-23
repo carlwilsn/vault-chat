@@ -292,6 +292,8 @@ test("a public page is driven: read with refs, click / type / scroll / select th
   const picks: boolean[] = [];
   const holds: string[] = [];
   let took = "";
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  let look: () => Promise<{ data: string; mimeType: "image/png"; scale: number } | null> = async () => null;
   const off = registerWebPane(paneKey(null), {
     live: true,
     act: async () => undefined,
@@ -307,6 +309,7 @@ test("a public page is driven: read with refs, click / type / scroll / select th
       return op.op === "read" ? page() : { did: `${op.op} done` };
     },
     read: async () => void S().setWebPage(url, seenOf(page())),
+    look: () => look(),
     pick: async (on) => void (picks.push(on), setPickingPane(paneKey(null), on)),
   });
   try {
@@ -360,7 +363,40 @@ test("a public page is driven: read with refs, click / type / scroll / select th
     assert.match(r.text, /step 2 of 3 \(click e9\): no element e9[\s\S]*Done before it: 1\. click done/);
     assert.ok(!steps.some((x) => x.op === "key"), "nothing after the failure");
     assert.equal(layoutOf(r.text).panes[0].page.text, "Welcome");
+    // Keys held together, for their time; not waited for with wait: false. A frame's ref, and what is refused before it is sent.
+    steps.length = 0;
+    let t0 = Date.now();
+    r = await Layout({ action: "webPage", do: "hold", keys: ["up", "shift"], ms: 300 });
+    assert.match(r.text, /held ArrowUp \+ Shift 300 ms/);
+    assert.ok(Date.now() - t0 >= 300);
+    assert.deepEqual(steps, [{ op: "keys", keys: ["ArrowUp", "Shift"], ms: 300 }]);
+    r = await Layout({ action: "webPage", do: "steps", steps: [{ do: "hold", keys: ["w"], ms: 9000, wait: false }, { do: "click", ref: "e5.e12" }] });
+    assert.match(r.text, /1\. holding w 9000 ms; 2\. click done/);
+    assert.equal(steps.at(-1)!.ref, "e5.e12");
+    const sent0 = steps.length;
+    for (const [a, why] of [[{ do: "hold", ms: 100 }, /1 to 6/], [{ do: "hold", keys: ["ctrl+a"], ms: 100 }, /each alone/], [{ do: "hold", keys: ["a"], ms: 60_000 }, /10 to 20000/], [{ do: "click", ref: "e5." }, /like "e12"/], [{ do: "routine", code: " " }, /needs code/], [{ do: "routine", code: "x", ms: 999_999 }, /1000 to 180000/], [{ do: "tell" }, /needs goal/]] as const) assert.match((await Layout({ action: "webPage", ...a })).text, why);
+    assert.equal(steps.length, sent0);
+    // look: the picture comes with the same answer; without one the answer says so; not asked for, none is drawn.
+    let drawn = 0;
+    look = async () => (drawn++, { data: PNG, mimeType: "image/png", scale: 2.5 });
+    r = await Layout({ action: "webPage", do: "press", key: "a", look: true });
+    assert.deepEqual(r.images, [{ data: PNG, mimeType: "image/png" }]);
+    assert.match(r.text, /its pixels times 2\.5/);
+    assert.ok(!r.text.includes(PNG), "beside the read-back, not in it");
+    r = await Layout({ action: "webPage", do: "read", look: true });
+    assert.equal(r.images?.length, 1);
+    r = await Layout({ action: "webPage", do: "press", key: "a" });
+    assert.deepEqual([r.images, drawn], [undefined, 2]);
+    look = async () => null;
+    r = await Layout({ action: "webPage", do: "press", key: "a", look: true });
+    assert.equal(r.images, undefined);
+    assert.match(r.text, /no picture of this page here/);
     // Carl's own click or key: the run ends there and the answer says so.
+    took = "keys";
+    t0 = Date.now();
+    r = await Layout({ action: "webPage", do: "hold", keys: ["w"], ms: 5000 });
+    assert.match(r.text, /Carl took over at hold w 5000 ms/);
+    assert.ok(Date.now() - t0 < 2000, "not the rest of its time");
     took = "write";
     steps.length = 0;
     r = await Layout({ action: "webPage", do: "steps", steps: [{ do: "write", value: "hello" }, { do: "click", ref: "e3" }] });

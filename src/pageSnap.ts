@@ -16,7 +16,7 @@ export const PAGE_SNAP_BRIDGE = String.raw`<script>(function(){
   function dots(v){ return new Array(Math.min(String(v || '').length, 12) + 1).join('\u2022'); }
   function done(id, r){ r.id = id; try { parent.postMessage({ __vc_snap_result: r }, '*'); } catch(_) {} }
   // A frame in the page draws itself too, when it has this bridge; else it stays a grey box.
-  var frames = [];
+  var frames = [], small = 0;
   function frame(n){
     var b = document.createElement('div'), s = getComputedStyle(n), r = n.getBoundingClientRect(), to = n.contentWindow;
     if (n.getAttribute('class')) b.setAttribute('class', n.getAttribute('class'));
@@ -28,7 +28,7 @@ export const PAGE_SNAP_BRIDGE = String.raw`<script>(function(){
       function on(e){ var m = e.data && e.data.__vc_snap_result; if (m && m.id === id && e.source === to) end(typeof m.dataUrl === 'string' && m.dataUrl.indexOf('data:image/png;base64,') === 0 ? m.dataUrl : null); }
       var t = setTimeout(end, 1500);
       addEventListener('message', on);
-      to.postMessage({ __vc_snap: id }, '*');
+      to.postMessage(small ? { __vc_snap: id, width: Math.max(1, Math.round(r.width * small)) } : { __vc_snap: id }, '*');
     }));
     return b;
   }
@@ -40,7 +40,7 @@ export const PAGE_SNAP_BRIDGE = String.raw`<script>(function(){
     if (t === 'CANVAS' || t === 'IMG') {
       var cs = getComputedStyle(n), im = document.createElement('img'), url = '';
       try {
-        if (t === 'CANVAS') url = n.toDataURL('image/png');
+        if (t === 'CANVAS') { var k = small && n.width ? n.getBoundingClientRect().width * small / n.width : 1; if (k < 1) { var q0 = document.createElement('canvas'); q0.width = Math.max(1, Math.round(n.width * k)); q0.height = Math.max(1, Math.round(n.height * k)); q0.getContext('2d').drawImage(n, 0, 0, q0.width, q0.height); url = q0.toDataURL('image/png'); } else url = n.toDataURL('image/png'); }
         else if (n.naturalWidth) { var c = document.createElement('canvas'); c.width = n.naturalWidth; c.height = n.naturalHeight; c.getContext('2d').drawImage(n, 0, 0); url = c.toDataURL('image/png'); }
       } catch(_) {}
       if (n.getAttribute('class')) im.setAttribute('class', n.getAttribute('class'));
@@ -97,10 +97,12 @@ export const PAGE_SNAP_BRIDGE = String.raw`<script>(function(){
     var all = Promise.all(faces.map(function(p, i){ return p.then(function(t){ out[i] = t; }, function(){}); }));
     return Promise.race([all, new Promise(function(ok){ setTimeout(ok, 1000); })]).then(function(){ return out.join('') + css; });
   }
-  function snap(id){ styles().then(function(css){ draw(id, css); }, function(){ draw(id, ''); }); }
-  function draw(id, css){
-    var W = innerWidth, H = innerHeight;
+  // width: a small picture, no wider (its canvases are carried over that small too, which is most of the work).
+  function snap(id, width){ styles().then(function(css){ draw(id, css, width); }, function(){ draw(id, '', width); }); }
+  function draw(id, css, width){
+    var W = innerWidth, H = innerHeight, s = Math.min(2, Math.max(1, devicePixelRatio || 1));
     frames = [];
+    small = width > 0 && width < W * s ? s = width / W : 0;
     try {
       var html = document.documentElement.cloneNode(false);
       var st = document.createElement('style');
@@ -111,10 +113,10 @@ export const PAGE_SNAP_BRIDGE = String.raw`<script>(function(){
         if (scrollX || scrollY) body.style.transform = 'translate(' + (-scrollX) + 'px,' + (-scrollY) + 'px)';
         html.appendChild(body);
       }
-      Promise.all(frames).then(function(){ paint(id, html, W, H); });
+      Promise.all(frames).then(function(){ paint(id, html, W, H, s); });
     } catch (err) { done(id, { error: String(err && err.message || err) }); }
   }
-  function paint(id, html, W, H){
+  function paint(id, html, W, H, s){
     try {
       html.style.width = W + 'px';
       html.style.height = H + 'px';
@@ -126,7 +128,7 @@ export const PAGE_SNAP_BRIDGE = String.raw`<script>(function(){
       var img = new Image();
       img.onload = function(){
         try {
-          var s = Math.min(2, Math.max(1, devicePixelRatio || 1)), c = document.createElement('canvas');
+          var c = document.createElement('canvas');
           c.width = Math.round(W * s); c.height = Math.round(H * s);
           var g = c.getContext('2d');
           g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height);
@@ -140,7 +142,7 @@ export const PAGE_SNAP_BRIDGE = String.raw`<script>(function(){
   }
   addEventListener('message', function(e){
     var d = e.data;
-    if (d && d.__vc_snap && e.source === parent) snap(d.__vc_snap);
+    if (d && d.__vc_snap && e.source === parent) snap(d.__vc_snap, d.width);
     if (d && d.__vc_text && e.source === parent) { try { parent.postMessage({ __vc_text_result: { id: d.__vc_text, text: (document.body && document.body.innerText) || '' } }, '*'); } catch(_) {} }
   });
 })();</script>`;
@@ -157,8 +159,9 @@ let seq = 0;
 /**
  * Ask a page frame to draw itself (PAGE_SNAP_BRIDGE). Its PNG as a data URL, or null when it does not answer within
  * `ms`, answers with an error, or answers with something that is not a PNG. Only that frame's own answer counts.
+ * width: a small picture, at most that wide.
  */
-export function snapFrame(frame: FrameLike, ms = 3000, win: WinLike = window as unknown as WinLike): Promise<string | null> {
+export function snapFrame(frame: FrameLike, ms = 3000, win: WinLike = window as unknown as WinLike, width?: number): Promise<string | null> {
   const target = frame.contentWindow;
   if (!target) return Promise.resolve(null);
   const id = `snap-${Date.now().toString(36)}-${++seq}`;
@@ -177,11 +180,20 @@ export function snapFrame(frame: FrameLike, ms = 3000, win: WinLike = window as 
     win.addEventListener("message", onMsg);
     t = setTimeout(() => finish(null), ms);
     try {
-      target.postMessage({ __vc_snap: id }, "*");
+      target.postMessage(width ? { __vc_snap: id, width } : { __vc_snap: id }, "*");
     } catch {
       finish(null);
     }
   });
+}
+
+/** A step's picture (webPage look): the page alone, small, so it is cheap to draw and to read. scale: from its pixels to
+ *  the page's own (page.view). */
+export type Look = { data: string; mimeType: "image/png"; scale: number };
+const LOOK_WIDTH = 640;
+export async function lookAt(frame: HTMLIFrameElement | null): Promise<Look | null> {
+  const url = frame && (await snapFrame(frame, 2000, undefined, LOOK_WIDTH));
+  return url ? { data: url.slice(url.indexOf(",") + 1), mimeType: "image/png", scale: Math.max(1, Math.round((frame.clientWidth / LOOK_WIDTH) * 100) / 100) } : null;
 }
 
 /** Ask a page frame for the text it shows (PAGE_SNAP_BRIDGE's __vc_text): app/viewer's pageText. Null: no answer. */

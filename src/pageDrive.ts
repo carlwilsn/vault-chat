@@ -6,6 +6,8 @@ import { useEffect, type RefObject } from "react";
 import { useStore } from "./store";
 import { answerOf, framedJs, seenOf, type DriveOp } from "./webDrive";
 import { registerWebPane } from "./webPane";
+import { lookAt } from "./pageSnap";
+import { ROUTINE_ATTR } from "./liveBridge";
 
 const DRIVEN = "data-vc-driven";
 let n = 0;
@@ -39,6 +41,7 @@ export function usePageDrive(frame: RefObject<HTMLIFrameElement | null>, path: s
       if (op.hold) {
         clearTimeout(still);
         f?.setAttribute(DRIVEN, "");
+        if (op.op === "routine") f?.setAttribute(ROUTINE_ATTR, "");
       }
       let d = await ask(op);
       // A page not driven yet (or loaded again since) has no script: it comes with the step.
@@ -57,7 +60,7 @@ export function usePageDrive(frame: RefObject<HTMLIFrameElement | null>, path: s
       if (a.error) throw new Error(String(a.error));
       useStore.getState().setWebPage(path, seenOf(a));
     };
-    const off = registerWebPane(key, { live: true, act: () => Promise.reject(new Error("a file has no back, forward or reload")), drive, read });
+    const off = registerWebPane(key, { live: true, act: () => Promise.reject(new Error("a file has no back, forward or reload")), drive, read, look: () => lookAt(frame.current) });
     return () => {
       off();
       window.removeEventListener("message", on);

@@ -411,6 +411,15 @@ test("the host: the prompt lists the registry's lines, the grant is remembered p
   await tick();
   assert.equal(prompts.length, 1, "no second prompt for the same page and hash");
   assert.ok(again.posted.some((m: any) => m.ev === "env"));
+  // While the agent acts in it, and from its first routine there on, the page neither writes to a chat nor listens for Carl.
+  for (const mark of ["data-vc-driven", "data-vc-ran"]) {
+    again.hasAttribute = (n: string) => n === mark;
+    for (const m of [{ op: "fetch", path: "/api/v2/intent", method: "POST" }, { op: "mic-start" }]) {
+      listeners.message({ data: { "vc-live": 1, id: 7, ...m }, origin: "null", source: again.cw });
+      await tick();
+      assert.match(again.posted.at(-1).error ?? "", /is Carl's to/, `${mark} ${m.op}`);
+    }
+  }
   // Only unknown services: told so, no prompt; its token reaches only every page's services (state, log), not ask.
   const u = mkFrame("u.html");
   frames.push(u);

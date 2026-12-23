@@ -15,13 +15,13 @@ import type { OffersDescription } from "../src/pluginOffers";
 import { linkStates, onLinkChanged } from "./deviceLink";
 import { signal } from "./convlog/log";
 import { boxTerminals, closeBoxTerminal, watchBoxTerminals } from "./boxTerminals";
-import { nouns, type Noun } from "./model";
+import { nouns, type ActResult, type Noun } from "./model";
 import type { ChatsCtl } from "./model/chats";
 import type { JobsCtl } from "./model/jobs";
 
 export type JsonSchema = Record<string, unknown>;
 type State = { description: string; read: () => unknown | Promise<unknown> };
-type Action = { description: string; args?: JsonSchema; /** A search: nothing changes, so no state is read back. */ readOnly?: boolean; run: (args: Record<string, unknown>) => Promise<{ ok: boolean; text: string }> | { ok: boolean; text: string } };
+type Action = { description: string; args?: JsonSchema; /** A search: nothing changes, so no state is read back. */ readOnly?: boolean; run: (args: Record<string, unknown>) => Promise<ActResult> | ActResult };
 /** Call `fn` each time the offer's state may have changed (a real event, never a timer); returns the unsubscribe. */
 export type Watch = (fn: () => void) => () => void;
 export type BoxOffer = { id: string; name: string; state: Record<string, State>; actions: Record<string, Action>; watch: Watch };
@@ -276,7 +276,7 @@ export async function watchBoxOffer(d: BoxOfferDeps, word: string, ms: number, o
 }
 
 /** Run a box offer's action. */
-export async function actBoxOffer(d: BoxOfferDeps, word: string, action: string, args: Record<string, unknown>): Promise<{ ok: boolean; text: string; state?: Record<string, unknown> }> {
+export async function actBoxOffer(d: BoxOfferDeps, word: string, action: string, args: Record<string, unknown>): Promise<ActResult & { state?: Record<string, unknown> }> {
   const o = find(d, word);
   if (!o) return { ok: false, text: `no box state "${word}" (the box offers: ${known(d)})` };
   const a = o.actions[action];
@@ -285,7 +285,7 @@ export async function actBoxOffer(d: BoxOfferDeps, word: string, action: string,
   const missing = (schema.required ?? []).filter((k) => !(k in args));
   const extra = Object.keys(args).filter((k) => !(k in (schema.properties ?? {})));
   if (missing.length || extra.length) return { ok: false, text: `${o.id} ${action}: ${missing.length ? `needs ${missing.join(", ")}` : ""}${missing.length && extra.length ? "; " : ""}${extra.length ? `does not take ${extra.join(", ")}` : ""}. Nothing was run.` };
-  let r: { ok: boolean; text: string };
+  let r: ActResult;
   try {
     r = await a.run(args);
   } catch (e) {

@@ -625,11 +625,12 @@ function keyDown(k, ms) {
     var send = function (again) {
       var m = modsNow(), i = heldInit(k, m), to = h.el.isConnected ? h.el : active();
       i.repeat = !!again;
-      var no = st.app && st.app.refuseKey(i); if (no) { lift(k); throw new Error(no); }
+      may(to);
+      var no = st.app && st.app.refuseKey(i); if (no) throw new Error(no);
       if (to.dispatchEvent(new KeyboardEvent("keydown", i)) && !MODS[k]) byDefault(active(), i.key, m, m.Control || m.Meta || m.Alt);
     };
-    step1(function () { send(false); });
-    if (!MODS[k]) { clearInterval(st.rep); clearTimeout(st.repT); st.repT = setTimeout(function () { st.rep = setInterval(function () { if ((st.keys || []).indexOf(h) < 0) return clearInterval(st.rep); step1(function () { send(true); }); }, 33); }, 400); }
+    try { step1(function () { send(false); }); } catch (e) { lift(k); throw e; }
+    if (!MODS[k]) { clearInterval(st.rep); clearTimeout(st.repT); st.repT = setTimeout(function () { st.rep = setInterval(function () { if ((st.keys || []).indexOf(h) < 0) return clearInterval(st.rep); try { step1(function () { send(true); }); } catch (e) { lift(k); } }, 33); }, 400); }
   }
   clearTimeout(h.t);
   if (ms) h.t = setTimeout(function () { lift(k); }, ms);
@@ -701,6 +702,8 @@ function told(o) {
 
 // What a browser does by itself with a key the page let through: this script is the keyboard here, it binds nothing.
 function byDefault(el, k, m, mod) {
+  // (The keydown may have moved the focus, a held key's repeat finds it moved: onto a control of Carl's, it does nothing.)
+  may(el);
   var ed = el.isContentEditable, field = ed || text(el) || !!el.editContext || el.tagName === "INPUT" && /^(email|number)$/.test(el.type);
   if ((m.Control || m.Meta) && !m.Alt && k.length === 1) return command(el, k.toUpperCase(), m, ed, field);
   if (DEFAULTS[k]) return DEFAULTS[k](el, m, mod);
@@ -914,6 +917,8 @@ const ROUTE_JS = String.raw`function R(D, up) {
   async function go(f, o, op) {
     // The page above hears Carl too, and shows the sign's end.
     if (o.hold) { var k = await own({ op: "keep", hold: o.hold }); if (k.took) return k; mark(f, true); if (used.indexOf(f) < 0) used.push(f); }
+    // (Before its code is in the page: src/liveBridge.ts agentIn.)
+    if (o.op === "routine") f.setAttribute("data-vc-ran", "");
     var a = await send(f, Object.assign({}, o, op, { pre: (o.pre || "") + refOf(f) + "." }));
     if (!a) return { error: "the page in that frame does not answer (it is not one of vault-chat's, or it is still loading)" };
     if (a.took) { if (st().take) st().take(); mark(f, false); }

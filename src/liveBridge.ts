@@ -53,6 +53,8 @@ import { OFFER_TIMEOUT_MS, declareOffers, markPageMounted, type Offers, type Off
 /** Every message either way carries this marker. */
 export const LIVE = "vc-live";
 export const LIVE_ATTR = "data-vc-live";
+/** On a page's frame from the agent's first routine in it (src/webDrive.ts) for as long as the frame lives. */
+export const ROUTINE_ATTR = "data-vc-ran";
 /** The box plugins' drafts this app's windows try ({"box/<name>": version}); src/changeReady.ts provides it. */
 let boxTriesOf: () => Record<string, string> = () => ({});
 export function provideBoxTries(fn: () => Record<string, string>): void {
@@ -723,6 +725,10 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
     const r = f.getBoundingClientRect();
     return { ev: "env", caps, services: servicesFor(caps), refused: g.refused, mode: doc.documentElement.dataset.theme === "light" ? "light" : "dark", vars, w: Math.round(r.width), h: Math.round(r.height), path: f.getAttribute(LIVE_ATTR) ?? "" };
   };
+  /** Why a page may not speak or listen for Carl now: the agent acts in it (src/pageDrive.ts), or ran a program of its own
+   *  in it (a routine), whose code he never allowed and which may outlast the run: until the page is opened again. */
+  const agentIn = (f: HTMLIFrameElement): string | null =>
+    f.hasAttribute("data-vc-driven") ? "the agent is using this page" : f.hasAttribute(ROUTINE_ATTR) ? "the agent ran a program in this page (close it and open it again to use this)" : null;
   const reply = (f: HTMLIFrameElement, m: Record<string, unknown>, transfer: Transferable[] = []) => {
     try {
       f.contentWindow?.postMessage({ [LIVE]: 1, ...m }, "*", transfer);
@@ -831,8 +837,7 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
         if (!path) return void fail(id, "vc.fetch: a path on the box, like /api/v1/side");
         const method = d.method === "GET" || d.method === "POST" ? d.method : null;
         if (!method) return void fail(id, "vc.fetch: GET or POST only");
-        // While the agent acts in the page (src/HtmlView.tsx), the page sends no chat message for Carl.
-        if (method === "POST" && path.startsWith("/api/v2/intent") && f.hasAttribute("data-vc-driven")) return void fail(id, "the agent is using this page: a message to a chat is Carl's to send");
+        if (method === "POST" && path.startsWith("/api/v2/intent") && agentIn(f)) return void fail(id, `${agentIn(f)}: a message to a chat is Carl's to send`);
         let body: Uint8Array | null = null;
         if (d.body != null) {
           if (!(d.body instanceof ArrayBuffer)) return void fail(id, "vc.fetch: bad body");
@@ -884,6 +889,7 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
       case "mic-start": {
         if (!isId(d.id)) return;
         const id = d.id;
+        if (agentIn(f)) return void fail(id, `${agentIn(f)}: the microphone is Carl's to turn on`);
         void grantOf(f, st, page).then((g) => {
           if (!g?.caps.includes("mic")) return fail(id, "this page has not been allowed to use the microphone");
           return startMic(f, st, id, typeof d.mimeType === "string" ? d.mimeType : "", page, reply, fail);

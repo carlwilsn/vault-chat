@@ -24,6 +24,7 @@ import { takeAdoption } from "../../webBackground";
 import { displayHost, WEB_EMBED_EVENT, type WebEmbedEvent } from "../../inlineWeb";
 import type { WebPageSeen } from "../../layoutTypes";
 import { pageInputOf } from "../../pageInput";
+import { lookAt } from "../../pageSnap";
 import { boxDevUrl, embedKind, frameArrived, frameHistory, frameStep, navigateWebPane, openTyped, paneKey, paneSideOf, registerWebPane, setPickingPane, webPageAct, type WebPageDo } from "../../webPane";
 import { answerOf, answerText, driveScript, inputInstallScript, inputPollScript, pickOf, seenOf, type DriveOp } from "../../webDrive";
 import { TileHeadActions, useFileTile } from "../../TileTitle";
@@ -381,7 +382,7 @@ function FrameWebPane({ paneId, url }: { paneId?: string; url: string }) {
     useStore.getState().setWebPage(at, { ...seenOf(a), ...(errors ? { errors } : {}), ...(failed ? { failed } : {}) });
   }, [drive]);
   const { pick } = usePick(key, drive, viewUrl);
-  useEffect(() => registerWebPane(key, { live: true, act, drive, read, pick }), [key, act, drive, read, pick]);
+  useEffect(() => registerWebPane(key, { live: true, act, drive, read, pick, look: () => lookAt(frame.current) }), [key, act, drive, read, pick]);
 
   return (
     <PaneShell paneId={paneId} url={url} failed={null} loading={loading} note={null} act={act}>

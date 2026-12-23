@@ -14,7 +14,7 @@ import { pagesNoun } from "./pages";
 import { settingsNoun } from "./settings";
 import { workspaceNoun } from "./workspace";
 
-export type ActResult = { ok: boolean; text: string };
+export type ActResult = { ok: boolean; text: string; images?: { data: string; mimeType: string }[] };
 export type NounAction = { description: string; args?: JsonSchema; /** A search: it changes nothing (no read-back). */ readOnly?: boolean; run: (args: Record<string, unknown>, by: string) => ActResult | Promise<ActResult> };
 export type Noun = {
   id: string;

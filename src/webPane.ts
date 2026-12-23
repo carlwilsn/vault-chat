@@ -13,6 +13,7 @@ import { useStore } from "./store";
 import { placeInPane, type PaneSide } from "./paneLayout";
 import { fileTilesInPlace, sideOfPane, tileAtSide } from "./tiles";
 import { publicWebUrl } from "./inlineWeb";
+import type { Look } from "./pageSnap";
 import { pickOf, RUN_MAX, stepText, webStepOf, webStepsOf, WEB_STEP_DO, type DriveOp, type Spot, type WebStep } from "./webDrive";
 
 /** A pane's content is a web page when its `file` is an http(s) address. */
@@ -75,6 +76,8 @@ export type WebPaneHandle = {
   drive?: (op: DriveOp & { hold?: string }) => Promise<Record<string, unknown>>;
   read?: (settled?: boolean) => Promise<void>;
   pick?: (on: boolean) => Promise<void>;
+  /** A small picture of the page as it is now: a page that draws itself (src/pageSnap.ts lookAt). */
+  look?: () => Promise<Look | null>;
   /** A public page's live view leaves the pane, hidden and still running (src/webBackground.ts): its id and where it
    *  is; the pane then closes without closing it. null: no live view to hand over. */
   detach?: () => { id: string; url: string } | null;
@@ -146,7 +149,7 @@ export function openWebInPane(url: string, pane?: PaneSide): { landed: string } 
 
 /** Back / Forward / Reload / Open in browser on the page in a pane (the title row's buttons, the layout op webPage).
  *  `url` with browser: another address (a link the page could not open here) instead of the page's own. */
-export async function webPageAct(what: WebPageDo | WebDriveDo, side?: PaneSide | "app", url?: string, args: DriveArgs & { id?: unknown; tile?: unknown } = {}): Promise<{ ok: boolean; note?: string; error?: string }> {
+export async function webPageAct(what: WebPageDo | WebDriveDo, side?: PaneSide | "app", url?: string, args: DriveArgs & { id?: unknown; tile?: unknown } = {}): Promise<Did> {
   if (!WEB_PAGE_DO.includes(what as WebPageDo) && !WEB_DRIVE_DO.includes(what as WebDriveDo)) return { ok: false, error: `webPage do is ${[...WEB_PAGE_DO, ...WEB_DRIVE_DO].join(", ")}, not "${String(what)}"` };
   // The app's own window (src/appDrive.ts, loaded when used).
   if (side === "app") {
@@ -198,7 +201,8 @@ export async function webPageAct(what: WebPageDo | WebDriveDo, side?: PaneSide |
  *  far it glides: src/webDrive.ts point). */
 export const POINT_MS = 150;
 
-export type DriveArgs = { ref?: unknown; text?: unknown; value?: unknown; enter?: unknown; by?: unknown; x?: unknown; y?: unknown; to?: unknown; key?: unknown; times?: unknown; speed?: unknown; ms?: unknown; steps?: unknown; keys?: unknown; wait?: unknown; code?: unknown; goal?: unknown };
+export type DriveArgs = { ref?: unknown; text?: unknown; value?: unknown; enter?: unknown; by?: unknown; x?: unknown; y?: unknown; to?: unknown; key?: unknown; times?: unknown; speed?: unknown; ms?: unknown; steps?: unknown; keys?: unknown; wait?: unknown; code?: unknown; goal?: unknown; look?: unknown };
+type Did = { ok: boolean; note?: string; error?: string; /** the picture asked for with look */ image?: Look };
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** Carl's own click or key in the page ended the run. */
@@ -208,12 +212,13 @@ const running = new Set<string>();
 let runs = 0;
 
 /** Act inside a page, then read it again (the noun's panes[].page carries it back). */
-async function drivePage(h: WebPaneHandle, what: WebDriveDo, a: DriveArgs, pageUrl: string, key: string): Promise<{ ok: boolean; note?: string; error?: string }> {
+async function drivePage(h: WebPaneHandle, what: WebDriveDo, a: DriveArgs, pageUrl: string, key: string): Promise<Did> {
   if (!h.drive || !h.read) return { ok: false, error: "this page's view can't be driven here" };
   try {
     if (what === "read") {
+      const image = a.look === true ? await h.look?.() : null;
       await h.read();
-      return { ok: true };
+      return { ok: true, ...(a.look === true ? pictured(image) : {}) };
     }
     if (what === "select") {
       if (a.ref === undefined && a.text === undefined) {
@@ -239,7 +244,7 @@ async function drivePage(h: WebPaneHandle, what: WebDriveDo, a: DriveArgs, pageU
     if (running.has(key)) return { ok: false, error: "another run is still going in this page: wait for its answer" };
     running.add(key);
     try {
-      return await runSteps(h, steps, many);
+      return await runSteps(h, steps, many, a.look === true);
     } finally {
       running.delete(key);
     }
@@ -248,8 +253,11 @@ async function drivePage(h: WebPaneHandle, what: WebDriveDo, a: DriveArgs, pageU
   }
 }
 
+const pictured = (image: Look | null | undefined): { note: string; image?: Look } =>
+  image ? { note: `picture: x and y are its pixels times ${image.scale}`, image } : { note: "no picture of this page here (Screen draws the window)" };
+
 /** The steps in order, stopping at the first that fails or when Carl takes over; the page is read afterwards either way. */
-async function runSteps(h: WebPaneHandle, steps: WebStep[], many: boolean): Promise<{ ok: boolean; note?: string; error?: string }> {
+async function runSteps(h: WebPaneHandle, steps: WebStep[], many: boolean, look: boolean): Promise<Did> {
   const hold = `r${Date.now().toString(36)}-${++runs}`;
   const until = Date.now() + RUN_MAX.ms;
   const did: string[] = [];
@@ -268,10 +276,17 @@ async function runSteps(h: WebPaneHandle, steps: WebStep[], many: boolean): Prom
   }
   await h.drive!({ op: "release" }).catch(() => undefined);
   // (Only a word to a routine: nothing to settle, so the answer comes at once.)
-  const seen = await h.read!(steps.some((s) => s.do !== "tell")).then(() => "", (e: unknown) => ` (the page could not be read afterwards: ${e instanceof Error ? e.message : String(e)})`);
+  // (look: he acts by what he sees, so a moment for the page to draw what the step did, not the wait for it to settle.)
+  let image: Look | undefined;
+  if (look) {
+    await sleep(60);
+    image = (await h.look?.().catch(() => null)) ?? undefined;
+  }
+  const seen = await h.read!(!look && steps.some((s) => s.do !== "tell")).then(() => "", (e: unknown) => ` (the page could not be read afterwards: ${e instanceof Error ? e.message : String(e)})`);
   const done = many ? did.map((d, i) => `${i + 1}. ${d}`).join("; ") : (did[0] ?? "");
-  if (failed) return { ok: false, error: `${failed}${many ? `. ${done ? `Done before it: ${done}` : "Nothing ran before it"}; the ${it} now is in ${h.what ? "app.page" : "panes[].page"}` : ""}${seen}` };
-  return { ok: true, note: `${done}${seen}` };
+  if (failed) return { ok: false, error: `${failed}${many ? `. ${done ? `Done before it: ${done}` : "Nothing ran before it"}; the ${it} now is in ${h.what ? "app.page" : "panes[].page"}` : ""}${seen}`, ...(image ? { image } : {}) };
+  const p = look ? pictured(image) : null;
+  return { ok: true, ...p, note: `${done}${p ? `; ${p.note}` : ""}${seen}` };
 }
 
 async function runStep(h: WebPaneHandle, s: WebStep, hold: string, until: number): Promise<string> {

@@ -7,7 +7,7 @@ import { applyLayoutOps, LAYOUT_OPS, readLayout, layoutText, type LayoutOp, type
 import { showOnLaptop, type ShowDeps } from "./showOnLaptop";
 
 export type LayoutSignal = { type: "layout"; id: string; to?: string; ops?: unknown };
-export type LayoutAck = { ok: boolean; landed?: string; error?: string; data?: LayoutResult };
+export type LayoutAck = { ok: boolean; landed?: string; error?: string; data?: LayoutResult; image?: { data: string; mimeType: string } };
 
 export async function layoutOnLaptop(sig: LayoutSignal, deps: ShowDeps = {}): Promise<LayoutAck> {
   try {
@@ -24,7 +24,10 @@ export async function layoutOnLaptop(sig: LayoutSignal, deps: ShowDeps = {}): Pr
         return a.ok ? { ok: true, note: a.landed } : { ok: false, error: a.error };
       },
     });
-    return { ok: r.ok, landed: layoutText(r.layout), data: r, ...(r.ok ? {} : { error: r.results.filter((x) => !x.ok).map((x) => `${x.op}: ${x.error}`).join("; ") }) };
+    // A picture asked for (webPage look) goes beside the read-back, not in it.
+    const image = r.results.map((x) => x.image).filter(Boolean).pop();
+    for (const x of r.results) delete x.image;
+    return { ok: r.ok, landed: layoutText(r.layout), data: r, ...(image ? { image } : {}), ...(r.ok ? {} : { error: r.results.filter((x) => !x.ok).map((x) => `${x.op}: ${x.error}`).join("; ") }) };
   } catch (e) {
     return { ok: false, error: `the laptop could not apply it: ${(e as Error)?.message ?? String(e)}` };
   }

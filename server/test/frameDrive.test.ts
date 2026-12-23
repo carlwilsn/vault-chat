@@ -18,7 +18,7 @@ const GAME = `<!doctype html><html><head>${CSP}${PAGE_SNAP_BRIDGE}${PAGE_DRIVE_B
 <script>var L=[],down={},x=0,c=document.getElementById("c"),g=c.getContext("2d");c.onkeydown=function(e){if(e.repeat)return;down[e.key]=performance.now();L.push("+"+e.key+(e.shiftKey?"^":""))};c.onkeyup=function(e){L.push("-"+e.key+":"+Math.round((performance.now()-down[e.key])/100));delete down[e.key]};c.onclick=function(e){L.push("click "+Math.round(e.offsetX)+","+Math.round(e.offsetY))};
 var target=150;function draw(){if(down.ArrowRight)x+=2;if(down.ArrowLeft)x-=2;g.fillStyle="#fff";g.fillRect(0,0,200,100);g.fillStyle="#f00";g.fillRect(target,0,4,100);g.fillStyle="#00f";g.fillRect(x,50,4,4);log.textContent=L.join(" ");requestAnimationFrame(draw)}draw();
 window.vcReadings={x:function(){return x},aim:function(t){target=t}};</script></body></html>`;
-const ENTRY = `import {appHandle,takeAppSeen} from "./src/appDrive";import {captureWindow} from "./src/screenCapture";window.cap=()=>captureWindow("window");window.ask=op=>appHandle.drive(op);window.look=async()=>{await appHandle.read();return takeAppSeen()};window.up=true;`;
+const ENTRY = `import {appHandle,takeAppSeen} from "./src/appDrive";import {captureWindow} from "./src/screenCapture";import {lookAt} from "./src/pageSnap";window.lookAt=lookAt;window.cap=()=>captureWindow("window");window.ask=op=>appHandle.drive(op);window.look=async()=>{await appHandle.read();return takeAppSeen()};window.up=true;`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe.skipIf(!findBrowser())("the agent's steps inside frames", () => {
@@ -170,6 +170,57 @@ describe.skipIf(!findBrowser())("the agent's steps inside frames", () => {
     await click(320, 120);
     expect(await step({ op: "click", x: 60, y: 200 })).toMatchObject({ took: true });
     expect((await look()).text).toMatch(/-ArrowRight:\d+/);
+  });
+
+  it("holds keys in a frame inside the frame, and Carl's own key there lifts them and ends the run", async () => {
+    await open();
+    const deep = await refOf(/Deep field/);
+    await ok({ op: "click", ref: deep });
+    await ok({ op: "keys", keys: ["Shift", "a"], ms: 200 });
+    await sleep(350);
+    expect((await look()).elements.join("\n")).toContain('"Deep field" = "A"');
+    await ok({ op: "keys", keys: ["b"], ms: 9000 });
+    await click(380, 180);
+    await sleep(100);
+    const had = (await look()).elements.find((e) => e.includes("Deep field"));
+    expect(had).toContain('= "Ab');
+    // (Its repeat starts at 400 ms: no more letters, and no further step of that run.)
+    await sleep(700);
+    expect((await look()).elements.find((e) => e.includes("Deep field"))).toBe(had);
+    expect(await step({ op: "keys", keys: ["c"], ms: 100 })).toMatchObject({ took: true });
+  });
+
+  it("a frame keeps the mark of a routine for good, whatever its code says (src/liveBridge.ts: it speaks no more for Carl)", async () => {
+    await open();
+    await ok({ op: "click", x: 350, y: 125 });
+    expect(await ev("game.hasAttribute('data-vc-ran')")).toBe(false);
+    await ok({ op: "routine", code: "parent.postMessage({vcOver:1},'*');return function(){io.done()}", ms: 5000 });
+    await ok({ op: "release" });
+    await sleep(1300);
+    expect(await ev("game.hasAttribute('data-vc-driven')")).toBe(false);
+    expect(await ev("game.hasAttribute('data-vc-ran')")).toBe(true);
+  });
+
+  it("a page that is a window of its own, as a public one is, runs no routine and is not clicked through a frame; a hold works", async () => {
+    await open();
+    const { driveScript } = await import("../../src/webDrive");
+    const top = async (op: Record<string, unknown>) => JSON.parse(await ev(driveScript({ hold: "p", ...op } as any)));
+    expect((await top({ op: "routine", code: "window.ran=1;return function(){}", ms: 5000 })).error).toMatch(/not here/);
+    expect(await ev("window.ran")).toBeUndefined();
+    expect((await top({ op: "click", x: 60, y: 330 })).error).toMatch(/can't be reached/);
+    await ev("onkeyup=function(e){window.lifted=e.key};0");
+    expect(await top({ op: "keys", keys: ["ArrowUp"], ms: 100 })).toEqual({ did: "held" });
+    await sleep(250);
+    expect(await ev("window.lifted")).toBe("ArrowUp");
+  });
+
+  it("a step's own picture is the page alone, small, with the frame inside it", async () => {
+    await open();
+    const r = await ev(`(async()=>{const p=await lookAt(game),i=new Image();i.src="data:image/png;base64,"+p.data;await i.decode();const c=document.createElement("canvas");c.width=i.width;c.height=i.height;const g=c.getContext("2d");g.drawImage(i,0,0);const at=(x,y)=>[...g.getImageData(x,y,1,1).data].slice(0,3).join();return [i.width,p.scale,at(152,20),at(180,170)]})()`);
+    expect(r).toEqual([400, 1, "255,0,0", "0,170,0"]);
+    const small = await ev(`(async()=>{game.style.width="1600px";await new Promise(r=>setTimeout(r,100));const p=await lookAt(game),i=new Image();i.src="data:image/png;base64,"+p.data;await i.decode();const c=document.createElement("canvas");c.width=i.width;c.height=i.height;const g=c.getContext("2d");g.drawImage(i,0,0);return [i.width,p.scale,[...g.getImageData(60.8,8,1,1).data].slice(0,3).join()]})()`);
+    expect(small.slice(0, 2)).toEqual([640, 2.5]);
+    expect(small[2].split(",").map(Number)[0]).toBeGreaterThan(200);
   });
 
   it("its picture shows the frame and the one inside it", async () => {
