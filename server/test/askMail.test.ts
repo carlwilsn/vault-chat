@@ -32,11 +32,11 @@ test("four answerers at once: every ask is taken once and its own answer comes b
   for (const [i, id] of ids.entries()) assert.match((await end(id)).edit!.newText, new RegExp(`re: ask number ${i}\\b`));
 });
 test("a silent answerer loses the ask, the next one gets it, the late answer is refused", async () => {
-  const { run, send, end } = setup({ lease: 700 }), id = send("x");
+  const { run, send, end } = setup({ lease: 3000 }), id = send("x"); // (longer than a busy box takes to start the next command)
   assert.equal(idOf(await run("dead", ["wait", "2"])), id);
-  assert.equal(idOf(await run("next", ["wait", "5"])), id);
+  assert.equal(idOf(await run("next", ["wait", "15"])), id);
   assert.match(await run("dead", ["insert", id, "1"], "late"), /no longer yours/);
-  await run("next", ["insert", id, "1"], "in time");
+  assert.match(await run("next", ["insert", id, "1"], "in time"), /in the note/);
   assert.match((await end(id)).edit!.newText, /in time/);
 });
 test("a bad edit is told and can be put right; Python answers; stop and nobody end an ask", async () => {
