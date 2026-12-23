@@ -102,7 +102,7 @@ function GridButton({ from }: { from: "corner" | "titlebar" }) {
   return (
     <div ref={wrap} className="relative">
       <button type="button" data-el="app-menu-button" data-offer="app/viewer.open" aria-expanded={open} title="Apps" onClick={() => setOpen((v) => !v)}
-        className={cn("relative flex items-center justify-center", corner ? "h-8 w-8 rounded-md border border-border bg-card text-muted-foreground hover:text-foreground" : "h-7 w-7 rounded hover:bg-titlebar-hover text-titlebar-muted", open && (corner ? "text-foreground bg-accent" : "text-titlebar-foreground bg-titlebar-hover"))}>
+        className={cn("relative flex items-center justify-center", corner ? "h-7 w-7 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent/60" : "h-7 w-7 rounded hover:bg-titlebar-hover text-titlebar-muted", open && (corner ? "text-foreground bg-accent" : "text-titlebar-foreground bg-titlebar-hover"))}>
         <LayoutGrid className={corner ? "h-4 w-4" : "h-3.5 w-3.5"} />
         {some && <Dot className="absolute right-1 top-1" />}
       </button>
@@ -115,10 +115,12 @@ function GridButton({ from }: { from: "corner" | "titlebar" }) {
   );
 }
 
-/** At the bottom left of the window: in the left panel's own foot while the files show, else over the viewer's corner. */
+/** At the bottom left of the window: in the left panel's own foot while the files show, else in a thin bar of its own under
+ *  everything, so it never stands on a tile. */
 export function AppCorner() {
   const place = useMenuPlace(), shut = useStore((s) => s.leftCollapsed), any = useApps().length > 0;
-  return place === "corner" && any ? <div className={cn("absolute bottom-2 left-2 z-[60]", shut && "opacity-90 hover:opacity-100")}><GridButton from="corner" /></div> : null;
+  if (place !== "corner" || !any) return null;
+  return shut ? <div data-el="app-bar" className="relative z-[60] flex h-9 shrink-0 items-center border-t border-border bg-card px-1.5"><GridButton from="corner" /></div> : <div className="absolute bottom-2 left-2 z-[60]"><GridButton from="corner" /></div>;
 }
 export function AppTitlebarButton() {
   const place = useMenuPlace(), any = useApps().length > 0;
@@ -156,7 +158,7 @@ export function LeftPanel({ children }: { children: ReactNode }) {
       )}
       <div className={cn("flex-1 min-h-0", tab === "Apps" && "hidden")}>{children}</div>
       {tab === "Apps" && <div data-el="app-tab" className="flex-1 min-h-0 overflow-y-auto border-r border-border p-1"><Entries look="row" /></div>}
-      {place === "corner" && n > 0 && <div className="h-12 shrink-0 border-t border-r border-border" />}
+      {place === "corner" && n > 0 && <div className="h-11 shrink-0 border-t border-r border-border" />}
       {place === "shelf" && n > 0 && (
         <div data-el="app-shelf" className="shrink-0 border-t border-r border-border pb-1">
           <button type="button" data-offer="app/viewer.open" aria-expanded={!shut} onClick={() => setShut((v) => (localStorage.setItem("vc-shelf-shut", v ? "0" : "1"), !v))}
