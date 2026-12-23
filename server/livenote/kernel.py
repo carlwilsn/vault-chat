@@ -357,7 +357,7 @@ def between(out):
     vault = os.environ.get("NOTE_VAULT", os.getcwd())
 
     def share(**values):
-        out.send(ev="share", id=out.block, values={k: pack(k, v) for k, v in values.items()})
+        out.send(ev="share", id=out.block, values={k: json.dumps(pack(k, v)) for k, v in values.items()})  # as text: 2.0 stays 2.0, a long whole number keeps its digits
 
     def use(note):
         name = note[:-3] if note.endswith(".md") else note
@@ -367,7 +367,7 @@ def between(out):
                 with open(p, encoding="utf-8") as f:
                     s = f.read()
                 out.send(ev="used", id=out.block, note=os.path.relpath(p, vault)[: -len(".files/shared.json")] + ".md", text=s)
-                return Shared({k: unpack(v) for k, v in json.loads(s).items()})
+                return Shared({k: unpack(json.loads(v)) for k, v in json.loads(s).items()})
         raise FileNotFoundError(f"The note {name} has shared nothing yet: call share(name=value) in it and run it.")
 
     return share, use

@@ -164,13 +164,13 @@ export class NoteSession {
     return r.network ? { ...r, error: "Code runs on the box, and it cannot be reached right now." } : r;
   }
   /** Run these blocks (indexes), or all of them, on the text as it is here, saved or not. */
-  async run(which: number[] | "all"): Promise<void> {
+  async run(which: number[] | "all", above = false): Promise<void> { // above: first what they stand on, where it is not current
     const list = which === "all" ? this.codes.map((_, i) => i) : which;
     if (!list.length) return;
     this.error = null;
     for (const i of list) this.asked.add(i);
     this.build();
-    const r = await this.post("run", { codes: this.codes, which });
+    const r = await this.post("run", { codes: this.codes, which, above });
     if (!r.ok) {
       this.asked.clear();
       this.error = { index: list[0]!, text: r.error ?? "The box did not answer." };

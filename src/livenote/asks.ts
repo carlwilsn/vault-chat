@@ -142,7 +142,7 @@ function land(view: EditorView, key: number, e: Edit): boolean {
   if (anew) requestAnimationFrame(() => (view.scrollDOM.scrollTop = 0));
   // The code it brought runs: he asked for its answer.
   const file = view.state.field(currentFileField, false) ?? "", runs = pythonBlocks(view.state.doc.toString()).flatMap((b, i) => (had.has(b.code) ? [] : [i]));
-  if (runs.length) setTimeout(() => { if (!anew) view.plugin(still)?.hold(); void sessionOf(file)?.run(runs); }, 60);
+  if (runs.length) setTimeout(() => { if (!anew) view.plugin(still)?.hold(); void sessionOf(file)?.run(runs, true); }, 60);
   return true;
 }
 

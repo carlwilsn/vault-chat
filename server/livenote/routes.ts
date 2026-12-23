@@ -52,7 +52,7 @@ export async function pythonRoute(runner: NoteRunner, vault: string, method: str
   if (op === "run") {
     const which = b.which === "all" ? ("all" as const) : Array.isArray(b.which) ? b.which.map(Number).filter(Number.isInteger) : null;
     if (!which) return { status: 400, body: { error: 'which: block indexes, or "all"' } };
-    return { status: 200, body: await runner.run(resolve(vault), root, Array.isArray(b.codes) ? b.codes.map(String) : null, which) };
+    return { status: 200, body: await runner.run(resolve(vault), root, Array.isArray(b.codes) ? b.codes.map(String) : null, which, b.above === true) };
   }
   if (op === "stop") return b.restart ? s.stop() : s.interrupt(), { status: 200, body: { ok: true } };
   if (op === "report") return { status: 200, body: await runner.report(resolve(vault), root) };

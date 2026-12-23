@@ -236,7 +236,7 @@ class Session {
   }
 
   /** Queue blocks of the note as it is now (`codes`: every block, top to bottom; `which`: the ones to run). */
-  async enqueue(codes: string[], which: number[]): Promise<string[]> {
+  async enqueue(codes: string[], which: number[], above = false): Promise<string[]> {
     if (!this.pumping) this.results = this.read(); // a sync or an undo may have changed the file since
     const names = await this.analyze(codes);
     const all = [...this.results, ...Object.entries(this.live).map(([id, l]) => ({ id, n: l.n, code: l.code }))].filter((r, i, l) => l.findIndex((x) => x.id === r.id) === i);
@@ -245,6 +245,7 @@ class Session {
     // The page's order now, for results that moved; blocks gone for good give their results up (an undo re-runs).
     this.results = this.results.filter((r) => ids.includes(r.id)).map((r) => ({ ...r, n: ids.indexOf(r.id) }));
     this.names = names;
+    if (above) which = this.withAbove(codes, names, which);
     for (const i of which) {
       if (i < 0 || i >= codes.length) continue;
       const id = ids[i]!;
@@ -259,6 +260,16 @@ class Session {
     return ids;
   }
   private names: Analysis[] = [];
+  /** These blocks and, before them, the ones above that make a name they read and have not run as they stand now. */
+  private withAbove(codes: string[], names: Analysis[], which: number[]): number[] {
+    const { sigs } = pageSignatures(codes.map((code, i) => ({ code, ...names[i]! }))), all = new Set(which), todo = [...which];
+    for (let i = todo.pop(); i !== undefined; i = todo.pop()) for (const u of names[i]?.uses ?? []) {
+      let k = i - 1;
+      while (k >= 0 && !names[k]!.defs.includes(u)) k--;
+      if (k >= 0 && !all.has(k) && this.origin.get(u) !== sigs[k]) all.add(k), todo.push(k);
+    }
+    return [...all].sort((a, b) => a - b);
+  }
 
   private async pump(): Promise<void> {
     if (this.pumping) return;
@@ -639,10 +650,10 @@ export class NoteRunner {
   }
 
   /** Run blocks of a note: `codes` as the editor has them, or (an agent) the file's own; `which`: indexes, or "all". */
-  async run(vault: string, root: string, codes: string[] | null, which: number[] | "all"): Promise<{ ids: string[]; v: number }> {
+  async run(vault: string, root: string, codes: string[] | null, which: number[] | "all", above = false): Promise<{ ids: string[]; v: number }> {
     const c = codes ?? pythonBlocks(readFileSync(wordsOf(root), "utf8")).map((b) => b.code);
     const s = this.session(vault, root);
-    const ids = await s.enqueue(c, which === "all" ? c.map((_, i) => i) : which);
+    const ids = await s.enqueue(c, which === "all" ? c.map((_, i) => i) : which, above);
     return { ids, v: s.v };
   }
   /** The note as an agent reads it after a run: each block's state in words, images by file. */
