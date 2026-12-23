@@ -19,7 +19,7 @@
 //   POST /api/v2/apps/draft    {app, text}                            → {ok}          its page as far as it is written
 //   POST /api/v2/apps/check    {app}                                  → {ok, problems, actions, seen}
 //   POST /api/v2/apps/bad      {app, why}                             → {ok}          a window says its page broke
-//   POST /api/v2/apps/ask      {app, file?, text, ui}                 → {text}        Carl's question from inside it, answered by the agent
+//   POST /api/v2/apps/ask      {app, file?, text, ui}                 → {text}        Carl's question from inside it (app "": a new app he asks for), answered by the agent
 import type { AppHost, Sub } from "./host";
 
 export async function appsRoute(host: AppHost, method: string, path: string, body: () => Promise<any>, vaults: Record<string, string> = {}): Promise<{ status: number; body: unknown } | null> {

@@ -119,6 +119,24 @@ describeBox("the apps' host", () => {
     expect([json(".apps/Counter/count.json").n, json(".apps/Watcher/w.json").seen]).toEqual([5, 5]);
     expect(host.acts("Counter")[0]).toMatchObject({ who: "app:Watcher", action: "add" });
   });
+  it("says whose yes is still open, and tells a window that only reads an app when it changes", async () => {
+    mkdirSync(join(vault, ".apps/Watcher")); writeFileSync(join(vault, ".apps/Watcher/app.html"), page({ name: "Watcher", state: "w.json", uses: ["Counter"] }, "actions({})"));
+    const uses = () => host.list().find((a) => a.name === "Watcher")!.uses;
+    expect(uses()).toEqual([{ name: "Counter", allowed: false, asks: true }]);
+    host.set("Watcher", { uses: { Counter: false } });
+    expect(uses()).toEqual([{ name: "Counter", allowed: false }]);
+    const [first] = await host.wait("w", [{ app: "Counter", after: -1, peek: true }, { app: "Nothing", after: -1, peek: true }], 0), w = host.wait("w", [{ app: "Counter", after: first!.state!.v, peek: true }], 5000);
+    expect(host.list().find((a) => a.name === "Counter")!.open).toBe(0);
+    setTimeout(() => void host.act("Counter", null, "add", {}, me), 50);
+    expect((await w)[0]!.app).toBe("Counter");
+  });
+  it("asks for a new app with no app named", async () => {
+    const asked: unknown[] = [];
+    (host as unknown as { o: HostOptions }).o.ask = async (q) => (asked.push(q), "ok");
+    expect(await host.ask("", null, "a list", "")).toBe("ok");
+    expect(asked).toEqual([{ app: "", file: null, text: "a list", ui: "", state: "" }]);
+    await expect(host.ask("", null, " ", "")).rejects.toThrow(/nothing asked/);
+  });
   it("tells a waiting window of a change at once, and of nothing else", async () => {
     const sub = { app: "Counter", file: null, after: -1 };
     const [first] = await host.wait("w", [sub], 0);

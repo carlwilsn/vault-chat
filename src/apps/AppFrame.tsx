@@ -10,7 +10,7 @@ import { appShell } from "./base";
 import { APP_ATTR, APP_FILE_ATTR, APP_WHERE_ATTR } from "./bridge";
 import { appByName, appsNow, openerOf, subscribeApps } from "./client";
 import { AppIcon } from "./AppIcon";
-import { openAppTile, relOf } from "./open";
+import { boxApps, openAppTile, relOf } from "./open";
 import { ProcessFrame } from "./ProcessFrame";
 
 export const useApps = () => useSyncExternalStore(subscribeApps, appsNow, appsNow);
@@ -50,12 +50,30 @@ function Frame({ page, file, where, height }: { page: string; file?: string | nu
   );
 }
 
+/** An app that wants to use another one waits for Carl's yes, asked here and not in its own page (which could dress it up). */
+function MayUse({ page }: { page: string }) {
+  const a = useApps().find((x) => x.id === page), ask = a?.uses?.filter((u) => u.asks) ?? [];
+  const [why, setWhy] = useState("");
+  if (!a || !ask.length) return null;
+  const names = ask.map((u) => u.name).join(" and "), say = (yes: boolean) => void boxApps("set", { app: page, uses: Object.fromEntries(ask.map((u) => [u.name, yes])) }).catch((e) => setWhy(String((e as Error).message ?? e)));
+  return (
+    <span className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-1.5 text-[12.5px] text-foreground" data-el="app-may">
+      <span className="flex-1">{why || `${a.name} wants to use ${names}.`}</span>
+      <button type="button" data-offer="box:apps.allow" onClick={() => say(true)} className="rounded bg-foreground px-2.5 py-0.5 text-background">Allow</button>
+      <button type="button" data-offer="box:apps.allow" onClick={() => say(false)} className="px-1 py-0.5 text-muted-foreground hover:text-foreground">No</button>
+    </span>
+  );
+}
+
 /** An app filling its tile. */
 export function AppView({ page, file }: { page: string; file?: string }) {
   const rel = relOf(page), a = useApps().find((x) => x.id === rel);
   return (
-    <div className="flex-1 relative overflow-hidden bg-background">
-      {a?.kind === "process" ? <ProcessFrame app={a} /> : <Frame key={rel} page={rel} file={file} where="tile" />}
+    <div className="flex-1 min-h-0 flex flex-col bg-background">
+      <MayUse page={rel} />
+      <div className="flex-1 relative overflow-hidden">
+        {a?.kind === "process" ? <ProcessFrame app={a} /> : <Frame key={rel} page={rel} file={file} where="tile" />}
+      </div>
     </div>
   );
 }
@@ -91,7 +109,7 @@ function Embed({ app, file, title }: { app?: string; file?: string; title?: stri
       </span>
       {a.kind === "process"
         ? <span className="block px-2.5 pb-2.5 text-[12.5px] text-muted-foreground">This app is a running program; it opens in a tile.</span>
-        : <Frame page={a.id} file={rel} where="note" height={asked} />}
+        : <><MayUse page={a.id} /><Frame page={a.id} file={rel} where="note" height={asked} /></>}
     </span>
   );
 }

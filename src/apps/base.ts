@@ -217,6 +217,16 @@ function hideStrip(){strip.hidden=true;strip.dataset.why="";}
 // ---- what an app calls
 W.actions=function(o){K.define(o);};
 W.view=function(f){spec.view=f;};
+/** What another app's reading action says, for a view: undefined until it is there (or while Carl has not allowed it); the
+ *  view is drawn again when it comes and whenever that app changes. */
+var seen={};
+W.see=function(of,action,args){
+  var k=JSON.stringify([of,action,args||{}]),s=seen[k];
+  if(!s){if(Object.keys(seen).length>40)seen={};s=seen[k]={of:of,action:action,args:args||{},value:undefined,n:0};post({op:"sees",of:of});look(s);}
+  return s.value;
+};
+function look(s){var n=++s.n;ask("act",{of:s.of,action:s.action,args:s.args,tz:tz}).then(function(r){return r.result;},function(){return undefined;}).then(function(v){if(n!==s.n)return;var was=JSON.stringify(s.value);s.value=v;if(JSON.stringify(v)!==was)soon();});}
+function used(of){for(var k in seen)if(!of||seen[k].of===of)look(seen[k]);}
 W.after=function(f){(spec.after=spec.after||[]).push(f);};
 function own(f){cleanup.push(f);}
 W.every=function(ms,f){var t=setInterval(function(){if(!D.hidden)(f||soon)();},ms);own(function(){clearInterval(t);});};
@@ -379,6 +389,7 @@ addEventListener("message",function(e){
   if(m.ev==="env"){var first=!env;env=m;if(first&&m.ui){try{Object.assign(ui,JSON.parse(m.ui));}catch(x){}}if(m.state)take(m.state);if(m.source!=null)apply(m.source);}
   else if(m.ev==="state"){if(m.error!==undefined){say2("state",m.error.charAt(0).toUpperCase()+m.error.slice(1)+".");return;}if(strip.dataset.why==="state")hideStrip();if(take(m.state)){recompute();render();}}
   else if(m.ev==="web"){var was=app.web.tabs;app.web.tabs=m.tabs.map(function(t){t.seen=was.some(function(x){return x.url===t.url&&x.title===t.title;});return t;});if(webOn)webOn(app.web.tabs);render();}
+  else if(m.ev==="used")used(m.app);
   else if(m.ev==="source"){if(m.draft)draft(m.source);else{drafting=false;if(strip.dataset.why==="draft")hideStrip();apply(m.source,{force:source!==m.source||spec.draft});}}
 });
 // A page still being written: as soon as its actions are whole it works, with the plain view; then with its own.
