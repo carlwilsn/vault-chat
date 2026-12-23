@@ -172,6 +172,17 @@ const liveTheme = EditorView.theme({
     border: "1px solid hsl(var(--border) / 0.6)",
     borderRadius: "0.5rem",
   },
+  // Which block he is in, and at its end how to get out of it.
+  "&.cm-focused .cm-cb-panel:has(.cm-cb-on)::before": { boxShadow: "0 0 0 1px color-mix(in srgb, currentColor 28%, transparent)" },
+  ".cm-line[data-out]": { position: "relative" },
+  ".cm-line[data-out]::after": {
+    content: "attr(data-out)",
+    position: "absolute",
+    right: "0",
+    font: "11px/18px Inter, system-ui, sans-serif",
+    color: "hsl(var(--muted-foreground))",
+    pointerEvents: "none",
+  },
   ".cm-cb-scroll": { overflowX: "auto", contain: "inline-size", padding: "0 calc(1rem + 12px)" },
   ".cm-line.cm-cb": {
     fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
