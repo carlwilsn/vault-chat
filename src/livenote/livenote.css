@@ -120,7 +120,7 @@ span.ln-placed { display: block; }
 .ln-ask-picks button[data-mine]:not([data-is])::before { content: "\00D7"; }
 .ln-ask-picks button[data-mine] { font-weight: 550; }
 .ln-ask-said { margin: 8px 0 0; } .ln-ask-said span { color: hsl(var(--muted-foreground)); }
-.ln-ask-say { margin-top: 10px; } .ln-ask-say > :first-child > :first-child { margin-top: 0; } .ln-ask-say p { margin-top: 0.4em; margin-bottom: 0.4em; }
+.ln-ask-say { margin-top: 10px; } .ln-ask-say :is(p, li) { color: hsl(var(--foreground)); } .ln-ask-say > :first-child > :first-child { margin-top: 0; } .ln-ask-say p { margin-top: 0.4em; margin-bottom: 0.4em; }
 .ln-ask-mark { display: flex; gap: 10px; }
 .ln-opened { animation: ln-open 0.35s ease-out; } @keyframes ln-open { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .ln-opened { animation: none; } }

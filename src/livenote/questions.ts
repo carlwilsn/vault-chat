@@ -10,7 +10,7 @@
 //   else: …      right: …         any other answer; the right one
 //   idea: what one row is         what a right answer shows that he knows
 //   ```
-//   <!-- open after y9 -->        what follows stays shut until y9 is answered (y9:right, y9:wrong: how; `a and b`), up to
+//   <!-- open after y9 -->        what follows stays shut until y9 is answered (y9:right, y9:wrong: how; `a and b`, `a or b`), up to
 //   <!-- open -->                 the next such comment; this one opens again
 //   <!-- answers in Name.json --> the file beside the note that holds the answers (else `Note answers.json`)
 //
@@ -126,9 +126,9 @@ export function judge(a: Ask, said: string): Verdict {
   return { right: false, say: a.slips.find((s) => s.when.split(" or ").some((w) => sameFormula(t, w, a.free)))?.say ?? a.other };
 }
 
-/** Is this part open? "y9", "y9:right and u10:wrong". */
+/** Is this part open? "y9", "y9:right and u10:wrong", "y9:right or y33". */
 export function opens(when: string, a: Answers): boolean {
-  return when.split(/\s+and\s+/).filter(Boolean).every((w) => { const [id, how] = w.trim().split(":") as [string, string?], t = a[id]; return !!t && (how === "right" ? t.shown : how === "wrong" ? !t.shown : true); });
+  return when.split(/\s+or\s+/).some((any) => any.split(/\s+and\s+/).filter(Boolean).every((w) => { const [id, how] = w.trim().split(":") as [string, string?], t = a[id]; return !!t && (how === "right" ? t.shown : how === "wrong" ? !t.shown : true); }));
 }
 export const GATE = /^<!--\s*open(?:\s+after\s+([^>]*?))?\s*-->$/;
 export const answersFile = (note: string, text: string): string => {

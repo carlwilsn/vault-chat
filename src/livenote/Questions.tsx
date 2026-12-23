@@ -17,7 +17,7 @@ class Book {
   close() { this.off(); }
   private tell() { for (const f of [...this.subs]) f(); }
   private read = async (): Promise<Answers | null> => readAnswers(await invoke<string>("read_text_file", { path: this.path }).catch(() => ""));
-  private async load() { const a = await this.read(); this.ready = true; if (a && JSON.stringify(a) !== JSON.stringify(this.all)) this.all = a; this.tell(); }
+  private async load() { const a = await this.read(), first = !this.ready; this.ready = true; if (first || (a && JSON.stringify(a) !== JSON.stringify(this.all))) this.all = { ...(a ?? this.all) }; this.tell(); }
   /** One change at a time, on the file as it is then: a page of the note writes to it too. Null takes an answer out. */
   put(id: string, t: Told | null): Promise<void> {
     const next = this.last.then(async () => {
@@ -52,7 +52,7 @@ const useAnswers = (b: Book | null) => useSyncExternalStore(b?.subscribe ?? (() 
 export function Waits({ when, children }: { when: string; children?: ReactNode }) {
   const b = useContext(BookContext), a = useAnswers(b), [asked, ask] = useState(false);
   if (opens(when, a) || asked) return <div className="ln-opened">{children}</div>;
-  if (/:wrong/.test(when) && opens(when.replace(/:wrong/g, ""), a)) return <button type="button" className="ln-quiet not-prose" data-offer="app/viewer.openPart" onClick={() => ask(true)}>Show how, anyway</button>;
+  if (/:wrong/.test(when) && opens(when.replace(/:wrong/g, ""), a)) return <button type="button" className="ln-quiet not-prose" data-offer="app/viewer.openPart" onClick={() => ask(true)}>Show the explanation anyway</button>;
   return null;
 }
 
@@ -107,8 +107,8 @@ export function Question({ id, body }: { id: string; body: string }) {
       )}
       {told && (
         <div className="ln-ask-say">
-          {!good && q.kind !== "line" && q.kind !== "pick" && <p className="ln-ask-is"><Words inline text={q.kind === "formula" ? `It is \`${q.is}\`.` : `It is ${q.is.replace(/\s*\+-.*/, "")}.`} /></p>}
           {q.kind === "line" ? <Words text={q.is} /> : <Words text={over && "say" in over ? over.say || q.other : q.other} />}
+          {!good && q.kind !== "line" && q.kind !== "pick" && <p className="ln-ask-is"><Words inline text={q.kind === "formula" ? `It is \`${q.is}\`.` : `It is ${q.is.replace(/\s*\+-.*/, "")}.`} /></p>}
           {!good && rightOne && <Words text={rightOne.say} />}
           <button type="button" className="ln-quiet not-prose" data-offer="app/viewer.answer" onClick={again}>Ask me again</button>
         </div>

@@ -15,7 +15,7 @@ test("a question in plain markdown, its slips, and what an answer opens", () => 
   const p = parseAsk("p", "Which?\n- a => no: that\nis wrong\n* b => yes");
   expect([p.kind, p.options.length, p.options[0]!.say, (judge(p, "b") as { right: boolean }).right]).toEqual(["pick", 2, "no: that\nis wrong", true]);
   const a = readAnswers('{"y9":{"shown":true,"answer":"12"},"p":{"shown":false},"x":3}')!;
-  expect(["y9", "y9:right", "y9:wrong", "p:wrong and y9", "z"].map((w) => opens(w, a))).toEqual([true, true, false, true, false]);
+  expect(["y9", "y9:right", "y9:wrong", "p:wrong and y9", "z", "y9:wrong or p", "z or p:right"].map((w) => opens(w, a))).toEqual([true, true, false, true, false, true, false]);
   expect([readAnswers("{oops"), GATE.exec("<!-- open after y9:wrong and p -->")?.[1], GATE.test("<!-- open -->"), GATE.test("<!-- opened -->")]).toEqual([null, "y9:wrong and p", true, false]);
   expect(answersFile("/v/Case 1/A, b.md", "x\n<!-- answers in What Carl has shown.json -->\n")).toBe("/v/Case 1/What Carl has shown.json");
 });
