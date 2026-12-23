@@ -32,7 +32,7 @@ function hold(path: string, fn: () => void): () => void {
     stores.set(path, (s = n));
   }
   s.subs.add(fn);
-  return () => { s!.subs.delete(fn); if (!s!.subs.size) (s!.off(), stores.delete(path)); };
+  return () => { s!.subs.delete(fn); if (!s!.subs.size) setTimeout(() => { if (!s!.subs.size && stores.get(path) === s) (s!.off(), stores.delete(path)); }, 60_000); }; // (kept a minute: scrolled back to, it is there at once)
 }
 
 /** What a mark says of the words before it (trust.ts). "src:<url>", "guess:<why>", "num:<8.33>", "{{when a=1}}". */

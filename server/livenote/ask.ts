@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createSdkMcpServer, query, tool, type Query } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { dataRoot, pythonBlocks } from "../../src/livenote/blocks";
-import { answered, linksIn, setNumbers, lostClashes, lostGuesses, twice, urlKey } from "../../src/livenote/trust";
+import { answered, linksIn, setNumbers, lostClashes, lostGuesses, twice, unsearched, urlKey } from "../../src/livenote/trust";
 import { resolveProposal, type EditDoc } from "../engine/proposeEdit";
 import type { EditProposal } from "../engine/backend";
 import type { NoteRunner } from "./runner";
@@ -28,13 +28,14 @@ Put exactly one edit into the note with Put, then stop. Be quick: they are waiti
 - A number nobody looked up is a guess and is written as one: [$127](guess "one motel room, halfway") in the words, motel = 127  # guess in code. The mark stays on it, through every rewrite, until somebody looks it up; an edit that drops it is refused. When you find what a guess on the page stands for, put it in its place, in the code too.
 - One number, one place: a number the code sets by name is written {{room}} or {{room:,.0f}} in the words, never typed again.
 - A page you opened and do not use may be the one that disagrees: say in Put (unused) why it is left out. If it differs on a number or a rule the answer stands on, it is not left out.
+- "Not looked up" and "nothing found" are different. "Nothing found" is only for what you searched for, and is refused without a search. Do not call one choice better on a point you looked up for that one only: look it up for the others too, or say that you did not.
 - If a page is about other dates, another place or an average over other things than theirs, say so in a few words beside its number.
 - Two sources that disagree about something the answer turns on are both said, and the link of the one that says otherwise is marked: [21](https://… "disagrees"). It stays until it is settled at its source.
 - WHAT WAS ALREADY LOOKED UP is there to use: do not look the same thing up again.
 - A number that follows from other numbers is computed with TryPython, not in your head. If they may want to change the numbers, or see a chart, put the code in the note as a \`\`\`python run block: the app runs it as soon as it lands and shows its output under it, so do not write the output yourself. Keep such a block short, its assumptions as named values at the top. Blocks above it share their variables with it: use them instead of repeating them. Otherwise leave the code out and write the answer. In a sentence that says a number the code makes, share it (share(rate=…)) and write {{rate:.2f}} there. A judgement that holds only for certain values starts with {{when level=0.95}} (a shared name): it then says by itself when they have changed.
 - An assumption you had to make is said in a few words.
 - Asked to pull it together: rewrite the page as one they would act on. First what to do, in a sentence or two, and what would overturn it. Then the choices side by side in one small table, counting the same nights, days and people in each, and checked against the question. Then why, in a few lines. Then what is still open: at most four things, only those that could change the decision, each something one of them can find out. The words before the numbers fit on one screen or so.
-- The numbers come last, in one python run block where every number stands once, at its newest value, and the choices are worked out the same way. A guess that was answered is gone, not told about. Nothing on the page says what it used to say. What was abandoned gets one line, and only if it explains the choice.`;
+- The numbers come last, in one python run block where every number stands once, at its newest value, and the choices are worked out the same way. A guess that was answered is gone, not told about. Nothing on the page says what it used to say. Every line they typed about themselves or what matters to them is still said. What was abandoned gets one line, and only if it explains the choice.`;
 
 const numbered = (t: string) => {
   const l = t.split("\n");
@@ -158,6 +159,8 @@ export class NoteAsks {
       const page0 = new Set([...linksIn(now), ...old]), silent = nagged ? [] : (this.looks.get(root) ?? []).filter((l) => l.by === run.id && l.how === "opened" && !page0.has(l.what) && !l.unused);
       if (silent.length) return (nagged = true), `you opened ${silent.map((l) => `${l.what}${l.said ? ` (it said: ${l.said.slice(0, 120)})` : ""}`).join(" ; ")} and the edit does not use it. If it differs from what you wrote, put it in, marked "disagrees". Else give the reason (unused), and send the edit again.`;
       if (lost.length) return `the edit states guesses as if they were known. Mark them again, or look them up and link them. ${lost.join(" | ")}`;
+      const blank = unsearched(was, now, (this.looks.get(root) ?? []).filter((l) => l.how === "now").map((l) => l.what));
+      if (blank.length) return `it says nothing was found, and nobody searched for it here: ${blank.join(" | ")}. Look it up, or write "not looked up".`;
       const clash = lostClashes(was, now);
       if (clash.length) return `the page said its sources disagree, and the edit leaves that out: ${clash.join(" , ")}. Keep it, or say in the text how it was settled, with that link.`;
       const page = b.doc.text.slice(0, r.proposal.from) + now + b.doc.text.slice(r.proposal.to ?? r.proposal.from), after = pythonBlocks(page).map((x) => x.code), two = twice(now, after);
