@@ -10,7 +10,7 @@ import { useStore } from "../store";
 import { format, VALUE } from "./format";
 import { dataRoot, isNote } from "./blocks";
 import { sessionOf } from "./session";
-import { given, GUESS, numbersIn, proseNumbers, unheld, urlKey, WHEN } from "./trust";
+import { given, GUESS, numbersIn, proseNumbers, setNumbers, unheld, urlKey, WHEN } from "./trust";
 
 const norm = (p: string) => p.replace(/\\/g, "/");
 
@@ -36,11 +36,12 @@ function hold(path: string, fn: () => void): () => void {
 }
 
 /** What a mark says of the words before it (trust.ts). "src:<url>", "guess:<why>", "num:<8.33>", "{{when a=1}}". */
-export const isMark = (said: string): boolean => /^(?:src:|guess:|num:|\{\{\s*when\s)/.test(said);
+export const isMark = (said: string): boolean => /^(?:src:|guess:|num:|clash:|\{\{\s*when\s)/.test(said);
 function mountMark(host: HTMLElement, said: string, file: string): () => void {
   const me = norm(file), root = dataRoot(me), s = sessionOf(file), offs: (() => void)[] = [];
   const show = (text: string, title: string, cls = "") => { host.className = `ln-mark${text ? "" : " ln-mark-none"}${cls && ` ${cls}`}`; host.textContent = text; host.title = title; };
-  if (said.startsWith("guess:")) show("guess", said.slice(6) || "Nobody looked this up");
+  if (said.startsWith("clash:")) show("sources disagree", "This source and another on the page say different things");
+  else if (said.startsWith("guess:")) show("guess", said.slice(6) || "Nobody looked this up");
   else if (said.startsWith("src:")) {
     const p = `${root}/sources.json`, u = urlKey(said.slice(4));
     const draw = () => { const how = stores.get(p)?.vals?.[u]; how === "search" ? show("not opened", "Only seen in a search result: nobody opened this page") : show("", ""); };
@@ -71,10 +72,12 @@ export function mountValue(host: HTMLElement, said: string, file: string): () =>
   const vault = norm(useStore.getState().vaultPath ?? "");
   const paths = note ? [...new Set([`${me.replace(/\/[^/]*$/, "")}/${note}.files/shared.json`, `${vault}/${note}.files/shared.json`])] : [`${dataRoot(me)}/shared.json`];
   const draw = () => {
-    const vals = paths.map((p) => stores.get(p)?.vals).find((v) => v && name in v), has = vals?.[name] !== undefined;
-    const s = sessionOf(file), late = !note && !!s?.rows.some((r, i) => r.why && /\bshare\s*\(/.test(s.codes[i] ?? ""));
+    const s = sessionOf(file), plain = note ? undefined : setNumbers(s?.codes ?? []).get(name); // (a number the code sets by name needs no share())
+    const vals = plain ? { [name]: plain.value } : paths.map((p) => stores.get(p)?.vals).find((v) => v && name in v), has = vals?.[name] !== undefined;
+    const late = !note && !plain && !!s?.rows.some((r, i) => r.why && /\bshare\s*\(/.test(s.codes[i] ?? ""));
     host.className = `ln-value${has ? "" : " ln-value-none"}${late ? " ln-old" : ""}`;
     host.textContent = has ? format(vals![name], m[2]) : said;
+    if (plain?.guess) { const g = document.createElement("span"); g.className = "ln-mark"; g.textContent = "guess"; host.append(g); }
     host.title = has ? `${name}, from ${note || "this note"}'s code${late ? ". It changed since it ran" : ""}` : `${note || "This note"} shares no ${name} yet: share(${name}=…) in its code, and run it`;
   };
   const offs = paths.map((p) => hold(p, draw)), s = sessionOf(file);
@@ -126,7 +129,7 @@ export const noteValues = (): Extension => ViewPlugin.fromClass(class {
         if (plain(a + 1) && !v.state.selection.ranges.some((r) => r.from <= b && r.to >= a)) out.push(Decoration.replace({ widget: new Value(m[0], file) }).range(a, b));
       }
       for (const m of text.matchAll(GUESS)) if (plain(from + m.index + 1)) mark(from + m.index + m[0].indexOf("]("), `guess:${m[2] ?? ""}`, -1); // (inside the link's end: what follows it is hidden)
-      for (const m of text.matchAll(/(?<!!)\[[^\]\n]+\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)(?:\s+"[^"\n]*")?\)/g)) if (plain(from + m.index + 1)) mark(from + m.index + m[0].indexOf("]("), `src:${m[1]}`, -1);
+      for (const m of text.matchAll(/(?<!!)\[[^\]\n]+\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)(?:\s+"([^"\n]*)")?\)/g)) if (plain(from + m.index + 1)) { mark(from + m.index + m[0].indexOf("]("), `src:${m[1]}`, -1); if (m[2] === "disagrees") mark(from + m.index + m[0].indexOf("]("), "clash:", -1); }
       if (runs) for (const m of proseNumbers(text)) if (plain(from + m.index + 1, /Code|Math|Comment|URL|Link|Heading/)) mark(from + m.index + m[0].length, `num:${m[0]}`);
     }
     return Decoration.set(out, true);
