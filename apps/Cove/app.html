@@ -91,7 +91,7 @@ actions({
 .fire{animation:bob .5s ease-in-out infinite}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 .under{padding:14px 18px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:4px 34px}.under h1{grid-column:1/-1}.under p{grid-column:1/-1}
-.diary{list-style:none;margin:0;padding:0}.diary li{padding:4px 0;display:flex;gap:12px}.diary small{flex:none;width:84px}
+.diary{list-style:none;margin:0 0 0;padding:0}@media(max-width:560px){.diary{margin-top:14px}}.diary li{padding:4px 0;display:flex;gap:12px}.diary small{flex:none;width:84px}
 .guys>button{all:unset;cursor:pointer;display:flex;gap:10px;padding:4px 0;width:100%}.guys>button:hover b{text-decoration:underline;text-underline-offset:3px}.guys b{width:52px;flex:none;font-weight:600}
 form.row{margin:10px 0 0}
 .bars{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;align-items:center;margin:10px 0}.bars i{height:5px;border-radius:3px;background:linear-gradient(to right,var(--fg) var(--v),var(--rule) var(--v))}

@@ -77,7 +77,7 @@ actions({
 #app:has(#sheet.note):is(:hover,:focus-within) #bar{opacity:1;pointer-events:auto}#app:has(#sheet.note) #desk{padding:1px;background:none}
 #bar button.word{width:auto;padding:0 8px}
 #bar svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-#bar .ink::before{content:"";width:15px;height:15px;border-radius:50%;background:var(--c)}
+#bar .ink::before{content:"";width:15px;height:15px;border-radius:50%;background:var(--c);box-shadow:0 0 0 1px color-mix(in srgb,var(--fg) 45%,transparent)}
 #bar .wide::before{content:"";width:16px;height:var(--w);border-radius:9px;background:var(--fg)}
 #desk{flex:1;min-height:0;overflow:auto;background:color-mix(in srgb,var(--fg) 6%,var(--bg));display:flex;padding:12px;scrollbar-width:thin}
 #sheet{position:relative;margin:auto;flex:none;background:#fff;box-shadow:0 0 0 1px color-mix(in srgb,var(--fg) 14%,transparent);touch-action:none;cursor:crosshair;color:#1d1d1f}
