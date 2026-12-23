@@ -1149,12 +1149,13 @@ export function webStepOf(raw: unknown): WebStep | string {
     return { do: what, keys: [...new Set(keys as string[])], ms: Math.round(a.ms), wait: a.wait !== false };
   }
   if (what === "routine") {
-    if (typeof a.code !== "string" || !a.code.trim() || a.code.length > ROUTINE_MAX.code) return `routine needs code: the body of a function of io that returns the function to call each frame (at most ${ROUTINE_MAX.code} characters)`;
+    const { code } = a;
+    if (typeof code !== "string" || !code.trim() || code.length > ROUTINE_MAX.code) return `routine needs code: the body of a function of io that returns the function to call each frame (at most ${ROUTINE_MAX.code} characters)`;
     const ms = a.ms ?? 60_000;
     if (!(typeof ms === "number" && ms >= 1000 && ms <= ROUTINE_MAX.ms)) return `routine's ms (how long it goes on after your last word) is 1000 to ${ROUTINE_MAX.ms}`;
     if (a.ref !== undefined && !(typeof a.ref === "string" && REF.test(a.ref))) return "routine's ref is the frame it runs in, as the page read gave it";
     if (a.goal !== undefined && JSON.stringify(a.goal).length > ROUTINE_MAX.goal) return "routine's goal is too long";
-    return { do: what, code: a.code, ms, ...(a.goal !== undefined ? { goal: a.goal } : {}), ...(a.ref ? { ref: a.ref as string } : {}) };
+    return { do: what, code, ms, ...(a.goal !== undefined ? { goal: a.goal } : {}), ...(a.ref ? { ref: a.ref as string } : {}) };
   }
   if (what === "tell") return a.goal === undefined || JSON.stringify(a.goal).length > ROUTINE_MAX.goal ? "tell needs goal: what the routine reads as io.goal" : { do: what, goal: a.goal };
   if (what === "stop") return { do: what };
