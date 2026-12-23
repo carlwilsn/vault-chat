@@ -200,8 +200,10 @@ Every `VC_SYNC_INTERVAL_MS`, after every turn that ends, and after a push over `
      good, listed (`archivesSkipped`) and alerted once per folder: backups and archives belong in the work
      area `~/agent-work/<vault>/`, and the agents are told so. (On 2026-10-22 a job wrote a `.tar.gz` of a
      board every 10 s into `Whiteboard Backups/`: 121 files, 257 MB in the history.)
-   - one commit carries at most 100 MB of new content; the rest goes in the next commits, at once — the
+   - one commit carries at most 40 MB of new content; the rest goes in the next commits, at once — the
      laptop uploads to GitHub a few commits at a time, so no commit may be huge;
+   - a backlog bigger than that is offered to the laptop a step at a time (its fetch is cut at 120 s and keeps
+     nothing): the hub's `box` moves on once `master` has the last step;
 2. push `box` to the bare repo;
 3. fetch `master`; fast-forward `box` when `master` contains it. **Never a merge on the box.**
 

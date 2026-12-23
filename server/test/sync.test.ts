@@ -3,6 +3,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { writeFileSync, readFileSync, existsSync, mkdirSync, openSync, closeSync, ftruncateSync, utimesSync } from "node:fs";
 import { join } from "node:path";
+import { randomBytes } from "node:crypto";
 import { BoxSync } from "../sync";
 import { tmp, cleanup, makeVault, git, sh, waitFor } from "./helpers";
 
@@ -69,6 +70,43 @@ describe("box sync loop", () => {
     expect(git(box, "ls-files", ".vault-chat/events").trim()).toBe("");
     expect(git(box, "ls-files", ".vault-chat/conversations").trim()).toBe(".vault-chat/conversations/old.jsonl");
     expect(existsSync(join(box, ".vault-chat", "conversations", "old.jsonl"))).toBe(true);
+  });
+
+  it("a backlog too big for one fetch reaches the laptop a commit at a time, the next once master has the last", async () => {
+    await sync.runOnce();
+    cloneLaptop();
+    git(laptop, "fetch", "-q", "origin");
+    git(laptop, "checkout", "-q", "-B", "master", "origin/box");
+    git(laptop, "push", "-q", "origin", "master");
+    sync = new BoxSync(box, bare, 60_000, async () => {}, 60_000, undefined, undefined, 50_000);
+    await sync.runOnce();
+    const commits: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      writeFileSync(join(box, `big${i}.bin2`), randomBytes(40_000));
+      git(box, "add", "-A");
+      git(box, "commit", "-q", "-m", `big ${i}`);
+      commits.push(head(box));
+    }
+    const take = () => {
+      git(laptop, "fetch", "-q", "origin");
+      git(laptop, "merge", "-q", "--ff-only", "origin/box");
+      git(laptop, "push", "-q", "origin", "master");
+    };
+    await sync.runOnce();
+    expect(bareRef("refs/heads/box")).toBe(commits[0]);
+    expect(sync.status.steps.push?.detail).toMatch(/2 commit/);
+    await sync.runOnce(); // the laptop has not taken it: nothing more is offered
+    expect(bareRef("refs/heads/box")).toBe(commits[0]);
+    for (const c of commits.slice(1)) {
+      take();
+      await sync.runOnce(); // the cycle its push triggers
+      expect(sync.status.ok, JSON.stringify(sync.status.steps)).toBe(true);
+      expect(bareRef("refs/heads/box")).toBe(c);
+    }
+    take();
+    await sync.runOnce();
+    expect(bareRef("refs/heads/master")).toBe(head(box));
+    expect(sync.status.steps.push?.detail).toBeUndefined();
   });
 
   it("fast-forwards box to master once master contains it, and never merges", async () => {

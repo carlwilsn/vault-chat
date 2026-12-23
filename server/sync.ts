@@ -4,7 +4,7 @@
 //       1. commit the working copy as the agent ("[agent] …"), under the
 //          shared repo lock, by the staging rules (git.ts stageForCommit):
 //          a file over 50 MB as a Git LFS pointer (its bytes in the box's
-//          LFS store, server/lfs.ts), never a new archive; at most 100 MB
+//          LFS store, server/lfs.ts), never a new archive; at most 40 MB
 //          of new content a commit;
 //       2. push `box` to the bare repo (a local path);
 //       3. fetch `master` from it and fast-forward `box` when master
@@ -17,7 +17,7 @@ import { basename, dirname, join } from "node:path";
 import { loadConfig } from "./config";
 import { releaseExcludedBig } from "./lfsAttrs";
 import { masterDir, masterRepoNames, repoPaths, startMasterProjects, triggerProject, flushProject } from "./master";
-import { runGit, git, withRepoLock, abortStuckMergeOrRebase, stageForCommit, onStageResult, sameRepo, ensureLfsFilter, ARCHIVE_RE, AGENT_IDENTITY_ARGS, type StageResult } from "./git";
+import { COMMIT_MAX_BYTES, runGit, git, withRepoLock, abortStuckMergeOrRebase, stageForCommit, onStageResult, sameRepo, ensureLfsFilter, ARCHIVE_RE, AGENT_IDENTITY_ARGS, type StageResult } from "./git";
 
 /** The box's branch in the hub, written only by the box. */
 const BOX_BRANCH = "box";
@@ -56,6 +56,9 @@ export type SyncStatus = {
 /** `needsYou: false`: said in the journal only, never a buzz (server/pushGate.ts). */
 export type Alert = (title: string, body: string, tag?: string, needsYou?: boolean) => Promise<unknown>;
 
+/** The most new history the hub offers the laptop at once (server/git.ts commits at most 40 MB at a time). */
+const PUSH_STEP_BYTES = COMMIT_MAX_BYTES;
+
 export class BoxSync {
   status: SyncStatus;
   private timer: NodeJS.Timeout | null = null;
@@ -73,6 +76,7 @@ export class BoxSync {
     private alertAfterMs = ALERT_AFTER_MS,
     private branches: SyncBranches = VAULT_BRANCHES,
     private beforeCycle?: () => Promise<unknown>,
+    private stepBytes = PUSH_STEP_BYTES,
   ) {
     this.status = {
       enabled: true,
@@ -300,6 +304,8 @@ exit 0
             await this.pushBox();
           } else {
             s.steps.fastForward = { ok: true, at: Date.now(), detail: "master does not contain box yet (waiting for the laptop to merge)" };
+            // A backlog in steps: master may just have taken the last one.
+            if (s.steps.push?.detail) await this.pushBox();
           }
         } catch (e) {
           s.steps.fastForward = { ok: false, at: Date.now(), error: errText(e) };
@@ -342,7 +348,7 @@ exit 0
     this.noteStaged(r);
     const staged = await runGit(vault, ["diff", "--cached", "--quiet"]);
     const notes = [
-      r.deferred.length ? `${r.deferred.length} file(s) left for the next commit (100 MB a commit)` : "",
+      r.deferred.length ? `${r.deferred.length} file(s) left for the next commit (40 MB a commit)` : "",
       r.archives.length ? `${r.archives.length} archive(s) kept out` : "",
       r.lfs.length ? `${r.lfs.length} file(s) over 50 MB as Git LFS pointers` : "",
     ].filter(Boolean);
@@ -355,14 +361,38 @@ exit 0
     return `committed ${n} file(s)${tail}`;
   }
 
+  /** What to offer the laptop now: its fetch is cut at 120 s and keeps nothing of a cut one, so a backlog over the
+   * budget goes up to the hub a step at a time (at least one commit), the next once master has the last. Returns null
+   * when the hub already offers that much. */
+  private async pushTarget(): Promise<{ sha: string | null; held: number }> {
+    const vault = this.vault;
+    const head = (await git(vault, ["rev-parse", `refs/heads/${this.BRANCH}`])).trim();
+    if ((await runGit(vault, ["rev-parse", "--verify", "-q", this.HUB_REF])).code !== 0) return { sha: head, held: 0 };
+    const waiting = (await git(vault, ["rev-list", "--reverse", "--first-parent", `${this.HUB_REF}..${head}`])).split("\n").filter(Boolean);
+    const size = async (to: string) => Number((await git(vault, ["rev-list", "--objects", "--disk-usage", `${this.HUB_REF}..${to}`])).trim());
+    if (waiting.length < 2 || (await size(head)) <= this.stepBytes) return { sha: head, held: 0 };
+    let n = 1;
+    while (n < waiting.length && (await size(waiting[n]!)) <= this.stepBytes) n++;
+    const sha = waiting[n - 1]!;
+    const hub = (await runGit(this.bare, ["rev-parse", "--verify", "-q", `refs/heads/${BOX_BRANCH}`])).stdout.trim();
+    const there = !!hub && (await runGit(vault, ["merge-base", "--is-ancestor", sha, hub])).code === 0;
+    return { sha: there ? null : sha, held: waiting.length - n };
+  }
+
   private async pushBox(): Promise<void> {
     const s = this.status;
     try {
-      const r = await runGit(this.vault, ["push", "-q", this.bare, `refs/heads/${this.BRANCH}:refs/heads/${BOX_BRANCH}`], {
+      const { sha, held } = await this.pushTarget();
+      const detail = held ? `${held} commit(s) wait for the laptop to take the ones before` : undefined;
+      if (!sha) {
+        s.steps.push = { ok: true, at: Date.now(), detail };
+        return;
+      }
+      const r = await runGit(this.vault, ["push", "-q", this.bare, `${sha}:refs/heads/${BOX_BRANCH}`], {
         env: { VC_PUSHER: "box" },
       });
       if (r.code !== 0) throw new Error(`git push ${this.BRANCH === BOX_BRANCH ? BOX_BRANCH : `${this.BRANCH} → ${BOX_BRANCH}`} (exit ${r.code}): ${r.stderr.trim()}`);
-      s.steps.push = { ok: true, at: Date.now() };
+      s.steps.push = { ok: true, at: Date.now(), detail };
     } catch (e) {
       s.steps.push = { ok: false, at: Date.now(), error: errText(e) };
       throw e;

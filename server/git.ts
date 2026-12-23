@@ -148,7 +148,7 @@ async function changedPaths(repo: string): Promise<{ path: string; deleted: bool
 
 /** A commit carries at most this much new content: a bigger set of new files is spread over the next
  * commits (the laptop uploads the history to GitHub a few commits at a time, so no commit may be huge). */
-export const COMMIT_MAX_BYTES = 100 * 1024 * 1024;
+export const COMMIT_MAX_BYTES = 40 * 1024 * 1024;
 /** Archives and compressed backups (by name). The box never commits a new one: bulk output a job makes belongs
  * in the vault's work area (`~/agent-work/<vault>/`), not in the synced, backed-up vault. */
 export const ARCHIVE_RE = /\.(zip|tar|tgz|tbz2?|txz|gz|bz2|xz|zst|7z|rar)$/i;
@@ -171,7 +171,7 @@ export type StageOpts = {
  *   renamed or shrunk one loses it), its bytes in the box's LFS store;
  * - a new archive (.zip, .tar.gz, …) is never staged and is excluded for good: backups and exports go in the
  *   work area outside the vault;
- * - the commit's new content stays under 100 MB: the rest waits for the next commit;
+ * - the commit's new content stays under 40 MB: the rest waits for the next commit;
  * - the conversation log is never staged. */
 export async function stageForCommit(repo: string, gitArgs: string[] = [], opts: StageOpts = {}): Promise<StageResult> {
   const budget = opts.commitMaxBytes ?? COMMIT_MAX_BYTES;
