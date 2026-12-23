@@ -3,7 +3,7 @@
 // edit lands on the same words wherever they are now, and is asked again if somebody changed those very words. The cursor,
 // the line it is on and the typing never move for it. One Ctrl+Z takes one answer back.
 import { isolateHistory } from "@codemirror/commands";
-import { ChangeSet, EditorSelection, StateEffect, StateField, type Extension } from "@codemirror/state";
+import { MapMode, ChangeSet, EditorSelection, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { askAt } from "../askPlace";
@@ -111,8 +111,8 @@ function land(view: EditorView, key: number, e: Edit): boolean {
     changes = edits(doc.sliceString(from, to), e.newText).map((c) => ({ ...c, from: from + c.from, to: from + c.to }));
   }
   const set = state.changes(changes), had = new Set(pythonBlocks(doc.toString()).map((b) => b.code));
-  // Most of the page is new ("pull it together"): it is read from its top. Else his line stays where it is.
-  const anew = doc.length > 1500 && changes.reduce((n, c) => n + c.to - c.from, 0) > doc.length * 0.5;
+  // Most of the page is new ("pull it together"): it is read from its top. But the line he is on, if it is still there, stays where it is.
+  const anew = doc.length > 1500 && changes.reduce((n, c) => n + c.to - c.from, 0) > doc.length * 0.5 && set.mapPos(head, 1, MapMode.TrackDel) === null; // (his own line is gone too)
   const sel = state.selection.main, empty = !doc.lineAt(head).length;
   const go = () => view.dispatch({
     changes: set,
