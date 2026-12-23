@@ -81,6 +81,31 @@ function Entries({ look, opened, left }: { look: Look; opened?: () => void; left
   );
 }
 
+/** A new app: Carl says what it should do, and the agent writes it; its tile opens at once and fills as it is written. What he
+ *  asked stays here until it is answered, whether or not the menu is open. */
+let asked: { text: string; said: string; busy: boolean } = { text: "", said: "", busy: false };
+const heard = new Set<() => void>();
+const tellNew = (a: Partial<typeof asked>) => { asked = { ...asked, ...a }; for (const f of [...heard]) f(); };
+function NewApp({ opened }: { opened: () => void }) {
+  const [, again] = useState(0), n = useApps().length, was = useRef(n);
+  useEffect(() => { if (n > was.current && asked.busy) opened(); was.current = n; }, [n]); // (it is there: out of its way)
+  useEffect(() => { const f = () => again((n) => n + 1); heard.add(f); return () => void heard.delete(f); }, []);
+  const send = () => {
+    const text = asked.text.trim();
+    if (!text || asked.busy) return;
+    tellNew({ busy: true, said: "" });
+    void boxApps<{ text: string }>("ask", { app: "", text }).then((r) => tellNew({ busy: false, text: "", said: r.text }), (e) => tellNew({ busy: false, said: String((e as Error).message ?? e) }));
+  };
+  return (
+    <form data-el="new-app" className="mt-1.5 border-t border-border px-1 pt-2 pb-0.5" onSubmit={(e) => { e.preventDefault(); send(); }}>
+      <textarea rows={asked.text.length > 34 ? 3 : 1} aria-label="A new app" data-offer="box:apps.make" readOnly={asked.busy} value={asked.text} placeholder="A new app: what should it do?" onChange={(e) => tellNew({ text: e.target.value })}
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
+        className="block w-full resize-none bg-transparent text-[12.5px] leading-[1.4] outline-none placeholder:text-muted-foreground" />
+      {(asked.busy || asked.said) && <p role="status" className="pt-1 text-[11.5px] text-muted-foreground">{asked.busy ? "The agent is on it. It opens as it is written." : asked.said}</p>}
+    </form>
+  );
+}
+
 /** The four squares, and the grid that opens from them. */
 function GridButton({ from }: { from: "corner" | "titlebar" }) {
   const [open, setOpen] = useState(false);
@@ -109,6 +134,7 @@ function GridButton({ from }: { from: "corner" | "titlebar" }) {
       {open && (
         <div data-el="app-grid" className={cn("absolute z-[70] w-[252px] rounded-lg border border-border bg-card p-2 shadow-lg", corner ? "bottom-10 left-0" : "top-8 right-0", away && "invisible")}>
           <Entries look="grid" opened={() => setOpen(false)} left={() => setAway(true)} />
+          <NewApp opened={() => setOpen(false)} />
         </div>
       )}
     </div>

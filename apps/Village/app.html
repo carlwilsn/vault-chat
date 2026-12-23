@@ -22,21 +22,15 @@ actions({
 </script>
 <style>
 :root{--ok:#3f8f5f;--hut:color-mix(in srgb,var(--fg) 55%,var(--bg))}
-.top{margin-bottom:14px}.top.bad h1{color:var(--red)}h1{font-size:24px}
-.places{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:22px 26px}
-.place{min-width:0;display:flex;flex-direction:column}
-.place h2{margin:0;font-size:14px}
-.scene{display:flex;align-items:flex-start;flex-wrap:wrap;gap:8px 4px;padding-top:6px}
-.hut,.who svg{display:block;overflow:visible;fill:none;stroke-linecap:round;stroke-linejoin:round}
-.hut{width:84px;height:70px;stroke:var(--hut);stroke-width:1.6;border-bottom:1.5px solid var(--hut)}
-.hut .pane{fill:var(--bg)}.hut.lit .pane{fill:#f3c14f;stroke:#b98a22}
-.smoke{opacity:0}.lit .smoke{animation:up 3.6s linear infinite}.lit .smoke+.smoke{animation-delay:1.8s}
-.who{all:unset;box-sizing:border-box;cursor:pointer;width:92px;text-align:center;border-radius:8px;padding-bottom:4px}
-.who:hover{background:var(--tint)}.who:focus-visible,.who[aria-pressed=true]{outline:1.5px solid color-mix(in srgb,var(--fg) 45%,transparent)}
-.who svg{width:100%;height:70px;border-bottom:1.5px solid var(--hut);stroke:var(--fg);stroke-width:1.6}
-.who b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:500;font-size:12.5px;line-height:1.25;padding:5px 3px 0;overflow-wrap:anywhere}
-.who i{font-style:normal;font-size:12px;color:var(--soft)}
-.stuck i,.failed i{color:var(--red);font-weight:600}.shipped i{color:var(--ok)}
+.top{margin-bottom:6px}.top.bad h1{color:var(--red)}h1{font-size:24px}
+h2{margin:20px 0 2px;font-size:14px}h2 small{font-weight:400;margin-left:4px}h2.red{color:var(--red)}
+.folk{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:0 26px}
+.who{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:88px minmax(0,1fr);gap:12px;align-items:center;padding:10px 0 0}
+.who svg{display:block;overflow:visible;fill:none;stroke-linecap:round;stroke-linejoin:round;width:88px;height:68px;stroke:var(--fg);stroke-width:1.6;border-bottom:1.5px solid var(--hut)}
+.who:hover b{text-decoration:underline;text-underline-offset:3px}.who:focus-visible{outline:2px solid currentColor}
+.who b{display:block;font-weight:600;font-size:14.5px;line-height:1.3;overflow-wrap:anywhere}.who span{display:block;overflow-wrap:anywhere}.who small{display:block}
+.who.stuck span,.who.failed span,.who.cutoff span{color:var(--red)}
+.few .who{grid-template-columns:58px minmax(0,1fr);gap:10px}.few svg{width:58px;height:45px}.few b{font-size:14px;font-weight:500}
 .body{fill:var(--c)}.head{fill:var(--bg)}.dot{fill:var(--fg);stroke:none}.flag{fill:var(--red);stroke:var(--red)}.good{fill:var(--ok);stroke:var(--ok)}
 .stopped svg,.cutoff svg,.failed svg{opacity:.55}.cutoff .body,.stopped .body,.failed .body{fill:var(--bg);stroke-dasharray:3 3}
 .arm{transform-origin:46px 40px;transform-box:view-box}
@@ -71,17 +65,17 @@ function figure(w) {
     <g transform="translate(0 ${y})"><path class="body" d="M30 54v-13q0-7 8-7t8 7v13z"/><path d="M30 41l-6 9"/><circle class="head" cx="38" cy="25" r="8"/><circle class="dot" cx="${sit ? 37 : 40}" cy="25" r="1.1"/><circle class="dot" cx="${sit ? 42 : 44}" cy="25" r="1.1"/><path class="body" d="${HATS[n % 5]}"/></g>
     ${things}</svg>`;
 }
-const hut = (lit) => html`<svg class="hut ${lit ? "lit" : ""}" viewBox="0 0 84 70" aria-hidden="true"><path class="smoke" d="M61 16q-3-3 0-6"/><path class="smoke" d="M61 16q3-3 0-6"/><path d="M12 69V38M70 69V38M5 42l36-27 36 27M57 27v-9h8v15M20 69V50h13v19"/><path class="pane" d="M45 48h14v12H45zM52 48v12M45 54h14"/></svg>`;
-const person = (w, ui) => html`<button class="who ${w.state}" id="w${w.id}" key="${w.id}" set="${{ open: ui.open === w.id ? null : w.id }}" aria-pressed="${String(ui.open === w.id)}">${figure(w)}<b>${w.title}</b><i>${NAME[w.state]}</i></button>`;
+const lower = (t) => t.charAt(0).toLowerCase() + t.slice(1), ago = (ms) => { const m = Math.round(ms / 60000); return ms < 45000 ? "just now" : m < 90 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+const many2 = (s) => new Set(s.workers.map((w) => w.place)).size > 1;
+// What he sees of each: its job whole, what it is on this minute, and how fresh that is
+const line = (w) => (w.state === "stuck" ? `${w.doing ? `${w.doing}. ` : ""}${w.says.replace(/: .*/, "")}` : w.state === "working" ? w.doing : w.state === "waiting" ? `${w.doing}, ${lower(w.says).replace(/^waiting (.*) for .*$/, "$1 so far")}` : ENDED.includes(w.state) && w.state !== "cutoff" && w.state !== "failed" ? w.said || w.says : w.says);
+const person = (w, s, ui) => html`<button class="who ${w.state}" id="w${w.id}" key="${w.id}" set="${{ open: ui.open === w.id ? null : w.id }}">${figure(w)}<div><b>${w.title}</b><span>${line(w).slice(0, 120)}</span><small>${many2(s) ? `${w.place === "main" ? "Main" : w.place}. ` : ""}${ENDED.includes(w.state) ? `${NAME[w.state].replace(/^./, (c) => c.toUpperCase())} ${ago(s.at - w.lastAt)}` : `Last step ${ago(s.at - w.lastAt)}`}</small></div></button>`;
+const PART = [["Stuck", ["stuck", "failed"], "red"], ["Cut off", ["cutoff"], "red"], ["At work", ["working", "waiting"]], ["In the final checks", ["checks"]], ["Done", ["done", "shipped", "stopped"], "few"]];
 view((s, ui) => {
-  const old = (w) => ENDED.includes(w.state) && s.at - w.lastAt > HOUR, hidden = ui.all ? [] : s.workers.filter(old), shown = s.workers.filter((w) => !hidden.includes(w));
-  const rank = { stuck: 0, failed: 1, cutoff: 2, working: 3, waiting: 4, checks: 5 }, places = new Map();
-  for (const w of [...shown].sort((a, b) => (rank[a.state] ?? 6) - (rank[b.state] ?? 6))) places.set(w.place, [...(places.get(w.place) ?? []), w]);
+  const old = (w) => ["done", "shipped", "stopped"].includes(w.state) && s.at - w.lastAt > HOUR, hidden = ui.all ? [] : s.workers.filter(old), shown = s.workers.filter((w) => !hidden.includes(w));
   const o = shown.find((w) => w.id === ui.open), stuck = has(s, "stuck");
-  return html`<div class="top ${stuck.length ? "bad" : ""}"><h1>${answer(s)}</h1>
-      ${stuck.map((w) => html`<div><b>${w.title}</b>: ${w.says.charAt(0).toLowerCase() + w.says.slice(1)}</div>`)}
-      <div class="soft">${counts({ workers: shown }) || "No agent has worked in the last hour."}</div></div>
-    <div class="places">${[...places].map(([p, l]) => html`<section class="place" key="p-${p}"><h2>${p === "main" ? "Main" : p}</h2><div class="scene">${hut(l.some((w) => w.state === "working"))}${l.map((w) => person(w, ui))}</div></section>`)}</div>
+  return html`<div class="top ${stuck.length ? "bad" : ""}"><h1>${answer(s)}</h1><div class="soft">${counts({ workers: shown }) || "No agent has worked in the last hour."}</div></div>
+    ${PART.map(([t, k, c]) => [t, shown.filter((w) => k.includes(w.state)).sort((a, b) => b.lastAt - a.lastAt), c]).filter((x) => x[1].length).map(([t, l, c]) => html`<section key="${t}" class="${c === "few" ? "few" : ""}"><h2 class="${c === "red" ? "red" : ""}">${t} <small>${l.length}</small></h2><div class="folk">${l.map((w) => person(w, s, ui))}</div></section>`)}
     ${hidden.length || ui.all ? html`<div class="key"><button class="bare" style="margin-left:-8px" set="${{ all: !ui.all }}">${ui.all ? "Only the last hour" : `${many(hidden.length, "more", "more")} ended over an hour ago`}</button></div>` : ""}
     ${o ? html`<div pop="#w${o.id}" close="${{ open: null }}" key="pop"><h1>${o.title}</h1>
       <div class="st ${o.state}">${o.says}</div>${o.sure ? "" : html`<small>It has said nothing about it since, so this may be out of date.</small>`}

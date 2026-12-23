@@ -3,7 +3,7 @@
 import { appName } from "./model";
 
 export type AppInfo = {
-  id: string; name: string; about: string; icon?: string; height?: number; file: string | null; opens: string[];
+  id: string; name: string; about: string; icon?: string; height?: number; file: string | null; opens: string[]; uses?: { name: string; allowed: boolean; asks?: boolean }[];
   on: boolean; open: number; process: number | null; kind?: string; error?: string;
   background: { clock: { every: string; do: string }[]; follow: { app: string; do: string }[] };
   last: { at: number; who: string; action: string; ok: boolean; said?: string } | null;

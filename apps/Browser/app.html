@@ -3,7 +3,7 @@
 {"name":"Browser","about":"Web pages in tiles: what is open, what he kept, where he has been","state":"browser.json","web":true,"icon":"M12 3a9 9 0 1 0 .01 0M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"}
 </script>
 <script id="actions">
-const address = (t) => { t = t.trim(); if (/^https?:\/\/\S+$/i.test(t)) return t; if (/^[\w-]+(\.[\w-]+)+(:\d+)?([\/?#]\S*)?$/.test(t)) return `https://${t}`; return `https://duckduckgo.com/?q=${encodeURIComponent(t)}`; };
+const address = (t) => { t = t.trim(); if (/^https?:\/\/\S+$/i.test(t)) return t; if (/^[\w-]+(\.[\w-]+)+(:\d+)?([\/?#]\S*)?$/.test(t)) return `https://${t}`; return `https://www.bing.com/search?q=${encodeURIComponent(t)}`; };
 const host = (u) => (/^https?:\/\/(?:www\.)?([^\/?#]+)/i.exec(u)?.[1] ?? u), kept = (s, url) => s.kept.find((b) => b.url === url);
 actions({
   fresh: () => ({ kept: [], been: [] }),
@@ -12,9 +12,14 @@ actions({
     forget: { about: "Take a kept page off", args: { id: "text" }, run(s, a) { const b = s.kept.find((x) => x.id === a.id); s.kept = s.kept.filter((x) => x !== b); return b ? `${b.title} is off the list` : ""; } },
     move: { about: "Put a kept page at another place", args: { id: "text", to: "number" }, run(s, a) { const i = s.kept.findIndex((x) => x.id === a.id); s.kept.splice(a.to, 0, ...s.kept.splice(i, 1)); } },
     visit: { about: "Note a page he went to (the view does this itself)", args: { url: "text", title: "text?" }, run(s, a, c) { const l = s.been[0]; if (l?.url === a.url) { if (a.title) l.title = a.title; return; } s.been.unshift({ url: a.url, title: a.title || host(a.url), at: c.now }); s.been.length = Math.min(s.been.length, 400); } },
+    back: { about: "Go back a page in the web tile (needs this app on his screen; so do the next two)", args: {}, run(s, a, c) { s.todo = { id: c.id(), do: "back", at: c.now }; } },
+    forward: { about: "Go forward a page in the web tile", args: {}, run(s, a, c) { s.todo = { id: c.id(), do: "forward", at: c.now }; } },
+    look: { about: "Read the words of the page in the web tile; a moment later `page` has them", args: {}, run(s, a, c) { s.todo = { id: c.id(), do: "read", at: c.now }; } },
+    did: { about: "The view says how a step went", args: { id: "text", url: "text?", title: "text?", text: "text?", error: "text?" }, run(s, a, c) { if (s.todo?.id !== a.id) return; if (s.todo.do === "read" || a.error) s.page = { url: a.url, title: a.title, at: c.now, ...(a.error ? { error: a.error } : { text: a.text }) }; delete s.todo; } },
     clear: { about: "Forget where he has been", args: {}, run(s) { s.been = []; return "Forgotten"; } },
   },
   read: {
+    page: { about: "The words of the page last read with `look`", args: {}, run: (s) => (s.todo?.do === "read" ? "still being read; is the Browser on his screen?" : s.page ?? "nothing read yet") },
     kept: { about: "The kept pages", args: {}, run: (s) => s.kept },
     been: { about: "Where he has been, last first", args: { words: "text?: only with these in the title or address" }, run: (s, a) => s.been.filter((x) => !a.words || `${x.title} ${x.url}`.toLowerCase().includes(a.words.toLowerCase())).slice(0, 60).map((x) => ({ ...x, at: when(x.at) })) },
     glance: { about: "The last page", args: {}, run: (s) => (s.been[0] ? `Last: ${s.been[0].title}` : s.kept.length ? `${s.kept.length} kept` : "Nothing kept yet") },
@@ -44,5 +49,8 @@ on("sent", "#go", (f, e) => { e.preventDefault(); const t = f.elements.to.value;
 on("input", "#go input", (i) => set({ q: i.value || null }));
 on("click", "[data-url]", (b) => go(b.dataset.url));
 on("click", "[data-close]", (b) => app.web.close(b.dataset.close));
+// The agent's steps come as state: whoever shows this carries them out, once, while they are fresh.
+let last = null;
+after(() => { const t = app.state?.todo; if (!t || t.id === last || Date.now() - t.at > 20000 || app.where !== "tile") return; last = t.id; const tab = app.web.tabs.at(-1), did = (o) => app.do("did", { id: t.id, ...(tab ? { url: tab.url, title: tab.title } : {}), ...o }).catch(() => {}); tab ? app.web.act(tab.id, t.do).then((r) => did(r?.text != null ? { text: r.text } : {}), (e) => did({ error: e.message })) : did({ error: "no web page is open" }); });
 app.web.on((t) => { for (const x of t) if (!x.seen) app.do("visit", { url: x.url, title: x.title }); });
 </script>

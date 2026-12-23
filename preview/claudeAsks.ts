@@ -80,8 +80,58 @@ export function claudeSide(c: Claude) {
 }
 
 const APP = `You answer Ctrl+K inside a small app that stands in Carl's notes. He typed a few words into it. Do it with the app's own actions (Do; About says which there are): he can take each back. When he asks for a change to the app itself, call Guide once, read its page with Page, and change it with EditPage. Then answer in one short plain sentence: what you did, or the answer. No headings, no lists of what you tried.`;
+const NEW = (guide: string, apps: string) => `Carl asks for a new app in his notes. Answer in exactly this shape, and it shows on his screen while you write:
+NAME: a short plain name no other app has
+ABOUT: one line
+\`\`\`html
+the whole page
+\`\`\`
+then one short plain sentence: what it does. Do what he asked and what it plainly needs, no more. Read another app's data through its actions ("uses"), not by asking him to type it again; until he has said yes to that it is refused, so the view still shows its own part. When you are told something is wrong, mend it with EditApp and answer with the one sentence.
+
+${guide}
+
+THE APPS THERE ARE:
+${apps}`;
+/** A new app, asked for in the menu: written in one answer, drawn as it comes, then checked; sent back at most twice. */
+async function claudeNew(c: Claude, host: AppHost, vault: string, text: string): Promise<string> {
+  const guide = (await appsNoun(host).actions!.guide!.run({}, "agent")).text ?? "";
+  const there = (await Promise.all(host.list().map(async (a) => { const d = await host.describe(a.id).catch(() => null); return `${a.name}: ${a.about}${d ? `. ${d.actions.map((x) => `${x.name}(${Object.entries(x.args).map(([k, v]) => `${k}: ${v}`).join("; ")}) ${x.about}`).join(" | ")}` : ""}`; }))).join("\n");
+  let made = "", shown = 0, session: string | undefined;
+  const path = () => join(vault, host.find(made).id);
+  const tools = createSdkMcpServer({ name: "apps", alwaysLoad: true, tools: [
+    tool("EditApp", "Change the page just written: oldText (must occur once) becomes newText.", { oldText: z.string(), newText: z.string() }, async (x) => {
+      const was = readFileSync(path(), "utf8");
+      if (was.split(x.oldText).length !== 2) return failed("oldText must occur exactly once in the page.");
+      writeFileSync(path(), was.replace(x.oldText, () => x.newText));
+      const r = await host.check(made);
+      return r.ok ? said("It is sound.") : failed(r.problems.join("\n"));
+    }),
+  ] });
+  const ask = (prompt: string, on: (t: string) => void) => follow(query({ prompt, options: { ...base(c), systemPrompt: NEW(guide, there), tools: [], mcpServers: { apps: tools }, allowedTools: ["mcp__apps"], ...(session ? { resume: session } : {}) } }), on, (id) => (session = id));
+  const parts = (t: string) => /^\s*NAME: *(.+)\nABOUT: *(.+)\n+```html\n([\s\S]*?)(?:\n```([\s\S]*))?$/.exec(t);
+  const whole = await ask(`NOW: ${new Date().toString()}\nHE SAYS: ${text}`, (t) => {
+    const p = parts(t);
+    if (!p || Date.now() - shown < 150) return;
+    shown = Date.now();
+    if (!made) (host.make(p[1]!.trim(), p[2]!.trim()), (made = p[1]!.trim()), void host.show({ app: made }).catch(() => {}));
+    host.draft(made, p[3]!);
+  });
+  const p = parts(whole);
+  if (!p) return whole || "Nothing came back.";
+  if (!made) (host.make(p[1]!.trim(), p[2]!.trim()), (made = p[1]!.trim()), void host.show({ app: made }).catch(() => {}));
+  writeFileSync(path(), `${p[3]!}\n`);
+  let last = p[4]?.trim() || "It is there.";
+  for (let i = 0; i < 2; i++) {
+    await new Promise((r) => setTimeout(r, 400)); // (a window that shows it says what is wrong on screen)
+    const r = await host.check(made), wrong = r.problems.filter((x) => !/^Carl has not let/.test(x));
+    if (!wrong.length) return last;
+    last = await ask(`Something is wrong with it:\n${wrong.join("\n")}`, () => {});
+  }
+  return last;
+}
 /** Ctrl+K inside an app: its actions and its page, nothing else. */
 export async function claudeApp(c: Claude, host: AppHost, vault: string, a: { app: string; file: string | null; text: string; ui: string; state: string }): Promise<string> {
+  if (!a.app) return claudeNew(c, host, vault, a.text);
   const acts = appsNoun(host).actions!, run = async (k: string, x: Record<string, unknown>) => { const r = await acts[k]!.run(x, "agent"); return r.ok ? said(r.text ?? "Done.") : failed(r.text ?? "It did not work."); };
   const page = () => join(vault, host.find(a.app).id), name = z.string().describe("the app's name");
   const tools = createSdkMcpServer({ name: "apps", alwaysLoad: true, tools: [
