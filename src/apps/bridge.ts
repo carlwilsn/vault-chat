@@ -8,6 +8,8 @@ export const APP_FILE_ATTR = "data-vc-file";
 export const APP_WHERE_ATTR = "data-vc-where";
 
 export type AppBridgeHost = {
+  /** Which vault is open (what a view had open is kept per vault). */
+  vault(): string;
   post(path: string, body: unknown): Promise<{ status: number; json: any }>;
   readFile(path: string): Promise<Uint8Array | null>;
   onFile(path: string, fn: () => void): () => void;
@@ -18,12 +20,12 @@ export type AppBridgeHost = {
 };
 /** What the window itself follows (the file list, the dot on a row): the box's own list of apps. */
 type Follow = { v: number; fn: (state: any) => void };
-type Live = { page: string; file: string | null; v: number; error?: string; off: () => void; win: Window; source: string | null };
+type Live = { page: string; file: string | null; where: string; v: number; error?: string; off: () => void; win: Window; source: string | null };
 
 const follows = new Set<Follow>();
 let kick = () => {};
 /** Follow the box's list of apps ("box:apps"); returns the undo. */
-export function followApps(fn: (apps: any[]) => void): () => void {
+export function followApps(fn: (list: { apps: any[] }) => void): () => void {
   const f: Follow = { v: -1, fn };
   follows.add(f);
   kick();
@@ -34,7 +36,7 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
   const win = doc.defaultView!;
   const live = new Map<HTMLIFrameElement, Live>();
   const client = `w${Math.random().toString(36).slice(2)}`;
-  const uiKey = (l: { page: string; file: string | null }) => `vc-app-ui:${l.page}|${l.file ?? ""}`;
+  const uiKey = (l: { page: string; file: string | null; where: string }) => `vc-app-ui:${host.vault()}|${l.page}|${l.file ?? ""}|${l.where}`;
   const send = (f: HTMLIFrameElement, m: Record<string, unknown>, tr: Transferable[] = []) => { try { f.contentWindow?.postMessage({ [APP_MSG]: 1, ...m }, "*", tr); } catch { /* between documents */ } };
   const call = async (route: string, body: Record<string, unknown>) => {
     const r = await host.post(`/api/v2/apps/${route}`, body);
@@ -79,7 +81,7 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
     const page = f.getAttribute(APP_ATTR) ?? "", given = f.getAttribute(APP_FILE_ATTR), w = f.contentWindow!;
     if (live.get(f)?.win === w) return;
     live.get(f)?.off();
-    const l: Live = { page, file: given, v: -1, win: w, source: null, off: () => {} };
+    const l: Live = { page, file: given, where: f.getAttribute(APP_WHERE_ATTR) ?? "tile", v: -1, win: w, source: null, off: () => {} };
     const src = async () => {
       const t = await text(page);
       if (t !== null && t !== l.source && live.get(f) === l) (l.source = t), send(f, { ev: "source", source: t });

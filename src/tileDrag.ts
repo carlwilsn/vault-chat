@@ -3,9 +3,10 @@
 // to draw its drop preview, and takes the drop. A plain click stays a click (the drag starts after a few pixels).
 /** newChat: "+ New chat", a project's "+" or a project row dragged out: a new chat in `place` ("main" or a project's
  *  slug) where it is dropped. */
+/** app: one of the vault's apps, from its menu (src/apps/AppMenu.tsx). */
 /** web: a link's "Open in vault-chat" (src/LinkChoice.tsx), a web page where it is dropped.
  *  page: a vault page live in a chat (src/InlineHtmlFrame.tsx), by its header bar; `path`: the viewer's path for it. */
-export type TileDragWhat = { kind: "chat"; chatId: string; title: string } | { kind: "tile"; tileId: string; title: string } | { kind: "newChat"; place: string; title: string } | { kind: "page"; path: string; title: string } | { kind: "web"; url: string; title: string };
+export type TileDragWhat = { kind: "chat"; chatId: string; title: string } | { kind: "tile"; tileId: string; title: string } | { kind: "newChat"; place: string; title: string } | { kind: "page"; path: string; title: string } | { kind: "web"; url: string; title: string } | { kind: "app"; app: string; title: string; icon?: string };
 export type TileDragPoint = { what: TileDragWhat; x: number; y: number };
 
 let now: TileDragPoint | null = null;
@@ -72,7 +73,7 @@ function labelIn(from: Element | null | undefined, title: string): DOMRect | nul
  *  title (truncated at 240 px), held by its left part; the file tree's chip (filetree/Tree.tsx DragGhost) is the same
  *  look. Never a copy of the tile (Carl 11-24): what is under the cursor stays visible, the snap preview says where it
  *  lands. Inline styles only: it lives on <body>, outside the app. */
-function makePill(title: string, kind: string): { el: HTMLDivElement; ox: number; oy: number } {
+function makePill(title: string, kind: string, own?: string): { el: HTMLDivElement; ox: number; oy: number } {
   const el = document.createElement("div");
   el.dataset.el = "tile-drag-ghost";
   el.dataset.ghost = "pill";
@@ -85,7 +86,7 @@ function makePill(title: string, kind: string): { el: HTMLDivElement; ox: number
   ].join(";");
   const icon = document.createElement("span");
   icon.style.cssText = "flex:none;display:flex;opacity:0.7";
-  icon.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[kind] ?? ICONS.file}</svg>`;
+  icon.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${own ? `<path d="${own}"/>` : ICONS[kind] ?? ICONS.file}</svg>`;
   const label = document.createElement("span");
   label.style.cssText = "min-width:0;overflow:hidden;text-overflow:ellipsis";
   label.textContent = title.replace(/\.md$/, "");
@@ -98,7 +99,7 @@ function makePill(title: string, kind: string): { el: HTMLDivElement; ox: number
 export function pressToDrag(e: { clientX: number; clientY: number; pointerId: number; button: number }, what: TileDragWhat, from?: Element | null): void {
   if (e.button !== 0) return;
   const start = { x: e.clientX, y: e.clientY };
-  const kind = what.kind === "tile" ? ((from as HTMLElement | null | undefined)?.dataset?.tileKind ?? "file") : what.kind === "page" ? "file" : what.kind === "web" ? "web" : "chat";
+  const kind = what.kind === "tile" ? ((from as HTMLElement | null | undefined)?.dataset?.tileKind ?? "file") : what.kind === "page" ? "file" : what.kind === "web" ? "web" : what.kind === "app" ? "app" : "chat";
   let dragging = false;
   let shield: HTMLDivElement | null = null;
   let ghost: ReturnType<typeof makePill> | null = null;
@@ -128,7 +129,7 @@ export function pressToDrag(e: { clientX: number; clientY: number; pointerId: nu
       shield.dataset.dragShield = "1";
       shield.style.cssText = "position:fixed;inset:0;z-index:999;cursor:grabbing;user-select:none;";
       document.body.appendChild(shield);
-      ghost = makePill(what.title, kind);
+      ghost = makePill(what.title, kind, what.kind === "app" ? (what.icon ?? "M4 5h16v14H4z M4 9.5h16") : undefined);
       document.body.appendChild(ghost.el);
       // Built over what was grabbed (Carl 11-24: "it should stay connected there"): its label over the grabbed label,
       // the cursor where it was on it (kept inside the pill); grabbed off the label, the pill centred on the cursor.

@@ -11,10 +11,12 @@
 //   POST /api/v2/apps/home     {app, file?}                           → {home, state}  where its state is, and it now
 //   POST /api/v2/apps/good     {app, text?}                           → {text}        the last version that ran (kept with text)
 //   POST /api/v2/apps/may      {app, name}                            → {path}        a file its page declares
+//   POST /api/v2/apps/copy     {app, data, as?, vault?}               → {app, name}   its folder, copied; vault: another one's name
+//   POST /api/v2/apps/vaults   {}                                     → {vaults}      where a copy may go
 import type { AppHost, Sub } from "./host";
 
-export async function appsRoute(host: AppHost, method: string, path: string, body: () => Promise<any>): Promise<{ status: number; body: unknown } | null> {
-  const m = /^\/api\/v2\/apps\/(list|describe|home|act|wait|leave|undo|acts|set|opener|good|may)$/.exec(path);
+export async function appsRoute(host: AppHost, method: string, path: string, body: () => Promise<any>, vaults: Record<string, string> = {}): Promise<{ status: number; body: unknown } | null> {
+  const m = /^\/api\/v2\/apps\/(list|describe|home|act|wait|leave|undo|acts|set|opener|good|may|copy|vaults|order)$/.exec(path);
   if (!m) return null;
   if (method !== "POST") return { status: 405, body: { error: "POST only" } };
   const b = (await body()) ?? {};
@@ -39,6 +41,13 @@ export async function appsRoute(host: AppHost, method: string, path: string, bod
         host.set(String(b.app ?? ""), JSON.parse(JSON.stringify({ on, uses, memoryMB, perHour, asksPerDay })));
         return { status: 200, body: { apps: host.list() } };
       }
+      case "copy": {
+        const vault = str(b.vault) ? vaults[b.vault as string] : undefined;
+        if (str(b.vault) && !vault) throw new Error(`there is no vault “${b.vault}”`);
+        return { status: 200, body: host.copy(String(b.app ?? ""), { data: b.data !== false, ...(str(b.as) ? { as: b.as as string } : {}), ...(vault ? { vault } : {}) }) };
+      }
+      case "order": return host.order((Array.isArray(b.apps) ? b.apps : []).map(String)), { status: 200, body: { ok: true } };
+      case "vaults": return { status: 200, body: { vaults: Object.keys(vaults) } };
       case "wait": return { status: 200, body: { changes: await host.wait(String(b.client ?? "?"), (Array.isArray(b.subs) ? b.subs : []).slice(0, 100) as Sub[], Math.min(25_000, Math.max(0, Number(b.ms ?? 0)))) } };
       default: {
         const c = { who, ...(str(b.tz) ? { tz: b.tz as string } : {}), ...(Number(b.now) ? { now: Number(b.now) } : {}), ...(Number(b.seed) ? { seed: Number(b.seed) } : {}) };

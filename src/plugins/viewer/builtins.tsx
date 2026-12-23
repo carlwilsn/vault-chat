@@ -15,6 +15,8 @@ import { CodeView } from "../../CodeView";
 import { NotebookView } from "../../NotebookView";
 import { PdfView } from "../../PdfView";
 import { TexView } from "../../TexView";
+import { appName } from "../../apps/model";
+import { AppView } from "../../apps/AppFrame";
 import { HtmlView } from "../../HtmlView";
 import { ImageView } from "../../ImageView";
 import { VideoView } from "../../VideoView";
@@ -96,7 +98,7 @@ const PdfViewer = ({ file, relPath, paneId, rev }: ViewerProps) => <PdfView path
 const TexViewer = ({ file, content, relPath, paneId, onToggleMode }: ViewerProps) => (
   <TexView path={file} content={content} relPath={relPath} paneId={paneId} onToggleMode={onToggleMode} />
 );
-const HtmlViewer = ({ content, file }: ViewerProps) => <HtmlView content={content} path={file} />;
+const HtmlViewer = ({ content, file }: ViewerProps) => (appName(file) ? <AppView page={file} /> : <HtmlView content={content} path={file} />);
 const ImageViewer = ({ file, rev }: ViewerProps) => <ImageView path={file} rev={rev} />;
 const VideoViewer = ({ file }: ViewerProps) => <VideoView path={file} />;
 const UnsupportedViewer = ({ file }: ViewerProps) => <UnsupportedView path={file} />;

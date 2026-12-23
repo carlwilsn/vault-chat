@@ -1,4 +1,6 @@
-// Apps: small worlds in the vault. An app is one .html file (its page) that says, in one place, what it is:
+// Apps: small worlds in the vault. An app is one folder, .apps/<Name>/: its page (app.html) and what it keeps, side by
+// side. The folder is the app: its name is the folder's, copying the folder (to another vault too) copies the app, and
+// nothing in it names a vault or a path outside it. The page says, in one place, what the app is:
 //
 //   <script type="application/json" id="app">{"name":"Calendar","about":"…","state":"calendar.ics","opens":[".ics"]}</script>
 //   <script id="actions">actions({ fresh(){…}, check(s){…}, do:{add:{about,args,run(s,a,ctx){…}}}, read:{list:{…}} })</script>
@@ -29,11 +31,21 @@ export type AppManifest = {
   background: { clock: Clock[]; follow: Follow[] };
   /** A program the box runs for it (server/apps/process.ts). */
   process?: { kind: "vault-chat"; versions?: string } | { kind: "command"; command: string };
+  /** Its icon: the path of a 24 by 24 line drawing. Absent: a plain window. */
+  icon?: string;
   /** Its height in a note, px. */
   height?: number;
   /** Files beside the page it may read as bytes (vc.file(name).bytes()). */
   files: string[];
 };
+
+/** Where a vault's apps are, and one app's page. */
+export const APPS_DIR = ".apps";
+export const pageOf = (name: string) => `${APPS_DIR}/${name}/app.html`;
+/** ".apps/Calendar/app.html" (or a full path ending so) → "Calendar"; null: not an app's page. */
+export const appName = (path: string | null | undefined): string | null => /(?:^|[\\/])\.apps[\\/]([^\\/]+)[\\/]app\.html$/.exec(path ?? "")?.[1] ?? null;
+/** A name an app may have: one folder name, on any system. */
+export const goodName = (s: string) => /^[^\\/:*?"<>|.\x00-\x1f][^\\/:*?"<>|\x00-\x1f]{0,59}$/.test(s) && !/[ .]$/.test(s);
 
 const tag = (html: string, id: string, max = html.length): string | null => {
   const m = new RegExp(`<script\\b[^>]*\\bid=["']${id}["'][^>]*>([\\s\\S]*?)</script>`, "i").exec(html.slice(0, max));
@@ -58,6 +70,7 @@ export function appOf(html: string): AppManifest | null {
     opens: strs(j.opens).map((x) => (x.startsWith(".") ? x : `.${x}`).toLowerCase()),
     uses: strs(j.uses),
     files: strs(j.files),
+    ...(typeof j.icon === "string" && /^[MmLlHhVvCcSsQqTtAaZz0-9 ,.\-]{1,1200}$/.test(j.icon) ? { icon: j.icon } : {}),
     ...(Number(j.height) ? { height: Math.min(1600, Math.max(80, Number(j.height))) } : {}),
     background: {
       clock: (Array.isArray(bg.clock) ? bg.clock : []).filter((c: any) => c && everyMs(c.every) && typeof c.do === "string").slice(0, 5),

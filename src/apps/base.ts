@@ -300,15 +300,16 @@ function go(el){
 D.addEventListener("click",function(e){
   var el=e.target.closest&&e.target.closest("[do],[set],[open-file]");if(!el||!root.contains(el)||/^(FORM|INPUT|SELECT|TEXTAREA)$/.test(el.tagName))return;
   if(el.hasAttribute("open-file")){W.app.open(env.file,{as:"text"});return;}
-  if(el.type==="submit"&&el.form&&!el.hasAttribute("do")&&!el.hasAttribute("set"))return;
   e.preventDefault();go(el);
 });
-D.addEventListener("submit",function(e){e.preventDefault();if(e.target.hasAttribute("do")||e.target.hasAttribute("set"))go(e.target);});
+// (The frame may not submit forms, so a form is sent here: its button, or Enter in a field.)
+W.send=function(f){if(!f.reportValidity())return;if(f.hasAttribute("do")||f.hasAttribute("set"))go(f);f.dispatchEvent(new CustomEvent("sent",{bubbles:true}));};
+D.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest("button");if(b&&b.form&&b.type==="submit"&&!b.hasAttribute("do")&&!b.hasAttribute("set")){e.preventDefault();send(b.form);}});
 D.addEventListener("change",function(e){var el=e.target;if(/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)&&el.hasAttribute("do"))go(el);});
 D.addEventListener("keydown",function(e){
   if(e.key==="z"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&!typing()){e.preventDefault();W.app.undo();}
   if(e.key==="Escape")shut();
-  if(e.key==="Enter"&&e.target.tagName==="TEXTAREA"&&(e.ctrlKey||e.metaKey)&&e.target.form)e.target.form.requestSubmit();
+  if(e.key==="Enter"&&!e.isComposing&&e.target.form&&(e.target.tagName==="TEXTAREA"?e.ctrlKey||e.metaKey:e.target.tagName==="INPUT")){e.preventDefault();send(e.target.form);}
 });
 // ---- a small panel beside something: <div pop="#x" close='{"edit":null}'>
 function pop(){return root.querySelector("[pop]");}
@@ -364,7 +365,7 @@ function draft(src){
   var cut=src.slice(0,src.lastIndexOf("<"+"/script>")+9);
   try{var p=parts(cut);if(!p.manifest.name)return;run(p);spec.draft=true;say2("draft","Being written…",true);post({op:"drew",draft:ends});}catch(e){}
 }
-function size(){var b=root.getBoundingClientRect(),h=Math.ceil(b.height+(strip.hidden?0:strip.offsetHeight));if(h)parent.postMessage({type:${JSON.stringify(HTML_SIZE_MSG)},h:h,fill:!!spec.fill,frame:""},"*");}
+function size(){var b=root.getBoundingClientRect(),h=Math.ceil(b.height+(strip.hidden?0:strip.offsetHeight));if(h)parent.postMessage({type:${JSON.stringify(HTML_SIZE_MSG)},h:h,fill:!!spec.fill,frame:spec.manifest&&spec.manifest.height?"height="+spec.manifest.height:""},"*");}
 D.addEventListener("DOMContentLoaded",function(){
   D.body.innerHTML='<div id="vc-strip" hidden></div><div id="app"></div><div id="vc-say" role="status" hidden></div>';
   root=D.getElementById("app");strip=D.getElementById("vc-strip");toast=D.getElementById("vc-say");

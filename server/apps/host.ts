@@ -10,10 +10,10 @@
 // asks a day (none until Carl gives some). An app reaches: its own data file, the files its page declares, the apps it
 // names in `uses` once Carl allowed each. No network, no other file, no environment.
 import { spawn, type ChildProcess } from "node:child_process";
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { basename, dirname, extname, join, resolve } from "node:path";
-import { KERNEL, actionsOf, appOf, everyMs, kindOf, mayHold, type ActionInfo, type AppManifest, type StateKind } from "../../src/apps/model";
+import { dirname, extname, join, resolve } from "node:path";
+import { APPS_DIR, KERNEL, actionsOf, appName, appOf, everyMs, goodName, kindOf, mayHold, pageOf, type ActionInfo, type AppManifest, type StateKind } from "../../src/apps/model";
 import { merge3 } from "../../src/merge3";
 import { mergeJson } from "../../src/apps/mergeJson";
 import { findBwrap } from "../engine/sandbox-build";
@@ -37,7 +37,7 @@ export const LIMITS = {
 export type Who = string; // "carl", "agent", "clock", "app:<name>"
 export type Switches = { on?: boolean; memoryMB?: number; perHour?: number; asksPerDay?: number; uses?: Record<string, boolean>; processOk?: string };
 export type AppRow = {
-  id: string; name: string; about: string; file: string | null; opens: string[];
+  id: string; name: string; about: string; icon?: string; height?: number; file: string | null; opens: string[];
   uses: { name: string; allowed: boolean }[];
   background: { clock: { every: string; do: string }[]; follow: { app: string; do: string }[] };
   on: boolean; open: number; process: number | null; memoryMB: number; memoryCap: number; perHour: number; ranHour: number; asksPerDay: number;
@@ -229,6 +229,8 @@ export class AppHost {
     return p;
   }
   private load(id: string): Loaded | null {
+    const name = appName(id);
+    if (!name || norm(id) !== pageOf(name)) return null;
     let st;
     try { st = statSync(this.full(id)); } catch { return null; }
     const stamp = `${st.mtimeMs}:${st.size}`, had = this.loaded.get(id);
@@ -241,7 +243,7 @@ export class AppHost {
       try { readSync(fd, b, 0, b.length, 0); } finally { closeSync(fd); }
       l.m = appOf(b.toString("utf8"));
       if (l.m) {
-        l.m.name ||= basename(id).replace(/\.html?$/i, "");
+        l.m.name = name;
         l.code = actionsOf(readFileSync(this.full(id), "utf8"));
       }
     } catch (e) { l.error = msg(e); }
@@ -250,20 +252,20 @@ export class AppHost {
     this.loaded.set(id, l);
     return l;
   }
+  /** Carl's order for the menu, kept with the apps (.apps/.order.json): the names, first to last. */
+  order(ids: string[]): void {
+    const f = join(this.o.vault, APPS_DIR, ".order.json");
+    writeFileSync(`${f}.tmp`, JSON.stringify(ids.map(appName).filter(Boolean)) + "\n");
+    renameSync(`${f}.tmp`, f);
+    this.listChanged();
+  }
   private pages(): string[] {
-    const out: string[] = [];
-    const walk = (dir: string, depth: number) => {
-      let es;
-      try { es = readdirSync(join(this.o.vault, dir), { withFileTypes: true }); } catch { return; }
-      for (const e of es) {
-        if (e.name.startsWith(".") || e.name === "node_modules" || e.name.endsWith(".files")) continue;
-        const rel = dir ? `${dir}/${e.name}` : e.name;
-        if (e.isDirectory() && depth < 5) walk(rel, depth + 1);
-        else if (e.isFile() && /\.html?$/i.test(e.name)) out.push(rel);
-      }
-    };
-    walk("", 0);
-    return out;
+    let names: string[] = [];
+    try { names = JSON.parse(readFileSync(join(this.o.vault, APPS_DIR, ".order.json"), "utf8")); } catch { /* by name */ }
+    const at = (id: string) => { const i = Array.isArray(names) ? names.indexOf(appName(id)!) : -1; return i < 0 ? 1e6 : i; };
+    try {
+      return readdirSync(join(this.o.vault, APPS_DIR), { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => pageOf(e.name)).sort((a, b) => at(a) - at(b) || a.localeCompare(b));
+    } catch { return []; }
   }
   apps(): Loaded[] {
     return this.pages().map((p) => this.load(p)!).filter((l) => l && (l.m || l.error));
@@ -273,7 +275,7 @@ export class AppHost {
     const w = norm(String(word ?? "").trim());
     if (/\.html?$/i.test(w)) { const l = this.load(w); if (l?.m) return l; if (l?.error) throw new Error(`${w}: ${l.error}`); }
     const low = w.toLowerCase(), all = this.apps();
-    const l = all.find((x) => x.m?.name.toLowerCase() === low) ?? all.find((x) => basename(x.id).toLowerCase().replace(/\.html?$/, "") === low.replace(/\.html?$/, ""));
+    const l = all.find((x) => x.m?.name.toLowerCase() === low.replace(/^app:/, ""));
     if (!l?.m) throw new Error(`there is no app “${word}” in this vault. There is: ${all.map((x) => x.m?.name).filter(Boolean).join(", ") || "none"}`);
     return l;
   }
@@ -290,17 +292,17 @@ export class AppHost {
     if (file) {
       const f = norm(file), own = m.state && this.beside(l, m.state) === f;
       if (!own && !m.opens.includes(extname(f).toLowerCase())) throw new Error(`${m.name} does not open ${extname(f) || "this kind of"} files`);
-      if (!mayHold(f)) throw new Error(`no app may write ${f}`);
+      if (!own && !mayHold(f)) throw new Error(`no app may write ${f}`);
       this.full(f);
       return f;
     }
     if (!m.state) return null;
     const f = this.beside(l, m.state);
-    if (!mayHold(f)) throw new Error(`${m.name} says it keeps its state in ${m.state}, which no app may write`);
+    if (!mayHold(m.state)) throw new Error(`${m.name} says it keeps its state in ${m.state}, which no app may write`);
     this.full(f);
     return f;
   }
-  private beside(l: Loaded, name: string): string { return dirname(l.id) === "." ? norm(name) : `${dirname(l.id)}/${norm(name)}`; }
+  private beside(l: Loaded, name: string): string { return `${dirname(l.id)}/${norm(name)}`; }
 
   /** The last version of an app's page that ran: what shows, and whose actions run, when the newest one is broken. */
   good(word: string, text?: string): { text: string | null } {
@@ -317,8 +319,24 @@ export class AppHost {
     if (!l.m!.files.includes(name)) throw new Error(`${l.m!.name} does not say it reads ${name}`);
     const f = this.beside(l, name);
     this.full(f);
-    if (f.split("/").some((s) => s.startsWith(".") || s === "..")) throw new Error(`no app may read ${name}`);
+    if (norm(name).split("/").some((s) => s.startsWith("."))) throw new Error(`no app may read ${name}`);
     return f;
+  }
+
+  /** A copy of an app: its folder, as `as` (else "Name 2") in this vault or another one (`vault`: its folder on disk).
+   *  Without `data` it starts empty. Its switches do not go with it: a copy does nothing by itself until Carl says so. */
+  copy(word: string, o: { as?: string; data: boolean; vault?: string }): { app: string; name: string } {
+    const l = this.find(word), to = resolve(o.vault ?? this.o.vault), base = (o.as ?? l.m!.name).trim();
+    if (!goodName(base)) throw new Error(`“${base}” cannot be an app's name`);
+    if (o.as && existsSync(join(to, dirname(pageOf(base))))) throw new Error(`there is already an app “${base}” there`);
+    let name = base;
+    for (let i = 2; existsSync(join(to, dirname(pageOf(name)))); i++) name = `${base.replace(/ \d+$/, "")} ${i}`;
+    const from = this.full(dirname(l.id)), dir = join(to, dirname(pageOf(name))), state = l.m!.state && !l.m!.state.includes(":") ? join(from, norm(l.m!.state)) : null;
+    const tmp = join(to, APPS_DIR, `.copy-${process.pid}-${++this.seq}`);
+    cpSync(from, tmp, { recursive: true, filter: (f) => (o.data || f !== state) && !/\.tmp$/.test(f) });
+    renameSync(tmp, dir); // (whole or not there at all)
+    if (to === resolve(this.o.vault)) (this.o.wrote?.([pageOf(name)]), this.changed(pageOf(name)));
+    return { app: pageOf(name), name };
   }
 
   // ---------------------------------------------------------------- state
@@ -359,7 +377,7 @@ export class AppHost {
   /** A file changed on disk, whoever wrote it. */
   changed(rel: string): void {
     const f = norm(rel);
-    if (/\.html?$/i.test(f)) (this.load(f), this.listChanged());
+    if (f === APPS_DIR || f === `${APPS_DIR}/.order.json` || /^\.apps\/[^/]+(\/app\.html)?$/.test(f)) (this.load(f), this.listChanged());
     else if (this.states.has(f)) this.listChanged();
     this.wake();
     if (this.states.has(f)) this.followers(f);
@@ -619,7 +637,7 @@ export class AppHost {
       try { file = m ? this.home(l) : null; } catch (e) { error = msg(e); }
       const dues = (m?.background.clock ?? []).map((c) => this.due.get(`${l.id}|${c.do}`)).filter((x): x is number => !!x), a = this.last(l.id);
       return {
-        id: l.id, name: m?.name ?? basename(l.id), about: m?.about ?? "", file, opens: m?.opens ?? [],
+        id: l.id, name: m?.name ?? appName(l.id) ?? l.id, about: m?.about ?? "", ...(m?.icon ? { icon: m.icon } : {}), ...(m?.height ? { height: m.height } : {}), file, opens: m?.opens ?? [],
         uses: (m?.uses ?? []).map((u) => { try { const o = this.find(u); return { name: o.m!.name, allowed: !!s.uses?.[o.id] }; } catch { return { name: u, allowed: false }; } }),
         background: { clock: (m?.background.clock ?? []).map(({ every, do: d }) => ({ every, do: d })), follow: m?.background.follow ?? [] },
         on: !!s.on, open: [...this.opened.values()].filter((o) => Date.now() - o.at < 40_000).reduce((n, o) => n + o.subs.filter((x) => x === l.id).length, 0),
