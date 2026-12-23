@@ -46,7 +46,7 @@ async function menuSwitch(): Promise<void> {
   const m = await import(/* @vite-ignore */ "/src/apps/menuPlace.ts" as string);
   const box = document.createElement("label");
   box.dataset.el = "mockup-switch";
-  box.style.cssText = "position:fixed;right:10px;bottom:8px;z-index:75;display:flex;gap:6px;align-items:center;font:12px var(--font-sans,Inter,system-ui);color:hsl(var(--muted-foreground));background:hsl(var(--card));border:1px dashed hsl(var(--border));border-radius:7px;padding:4px 8px";
+  box.style.cssText = "position:fixed;left:50%;top:4px;transform:translateX(-50%);z-index:75;display:flex;gap:6px;align-items:center;font:12px var(--font-sans,Inter,system-ui);color:hsl(var(--muted-foreground));background:hsl(var(--card));border:1px dashed hsl(var(--border));border-radius:7px;padding:3px 8px";
   const pick = document.createElement("select");
   pick.style.cssText = "font:inherit;color:hsl(var(--foreground));background:hsl(var(--card));border:0;outline:0";
   for (const [k, v] of Object.entries(m.MENU_PLACES as Record<string, string>)) pick.add(new Option(v, k, false, k === m.menuPlace()));

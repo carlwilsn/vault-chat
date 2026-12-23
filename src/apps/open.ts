@@ -40,7 +40,6 @@ export function installApps(): void {
     vault,
     post: (path, body) => appLiveHost.post(path, body),
     readFile: (path) => appLiveHost.readFile!(path),
-    onFile: (path, fn) => appLiveHost.onFile!(path, fn),
     async open(path, opts, from) {
       const app = /^app:/i.test(path) || appByName(path) ? path.replace(/^app:/i, "") : undefined;
       if (!(await openAppTile(app ? { app } : { file: path, text: opts?.as === "text" }, from))) throw new Error("four tiles are open, so there is no room; close one first");

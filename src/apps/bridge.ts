@@ -12,7 +12,6 @@ export type AppBridgeHost = {
   vault(): string;
   post(path: string, body: unknown): Promise<{ status: number; json: any }>;
   readFile(path: string): Promise<Uint8Array | null>;
-  onFile(path: string, fn: () => void): () => void;
   /** Open a vault file as a click in the file list would, never in place of another tile. */
   open(path: string, o: { as?: string } | null, from: HTMLIFrameElement): Promise<unknown>;
   /** Ask the agent, for this app. Absent: this window cannot. */
@@ -20,7 +19,7 @@ export type AppBridgeHost = {
 };
 /** What the window itself follows (the file list, the dot on a row): the box's own list of apps. */
 type Follow = { v: number; fn: (state: any) => void };
-type Live = { page: string; file: string | null; where: string; v: number; error?: string; off: () => void; win: Window; source: string | null };
+type Live = { page: string; file: string | null; where: string; v: number; error?: string; off: () => void; win: Window; source: string | null; at: string; again: () => void };
 
 const follows = new Set<Follow>();
 let kick = () => {};
@@ -43,7 +42,8 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
     if (r.status !== 200) throw new Error(String(r.json?.error ?? `the box did not answer (${r.status})`));
     return r.json;
   };
-  const text = async (path: string) => { const b = await host.readFile(path).catch(() => null); return b ? new TextDecoder().decode(b) : null; };
+  // The page as the box has it (this machine's copy of the vault may be behind).
+  const text = async (page: string): Promise<string | null> => (await call("page", { app: page }).catch(() => ({ text: null }))).text;
 
   // ---- one long poll for every app this window shows
   let polling = 0;
@@ -54,7 +54,7 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
     while (mine === polling) {
       sweep();
       if (!live.size && !follows.size) return void call("leave", { client }).catch(() => {});
-      const subs = [...live.values()].map((l) => ({ app: l.page, file: l.file, after: l.v, ...(l.error ? { error: l.error } : {}) }));
+      const subs: Record<string, unknown>[] = [...live.values()].map((l) => ({ app: l.page, file: l.file, after: l.v, page: l.at, ...(l.error ? { error: l.error } : {}) }));
       for (const w of follows) subs.push({ app: "box:apps", file: null, after: w.v });
       try {
         const { changes } = await call("wait", { client, subs, ms: 20_000 });
@@ -63,7 +63,8 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
         for (const c of changes ?? []) if (c.app === "box:apps" && c.state) for (const w of follows) if (w.v !== c.state.v) (w.v = c.state.v), w.fn(JSON.parse(c.state.text));
         for (const c of changes ?? []) for (const [f, l] of live) {
           if (l.page !== c.app || (l.file ?? null) !== (c.file ?? null)) continue;
-          if (c.error !== undefined) (l.error = c.error), send(f, { ev: "state", error: c.error });
+          if (c.page !== undefined) (l.at = c.page), l.again();
+          else if (c.error !== undefined) (l.error = c.error), send(f, { ev: "state", error: c.error });
           else if (c.state.v !== l.v) (l.v = c.state.v), (l.error = undefined), send(f, { ev: "state", state: c.state });
         }
       } catch (e) {
@@ -81,16 +82,17 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
     const page = f.getAttribute(APP_ATTR) ?? "", given = f.getAttribute(APP_FILE_ATTR), w = f.contentWindow!;
     if (live.get(f)?.win === w) return;
     live.get(f)?.off();
-    const l: Live = { page, file: given, where: f.getAttribute(APP_WHERE_ATTR) ?? "tile", v: -1, win: w, source: null, off: () => {} };
+    const l: Live = { page, file: given, where: f.getAttribute(APP_WHERE_ATTR) ?? "tile", v: -1, win: w, source: null, at: "", again: () => {}, off: () => {} };
     const src = async () => {
       const t = await text(page);
       if (t !== null && t !== l.source && live.get(f) === l) (l.source = t), send(f, { ev: "source", source: t });
     };
-    l.off = host.onFile(page, () => void src());
+    l.again = () => void setTimeout(() => void src(), 20); // (a write in progress ends first)
     live.set(f, l);
     const [source, d] = await Promise.all([text(page), call("home", { app: page, file: given }).catch((e) => ({ error: e.message }))]);
     if (live.get(f) !== l) return;
     l.source = source;
+    if (d.page) l.at = d.page;
     if (d.state) l.v = d.state.v;
     let ui = null;
     try { ui = localStorage.getItem(uiKey(l)); } catch { /* none */ }

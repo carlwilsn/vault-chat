@@ -16,7 +16,7 @@
 import type { AppHost, Sub } from "./host";
 
 export async function appsRoute(host: AppHost, method: string, path: string, body: () => Promise<any>, vaults: Record<string, string> = {}): Promise<{ status: number; body: unknown } | null> {
-  const m = /^\/api\/v2\/apps\/(list|describe|home|act|wait|leave|undo|acts|set|opener|good|may|copy|vaults|order)$/.exec(path);
+  const m = /^\/api\/v2\/apps\/(list|describe|home|act|wait|leave|undo|acts|set|opener|good|may|copy|vaults|order|page)$/.exec(path);
   if (!m) return null;
   if (method !== "POST") return { status: 405, body: { error: "POST only" } };
   const b = (await body()) ?? {};
@@ -28,7 +28,7 @@ export async function appsRoute(host: AppHost, method: string, path: string, bod
       case "describe": return { status: 200, body: await host.describe(String(b.app ?? "")) };
       case "home": {
         const home = host.home(host.find(String(b.app ?? "")), str(b.file));
-        return { status: 200, body: { home, state: home ? host.state(home) : null } };
+        return { status: 200, body: { home, state: home ? host.state(home) : null, page: host.version(host.find(String(b.app ?? "")).id) } };
       }
       case "good": return { status: 200, body: host.good(String(b.app ?? ""), typeof b.text === "string" ? b.text : undefined) };
       case "may": return { status: 200, body: { path: host.may(String(b.app ?? ""), String(b.name ?? "")) } };
@@ -47,6 +47,7 @@ export async function appsRoute(host: AppHost, method: string, path: string, bod
         return { status: 200, body: host.copy(String(b.app ?? ""), { data: b.data !== false, ...(str(b.as) ? { as: b.as as string } : {}), ...(vault ? { vault } : {}) }) };
       }
       case "order": return host.order((Array.isArray(b.apps) ? b.apps : []).map(String)), { status: 200, body: { ok: true } };
+      case "page": return { status: 200, body: { text: host.page(String(b.app ?? "")) } };
       case "vaults": return { status: 200, body: { vaults: Object.keys(vaults) } };
       case "wait": return { status: 200, body: { changes: await host.wait(String(b.client ?? "?"), (Array.isArray(b.subs) ? b.subs : []).slice(0, 100) as Sub[], Math.min(25_000, Math.max(0, Number(b.ms ?? 0)))) } };
       default: {

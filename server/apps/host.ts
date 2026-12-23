@@ -10,7 +10,7 @@
 // asks a day (none until Carl gives some). An app reaches: its own data file, the files its page declares, the apps it
 // names in `uses` once Carl allowed each. No network, no other file, no environment.
 import { spawn, type ChildProcess } from "node:child_process";
-import { appendFileSync, closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, extname, join, resolve } from "node:path";
 import { APPS_DIR, KERNEL, actionsOf, appName, appOf, everyMs, goodName, kindOf, mayHold, pageOf, type ActionInfo, type AppManifest, type StateKind } from "../../src/apps/model";
@@ -47,8 +47,9 @@ export type AppRow = {
 export type State = { v: number; text: string | null; kind: StateKind; missing: boolean };
 /** Something the box knows, as an app's state: read it, hear it change. Never written by an app. */
 export type Source = { about: string; read: () => unknown; watch: (fn: () => void) => () => void; actions?: Record<string, { about: string; args: Record<string, string>; run: (a: any, who: Who) => unknown }> };
-export type Sub = { app: string; file?: string | null; after: number; error?: string };
-export type Change = { app: string; file: string | null; state?: State; error?: string };
+export type Sub = { app: string; file?: string | null; after: number; error?: string; page?: string };
+/** `page`: the page's version now, when it is not the one the window has. */
+export type Change = { app: string; file: string | null; state?: State; error?: string; page?: string };
 export type Act = { at: number; who: Who; action: string; args: string; ok: boolean; said?: string; id: number; changed: boolean };
 
 const sha = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 12);
@@ -162,7 +163,7 @@ export class AppHost {
   private ran = new Map<string, number[]>();
   private waiters = new Set<() => void>();
   /** Per window: the apps it shows, and when it last asked (a window that stopped asking is closed). */
-  private opened = new Map<string, { at: number; subs: string[] }>();
+  private opened = new Map<string, { at: number; subs: string[]; files: (string | null)[] }>();
   private offs: (() => void)[] = [];
   private seq = 0;
   private timer: NodeJS.Timeout | null = null;
@@ -211,12 +212,15 @@ export class AppHost {
     this.wake();
   }
   start(): void {
+    this.watchDirs();
     this.timer = setInterval(() => void this.tick(), 1000);
     this.timer.unref();
   }
   close(): void {
     if (this.timer) clearInterval(this.timer);
     for (const f of this.offs) f();
+    for (const w of this.dirs.values()) w.close();
+    this.dirs.clear();
     for (const w of [...this.workers.values()]) w.stop();
     this.wake();
   }
@@ -388,9 +392,10 @@ export class AppHost {
   async wait(client: string, subs: Sub[], ms: number): Promise<Change[]> {
     this.clients.get(client)?.();
     const t = Date.now();
-    const was = this.opened.get(client)?.subs.join(), subsNow = subs.map((s) => s.app).filter((x) => !x.startsWith("box:"));
-    this.opened.set(client, { at: t, subs: subsNow });
+    const mine = subs.filter((s) => !s.app.startsWith("box:")), was = this.opened.get(client)?.subs.join(), subsNow = mine.map((s) => s.app);
+    this.opened.set(client, { at: t, subs: subsNow, files: mine.map((s) => s.file ?? null) });
     if (was !== subsNow.join()) this.listChanged();
+    this.watchDirs();
     let over = false;
     const look = (): Change[] => {
       const out: Change[] = [];
@@ -401,6 +406,8 @@ export class AppHost {
           const st = home ? this.state(home) : null;
           if (st && st.v !== s.after) out.push({ ...key, state: st });
         } catch (e) { if (msg(e) !== s.error) out.push({ ...key, error: msg(e) }); }
+        const page = s.page === undefined || s.app.startsWith("box:") ? undefined : this.version(s.app);
+        if (page !== undefined && page !== s.page) out.push({ ...key, page });
       }
       return out;
     };
@@ -415,6 +422,34 @@ export class AppHost {
         this.waiters.add(done);
         this.clients.set(client, cut);
       });
+    }
+  }
+  page(id: string): string | null {
+    const l = this.load(norm(id));
+    return l && l.size <= LIMITS.pageBytes ? readFileSync(this.full(l.id), "utf8") : null;
+  }
+  /** A page's version: its file's time and size. */
+  version(id: string): string {
+    try { const st = statSync(this.full(id)); return `${st.mtimeMs}:${st.size}`; } catch { return "gone"; }
+  }
+  /** The folders of what is open or switched on, watched here: whoever writes there (a shell, the agent, a sync) is seen
+   *  at once. A folder, not the file: a file replaced by a new one would be lost. */
+  private dirs = new Map<string, FSWatcher>();
+  private watchDirs(): void {
+    const want = new Set<string>([APPS_DIR]);
+    const shown = [...this.opened.values()].filter((o) => Date.now() - o.at < 60_000).flatMap((o) => o.subs.map((app, i) => [app, o.files[i] ?? null] as const));
+    for (const [app, file] of [...shown, ...Object.entries(this.switches).filter(([, s]) => s.on).map(([id]) => [id, null] as const)]) {
+      want.add(dirname(norm(app)));
+      try { const h = this.home(this.find(app), file); if (h && !h.includes(":")) want.add(dirname(h)); } catch { /* said to the window */ }
+    }
+    for (const [d, w] of this.dirs) if (!want.has(d)) (w.close(), this.dirs.delete(d));
+    for (const d of want) {
+      if (this.dirs.has(d)) continue;
+      try {
+        const w = watch(d === "." ? resolve(this.o.vault) : this.full(d), (_e, f) => { const n = String(f ?? ""); if (n && !n.endsWith(".tmp")) this.changed(d === "." ? n : `${d}/${n}`); });
+        w.on("error", () => (w.close(), this.dirs.delete(d)));
+        this.dirs.set(d, w);
+      } catch { /* not there (yet) */ }
     }
   }
   /** A window went away: nothing is open there. */

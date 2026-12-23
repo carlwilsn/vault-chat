@@ -101,6 +101,9 @@ export const KERNEL = String.raw`
 function midnight(ms){var d=new Date(ms==null?Date.now():ms);return new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();}
 function addDays(ms,n){var d=new Date(ms);return new Date(d.getFullYear(),d.getMonth(),d.getDate()+n,d.getHours(),d.getMinutes(),d.getSeconds()).getTime();}
 function day(ms){var d=new Date(ms==null?Date.now():ms),p=function(n){return (n<10?"0":"")+n;};return d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate());}
+function when(ms){var d=new Date(ms==null?Date.now():ms),p=function(n){return (n<10?"0":"")+n;};return day(ms)+"T"+p(d.getHours())+":"+p(d.getMinutes());}
+function fmtDay(ms){var d=new Date(ms);return ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][d.getDay()]+", "+["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][d.getMonth()]+" "+d.getDate();}
+function fmtTime(ms){var d=new Date(ms),m=d.getMinutes();return (d.getHours()%12||12)+":"+(m<10?"0":"")+m+(d.getHours()<12?" am":" pm");}
 function vcAppKernel(){
 "use strict";
 var spec={do:{},read:{}};
