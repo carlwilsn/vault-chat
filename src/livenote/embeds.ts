@@ -6,6 +6,7 @@ import { onFileChanged } from "../changedFiles";
 import { localPathFromUrl, safeUrl } from "../mdPipeline";
 import { useStore } from "../store";
 import { placeOf, pythonBlocks, vcText } from "./blocks";
+import type { Drawn } from "./guests";
 import { applyPlace } from "./place";
 import { appsKnown, openerOf } from "../apps/client";
 import { vcResolve } from "./paths";
@@ -56,14 +57,25 @@ const node = (tag: string, cls: string, text?: string) => {
   return e;
 };
 
+/** Alive: it would start again if its element left the page (guests.ts). */
+export const isAlive = (kind: EmbedKind): boolean => kind === "app" || kind === "page" || kind === "youtube" || kind === "video" || kind === "audio" || kind === "pdf";
+/** The embed as a guest: placed by its seat, not by itself. */
+export const embedGuest = (o: { src: string; alt: string; title?: string; file: string }) => (el: HTMLElement): Drawn => {
+  const host = el.appendChild(document.createElement("span")), own = { ...o };
+  const end = mountEmbed(host, own, undefined, false);
+  return { end, show: (alt, title) => (alt !== own.alt || title !== own.title) && ((own.alt = alt), (own.title = title), again.get(host)?.()) };
+};
+export const guestKey = (o: { src: string; file: string }): string => `${o.file}|${o.src}`;
+const again = new WeakMap<HTMLElement, () => void>();
+
 /** Draw the embed into `host`; returns its end. */
-export function mountEmbed(host: HTMLElement, o: { src: string; alt: string; title?: string; file: string }, resized: () => void = () => {}): () => void {
+export function mountEmbed(host: HTMLElement, o: { src: string; alt: string; title?: string; file: string }, resized: () => void = () => {}, placed = true): () => void {
   let kind = embedKind(o.src);
   const offs: (() => void)[] = [];
   let gone = false;
   host.classList.add("ln-embed", `ln-embed-${kind}`);
   host.dataset.src = o.src;
-  applyPlace(host, placeOf(o.title));
+  if (placed) applyPlace(host, placeOf(o.title));
   if (kind !== "image") host.style.minHeight = `${embedHeight(kind, o.title)}px`;
   const vault = useStore.getState().vaultPath;
   const [clean, frag] = (() => {
@@ -81,6 +93,10 @@ export function mountEmbed(host: HTMLElement, o: { src: string; alt: string; tit
     if (gone) return;
     const root = createRoot(host);
     root.render(el);
+    again.set(host, () => {
+      if (host.style.minHeight) host.style.minHeight = `${embedHeight(kind, o.title)}px`;
+      void make().then((next) => gone || root.render(next));
+    });
     offs.push(() => queueMicrotask(() => root.unmount()));
   };
   const show = async (): Promise<void> => {
@@ -155,7 +171,9 @@ export function mountEmbed(host: HTMLElement, o: { src: string; alt: string; tit
     } else if (kind === "page") {
       const { mountNotePage } = await import("../InlineHtmlFrame");
       if (gone) return;
-      const r = mountNotePage(host, path, o.alt, o.title);
+      const size = () => (placeOf(o.title) ? /height=\d+/.exec(o.title!)?.[0] : o.title);
+      const r = mountNotePage(host, path, o.alt, size());
+      again.set(host, () => r.show(path, o.alt, size()));
       offs.push(() => queueMicrotask(() => r.unmount()));
     } else if (kind === "note") {
       const draw = async () => {

@@ -36,6 +36,7 @@ import { TileHeadActions, useFileTile } from "../../TileTitle";
 import { isWebAddress } from "../../webPane";
 import { WebPane } from "./WebPane";
 import { NotePageEmbed } from "../../InlineHtmlFrame";
+import { canSit, lodge, pageGuest, pageKey } from "../../livenote/guests";
 import { isHtmlSrc } from "../../inlineHtml";
 import { appName } from "../../apps/model";
 
@@ -196,6 +197,13 @@ const VaultImage = memo(function VaultImage({ src, alt, ...rest }: ComponentProp
   return <img src={url} alt={alt} data-src={src} {...rest} />;
 });
 
+/** The same page as in the note's other mode, still going (src/livenote/guests.ts). */
+function PageSlot({ path, alt, sizeHint }: { path: string; alt?: string; sizeHint?: string }) {
+  const ref = useRef<HTMLSpanElement | null>(null);
+  useLayoutEffect(() => lodge(ref.current!, pageKey(path), pageGuest(path, alt, sizeHint), (d) => d.show?.(alt ?? "", sizeHint)), [path, alt, sizeHint]);
+  return <span ref={ref} className="block" />;
+}
+
 /** A note's image syntax: a vault page (`![label](page.html)`) runs live, as in a chat (NotePageEmbed); anything else is
  *  an image. */
 const NoteImage = memo(function NoteImage(props: ComponentPropsWithoutRef<"img">) {
@@ -204,7 +212,7 @@ const NoteImage = memo(function NoteImage(props: ComponentPropsWithoutRef<"img">
   if (typeof src === "string" && currentFile && isHtmlSrc(src) && !/^(https?|data|blob):/i.test(src)) {
     const cleaned = localPathFromUrl(src);
     const path = /^([a-zA-Z]:[\/\\]|[\/\\])/.test(cleaned) ? cleaned : resolveRelative(currentFile, cleaned);
-    return <NotePageEmbed path={path} alt={alt} sizeHint={title} />;
+    return canSit() ? <PageSlot path={path} alt={alt} sizeHint={title} /> : <NotePageEmbed path={path} alt={alt} sizeHint={title} />;
   }
   return <VaultImage {...props} />;
 });

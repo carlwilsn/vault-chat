@@ -1,3 +1,4 @@
+import { leave } from "./livenote/guests";
 import { setCaret, registerEditor } from "./editorState";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EditorSelection, EditorState, Transaction, type ChangeDesc } from "@codemirror/state";
@@ -35,6 +36,7 @@ import { edits } from "./merge3";
 // switching between files quickly.
 import { enterEditor, heldEditor, leaveEditor } from "./modeSpot";
 import { ExternalSet, keepPlace, placeKeeper } from "./keepPlace";
+import { clickThrough } from "./calmSource";
 import { askPlaces, closeAsk, openAsk } from "./askPlace";
 import { askBoxes } from "./plugins/ask/view";
 
@@ -256,7 +258,9 @@ const liveTheme = EditorView.theme({
     fontStyle: "italic",
     fontWeight: "500",
     fontSize: "1.08em",
+    lineHeight: "1.2", // (its line stays as tall as the words around it)
   },
+  ".cm-tex-strut": { display: "inline-block", width: "0", whiteSpace: "nowrap", pointerEvents: "none" },
   ".cm-tex-cmd": { color: "hsl(var(--tex-cmd))", fontStyle: "normal" },
   ".cm-tex-delim": { color: "hsl(var(--muted-foreground))", fontStyle: "normal", opacity: "0.7" },
   ".cm-tex-brace": { color: "hsl(var(--tex-brace))", fontStyle: "normal" },
@@ -386,6 +390,7 @@ export function LiveEditor({
       indentUnit.of("    "),
       markdown({ extensions: [Table, DisplayMath] }),
       placeKeeper,
+      clickThrough,
       askPlaces(),
       currentFileField,
       livePreviewField,
@@ -490,6 +495,7 @@ export function LiveEditor({
   }, [extensions]);
   useLayoutEffect(
     () => () => {
+      if (viewRef.current) leave(viewRef.current); // (while it is still in the page)
       const view = viewRef.current;
       if (view && currentFileRef.current) leaveEditor(currentFileRef.current, view, KEEP); // (still on the page here)
     },

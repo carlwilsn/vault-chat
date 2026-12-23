@@ -18,6 +18,14 @@
 span.ln-placed { display: block; }
 /* A page beside something: as wide as what is left there, its buttons on one line (its hint gives way). */
 .cm-page-widget:not(.ln-placed), .ln-embed:not(.ln-embed-image):not(.ln-placed) { display: flow-root !important; contain: inline-size; }
+/* What is alive in a note lies over its empty seat in the text (guests.ts). */
+.cm-ln-seat { padding: 0; }
+.ln-guest { position: absolute; display: block; white-space: normal; line-height: 1.5; cursor: default; }
+.ln-guest[data-away] { top: -20000px; left: 0; visibility: hidden; pointer-events: none; }
+.ln-guest[data-lodged] { position: relative; }
+#ln-lot { position: fixed; top: 0; left: 0; width: 0; height: 0; }
+.ln-guest button { white-space: nowrap; flex-shrink: 0; }
+.ln-guest [data-el="chat-html-hint"] { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ln-beside button { white-space: nowrap; flex-shrink: 0; }
 .ln-beside [data-el="chat-html-hint"] { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ln-placed > img, .prose-md .ln-placed > img { margin-top: 0; margin-bottom: 0; width: 100%; }

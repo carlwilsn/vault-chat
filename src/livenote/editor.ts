@@ -8,7 +8,8 @@ import { syntaxTree } from "@codemirror/language";
 import GithubSlugger from "github-slugger";
 import { currentFileField, embedFacet, setCurrentFileEffect } from "../livePreview";
 import { isVc, noteStyle, placeOf, placeWords, pythonBlocks, runInfo, type Block, type Place } from "./blocks";
-import { embedHeight, embedKind, mountEmbed } from "./embeds";
+import { embedGuest, embedHeight, embedKind, guestKey, isAlive, mountEmbed } from "./embeds";
+import { canSit, guestOf, heightOf, seatOf, sit, stand } from "./guests";
 import { noteAsks } from "./asks";
 import { noteValues } from "./values";
 import { cmKey } from "../shortcuts";
@@ -152,14 +153,32 @@ class EmbedWidget extends WidgetType {
     return o.src === this.src && o.alt === this.alt && o.title === this.title && o.file === this.file;
   }
   get estimatedHeight() {
-    return beside(placeOf(this.title)) ? 0 : embedHeight(embedKind(this.src), this.title);
+    return beside(placeOf(this.title)) ? 0 : heightOf(guestKey(this)) ?? embedHeight(embedKind(this.src), this.title);
   }
   toDOM(view: EditorView) {
     const host = document.createElement("span");
+    if (this.alive) {
+      host.className = "cm-page-widget cm-ln-seat";
+      host.dataset.src = this.src;
+      applyPlace(host, placeOf(this.title));
+      sit(view, host, guestKey(this), embedHeight(embedKind(this.src), this.title), embedGuest(this), (d) => d.show?.(this.alt, this.title));
+      return host;
+    }
     ends.set(host, mountEmbed(host, this, () => view.requestMeasure()));
     return host;
   }
+  get alive() {
+    return canSit() && isAlive(embedKind(this.src));
+  }
+  /** Another place, size or label: the same thing, still going. */
+  updateDOM(dom: HTMLElement, _view: EditorView, from: WidgetType) {
+    if (!(from instanceof EmbedWidget) || from.src !== this.src || from.file !== this.file || !dom.classList.contains("cm-ln-seat") || !guestOf(dom)) return false;
+    applyPlace(dom, placeOf(this.title));
+    guestOf(dom)!.show?.(this.alt, this.title);
+    return true;
+  }
   destroy(dom: HTMLElement) {
+    if (dom.classList.contains("cm-ln-seat")) return stand(dom);
     ends.get(dom)?.();
     ends.delete(dom);
   }
@@ -292,7 +311,8 @@ const placer = ViewPlugin.define((view) => {
     b.addEventListener("mousedown", (e) => (e.preventDefault(), e.stopPropagation()));
     b.addEventListener("click", (e) => (e.preventDefault(), e.stopPropagation(), on && put(on, side))); // data-offer="app/viewer.type"
   }
-  const find = (el: HTMLElement): { from: number; to: number; now: Place | null; write: (p: Place | null) => string } | null => {
+  const find = (over: HTMLElement): { from: number; to: number; now: Place | null; write: (p: Place | null) => string } | null => {
+    const el = seatOf(over);
     const { state } = view, block = el.closest<HTMLElement>("[data-ln-block]");
     if (block) {
       const b = state.field(noteField).blocks[indexOf(view, Number(block.dataset.lnBlock))];
@@ -319,7 +339,7 @@ const placer = ViewPlugin.define((view) => {
   };
   const hide = () => ((on = null), bar.remove());
   const over = (e: Event) => {
-    const el = (e.target as HTMLElement).closest?.<HTMLElement>(".ln-image, .cm-image-widget, .cm-page-widget, .ln-embed, .ln-frame");
+    const el = (e.target as HTMLElement).closest?.<HTMLElement>(".ln-guest, .ln-image, .cm-image-widget, .cm-page-widget, :not(.ln-guest) > .ln-embed, .ln-frame");
     if (!el || el === on || bar.contains(e.target as Node)) return;
     const t = find(el);
     if (!t) return;
@@ -328,15 +348,15 @@ const placer = ViewPlugin.define((view) => {
     el.append(bar);
   };
   const out = (e: MouseEvent) => on && !on.contains(e.relatedTarget as Node) && hide();
-  view.contentDOM.addEventListener("mouseover", over);
-  view.contentDOM.addEventListener("mouseout", out);
+  view.scrollDOM.addEventListener("mouseover", over);
+  view.scrollDOM.addEventListener("mouseout", out);
   return {
     update(u: ViewUpdate) {
       if (u.docChanged && on) hide();
     },
     destroy() {
-      view.contentDOM.removeEventListener("mouseover", over);
-      view.contentDOM.removeEventListener("mouseout", out);
+      view.scrollDOM.removeEventListener("mouseover", over);
+      view.scrollDOM.removeEventListener("mouseout", out);
     },
   };
 });
