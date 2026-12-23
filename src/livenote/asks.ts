@@ -3,11 +3,11 @@
 // edit lands on the same words wherever they are now, and is asked again if somebody changed those very words. The cursor,
 // the line it is on and the typing never move for it. One Ctrl+Z takes one answer back.
 import { isolateHistory } from "@codemirror/commands";
-import { type Text, MapMode, ChangeSet, EditorSelection, StateEffect, StateField, type Extension } from "@codemirror/state";
+import { type Text, ChangeSet, EditorSelection, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { askAt } from "../askPlace";
-import { glide, keepPlace } from "../keepPlace";
+import { glide, keepNearest, keepPlace } from "../keepPlace";
 import { edits, merge3 } from "../merge3";
 import { boxGet, boxLinkFor, boxPost } from "../boxChat";
 import { useStore } from "../store";
@@ -113,21 +113,17 @@ function land(view: EditorView, key: number, e: Edit): boolean {
     changes = edits(now, next).map((c) => ({ ...c, from: from + c.from, to: from + c.to }));
   }
   const set = state.changes(changes), had = new Set(pythonBlocks(doc.toString()).map((b) => b.code));
-  // Most of the page is new ("pull it together"): it is read from its top. But the line he is on, if it is still there, stays where it is.
-  const anew = doc.length > 1500 && changes.reduce((n, c) => n + c.to - c.from, 0) > doc.length * 0.5 && set.mapPos(head, 1, MapMode.TrackDel) === null; // (his own line is gone too)
-  const sel = state.selection.main, empty = !doc.lineAt(head).length;
-  const go = () => view.dispatch({
+  const sel = state.selection.main;
+  const go = (side: -1 | 1) => view.dispatch({
     changes: set,
     // On an empty line where the answer goes, he is about to write what comes next: his line stays under it.
-    selection: EditorSelection.single(set.mapPos(sel.anchor, empty ? 1 : -1), set.mapPos(sel.head, empty ? 1 : -1)),
+    selection: EditorSelection.single(set.mapPos(sel.anchor, side), set.mapPos(sel.head, side)),
     effects: [drop.of(key), did.of({ prompt: a.prompt, removed: (e.removed ?? "").slice(0, 4000), inserted: inserted.trim().slice(0, 4000) })],
     annotations: isolateHistory.of("full"),
     userEvent: "ask", // (not "input": the guards on typing would drop an answer that moves a code block)
   });
-  if (anew) go();
-  else keepPlace(view, go);
+  keepNearest(view, set, go);
   if (view.state.field(field).asks.some((x) => x.key === key)) throw new Error("the editor did not take the answer");
-  if (anew) requestAnimationFrame(() => (view.scrollDOM.scrollTop = 0));
   // The code it brought runs: he asked for its answer.
   const file = view.state.field(currentFileField, false) ?? "", runs = pythonBlocks(view.state.doc.toString()).flatMap((b, i) => (had.has(b.code) ? [] : [i]));
   if (runs.length) setTimeout(() => void sessionOf(file)?.run(runs, true), 60);

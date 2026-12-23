@@ -200,8 +200,11 @@ async function side(req: IncomingMessage, res: ServerResponse, url: URL): Promis
     return json(res, 200, { id, v: 0 });
   }
   const id = url.pathname.split("/")[4]!;
-  if (req.method === "POST") return json(res, 200, { ok: true });
   const f = join(ASK, `${id}.answer.json`);
+  if (req.method === "POST") { // stopped: whoever waits for it is told so (else its polls go on, and six of them block the page's requests)
+    if (url.pathname.endsWith("/stop") && !existsSync(f)) mkdirSync(ASK, { recursive: true }), writeFileSync(f, JSON.stringify({ text: "", proposals: [] }));
+    return json(res, 200, { ok: true });
+  }
   for (const t = Date.now(); !existsSync(f) && Date.now() - t < 20_000; ) await new Promise((r) => setTimeout(r, 100));
   if (!existsSync(f)) return json(res, 200, { text: "", v: 0, done: false });
   json(res, 200, { v: 1, done: true, error: null, ...JSON.parse(readFileSync(f, "utf8")) });
