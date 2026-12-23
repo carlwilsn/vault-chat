@@ -67,9 +67,9 @@ export function glide(view: EditorView, by: () => number, moved: () => void = ()
   if (had) return void (had.by = by);
   const me = { by }, at = view.scrollDOM, still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   gliding.set(view, me);
-  let last = 0, left = 160, top = at.scrollTop;
+  let last = 0, left = 160, top = 0;
   const step = (now: number) => {
-    const dt = last ? now - last : 16, d = Math.abs(at.scrollTop - top) > 2 ? 0 : me.by();
+    const dt = last ? now - last : 16, d = last && Math.abs(at.scrollTop - top) > 2 ? 0 : me.by(); // (he scrolled: it ends)
     last = now;
     if (d <= 1) return void gliding.delete(view);
     at.scrollTop += still || dt >= left ? d : Math.max(1, d * (1 - ((left - dt) / left) ** 2));
