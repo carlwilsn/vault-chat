@@ -1,0 +1,48 @@
+<!doctype html>
+<script type="application/json" id="app">
+{"name":"Browser","about":"Web pages in tiles: what is open, what he kept, where he has been","state":"browser.json","web":true,"icon":"M12 3a9 9 0 1 0 .01 0M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"}
+</script>
+<script id="actions">
+const address = (t) => { t = t.trim(); if (/^https?:\/\/\S+$/i.test(t)) return t; if (/^[\w-]+(\.[\w-]+)+(:\d+)?([\/?#]\S*)?$/.test(t)) return `https://${t}`; return `https://duckduckgo.com/?q=${encodeURIComponent(t)}`; };
+const host = (u) => (/^https?:\/\/(?:www\.)?([^\/?#]+)/i.exec(u)?.[1] ?? u), kept = (s, url) => s.kept.find((b) => b.url === url);
+actions({
+  fresh: () => ({ kept: [], been: [] }),
+  do: {
+    keep: { about: "Keep a page", args: { url: "text", title: "text?", folder: "text?" }, run(s, a, c) { const url = address(a.url), had = kept(s, url); if (had) { if (a.title) had.title = a.title; if (a.folder != null) had.folder = a.folder; return; } s.kept.push({ id: c.id(), url, title: a.title || host(url), folder: a.folder ?? "" }); } },
+    forget: { about: "Take a kept page off", args: { id: "text" }, run(s, a) { const b = s.kept.find((x) => x.id === a.id); s.kept = s.kept.filter((x) => x !== b); return b ? `${b.title} is off the list` : ""; } },
+    move: { about: "Put a kept page at another place", args: { id: "text", to: "number" }, run(s, a) { const i = s.kept.findIndex((x) => x.id === a.id); s.kept.splice(a.to, 0, ...s.kept.splice(i, 1)); } },
+    visit: { about: "Note a page he went to (the view does this itself)", args: { url: "text", title: "text?" }, run(s, a, c) { const l = s.been[0]; if (l?.url === a.url) { if (a.title) l.title = a.title; return; } s.been.unshift({ url: a.url, title: a.title || host(a.url), at: c.now }); s.been.length = Math.min(s.been.length, 400); } },
+    clear: { about: "Forget where he has been", args: {}, run(s) { s.been = []; return "Forgotten"; } },
+  },
+  read: {
+    kept: { about: "The kept pages", args: {}, run: (s) => s.kept },
+    been: { about: "Where he has been, last first", args: { words: "text?: only with these in the title or address" }, run: (s, a) => s.been.filter((x) => !a.words || `${x.title} ${x.url}`.toLowerCase().includes(a.words.toLowerCase())).slice(0, 60).map((x) => ({ ...x, at: when(x.at) })) },
+    glance: { about: "The last page", args: {}, run: (s) => (s.been[0] ? `Last: ${s.been[0].title}` : s.kept.length ? `${s.kept.length} kept` : "Nothing kept yet") },
+  },
+});
+</script>
+<style>
+.go{margin:0 0 6px}.go input{font-size:15px;padding:7px 11px}
+.pg{display:flex;align-items:baseline;gap:10px;padding:6px 0;border-top:1px solid var(--rule)}h2+.pg,h2+ul>.pg:first-child{border-top:0}
+.pg>button:first-child{all:unset;cursor:pointer;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pg>button:first-child:hover span:first-child{text-decoration:underline;text-underline-offset:3px}.pg>button:focus-visible{outline:2px solid currentColor}
+.pg .bare{font-size:12.5px;padding:0 6px;color:var(--soft)}ul{list-style:none;margin:0;padding:0}
+</style>
+<script>
+const page = (x, more) => html`<button data-url="${x.url}" title="${x.url}"><span>${x.title || host(x.url)}</span> <small>${host(x.url)}</small></button>${more}`;
+view((s, ui) => {
+  const open = app.web.tabs, days = new Map(), q = (ui.q ?? "").toLowerCase();
+  for (const x of s.been.filter((x) => !q || `${x.title} ${x.url}`.toLowerCase().includes(q)).slice(0, ui.all ? 400 : 12)) days.set(day(x.at), [...(days.get(day(x.at)) ?? []), x]);
+  return html`<form id="go" class="go"><input name="to" aria-label="Address or words" placeholder="Address, or words to search for" style="width:100%" autocomplete="off" value="${ui.q ?? ""}"></form>
+  ${open.length ? html`<h2>Open</h2>${open.map((t) => html`<div class="pg" key="o${t.id}">${page(t, html`${kept(s, t.url) ? html`<small>kept</small>` : html`<button class="bare" do="keep" with="${{ url: t.url, title: t.title }}">Keep</button>`}<button class="bare" data-close="${t.id}">Close</button>`)}</div>`)}` : ""}
+  ${s.kept.length ? html`<h2>Kept</h2><ul sort="move">${s.kept.filter((x) => !q || `${x.title} ${x.url}`.toLowerCase().includes(q)).map((x) => html`<li class="pg" key="${x.id}">${page(x, html`<small>${x.folder}</small><button class="bare" title="Take it off" do="forget" with="${{ id: x.id }}">×</button>`)}</li>`)}</ul>` : ""}
+  ${days.size ? [...days].map(([d, l]) => html`<h2>${d === day() ? "Today" : fmtDay(l[0].at)}</h2>${l.map((x) => html`<div class="pg" key="b${x.at}">${page(x, html`<small>${fmtTime(x.at)}</small>`)}</div>`)}`) : ""}
+  ${s.been.length > 12 ? html`<div class="row" style="margin-top:12px"><button class="bare" set="${{ all: !ui.all }}">${ui.all ? "Less" : "All"}</button><button class="bare" do="clear">Forget where I have been</button></div>` : ""}
+  ${!open.length && !s.kept.length && !s.been.length ? html`<p class="none">A page opens in a tile beside this. Keep the ones you come back to.</p>` : ""}`;
+});
+const go = (url) => app.web.open(url).catch((e) => say(e.message));
+on("sent", "#go", (f, e) => { e.preventDefault(); const t = f.elements.to.value; if (t.trim()) go(address(t)); set({ q: null }); f.elements.to.value = ""; });
+on("input", "#go input", (i) => set({ q: i.value || null }));
+on("click", "[data-url]", (b) => go(b.dataset.url));
+on("click", "[data-close]", (b) => app.web.close(b.dataset.close));
+app.web.on((t) => { for (const x of t) if (!x.seen) app.do("visit", { url: x.url, title: x.title }); });
+</script>

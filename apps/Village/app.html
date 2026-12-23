@@ -16,7 +16,7 @@ function counts(s) {
 actions({
   read: {
     glance: { about: "Is anyone stuck, and how many do what", args: {}, run: (s) => `${answer(s)}. ${counts(s)}` },
-    who: { about: "Everyone in one state, with what each is doing", args: { state: "text?: stuck, working, waiting, checks, shipped, done, failed, cutoff, stopped" }, run: (s, a) => s.workers.filter((w) => !a.state || w.state === a.state).map((w) => ({ title: w.title, project: w.place, state: w.state, says: w.says, doing: w.doing })) },
+    who: { about: "Everyone in one state, with what each is doing", args: { state: "text?: stuck, working, waiting, checks, shipped, done, failed, cutoff, stopped" }, run: (s, a) => s.workers.filter((w) => !a.state || w.state === a.state).map((w) => ({ id: w.id, at: when(w.lastAt), title: w.title, project: w.place, state: w.state, says: w.says, doing: w.doing })) },
   },
 });
 </script>
@@ -82,7 +82,7 @@ view((s, ui) => {
       ${stuck.map((w) => html`<div><b>${w.title}</b>: ${w.says.charAt(0).toLowerCase() + w.says.slice(1)}</div>`)}
       <div class="soft">${counts({ workers: shown }) || "No agent has worked in the last hour."}</div></div>
     <div class="places">${[...places].map(([p, l]) => html`<section class="place" key="p-${p}"><h2>${p === "main" ? "Main" : p}</h2><div class="scene">${hut(l.some((w) => w.state === "working"))}${l.map((w) => person(w, ui))}</div></section>`)}</div>
-    ${hidden.length || ui.all ? html`<div class="key"><button class="bare" set="${{ all: !ui.all }}">${ui.all ? "Only the last hour" : `${many(hidden.length, "more", "more")} ended over an hour ago`}</button></div>` : ""}
+    ${hidden.length || ui.all ? html`<div class="key"><button class="bare" style="margin-left:-8px" set="${{ all: !ui.all }}">${ui.all ? "Only the last hour" : `${many(hidden.length, "more", "more")} ended over an hour ago`}</button></div>` : ""}
     ${o ? html`<div pop="#w${o.id}" close="${{ open: null }}" key="pop"><h1>${o.title}</h1>
       <div class="st ${o.state}">${o.says}</div>${o.sure ? "" : html`<small>It has said nothing about it since, so this may be out of date.</small>`}
       <dl>${o.doing ? html`<dt>${ENDED.includes(o.state) ? "Last step" : "Doing"}</dt><dd>${o.doing}</dd>` : ""}

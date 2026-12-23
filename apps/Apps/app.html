@@ -1,0 +1,42 @@
+<!doctype html>
+<script type="application/json" id="app">
+{"name":"Apps","about":"Every app here: what it says now, what runs while it is closed, and the switches","state":"box:apps","icon":"M4 6h16M4 12h16M4 18h10M18 18h.01"}
+</script>
+<script id="actions">
+const works = (a) => a.background.clock.length + a.background.follow.length > 0;
+actions({ read: {
+  glance: { about: "How many apps there are and what runs", args: {}, run: (s) => { const on = s.apps.filter((a) => a.on); return `${s.apps.length} apps. ${on.length ? `${on.map((a) => a.name).join(", ")} run${on.length > 1 ? "" : "s"} while closed` : "None runs while closed"}`; } },
+  each: { about: "Every app with what it says of itself, its switch and what it did last", args: {}, run: (s) => s.apps.map((a) => ({ name: a.name, says: a.glance ?? a.about, runsWhileClosed: works(a) ? (a.on ? "on" : "off") : "never", last: a.last })) },
+} });
+</script>
+<style>
+.app{padding:11px 0;border-top:1px solid var(--rule)}.app:first-child{border-top:0}
+.head{display:flex;gap:12px;align-items:flex-start}
+.open{all:unset;cursor:pointer;display:flex;gap:12px;flex:1;min-width:0;border-radius:6px}
+.open svg{width:22px;height:22px;flex:none;margin-top:1px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.open b{font-weight:600}.open:hover b{text-decoration:underline;text-underline-offset:3px}.open:focus-visible{outline:2px solid currentColor}
+.open div{min-width:0}.says{color:var(--soft);overflow-wrap:anywhere}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#3f8f5f;margin-left:7px;vertical-align:1px}
+.sw{appearance:none;width:36px;height:21px;border-radius:99px;background:color-mix(in srgb,var(--fg) 22%,var(--bg));position:relative;cursor:pointer;flex:none;margin:1px 0 0;transition:background .12s}
+.sw::after{content:"";position:absolute;width:17px;height:17px;left:2px;top:2px;border-radius:50%;background:#fff;transition:left .12s}.sw:checked{background:#3f8f5f}.sw:checked::after{left:17px}
+.more{margin:7px 0 0 34px;font-size:12.5px;color:var(--soft);display:grid;gap:4px}.more label{display:inline-flex;gap:7px;align-items:center;color:var(--fg)}
+.more .bad{color:var(--red)}.more .row{gap:4px 16px}.more input[type=number]{width:66px;padding:1px 6px}.more button{font-size:12.5px;padding:1px 8px}
+</style>
+<script>
+const every = (e) => e.replace(/^1([mhd])$/, "$1").replace(/^(\d*)([smhd])$/, (_, n, u) => `every ${n ? n + " " : ""}${{ s: "seconds", m: "minute", h: "hour", d: "day" }[u]}${n && u !== "s" ? "s" : ""}`);
+const by = (w) => (w === "carl" ? "you" : w === "agent" ? "the agent" : w === "clock" ? "the clock" : w.replace(/^app:/, ""));
+view((s, ui) => {
+  const on = s.apps.filter((a) => a.on), mb = s.apps.reduce((n, a) => n + a.memoryMB, 0);
+  return html`<h1>${on.length ? `${on.map((a) => a.name).join(" and ")} run${on.length > 1 ? "" : "s"} while closed` : "Nothing runs while closed"}</h1>
+  <p class="soft">${mb ? `${mb} MB in use by apps now.` : "No app takes any memory on the box now."} No app asks an AI by itself.</p>
+  ${s.apps.filter((a) => a.id !== app.page).map((a) => { const bg = works(a), wide = ui.more === a.id; return html`<div class="app" key="${a.id}"><div class="head">
+      <button class="open" data-open="${a.name}"><svg viewBox="0 0 24 24"><path d="${a.icon ?? "M5 5h14v14H5z"}"/></svg><div><b>${a.name}</b>${a.on || a.kind === "process" && a.process ? html`<span class="dot" title="Running"></span>` : ""}<div class="says">${a.error ?? a.glance ?? a.about}</div></div></button>
+      ${bg ? html`<input type="checkbox" class="sw" role="switch" aria-label="${a.name} runs while closed" title="Runs while closed" name="on" do="switch" with="${{ app: a.id }}" ${a.on ? raw("checked") : ""}>` : ""}</div>
+    ${!bg && a.kind === "process" && a.process ? html`<div class="more"><div>Its program runs while a window shows it, ${a.memoryMB} MB. <button do="stop" with="${{ app: a.id }}">Stop it now</button></div></div>` : ""}${bg ? html`<div class="more"><div>${[...a.background.clock.map((c) => `${every(c.every)}: ${c.about ?? c.do}`), ...a.background.follow.map((f) => `when ${f.app} changes: ${f.about ?? f.do}`)].map((t) => t.charAt(0).toUpperCase() + t.slice(1)).join(". ")}${a.on ? "" : ". Off"}</div>
+      ${a.uses.map((u) => html`<div><label><input type="checkbox" name="on" do="allow" with="${{ app: a.id, use: u.name }}" ${u.allowed ? raw("checked") : ""}> may use ${u.name}</label></div>`)}
+      ${a.last ? html`<div class="${a.last.ok ? "" : "bad"}">${fmtTime(a.last.at)}, ${by(a.last.who)}: ${a.last.ok ? a.last.said || a.last.action : a.last.said}</div>` : ""}
+      ${wide ? html`<div class="row"><span>${a.ranHour} of <input type="number" name="perHour" min="1" max="2000" value="${a.perHour}" do="limit" with="${{ app: a.id }}"> actions this hour</span><span>${a.memoryMB} of <input type="number" name="memoryMB" min="96" max="512" value="${a.memoryCap}" do="limit" with="${{ app: a.id }}"> MB</span>${a.process ? html`<button do="stop" with="${{ app: a.id }}">Stop it now</button>` : ""}</div>` : ""}
+      <div><button class="bare" style="margin-left:-8px" set="${{ more: wide ? null : a.id }}">${wide ? "Less" : "Limits"}</button></div></div>` : ""}</div>`; })}`;
+});
+on("click", "[data-open]", (b) => app.open(`app:${b.dataset.open}`).catch((e) => say(e.message)));
+</script>

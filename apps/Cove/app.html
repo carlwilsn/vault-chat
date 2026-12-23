@@ -1,0 +1,150 @@
+<!doctype html>
+<script type="application/json" id="app">
+{"name":"Cove","about":"A small village by the sea that lives on while you are away; an hour here is a day there","state":"cove.json","background":{"clock":[{"every":"10m","do":"live","about":"writes down what happened"}]},"icon":"M3 19q3-2 6 0t6 0t6 0M5 15v-5l5-4 5 4v5M18 6a2 2 0 1 0 .01 0"}
+</script>
+<script id="actions">
+// The world goes in steps of ten minutes of its day; a step takes 25 seconds of ours, so a day there is an hour here.
+// What happens in a step depends only on the world and the step's number: lived a minute at a time or caught up at once
+// after a week away, it is the same world. So while it is closed it need not run at all.
+const STEP = 25000, DAY = 144, MOST = 100000;
+const roll = (n, k) => { let t = Math.imul(n ^ (k * 0x9e3779b1), 0x6d2b79f5) + 0x3c6ef372; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const hour = (n) => ((n % DAY) + DAY) % DAY / 6, dayOf = (n) => Math.floor(n / DAY);
+const WEATHER = ["clear", "clear", "clear", "clouds", "clouds", "rain", "snow"], weather = (n) => WEATHER[Math.floor(roll(dayOf(n), 77) * 7)];
+const JOBS = { gardener: ["garden", "weeding the garden"], fisher: ["dock", "fishing off the dock"], builder: ["woods", "cutting wood"], cook: ["square", "cooking for everyone"], painter: ["hill", "painting the bay"], keeper: ["lighthouse", "minding the lamp"] };
+const PLANS = ["bench", "swing", "greenhouse", "bridge", "library", "lighthouse", "bandstand", "boathouse", "observatory"];
+const person = (name, job, i) => ({ id: name.toLowerCase().replace(/\W/g, ""), name, job, at: `home`, doing: "asleep", until: 0, energy: 80, food: 70, company: 60, friends: {}, late: (i * 7) % 12 });
+// Some pairs hit it off in days, some take weeks, a few never do.
+const bond = (a, b) => 10 + Math.round(roll([...[a.id, b.id].sort().join()].reduce((n, c) => (n * 31 + c.charCodeAt(0)) | 0, 7), 3) ** 1.6 * 260), close = (s, p) => Object.entries(p.friends).map(([id, v]) => [s.people.find((x) => x.id === id), v]).filter(([x, v]) => x && v >= bond(p, x)).sort((x, y) => y[1] - x[1]).map(([x]) => x.name);
+const tell = (s, text) => { s.diary.push({ n: s.n, text }); if (s.diary.length > 120) s.diary.splice(0, 20); };
+const list = (l) => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l.at(-1)}`, an = (w) => `${/^[aeiou]/i.test(w) ? "an" : "a"} ${w}`;
+function step(s) {
+  const n = ++s.n, h = hour(n), w = weather(n), wet = w === "rain" || w === "snow", has = (k) => s.built.some((b) => b.what === k);
+  if (n % DAY === 0 && w === "snow" && weather(n - 1) !== "snow" && roll(n, 9) < 0.5) tell(s, "Snow in the night");
+  if (n % DAY === 30 && w === "rain" && !s.plan && s.built.length > 2 && roll(n, 8) < 0.5) { const b = s.built[Math.floor(roll(n, 11) * s.built.length)]; s.plan = { what: b.what, again: true, done: 0, need: 25, hands: {} }; tell(s, `The storm took part of the ${b.what}`); }
+  s.people.forEach((p, i) => {
+    const r = (k) => roll(n * 31 + i, k), night = h < 6 + p.late / 12 || h >= 21.5 + p.late / 12;
+    p.energy = Math.max(0, Math.min(100, p.energy + (p.doing === "asleep" ? 2 : -0.8))); p.food = Math.max(0, p.food - 0.75); p.company = Math.max(0, p.company - 0.45);
+    if (p.doing === "asleep" ? night && p.energy < 100 || p.energy < 60 : n < p.until && !night) return work(s, p, r, wet);
+    const go = (at, doing, len) => { p.at = at; p.doing = doing; p.until = n + len; };
+    if (night || p.energy < 12) go("home", "asleep", 1);
+    else if (p.food < 40 && s.food > 0) { s.food--; p.food = Math.min(100, p.food + 50); go(h > 17 ? "square" : "home", h < 10 ? "having breakfast" : h > 17 ? "having supper" : "having lunch", 3); }
+    else if (p.food < 25) go(wet ? "garden" : "dock", "looking for something to eat", 6);
+    else if (p.company < 35 || h > 18) { const f = Object.entries(p.friends).sort((a, b) => b[1] - a[1])[0]; go(has("bandstand") && h > 19 && r(2) < 0.5 ? "bandstand" : "square", h > 18 ? "by the fire" : f && r(1) < 0.7 ? `looking for ${s.people.find((x) => x.id === f[0])?.name ?? "company"}` : "out for a chat", 5); }
+    else if (s.plan && (p.job === "builder" || r(3) < 0.3) && s.wood > 0 && !wet) go("site", `building the ${s.plan.what}`, 9);
+    else if (wet && r(4) < 0.4) go(has("library") ? "library" : "home", has("library") ? "reading in the library" : "mending nets indoors", 6);
+    else if (r(5) < 0.12 && s.built.length) { const b = s.built[Math.floor(r(6) * s.built.length)]; go(b.what, `at the ${b.what}`, 4); }
+    else { const [at, doing] = JOBS[p.job] ?? ["hill", "walking on the hill"]; go(at === "lighthouse" && !has("lighthouse") ? "hill" : at, at === "lighthouse" && !has("lighthouse") ? "watching the sea" : doing, 8); }
+    work(s, p, r, wet);
+  });
+  // Whoever is out together talks.
+  for (let i = 0; i < s.people.length; i++) for (let j = i + 1; j < s.people.length; j++) {
+    const a = s.people[i], b = s.people[j];
+    if (a.at === "home" || a.at !== b.at || roll(n, i * 17 + j + 400) > 0.35) continue;
+    const was = a.friends[b.id] ?? 0; if (was < 999) a.friends[b.id] = b.friends[a.id] = was + 1; a.company = Math.min(100, a.company + 6); b.company = Math.min(100, b.company + 6);
+    if (was < 999 && was + 1 === bond(a, b)) tell(s, `${a.name} and ${b.name} have become friends`); else if (was + 1 === bond(a, b) * 2 + 60) tell(s, `${a.name} and ${b.name} are hard to keep apart`);
+  }
+  if (!s.plan && s.wood >= 14 && h > 8 && h < 9) { const what = s.wishes.shift() ?? PLANS.find((p) => !s.built.some((b) => b.what === p)); if (what) { s.plan = { what, done: 0, need: 60 + s.built.length * 10, hands: {} }; tell(s, `They started on ${an(what)}`); } }
+  if (s.food <= 0 && n % DAY === 60) tell(s, "The larder is empty, so everyone went out for food");
+  if (s.people.length < 9 && s.built.length >= (s.people.length - 4) * 2 && n % DAY === 70) { const name = ["Ines", "Tomas", "Wren", "Olu", "Pia"].find((x) => !s.people.some((p) => p.name === x)); if (name) { s.people.push(person(name, ["keeper", "gardener", "fisher", "painter", "cook"][s.people.length % 5], s.people.length)); tell(s, `${name} came by boat and stayed`); } }
+}
+const CATCH = ["a fish as long as an arm", "an old boot", "a bottle with a letter in it", "nothing all day and did not mind", "a crab, and let it go"];
+function work(s, p, r, wet) {
+  if (p.at === "dock" && p.job === "fisher" && r(20) < 0.002) tell(s, `${p.name} caught ${CATCH[Math.floor(r(21) * CATCH.length)]}`);
+  if (p.at === "hill" && p.job === "painter" && r(22) < 0.001) { const o = s.people[Math.floor(r(23) * s.people.length)]; tell(s, `${p.name} finished a painting of ${o === p ? "the bay" : s.built.length && r(24) < 0.5 ? `the ${s.built[Math.floor(r(25) * s.built.length)].what}` : o.name}`); }
+  if (p.at === "garden") s.food = Math.min(60, s.food + 0.09); else if (p.at === "dock" && !wet) s.food = Math.min(60, s.food + (r(7) < 0.1 ? 1 : 0));
+  else if (p.at === "woods") s.wood = Math.min(60, s.wood + 0.16);
+  else if (p.at === "square" && p.job === "cook" && p.doing.startsWith("cooking")) s.food = Math.min(60, s.food + 0.05);
+  else if (p.at === "site" && s.plan) {
+    s.wood = Math.max(0, s.wood - 0.2); s.plan.done++; s.plan.hands[p.name] = 1;
+    if (s.plan.done >= s.plan.need) { const { what, hands, again } = s.plan; if (!again) s.built.push({ what, n: s.n }); s.plan = null; tell(s, `${list(Object.keys(hands))} ${again ? "mended" : "finished"} the ${what}`); for (const q of s.people) if (q.at === "site") (q.at = what), (q.doing = `trying out the ${what}`), (q.until = s.n + 5); }
+  }
+}
+const stepAt = (now) => Math.floor(now / STEP) - 71000000;
+/** The world as it is at this moment. */
+function live(s, now) { const to = stepAt(now); if (to - s.n > MOST) s.n = to - MOST; while (s.n < to) step(s); return s; }
+const who = (s, word) => { const p = s.people.find((x) => x.id === String(word).toLowerCase() || x.name.toLowerCase() === String(word).toLowerCase()); if (!p) throw new Error(`nobody here is called ${word}. There is ${list(s.people.map((x) => x.name))}`); return p; };
+actions({
+  fresh: () => ({ n: stepAt(Date.now()) - DAY * 2, food: 20, wood: 6, people: [["Ada", "gardener"], ["Bo", "fisher"], ["Cleo", "builder"], ["Dev", "cook"], ["Emi", "painter"]].map(([n, j], i) => person(n, j, i)), built: [], plan: null, wishes: [], diary: [] }),
+  do: {
+    live: { about: "Bring the world up to now and write it down", args: {}, run(s, a, c) { const k = s.diary.at(-1)?.n ?? 0; live(s, c.now); return s.diary.filter((d) => d.n > k).map((d) => d.text).slice(-3).join(". "); } },
+    wish: { about: "Ask them to build something next; any one thing", args: { what: "text: like treehouse" }, run(s, a, c) { live(s, c.now); const w = a.what.trim().toLowerCase().replace(/^(an?|the) /, "").slice(0, 24); if (!w) return; if (s.wishes.includes(w)) throw new Error(`they already mean to build ${an(w)}`); s.wishes.push(w); tell(s, `Someone asked for ${an(w)}`); return `${s.plan ? `After the ${s.plan.what}, ` : ""}${an(w)} it is`; } },
+    gift: { about: "Give someone something", args: { to: "text: who", what: "text" }, run(s, a, c) { live(s, c.now); const p = who(s, a.to); p.company = Math.min(100, p.company + 30); p.food = Math.min(100, p.food + 10); p.energy = Math.min(100, p.energy + 10); tell(s, `${p.name} was given ${a.what.trim().slice(0, 40)}`); } },
+    invite: { about: "Bring someone new to live here", args: { name: "text", job: `text?: ${Object.keys(JOBS).join(", ")}` }, run(s, a, c) { live(s, c.now); if (s.people.length >= 14) throw new Error("there is no room for more than 14"); const n = a.name.trim().slice(0, 14); if (s.people.some((p) => p.name.toLowerCase() === n.toLowerCase())) throw new Error(`there is a ${n} here already`); if (a.job && !JOBS[a.job]) throw new Error(`the jobs are ${Object.keys(JOBS).join(", ")}`); s.people.push(person(n, a.job ?? "painter", s.people.length)); tell(s, `${n} moved in`); } },
+    job: { about: "Give someone another job", args: { name: "text", job: `text: ${Object.keys(JOBS).join(", ")}` }, run(s, a, c) { live(s, c.now); if (!JOBS[a.job]) throw new Error(`the jobs are ${Object.keys(JOBS).join(", ")}`); const p = who(s, a.name); p.job = a.job; p.until = 0; tell(s, `${p.name} is ${an(a.job)} now`); } },
+  },
+  read: {
+    now: { about: "Everyone, where they are and how they feel, the stores, what is being built", args: {}, run(s, a, c) { live(s, c.now); return { hour: Math.floor(hour(s.n)), weather: weather(s.n), food: Math.round(s.food), wood: Math.round(s.wood), building: s.plan && `${s.plan.what}, ${Math.round((s.plan.done / s.plan.need) * 100)}%`, built: s.built.map((b) => b.what), people: s.people.map((p) => ({ name: p.name, job: p.job, doing: p.doing, energy: Math.round(p.energy), food: Math.round(p.food), company: Math.round(p.company) })) }; } },
+    diary: { about: "What happened, last first", args: {}, run(s, a, c) { live(s, c.now); return s.diary.slice(-30).reverse().map((d) => d.text); } },
+    glance: { about: "The last thing that happened", args: {}, run(s, a, c) { live(s, c.now); return s.diary.at(-1)?.text ?? "A quiet day"; } },
+  },
+});
+</script>
+<style>
+#app{padding:0 0 16px}
+#scene{display:block;height:290px;width:100%;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+#scene svg{display:block;height:290px;min-width:100%;font:500 12px var(--vc-font)}
+.sky{transition:fill 4s}.ink{fill:none;stroke:var(--i);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.fill{stroke:var(--i);stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+.guy{cursor:pointer;transition:transform 5s cubic-bezier(.4,0,.6,1)}.guy text{fill:var(--i);text-anchor:middle}.guy:hover .hit{fill:#8882}
+.lab{fill:var(--i);opacity:.62;text-anchor:middle;font-weight:400}
+.bob{animation:bob 1.7s ease-in-out infinite}@keyframes bob{50%{transform:translateY(-1.6px)}}
+.fall{animation:fall 2.4s linear infinite}@keyframes fall{from{transform:translateY(-40px)}to{transform:translateY(0)}}
+.fire{animation:bob .5s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+.under{padding:14px 18px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:4px 34px}.under h1{grid-column:1/-1}.under p{grid-column:1/-1}
+.diary{list-style:none;margin:0 0 0;padding:0}@media(max-width:560px){.diary{margin-top:14px}}.diary li{padding:4px 0;display:flex;gap:12px}.diary small{flex:none;width:84px}
+.guys>button{all:unset;cursor:pointer;display:flex;gap:10px;padding:4px 0;width:100%}.guys>button:hover b{text-decoration:underline;text-underline-offset:3px}.guys b{width:52px;flex:none;font-weight:600}
+form.row{margin:10px 0 0}
+.bars{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;align-items:center;margin:10px 0}.bars i{height:5px;border-radius:3px;background:linear-gradient(to right,var(--fg) var(--v),var(--rule) var(--v))}
+</style>
+<script>
+const X = { woods: 60, hill: 165, garden: 275, square: 560, site: 745, dock: 1010 }, HOMES = [345, 405, 465, 640, 695, 505, 312, 612, 435];
+const slot = (i) => [835, 125, 905, 225, 790, 95, 870, 940, 200, 520][i % 10];
+const xOf = (s, at, i) => at === "home" ? HOMES[i % 9] : X[at] ?? slot(s.built.findIndex((b) => b.what === at));
+const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t)), css = (c) => `rgb(${c.join(",")})`;
+const clear = (h) => Math.max(0, Math.min(1, Math.min((h - 5) / 2, (21 - h) / 2)));
+const HUT = (x, lit, i) => html`<g transform="translate(${x} 200)"><path class="fill" fill="var(--g)" d="M-19 0v-24l19-15 19 15V0z"/><path class="ink" d="M-24-20L0-39l24 19"/><path class="fill" fill="${lit ? "#f3c14f" : "none"}" d="M-6-18h12v9H-6z"/></g>`;
+const THING = {
+  bench: "M-14 0v-9h28V0M-14-9v-9h28v9", swing: "M-14 0l5-34h18l5 34M-4-34v24h8v-24", greenhouse: "M-20 0v-16l20-14 20 14V0zM-20-16h40M0-30V0M-10 0v-23M10 0v-23", bridge: "M-26 0q26-30 52 0M-26-10q26-30 52 0M-13-17v9M0-25v10M13-17v9",
+  library: "M-22 0v-28h44V0zM-26-28L0-42l26 14zM-12 0v-22M0 0v-22M12 0v-22", lighthouse: "M-9 0l4-52h10l4 52zM-7-52h14v-9H-7zM-7-61L0-68l7 7M-7-18H8M-6-34H6", bandstand: "M-20 0v-6h40V0M-16-6v-20M16-6v-20M-21-26h42L0-40z", boathouse: "M-20 0v-20L0-32l20 12V0M-11 0v-13h22V0", observatory: "M-16 0v-18h32V0zM-16-18a16 16 0 0 1 32 0M4-31l12-9",
+};
+const guy = (p, i, x, k) => { const hue = [150, 215, 20, 45, 280, 340, 190, 95, 250][i % 9]; return html`<g key="${p.id}" class="guy" data-guy="${p.id}" style="transform:translate(${x}px,200px);opacity:${p.doing === "asleep" ? 0 : 1};pointer-events:${p.doing === "asleep" ? "none" : "auto"}"><rect class="hit" x="-17" y="-42" width="34" height="62" rx="6" fill="transparent"/><g class="bob" style="animation-delay:${-i * 0.37}s"><path class="ink" d="M-3-9V0M3-9V0"/><path class="fill" fill="hsl(${hue} 45% 62%)" d="M-6-9v-8q0-5 6-5t6 5v8z"/><circle class="fill" fill="#fff" cx="0" cy="-28" r="5.5"/></g><text y="${15 + (k % 2) * 13}">${p.name}</text></g>`; };
+const POND = (h) => html`<path fill="color-mix(in srgb,#4f8fc0 ${Math.round(35 + 45 * clear(h))}%,#18263a)" d="M960 203q12-4 24 0t24 0t24 0t24 0t24 0t24 0V290H960z"/>`;
+let world = null;
+view((s0, ui) => {
+  const s = (world = live(structuredClone(s0), Date.now())), h = hour(s.n), l = clear(h), w = weather(s.n), dusk = Math.max(0, 1 - Math.abs(h - 6) / 1.6, 1 - Math.abs(h - 20) / 1.6);
+  const sky = mix(mix([22, 28, 48], w === "clear" ? [196, 224, 243] : [206, 213, 220], l), [240, 176, 128], dusk * 0.5), dark = l < 0.45, ground = w === "snow" ? mix([92, 100, 122], [243, 246, 249], l) : mix([38, 52, 52], [205, 217, 184], l);
+  const k = {}, spot = s.people.map((p, i) => { const n = (k[p.at === "home" ? `h${i}` : p.at] = (k[p.at === "home" ? `h${i}` : p.at] ?? -1) + 1); return [xOf(s, p.at, i) + (p.at === "home" ? 0 : [0, 24, -24, 48, -48, 72, -72, 96, -96][n] ?? 0) + (p.at === "dock" ? -34 : 0), n]; });
+  const o = s.people.find((p) => p.id === ui.who), t = ((h - 6 + 24) % 24) / 12, sun = t < 1, a = (sun ? t : t - 1) * Math.PI;
+  const since = ui.seen && s.diary.filter((d) => d.n > ui.seen), clock = `${Math.floor(h) % 12 || 12} ${h < 12 ? "am" : "pm"}`;
+  const ago = (n) => (dayOf(n) === dayOf(s.n) ? "today" : dayOf(s.n) - dayOf(n) === 1 ? "yesterday" : `${dayOf(s.n) - dayOf(n)} days ago`);
+  return html`<div id="scene"><svg viewBox="0 0 1080 290" preserveAspectRatio="xMidYMid slice" style="--i:${dark ? "#dfe5ee" : "#2b2f36"};--g:${css(mix(ground, dark ? [20, 26, 40] : [255, 255, 255], 0.45))}">
+    <rect class="sky" width="1080" height="290" fill="${css(sky)}"/>
+    ${dark && w === "clear" ? raw([...Array(40)].map((_, i) => `<circle cx="${roll(i, 5) * 1080}" cy="${roll(i, 6) * 130}" r="${0.6 + roll(i, 7)}" fill="#fff" opacity=".7"/>`).join("")) : ""}
+    ${w === "clear" || w === "clouds" ? html`<circle cx="${540 - Math.cos(a) * 470}" cy="${170 - Math.sin(a) * 135}" r="${sun ? 17 : 12}" fill="${sun ? "#f6c453" : "#e9edf5"}"/>` : ""}
+    ${w !== "clear" ? raw([[180, 60], [430, 38], [720, 66], [930, 42]].map(([x, y]) => `<path fill="${dark ? "#4a566c" : "#fff"}" opacity=".85" d="M${x} ${y}h74a14 14 0 0 0-5-27a22 22 0 0 0-41-6a17 17 0 0 0-28 12a11 11 0 0 0 0 21z"/>`).join("")) : ""}
+    <path fill="${css(mix(ground, sky, 0.35))}" d="M0 200V150q90-46 190-34t210 84zM620 200q120-60 250-34t210 34z"/>
+    <path fill="${css(ground)}" d="M0 200H1080V290H0z"/>${POND(h)}
+    <path class="ink" d="M0 200H960"/>
+    ${raw([30, 52, 80, 100].map((x, i) => `<path class="ink" d="M${x} 200v-12M${x - 12} 188h24l-12-${26 + (i % 2) * 9}z"/>`).join(""))}
+    <path class="ink" d="M${X.garden - 24} 200q3-9 0-14M${X.garden - 12} 200q3-9 0-14M${X.garden} 200q3-9 0-14M${X.garden + 12} 200q3-9 0-14M${X.garden + 24} 200q3-9 0-14"/>
+    <path class="ink" d="M948 200h74M960 200v22M984 200v22M1008 200v22"/>
+    ${s.people.map((p, i) => HUT(HOMES[i % 9], !(p.doing === "asleep") && p.at === "home" && l < 0.8, i))}
+    <g transform="translate(${X.square} 200)"><path class="ink" d="M-10 0l20-6M-10-6L10 0"/>${h > 17 || h < 1 ? raw('<path class="fire" fill="#ee8a35" d="M-6-5q-3-9 4-17q1 6 5 8q4 4 1 9z"/>') : ""}</g>
+    ${s.built.map((b, i) => html`<g transform="translate(${slot(i)} 200)"><path class="fill" fill="var(--g)" d="${THING[b.what] ?? "M-17 0v-22h34V0zM-20-22L0-36l20 14z"}"/><text class="lab" y="${i % 2 ? 41 : 28}">${b.what}</text></g>`)}
+    ${s.plan ? html`<g transform="translate(${X.site} 200)"><path class="ink" stroke-dasharray="3 4" d="${THING[s.plan.what] ?? "M-17 0v-22h34V0zM-20-22L0-36l20 14z"}"/><text class="lab" y="41">${s.plan.what}, ${Math.round((s.plan.done / s.plan.need) * 100)}%</text></g>` : ""}
+    ${s.people.map((p, i) => guy(p, i, ...spot[i]))}
+    ${w === "rain" || w === "snow" ? raw(`<g class="fall" style="animation-duration:${w === "rain" ? 0.5 : 4}s">${[...Array(90)].map((_, i) => { const x = roll(i, 1) * 1080, y = (i % 9) * 40 - 40 + roll(i, 2) * 6; return w === "rain" ? `<path d="M${x} ${y}l-2 9" stroke="${dark ? "#9fb6d0" : "#6f8aa5"}" opacity=".6"/>` : `<circle cx="${x}" cy="${y}" r="1.7" fill="#fff"/>`; }).join("")}</g>`) : ""}
+  </svg></div>
+  <div class="under"><h1>${s.diary.at(-1)?.text ?? "A quiet day"}</h1><p class="soft">${clock} there, ${{ clear: "clear", clouds: "cloudy", rain: "raining", snow: "snowing" }[w]}. Food ${Math.round(s.food)}, wood ${Math.round(s.wood)}.${s.wishes.length ? ` Asked for: ${list(s.wishes)}.` : ""}</p>
+    <div class="guys">${s.people.map((p) => html`<button key="${p.id}" id="g-${p.id}" set="${{ who: p.id }}"><b>${p.name}</b><span class="soft">${p.doing}</span></button>`)}
+      <form do="wish" class="row"><input name="what" placeholder="Ask them to build something" class="grow" required maxlength="24"><button>Ask</button></form></div>
+    <ul class="diary">${s.diary.slice(-(ui.long ? 60 : 9)).reverse().map((d) => html`<li><small>${ago(d.n)}</small><span>${d.text}</span></li>`)}</ul>
+  </div>
+  ${o ? html`<div pop="#g-${o.id}" close="${{ who: null }}" key="pop"><h1>${o.name}</h1><div class="soft">${an(o.job).replace(/^a/, "A")}, ${o.doing}</div>
+    <div class="bars">${[["Rest", o.energy], ["Food", o.food], ["Company", o.company]].map(([n, v]) => html`<span>${n}</span><i style="--v:${Math.round(v)}%"></i>`)}</div>
+    ${close(s, o).length ? html`<p>Friends with ${list(close(s, o))}</p>` : ""}
+    <form do="gift" with="${{ to: o.id }}" class="row"><input name="what" placeholder="Give ${o.name} something" class="grow" required maxlength="40"><button>Give</button></form></div>` : ""}`;
+});
+on("click", "[data-guy]", (g) => set({ who: g.dataset.guy }));
+every(5000, () => set({}));
+</script>

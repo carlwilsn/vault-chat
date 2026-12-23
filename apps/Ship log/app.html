@@ -1,0 +1,28 @@
+<!doctype html>
+<script type="application/json" id="app">
+{"name":"Ship log","about":"Puts each finished piece of work in the calendar, on the hour it ended","state":"log.json","uses":["Village","Calendar"],"background":{"follow":[{"app":"Village","do":"collect","about":"puts finished work in the calendar"}]},"icon":"M4 17l2 3h12l2-3zM12 14V4M12 5l6 7h-6"}
+</script>
+<script id="actions">
+actions({
+  fresh: () => ({ shipped: [] }),
+  do: {
+    collect: { about: "Look in the Village for work that shipped or finished, and put what is new in the Calendar", args: {}, async run(s, a, c) {
+      const had = new Set(s.shipped.map((x) => x.id)), got = [];
+      for (const state of ["shipped", "done"]) for (const w of await c.use("Village").read("who", { state })) if (!had.has(w.id)) got.push(w);
+      for (const w of got) {
+        s.shipped.push({ id: w.id, title: w.title, project: w.project, at: w.at });
+        c.use("Calendar").do("add", { title: w.title, start: w.at, notes: `${w.project}: ${w.says}`, color: "seagreen" });
+      }
+      s.shipped = s.shipped.slice(-500);
+      return got.length ? `${got.length} put in the calendar: ${got.map((w) => w.title).join(", ")}` : "";
+    } },
+    drop: { about: "Take one off the log (its event stays in the calendar)", args: { id: "text" }, run(s, a) { s.shipped = s.shipped.filter((x) => x.id !== a.id); } },
+  },
+  read: { glance: { about: "The last piece of work", args: {}, run: (s) => { const l = [...s.shipped].sort((a, b) => (a.at < b.at ? 1 : -1))[0]; return l ? `${s.shipped.length} logged. Last: ${l.title}` : "Nothing logged yet"; } } },
+});
+</script>
+<script>
+const at = (t) => new Date(t).getTime();
+view((s) => { const l = [...s.shipped].sort((a, b) => at(b.at) - at(a.at)), days = [...new Set(l.map((x) => x.at.slice(0, 10)))]; return html`<div class="row"><h1 class="grow">Finished work</h1><button do="collect">Look now</button></div>
+  ${l.length ? days.map((d) => html`<h2>${fmtDay(at(`${d}T12:00`))}</h2><ul class="list">${l.filter((x) => x.at.startsWith(d)).map((x) => html`<li key="${x.id}"><span class="soft num" style="width:68px">${fmtTime(at(x.at))}</span><span class="grow">${x.title}</span><small>${x.project}</small></li>`)}</ul>`) : html`<p class="none">Nothing yet. Work that ends in the Village goes in the Calendar from here.</p>`}`; });
+</script>

@@ -1,0 +1,32 @@
+// The noun of the apps in the vault (server/apps/host.ts): the agent sees what each is and says, does what Carl can do
+// in it by the same actions, opens one on his screen, and makes one. A page itself it writes and edits with its file
+// tools: `.apps/<Name>/app.html`.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { AppHost } from "../apps/host";
+import type { ActResult, Noun } from "./index";
+
+const app = { type: "string", description: "its name" };
+const obj = (properties: Record<string, unknown>, required: string[]) => ({ type: "object", properties, required, additionalProperties: false });
+const say = async (f: () => unknown): Promise<ActResult> => {
+  try { const r = await f(); return { ok: true, text: typeof r === "string" ? r : r == null ? "Done." : JSON.stringify(r) }; }
+  catch (e) { return { ok: false, text: String((e as Error)?.message ?? e) }; }
+};
+export function appsNoun(host: AppHost): Noun {
+  return {
+    id: "apps",
+    name: "Apps",
+    state: { apps: { description: "the vault's apps: what each is, whether its background part is on, what it did last. What one can do: action about", read: () => host.list().map((a) => ({ name: a.name, about: a.about, file: a.file, runsWhileClosed: a.on, open: a.open > 0, last: a.last, ...(a.error ? { error: a.error } : {}) })) } },
+    actions: {
+      about: { description: "what an app keeps and does: its actions with their args", readOnly: true, args: obj({ app }, ["app"]), run: (a) => say(() => host.describe(String(a.app))) },
+      do: { description: "one of an app's actions, as Carl's click does it (see about). file: a file of Carl's the app opens, instead of its own", args: obj({ app, action: { type: "string" }, args: { type: "object" }, file: { type: "string" } }, ["app", "action"]), run: (a) => say(async () => (await host.act(String(a.app), typeof a.file === "string" ? a.file : null, String(a.action), a.args ?? {}, { who: "agent" })).result) },
+      undo: { description: "take back the last thing you did in an app (Carl's changes since stay)", args: obj({ app }, ["app"]), run: (a) => say(async () => `${(await host.undo(String(a.app), null, null, "agent")).undone.action} was taken back`) },
+      open: { description: "show an app, or a file in the app that opens it, on Carl's screen beside what is open. Only when he asks to see it", args: obj({ app, file: { type: "string" } }, []), run: (a) => say(async () => (await host.show(a.file ? { file: String(a.file) } : { app: String(a.app) })).shown ? "It is on his screen." : Promise.reject(new Error("No window is open to show it."))) },
+      guide: { description: "how to write an app; read it once before writing or changing a page", readOnly: true, run: () => say(() => readFileSync(join(import.meta.dirname, "../apps/GUIDE.md"), "utf8")) },
+      make: { description: "a new app's folder; then write its app.html (see guide), then check", args: obj({ name: { type: "string" }, about: { type: "string" } }, ["name", "about"]), run: (a) => say(() => `${host.make(String(a.name), String(a.about)).app} is there; write it whole.`) },
+      check: { description: "whether an app is sound: its declaration, its actions, and what a window that shows it said", readOnly: true, args: obj({ app }, ["app"]), run: (a) => say(async () => { const r = await host.check(String(a.app)); if (!r.ok) throw new Error(r.problems.join("\n")); return `Sound. Actions: ${r.actions.join(", ")}.${r.seen ? "" : " No window shows it, so its look is not checked."}`; }) },
+      background: { description: "switch what an app does while closed on or off. On only when Carl asks", args: obj({ app, on: { type: "boolean" } }, ["app", "on"]), run: (a) => say(() => (host.set(String(a.app), { on: a.on === true }), `${String(a.app)} ${a.on === true ? "runs" : "does nothing"} while closed.`)) },
+    },
+    watch: (fn) => host.onList(fn),
+  };
+}
