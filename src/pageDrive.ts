@@ -4,7 +4,7 @@
 // send a chat message then (src/liveBridge.ts), since a message to a chat is Carl's.
 import { useEffect, type RefObject } from "react";
 import { useStore } from "./store";
-import { answerOf, driverJs, seenOf, type DriveOp } from "./webDrive";
+import { answerOf, framedJs, seenOf, type DriveOp } from "./webDrive";
 import { registerWebPane } from "./webPane";
 
 const DRIVEN = "data-vc-driven";
@@ -17,7 +17,10 @@ export function usePageDrive(frame: RefObject<HTMLIFrameElement | null>, path: s
     const asked = new Map<string, (d: { answer?: unknown; need?: unknown }) => void>();
     const on = (e: MessageEvent) => {
       const id = (e.data as { vcDriven?: unknown } | null)?.vcDriven;
-      if (typeof id === "string" && e.source === frame.current?.contentWindow) asked.get(id)?.(e.data);
+      if (e.source !== frame.current?.contentWindow) return;
+      if (typeof id === "string") asked.get(id)?.(e.data);
+      const over = e.data as { vcOver?: unknown; vcHand?: unknown } | null;
+      if (over?.vcOver === 1 || over?.vcHand === 1) frame.current?.removeAttribute(DRIVEN);
     };
     window.addEventListener("message", on);
     const ask = (op: unknown, js?: string) =>
@@ -39,12 +42,13 @@ export function usePageDrive(frame: RefObject<HTMLIFrameElement | null>, path: s
       }
       let d = await ask(op);
       // A page not driven yet (or loaded again since) has no script: it comes with the step.
-      if (d.need) d = await ask(op, driverJs());
+      if (d.need) d = await ask(op, framedJs());
       const a = answerOf(d.answer);
       if (!a) throw new Error("the page did not answer the step");
       // Its own code may still be answering the last click; his own hand ends it at once.
       if (a.took) f?.removeAttribute(DRIVEN);
-      else if (op.op === "release") still = setTimeout(() => f?.removeAttribute(DRIVEN), 1000);
+      // (A routine goes on: so does the agent's hand, until the page says it is over.)
+      else if (op.op === "release" && !a.still) still = setTimeout(() => f?.removeAttribute(DRIVEN), 1000);
       return a;
     };
     const read = async (settled?: boolean) => {

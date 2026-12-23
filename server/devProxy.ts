@@ -29,7 +29,7 @@ import { delimiter, join } from "node:path";
 import { authorize, phoneToken } from "./auth";
 import { PAGE_SNAP_BRIDGE } from "../src/pageSnap";
 import { inputRecorderJs } from "../src/pageInput";
-import { driverJs, HAND_JS } from "../src/webDrive";
+import { framedJs, HAND_JS, PAGE_DRIVE_BRIDGE } from "../src/webDrive";
 
 // ---------------------------------------------------------------- which ports are the agent's
 
@@ -182,7 +182,7 @@ export const FRAME_PAGE_LIMITS = { text: 8000, errors: 20, failed: 30 } as const
  *  origin (frame-ancestors says so); ancestorOrigins names which. */
 export function frameScript(origins: string[] = APP_ORIGINS): string {
   const L = FRAME_PAGE_LIMITS;
-  return `<script>(function(){try{if(window.top===window||window.parent!==window.top)return;var A=${JSON.stringify(origins)},o=location.ancestorOrigins&&location.ancestorOrigins[0],T=o&&A.indexOf(o)>=0?[o]:A,P=window.parent,last="";function post(m){for(var i=0;i<T.length;i++)try{P.postMessage(m,T[i])}catch(e){}}function say(){var u=location.href,t=document.title||"";if(u+" "+t===last)return;last=u+" "+t;post({vcFrame:${JSON.stringify(FRAME_MESSAGE)},url:u,title:t});page()}` +
+  return `<script>(function(){try{if(window.top===window||window.parent!==window.top)return;window.__vcPane=1;var A=${JSON.stringify(origins)},o=location.ancestorOrigins&&location.ancestorOrigins[0],T=o&&A.indexOf(o)>=0?[o]:A,P=window.parent,last="";function post(m){for(var i=0;i<T.length;i++)try{P.postMessage(m,T[i])}catch(e){}}function say(){var u=location.href,t=document.title||"";if(u+" "+t===last)return;last=u+" "+t;post({vcFrame:${JSON.stringify(FRAME_MESSAGE)},url:u,title:t});page()}` +
     // What the page shows: errors, failed requests and its text, sent when something changed, at most every 2 s.
     `var E=[],F=[],pt=0,pl=0,ps="",W=window,ST=W.setTimeout,C=W.console;function now(){return Date.now()}function clip(x,n){x=String(x);return x.length>n?x.slice(0,n)+"\\u2026":x}function str(a){try{if(a&&a.stack)return String(a.stack);if(a&&a.message)return String(a.message);if(a&&typeof a==="object")return JSON.stringify(a)}catch(e){}return String(a)}function abs(u){try{return new URL(u,location.href).href}catch(e){return String(u)}}function err(m){m=clip(m,400);if(E.length&&E[E.length-1]===m)return;E.push(m);if(E.length>${L.errors})E.shift();page()}function fail(st,u,how){u=clip(abs(u),300);for(var i=0;i<F.length;i++)if(F[i].url===u&&F[i].status===st)return;var f={status:st,url:u};if(how)f.how=how;F.push(f);if(F.length>${L.failed})F.shift();page()}` +
     `function text(){var b=document.body;if(!b)return "";var x=String(b.innerText||b.textContent||"").replace(/[ \\t\\u00a0]+/g," ").replace(/ *\\n\\s*/g,"\\n").trim();return x}function send(){pt=0;pl=now();var x=text(),m={vcFrame:${JSON.stringify(FRAME_PAGE_MESSAGE)},url:location.href,title:document.title||"",text:clip(x,${L.text}),textLength:x.length,errors:E.slice(),failed:F.slice()},j=JSON.stringify(m);if(j===ps)return;ps=j;post(m)}function page(){if(pt||!ST)return;pt=ST(send,Math.max(600,2000-(now()-pl)))}` +
@@ -191,10 +191,10 @@ export function frameScript(origins: string[] = APP_ORIGINS): string {
     `var X=W.XMLHttpRequest&&W.XMLHttpRequest.prototype;if(X){var xo=X.open,xs=X.send;X.open=function(m,u){this.__vc=[m,u];return xo.apply(this,arguments)};X.send=function(){var x=this;try{x.addEventListener("loadend",function(){if(x.status===0||x.status>=400)fail(x.status,x.responseURL||x.__vc&&x.__vc[1]||"",x.__vc&&x.__vc[0]||"GET")})}catch(e){}return xs.apply(this,arguments)}}` +
     `if(W.PerformanceObserver)try{new PerformanceObserver(function(l){l.getEntries().forEach(function(n){if(n.responseStatus>=400&&n.initiatorType!=="fetch"&&n.initiatorType!=="xmlhttprequest")fail(n.responseStatus,n.name,n.initiatorType)})}).observe({type:"resource",buffered:true})}catch(e){}` +
     `["pushState","replaceState"].forEach(function(k){var f=history[k];history[k]=function(){var r=f.apply(this,arguments);setTimeout(say,0);return r}});addEventListener("popstate",say);addEventListener("hashchange",say);addEventListener("DOMContentLoaded",function(){say();page();var h=document.querySelector("head");if(h&&W.MutationObserver)new MutationObserver(say).observe(h,{subtree:true,childList:true,characterData:true});if(document.body&&W.MutationObserver)new MutationObserver(page).observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true})});addEventListener("load",function(){say();page()});` +
-    // The agent's steps in it (src/webDrive.ts, the script public pages get), asked by the app's window alone.
-    `var D=${driverJs()};addEventListener("message",function(e){var q=e.data&&e.data.vcDrive;if(!q||e.source!==P||T.indexOf(e.origin)<0||!q.op||typeof q.op!=="object")return;e.stopImmediatePropagation();post({vcFrame:${JSON.stringify(FRAME_DRIVE_MESSAGE)},url:location.href,id:String(q.id),answer:D(q.op)})},true);${HAND_JS("post")}` +
+    // The agent's steps in it (src/webDrive.ts), asked by the app's window alone. (A frame this page nests has PAGE_DRIVE_BRIDGE, for this page.)
+    `var D=(function(up){return ${framedJs()}})(post);addEventListener("message",function(e){var q=e.data&&e.data.vcDrive;if(!q||e.source!==P||T.indexOf(e.origin)<0||!q.op||typeof q.op!=="object")return;e.stopImmediatePropagation();D(q.op).then(function(a){if(W.__vcDrive)W.__vcDrive.over=function(){post({vcOver:1})};post({vcFrame:${JSON.stringify(FRAME_DRIVE_MESSAGE)},url:location.href,id:String(q.id),answer:JSON.stringify(a)})})},true);${HAND_JS("post")}` +
     // What Carl does in it (src/pageInput.ts, the recorder vault pages have): his clicks, picks, typing, keys and drags.
-    `${inputRecorderJs(`function(rec){post({vcFrame:${JSON.stringify(FRAME_INPUT_MESSAGE)},url:location.href,input:rec})}`)};say()}catch(e){}})();</script>${PAGE_SNAP_BRIDGE}`;
+    `${inputRecorderJs(`function(rec){post({vcFrame:${JSON.stringify(FRAME_INPUT_MESSAGE)},url:location.href,input:rec})}`)};say()}catch(e){}})();</script>${PAGE_SNAP_BRIDGE}${PAGE_DRIVE_BRIDGE}`;
 }
 
 /** A page's HTML with FRAME_SCRIPT in its head (after <head>, else after the doctype / <html>, else first). */

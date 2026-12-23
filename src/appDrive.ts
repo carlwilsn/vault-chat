@@ -15,7 +15,7 @@
 // AskUser), what is said as him (the composer, Ask's and voice's boxes, steering a task), and his keys and sign-in.
 import type { EditorView } from "@codemirror/view";
 import { hit, type ShortcutId } from "./shortcuts";
-import { APP_ELEMENTS_MAX, driverJs, seenOf, type DriveOp } from "./webDrive";
+import { APP_ELEMENTS_MAX, driverJs, routeJs, seenOf, type DriveOp } from "./webDrive";
 import type { WebPageSeen } from "./layoutTypes";
 import type { WebPaneHandle } from "./webPane";
 
@@ -35,7 +35,7 @@ const COMPOSER = '[data-el="composer"],[data-el="composer-fallback"]';
 
 /** Why the agent may not act on this element, or null. dragging: passing over, or a drop. */
 export function refuse(el: Element | null, dragging = false): string | null {
-  if (!dragging && el?.tagName === "IFRAME") return "that is a page in a frame, with its own refs: webPage with its pane (left / right) or tile; a page shown in a chat: open it in a pane first";
+  if (!dragging && el?.tagName === "IFRAME") return "that is a page in a frame that does not answer the agent here: a web page is driven by its own pane (left / right) or tile";
   for (let e: Element | null = el; e; e = e.parentElement ?? ((e.getRootNode() as ShadowRoot).host || null)) {
     if (e.matches(COMPOSER)) return "the composer is Carl's: the agent never types, sends or changes anything there";
     const offer = e.getAttribute("data-offer");
@@ -184,8 +184,15 @@ function install(run: (op: unknown) => string): Driver {
 }
 let refused: string | null = null;
 
+/** One step in this window or in a frame of it (an app, a page in a note or a chat: ROUTE_JS). */
+let route: ((op: unknown) => Promise<Record<string, unknown>>) | null = null;
+function drive(op: DriveOp & { hold?: string }): Promise<Record<string, unknown>> {
+  route ??= (new Function("own", `return (${routeJs()})(own)`) as (own: unknown) => NonNullable<typeof route>)(Object.assign(driveOwn, { src: driverJs() }));
+  return route(op);
+}
+
 /** One step in this window, his focus and selection as they were when it is over. */
-async function drive(op: DriveOp & { hold?: string }): Promise<Record<string, unknown>> {
+async function driveOwn(op: DriveOp & { hold?: string }): Promise<Record<string, unknown>> {
   const w = win();
   editor ??= (await import("@codemirror/view")).EditorView;
   // From source text: the page's script is one string wherever it runs.

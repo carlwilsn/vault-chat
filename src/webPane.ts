@@ -198,7 +198,7 @@ export async function webPageAct(what: WebPageDo | WebDriveDo, side?: PaneSide |
  *  far it glides: src/webDrive.ts point). */
 export const POINT_MS = 150;
 
-export type DriveArgs = { ref?: unknown; text?: unknown; value?: unknown; enter?: unknown; by?: unknown; x?: unknown; y?: unknown; to?: unknown; key?: unknown; times?: unknown; speed?: unknown; ms?: unknown; steps?: unknown };
+export type DriveArgs = { ref?: unknown; text?: unknown; value?: unknown; enter?: unknown; by?: unknown; x?: unknown; y?: unknown; to?: unknown; key?: unknown; times?: unknown; speed?: unknown; ms?: unknown; steps?: unknown; keys?: unknown; wait?: unknown; code?: unknown; goal?: unknown };
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** Carl's own click or key in the page ended the run. */
@@ -267,7 +267,8 @@ async function runSteps(h: WebPaneHandle, steps: WebStep[], many: boolean): Prom
     }
   }
   await h.drive!({ op: "release" }).catch(() => undefined);
-  const seen = await h.read!(true).then(() => "", (e: unknown) => ` (the page could not be read afterwards: ${e instanceof Error ? e.message : String(e)})`);
+  // (Only a word to a routine: nothing to settle, so the answer comes at once.)
+  const seen = await h.read!(steps.some((s) => s.do !== "tell")).then(() => "", (e: unknown) => ` (the page could not be read afterwards: ${e instanceof Error ? e.message : String(e)})`);
   const done = many ? did.map((d, i) => `${i + 1}. ${d}`).join("; ") : (did[0] ?? "");
   if (failed) return { ok: false, error: `${failed}${many ? `. ${done ? `Done before it: ${done}` : "Nothing ran before it"}; the ${it} now is in ${h.what ? "app.page" : "panes[].page"}` : ""}${seen}` };
   return { ok: true, note: `${done}${seen}` };
@@ -352,6 +353,22 @@ async function runStep(h: WebPaneHandle, s: WebStep, hold: string, until: number
       }
       return `${last || stepText(s)}${s.times > 1 ? ` x${s.times}` : ""}`;
     }
+    case "hold": {
+      const t = Date.now();
+      await send({ op: "keys", keys: s.keys, ms: s.ms });
+      // The page lifts them itself; Carl's hand is heard meanwhile.
+      while (s.wait && Date.now() - t < s.ms) {
+        await sleep(Math.min(200, Math.max(0, s.ms - (Date.now() - t))));
+        await send({ op: "keep" });
+      }
+      return s.wait ? `held ${stepText(s).slice(5)}` : `holding ${stepText(s).slice(5)}`;
+    }
+    case "routine":
+      return String((await send({ op: "routine", code: s.code, ms: s.ms, ...(s.goal !== undefined ? { goal: s.goal } : {}), ...(s.ref ? { ref: s.ref } : {}) })).did);
+    case "tell":
+      return String((await send({ op: "tell", goal: s.goal })).did);
+    case "stop":
+      return String((await send({ op: "stop" })).did);
     case "scroll":
       if (s.ref) await glide({ ref: s.ref });
       return String((await send({ op: "scroll", ...(s.ref ? { ref: s.ref } : {}), ...(s.by !== undefined ? { by: s.by } : {}) })).did ?? "scrolled");

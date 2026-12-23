@@ -11,7 +11,16 @@
 // vault-chat's own window is driven by the same script (st.app, set by src/appDrive.ts): there his focus is in the same
 // document, so for the length of a run every focus() is virtual, and some controls refuse the agent (st.app.refuse).
 //
-// Not reached: the clipboard, a native select's open list, browser shortcuts, :focus styling, frames inside the page.
+// Frames inside the page: one that carries PAGE_DRIVE_BRIDGE (an app, a page in a note or a chat, a vault or dev page, a
+// frame such a page writes itself) runs the same script, and ROUTE_JS passes a step on to it, at any depth: its refs read
+// "e5.e12", its points are translated, and keys go to the frame the agent last clicked in. A frame answers its own parent
+// window only, and nothing is passed up but answers.
+// Not reached: the clipboard, a native select's open list, browser shortcuts, :focus styling, a frame with no bridge
+// (another site's), and any frame of a public page (web_embed_eval's answer can't wait for one).
+//
+// Between the agent's decisions (a game, anything that does not wait) a routine acts: a short program of the agent's that
+// runs in the frame, once a drawn frame, and presses keys, looks and reads (routine below). Only in a frame, which is
+// sandboxed or the agent's own: never in a public page, where Carl is signed in, nor in the app's window.
 //
 // Carl takes over with a click or a key of his own in the page: every step carries the run's id (hold), and after his
 // input the script refuses that run's steps.
@@ -40,6 +49,15 @@ export type DriveOp =
   | { op: "caretEnd" }
   /** Does the page show this text. */
   | { op: "has"; text: string }
+  /** Keys down together, up again after ms by the page's own clock (each key's own; pressed again: from now). */
+  | { op: "keys"; keys: string[]; ms: number }
+  /** A program that acts every drawn frame, until ms after the agent's last word to it (routine, tell). */
+  | { op: "routine"; code: string; ms: number; goal?: unknown; ref?: string }
+  | { op: "tell"; goal: unknown }
+  | { op: "stop" }
+  /** ROUTE_JS's own questions: the frames shown, and the frame at a spot with the point in it. */
+  | { op: "frames" }
+  | ({ op: "frame" } & Spot)
   /** Nothing, but the run goes on (a wait): Carl's input is heard, the sign stays. release: the run is over. */
   | { op: "keep" }
   | { op: "release" }
@@ -124,7 +142,7 @@ function label(el) {
   return "";
 }
 function line(el) {
-  var r = role(el), s = ref(el) + " " + r, n = label(el);
+  var r = role(el), s = (o.pre || "") + ref(el) + " " + r, n = label(el);
   if (n) s += ' "' + n.replace(/"/g, "'") + '"';
   var tag = el.tagName.toLowerCase();
   if (r === "link") { var h = el.getAttribute("href") || ""; try { var u = new URL(h, location.href); h = u.origin === location.origin ? u.pathname + u.search + u.hash : u.href; } catch (e) {} if (h && h !== "#") s += " -> " + sq(h, 80); }
@@ -146,7 +164,7 @@ function read() {
   var text = d.body ? String(d.body.innerText || "").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim() : "";
   return { url: location.href, title: d.title, text: text.slice(0, TEXT_MAX), textLength: text.length,
     elements: els.slice(0, ELEMENTS_MAX).map(line), elementCount: els.length,
-    view: { width: innerWidth, height: innerHeight }, scroll: { y: Math.round(scrollY), max: Math.max(0, Math.round(((d.scrollingElement || d.documentElement || {}).scrollHeight || 0) - innerHeight)) } };
+    routine: routineNow(), view: { width: innerWidth, height: innerHeight }, scroll: { y: Math.round(scrollY), max: Math.max(0, Math.round(((d.scrollingElement || d.documentElement || {}).scrollHeight || 0) - innerHeight)) } };
 }
 // The app's window is many panels, each scrolled on its own, and popups over them: what is on top now comes first.
 function onTop(el, r) {
@@ -283,10 +301,10 @@ function held(id) {
     }
   }
   // (Also called by the app when he clicks or types in a frame of its window.)
-  st.take = function () { if (st.hold) { st.took = st.hold; release("You have it"); } };
+  st.take = function () { if (st.hold) { st.took = st.hold; if (st.run) endRoutine("Carl took over (his own click or key in the page)"); release("You have it"); } };
   sign("Claude is using this " + (st.app ? "window" : "page") + " \u00b7 click or type to take over");
   clearTimeout(st.idle);
-  st.idle = setTimeout(function () { release(); }, 6000);
+  st.idle = setTimeout(function () { if (!st.run) release(); }, 6000);
 }
 function sign(t) {
   var s = st.sign;
@@ -302,6 +320,7 @@ function sign(t) {
 }
 function release(say) {
   clearTimeout(st.idle);
+  liftAll();
   // Cut off in a drag: the page hears it end, dropping nothing.
   var b = st.btn, c = st.cursor;
   st.hold = null; st.btn = null;
@@ -404,6 +423,7 @@ function down(at, count) {
   capture();
   var el = at.hit;
   may(el);
+  if (el.tagName === "IFRAME") throw new Error("that is a frame with a page of its own, which can't be reached from here");
   if (el.closest && el.closest(":disabled")) throw new Error(said(el.closest(":disabled")) + " can't be clicked: it is disabled");
   st.btn = { hit: el };
   pulse();
@@ -582,6 +602,93 @@ function key(combo) {
   mods.reverse().forEach(function (x) { el.dispatchEvent(new KeyboardEvent("keyup", { key: x, code: x + "Left", bubbles: true, cancelable: true, composed: true, view: w })); });
   return did;
 }
+// Keys held down: each lifts at its own time, on what it was pressed on; the last one repeats, as a keyboard's does.
+var MODS = { Control: 1, Shift: 1, Alt: 1, Meta: 1 };
+function step1(f) { var s = w.__vcAgentStep; w.__vcAgentStep = 1; try { return f(); } finally { w.__vcAgentStep = s || 0; } }
+function modsNow() { var m = {}; (st.keys || []).forEach(function (h) { if (MODS[h.k]) m[h.k] = 1; }); return m; }
+function heldInit(k, m) { var i = keyInit(k.length === 1 && m.Shift ? k.toUpperCase() : k, m); if (MODS[k]) { i.code = k + "Left"; i.keyCode = i.which = { Control: 17, Shift: 16, Alt: 18, Meta: 91 }[k]; } return i; }
+function keyDown(k, ms) {
+  st.keys = st.keys || [];
+  var h = st.keys.find(function (x) { return x.k === k; });
+  if (!h) {
+    var el = active(); may(el);
+    h = { k: k, el: el }; st.keys.push(h);
+    var send = function (again) {
+      var m = modsNow(), i = heldInit(k, m), to = h.el.isConnected ? h.el : active();
+      i.repeat = !!again;
+      var no = st.app && st.app.refuseKey(i); if (no) { lift(k); throw new Error(no); }
+      if (to.dispatchEvent(new KeyboardEvent("keydown", i)) && !MODS[k]) byDefault(active(), i.key, m, m.Control || m.Meta || m.Alt);
+    };
+    step1(function () { send(false); });
+    if (!MODS[k]) { clearInterval(st.rep); clearTimeout(st.repT); st.repT = setTimeout(function () { st.rep = setInterval(function () { if ((st.keys || []).indexOf(h) < 0) return clearInterval(st.rep); step1(function () { send(true); }); }, 33); }, 400); }
+  }
+  clearTimeout(h.t);
+  if (ms) h.t = setTimeout(function () { lift(k); }, ms);
+}
+function lift(k) {
+  var i = (st.keys || []).findIndex(function (x) { return x.k === k; }); if (i < 0) return;
+  var h = st.keys.splice(i, 1)[0]; clearTimeout(h.t);
+  if (!st.keys.some(function (x) { return !MODS[x.k]; })) { clearInterval(st.rep); clearTimeout(st.repT); }
+  step1(function () { (h.el.isConnected ? h.el : active()).dispatchEvent(new KeyboardEvent("keyup", heldInit(k, modsNow()))); });
+}
+function liftAll() { (st.keys || []).slice().forEach(function (h) { lift(h.k); }); }
+
+// A routine: the agent's program, called once a drawn frame with io, until it says it is done, it fails, ms after the
+// agent's last word, or Carl's own click or key. The model decides (the program and its goal), the program carries it out.
+//   io.goal  what the agent told it last      io.t  ms since it began      io.say(x)  what the agent reads (page.routine)
+//   io.hold("ArrowUp", "Shift")  exactly these keys are down from now on (none: all up)      io.tap(key)
+//   io.move(x, y)  io.down()  io.up()  the pointer, in the page's view      io.pixels(canvas or its selector)  ImageData
+//   io.readings  what the page offers to be read live (window.vcReadings: its own functions)      io.done(why)
+function routineNow() { var r = st.run || st.ran; return r ? { on: r === st.run, ms: Math.round((r.end || performance.now()) - r.from), frames: r.n, said: r.said, ended: r.why } : undefined; }
+function endRoutine(why) {
+  var r = st.run; if (!r) return;
+  st.run = null; st.ran = r; r.why = why; r.end = performance.now(); clearTimeout(r.t); cancelAnimationFrame(r.id);
+  liftAll(); if (st.btn && st.cursor) step1(function () { var c = st.cursor; up({ x: c.x, y: c.y, hit: topAt(c.x, c.y) || d.body }, 1); });
+  if (st.over) st.over();
+}
+function lease(r, ms) { clearTimeout(r.t); r.ms = ms; r.t = setTimeout(function () { endRoutine("no word from the agent for " + Math.round(ms / 1000) + " s"); release(); }, ms); }
+function routine(o) {
+  if (w === w.top || st.app) throw new Error("a routine runs in an app, a vault page or a dev server's page, not here");
+  endRoutine("another routine took its place");
+  var made = null, why = "", on = function (e) { why = (e.lineno ? "line " + e.lineno + ": " : "") + e.message; e.preventDefault(); e.stopImmediatePropagation(); };
+  // (As a script element: these pages' policy allows no eval.)
+  w.addEventListener("error", on, true);
+  w.__vcRoutine = function (f) { made = f; };
+  var s = d.createElement("script"); s.textContent = "__vcRoutine(function(io){" + o.code + "\n})"; d.documentElement.appendChild(s); s.remove();
+  w.removeEventListener("error", on, true); delete w.__vcRoutine;
+  if (!made) throw new Error("the routine is not a program: " + (why || "it did not load"));
+  var r = { from: performance.now(), n: 0, said: undefined }, ctx = {}, at = function (x, y) { return { x: x, y: y, hit: topAt(x, y) || d.body }; };
+  var io = { goal: o.goal, t: 0,
+    say: function (x) { r.said = x; },
+    done: function (y) { r.stop = "done" + (y ? ": " + y : ""); },
+    hold: function () { var ks = [].concat.apply([], arguments).filter(Boolean); (st.keys || []).slice().forEach(function (h) { if (ks.indexOf(h.k) < 0) lift(h.k); }); ks.forEach(function (k) { keyDown(k); }); },
+    tap: function (k) { step1(function () { key(k); }); },
+    move: function (x, y) { step1(function () { over(at(x, y), !!st.btn); }); cursorTo({ x: x, y: y }); },
+    down: function () { var c = cursor(); step1(function () { down(at(c.x, c.y), 1); }); },
+    up: function () { var c = cursor(); step1(function () { up(at(c.x, c.y), 1); }); },
+    pixels: function (c, x, y, W, H) { c = typeof c === "string" ? d.querySelector(c) : c || d.querySelector("canvas"); return c.getContext("2d").getImageData(x || 0, y || 0, W || c.width, H || c.height); },
+    get readings() { return w.vcReadings || {}; } };
+  r.io = io;
+  var tick = made.call(ctx, io);
+  if (typeof tick !== "function") throw new Error("the routine's code returns the function to call each frame: return () => { ... }");
+  st.run = r;
+  lease(r, o.ms);
+  (function go() {
+    r.id = requestAnimationFrame(function (now) {
+      if (st.run !== r) return;
+      io.t = now - r.from; r.n++;
+      try { tick(io); } catch (e) { r.stop = "it failed: " + String(e && e.message || e); }
+      if (r.stop) { endRoutine(r.stop); release(); } else go();
+    });
+  })();
+  return { did: "the routine runs, until " + Math.round(o.ms / 1000) + " s after your last word to it" };
+}
+function told(o) {
+  var r = st.run; if (!r) throw new Error("no routine runs here" + (st.ran ? " (it ended: " + st.ran.why + ")" : ""));
+  r.io.goal = o.goal; lease(r, r.ms);
+  return { did: "told the routine" };
+}
+
 // What a browser does by itself with a key the page let through: this script is the keyboard here, it binds nothing.
 function byDefault(el, k, m, mod) {
   var ed = el.isContentEditable, field = ed || text(el) || !!el.editContext || el.tagName === "INPUT" && /^(email|number)$/.test(el.type);
@@ -639,6 +746,17 @@ function write(c) {
   else insert(el, c);
 }
 
+// For ROUTE_JS. The point in the frame's own pixels (a frame drawn smaller has more of them than it takes up here).
+function frames() { return { frames: Array.prototype.slice.call(d.querySelectorAll("iframe")).filter(function (f) { var r = f.getBoundingClientRect(); return shown(f) && (!st.app || onTop(f, r)) && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; }).slice(0, 12).map(function (f) { return { ref: ref(f), title: sq(f.title, 80) }; }) }; }
+function frameAt(o) {
+  var f = o.ref ? find(o) : null, r;
+  if (f && f.tagName !== "IFRAME") return {};
+  if (f) { r = f.getBoundingClientRect(); if (r.top < 0 || r.bottom > innerHeight) f.scrollIntoView({ block: "center", behavior: "instant" }); r = f.getBoundingClientRect(); o = { x: (Math.max(0, r.left) + Math.min(innerWidth, r.right)) / 2, y: (Math.max(0, r.top) + Math.min(innerHeight, r.bottom)) / 2 }; }
+  else { f = topAt(o.x, o.y); if (!f || f.tagName !== "IFRAME") return {}; r = f.getBoundingClientRect(); }
+  if (f.parentElement) may(f.parentElement);
+  return { frame: ref(f), x: (o.x - r.left) * (f.offsetWidth / r.width) - f.clientLeft, y: (o.y - r.top) * (f.offsetHeight / r.height) - f.clientTop };
+}
+
 // The agent's cursor, so Carl watches it act: a dot in the app's accent that glides to where it acts and rings the
 // element, then fades when idle. Outside <body> (not in the page's text), pointer-events none (never in the way of his mouse).
 function cursor() {
@@ -671,7 +789,7 @@ function point(o) {
   if (r) { c.ring.style.left = (r.left - 3) + "px"; c.ring.style.top = (r.top - 3) + "px"; c.ring.style.width = (r.width + 2) + "px"; c.ring.style.height = (r.height + 2) + "px"; }
   // No ring around a point, nor around most of the page (an editor).
   c.ring.style.opacity = r && r.width * r.height < innerWidth * innerHeight / 3 ? "1" : "0";
-  return { pointed: at.el ? ref(at.el) : "", ms: ms, x: at.x, y: at.y };
+  return { pointed: at.el ? (o.pre || "") + ref(at.el) : "", ms: ms, x: at.x, y: at.y };
 }
 function pickStop() { if (st.stop) st.stop(); st.stop = null; }
 function pickStart() {
@@ -700,7 +818,7 @@ function pickStart() {
 function pickPoll() { var p = st.pick; if (!p) return st.stop ? { picking: true } : { picking: false }; st.pick = null; return p.cancelled ? { cancelled: true } : { picked: p }; }
 var out;
 try {
-  var acts = /^(click|type|scroll|over|down|up|drag|key|write|caretEnd|keep|has|point|where)$/.test(o.op);
+  var acts = /^(click|type|scroll|over|down|up|drag|key|keys|routine|tell|write|caretEnd|keep|has|point|where)$/.test(o.op);
   if (acts && o.hold) held(o.hold);
   if (acts && o.hold && st.took === o.hold) out = { took: true, error: "Carl took over (his own click or key in the page)" };
   else if (o.op === "read") out = read();
@@ -717,11 +835,17 @@ try {
       else { write(o.char); out = { did: "wrote" }; }
     } finally { w.__vcAgentStep = step || 0; }
   }
+  else if (o.op === "keys") { o.keys.forEach(function (k) { keyDown(k, o.ms); }); out = { did: "held" }; }
+  else if (o.op === "routine") out = routine(o);
+  else if (o.op === "tell") out = told(o);
+  else if (o.op === "stop") { if (!st.run) throw new Error("no routine runs here"); endRoutine("the agent stopped it"); out = { did: "stopped the routine" }; }
+  else if (o.op === "frames") out = frames();
+  else if (o.op === "frame") out = frameAt(o);
   else if (o.op === "over" || o.op === "drag") { var m = spot(o); over(m, o.op === "drag"); out = { did: said(m.el || m.hit) }; }
   else if (o.op === "caretEnd") { caretEnd(); out = { did: "caret at the end" }; }
   else if (o.op === "has") out = { has: sq(d.body ? d.body.innerText : "", 1e6).toLowerCase().indexOf(sq(o.text, 500).toLowerCase()) >= 0 };
   else if (o.op === "keep") out = { ok: true };
-  else if (o.op === "release") { release(); out = { ok: true }; }
+  else if (o.op === "release") { if (!st.run) release(); out = { ok: true, still: !!st.run }; }
   else if (o.op === "scroll") out = scroll(o);
   else if (o.op === "describe") out = { picked: describe(find(o)) };
   else if (o.op === "point") out = point(o);
@@ -740,13 +864,134 @@ export function driverJs(): string {
   return `function(o){${PAGE_JS.replace("__TEXT_MAX__", () => String(TEXT_MAX)).replace("__ELEMENTS_MAX__", () => String(ELEMENTS_MAX)).replace("__SECRET__", () => SECRET_FIELD_JS)}}`;
 }
 
+// The steps of a page with frames in it: the page's own go to D (the script above), one that lands in a frame goes to that
+// frame, which does the same for its own. up: how the page tells the window above it that Carl's hand was in a frame.
+const ROUTE_JS = String.raw`function R(D, up) {
+  var w = window, SRC = "(" + R.toString() + ")(" + (D.src || D.toString()) + ",up)", n = 0, kid = null, grip = null, used = [], reached = new WeakSet(), missed = new WeakMap();
+  async function own(o) { var a = await D(o); return typeof a === "string" ? JSON.parse(a) : a || {}; }
+  function st() { return w.__vcDrive || {}; }
+  function ask(f, op, js, ms) {
+    return new Promise(function (ok) {
+      var to = f && f.contentWindow, id = "f" + Math.random().toString(36).slice(2) + (++n);
+      if (!to) return ok(null);
+      function on(e) { var m = e.data; if (e.source !== to || !m || !(m.vcDriven === id || (m.vcFrame === "drive" && m.id === id))) return; e.stopImmediatePropagation(); end(m); }
+      function end(m) { clearTimeout(t); w.removeEventListener("message", on, true); ok(m); }
+      var t = setTimeout(function () { end(null); }, ms);
+      w.addEventListener("message", on, true);
+      to.postMessage({ vcDrive: js ? { id: id, op: op, js: js } : { id: id, op: op } }, "*");
+    });
+  }
+  // Null: nothing in the frame answers (another site's page, or one still loading).
+  async function send(f, op) {
+    var m;
+    if (!reached.has(f)) {
+      // (One that did not answer is not waited for again at every read.)
+      if (/^(read|has)$/.test(op.op) && performance.now() - (missed.get(f) || -1e9) < 10000) return null;
+      m = await ask(f, { op: "keep" }, null, 500);
+      if (!m) { missed.set(f, performance.now()); return null; }
+      reached.add(f);
+    }
+    m = await ask(f, op, null, 4000);
+    if (m && m.need) m = await ask(f, op, SRC, 4000);
+    if (!m) { reached.delete(f); return null; }
+    var a = m.answer; try { if (typeof a === "string") a = JSON.parse(a); } catch (e) { a = null; }
+    return a && typeof a === "object" ? a : null;
+  }
+  function box(f) { var r = f.getBoundingClientRect(); return { r: r, kx: f.offsetWidth / r.width, ky: f.offsetHeight / r.height }; }
+  function mark(f, on) { clearTimeout(f.__vcT); if (on) f.setAttribute("data-vc-driven", ""); else f.removeAttribute("data-vc-driven"); }
+  function refOf(f) { var s = st(); return s.refOf ? s.refOf.get(f) || "" : ""; }
+  function at(r) { var s = st(), f = s.byRef && s.byRef.get(r); if (!f || !f.isConnected || f.tagName !== "IFRAME") throw new Error("no frame " + r + " on the page now (read it again)"); return f; }
+  async function go(f, o, op) {
+    // The page above hears Carl too, and shows the sign's end.
+    if (o.hold) { var k = await own({ op: "keep", hold: o.hold }); if (k.took) return k; mark(f, true); if (used.indexOf(f) < 0) used.push(f); }
+    var a = await send(f, Object.assign({}, o, op, { pre: (o.pre || "") + refOf(f) + "." }));
+    if (!a) return { error: "the page in that frame does not answer (it is not one of vault-chat's, or it is still loading)" };
+    if (a.took) { if (st().take) st().take(); mark(f, false); }
+    if (!a.error && (o.op === "point" || o.op === "where") && typeof a.x === "number") { var b = box(f); a.x = (a.x + f.clientLeft) / b.kx + b.r.left; a.y = (a.y + f.clientTop) / b.ky + b.r.top; }
+    if (!a.error) {
+      if (/^(click|down|type|routine)$/.test(o.op)) kid = f;
+      if (o.op === "down") grip = f;
+    }
+    return a;
+  }
+  async function shownFrames() { var a = await own({ op: "frames" }); return (a.frames || []).map(function (x) { return { ref: x.ref, title: x.title, f: at(x.ref) }; }); }
+  // Carl's hand in a frame, and a routine that ended there: heard from that frame itself.
+  w.addEventListener("message", function (e) {
+    var m = e.data; if (!m || (m.vcHand !== 1 && m.vcOver !== 1)) return;
+    var f = used.find(function (x) { return x.contentWindow === e.source; });
+    if (!f && !Array.prototype.some.call(document.querySelectorAll("iframe"), function (x) { return x.contentWindow === e.source; })) return;
+    if (f) mark(f, false);
+    if (m.vcHand === 1) { if (st().take) st().take(); kid = grip = null; }
+    if (up) up(m.vcHand === 1 ? { vcHand: 1 } : { vcOver: 1 });
+  });
+  async function run(o) {
+    var dot = typeof o.ref === "string" ? o.ref.indexOf(".") : -1, a, b, i, fs;
+    if (kid && !kid.isConnected) kid = null;
+    if (grip && !grip.isConnected) grip = null;
+    if (dot > 0) return go(at(o.ref.slice(0, dot)), o, { ref: o.ref.slice(dot + 1) });
+    if (o.ref && /^(routine|scroll|keys|key)$/.test(o.op)) { var s = st(), fe = s.byRef && s.byRef.get(o.ref); if (fe && fe.tagName === "IFRAME") return go(fe, o, { ref: undefined }); }
+    // A press that began in a frame stays that frame's until the button is up, wherever the pointer goes.
+    if (grip && /^(over|drag|up)$/.test(o.op) && typeof o.x === "number") {
+      var g = grip; b = box(g);
+      if (o.op === "up") grip = null;
+      return go(g, o, { x: Math.max(0, Math.min(g.clientWidth - 1, (o.x - b.r.left) * b.kx - g.clientLeft)), y: Math.max(0, Math.min(g.clientHeight - 1, (o.y - b.r.top) * b.ky - g.clientTop)) });
+    }
+    if (/^(click|over|down|up|drag|point|where)$/.test(o.op) && (typeof o.x === "number" || o.ref)) {
+      a = await own({ op: "frame", ref: o.ref, x: o.x, y: o.y });
+      if (a.error) return a;
+      if (a.frame) return go(at(a.frame), o, { ref: undefined, x: a.x, y: a.y });
+    }
+    if (kid && /^(key|keys|write|caretEnd|routine|tell|stop)$/.test(o.op)) return go(kid, o, {});
+    if (kid && o.op === "scroll" && !o.ref) return go(kid, o, {});
+    if (o.op === "release") {
+      a = await own(o);
+      for (i = 0; i < used.length; i++) { b = used[i].isConnected ? await send(used[i], o) : null; if (b && b.still) a.still = true; else (function (f) { clearTimeout(f.__vcT); f.__vcT = setTimeout(function () { mark(f, false); }, 1000); })(used[i]); }
+      if (!a.still) used = [];
+      return a;
+    }
+    a = await own(o);
+    if (o.op === "keep" && kid && !a.took && o.hold) { b = await go(kid, o, {}); return b.took ? b : a; }
+    if (o.op === "read" && !a.error) {
+      fs = await shownFrames();
+      var got = await Promise.all(fs.map(function (x) { return send(x.f, { op: "read", pre: (o.pre || "") + x.ref + "." }); }));
+      fs.forEach(function (x, i) {
+        var r = got[i], name = (o.pre || "") + x.ref + " frame" + (x.title ? ' "' + x.title.replace(/"/g, "'") + '"' : "");
+        a.elements = a.elements || [];
+        if (!r || r.error) { a.elements.push(name + " (its page is not reached)"); return; }
+        a.elements.push(name + (r.view ? " (view " + r.view.width + " x " + r.view.height + ")" : ""));
+        a.elements = a.elements.concat(r.elements || []); a.elementCount = (a.elementCount || 0) + (r.elementCount || 0) + 1;
+        if (r.text) { a.text = (a.text || "") + "\n[in " + name + "]\n" + r.text; a.textLength = (a.textLength || 0) + (r.textLength || r.text.length); }
+        if (r.routine && (!a.routine || r.routine.on)) a.routine = Object.assign({ in: x.ref }, r.routine);
+      });
+      return a;
+    }
+    if (o.op === "has" && !a.has) { fs = await shownFrames(); for (i = 0; i < fs.length; i++) { b = await send(fs[i].f, o); if (b && b.has) return b; } return a; }
+    if (o.text !== undefined && a.error && /^nothing on the page reads/.test(a.error) && /^(click|type|over|down|up|point|where|describe)$/.test(o.op)) {
+      fs = await shownFrames();
+      for (i = 0; i < fs.length; i++) { b = await go(fs[i].f, Object.assign({}, o, { op: o.op }), {}); if (!b.error || !/^(nothing on the page reads|the page in that frame does not answer)/.test(b.error)) return b; }
+      return a;
+    }
+    if (!a.error && /^(click|down|type)$/.test(o.op)) kid = null;
+    return a;
+  }
+  return async function (o) { try { return await run(o); } catch (e) { return { error: String(e && e.message || e) }; } };
+}`;
+
+/** The steps of a page and of the frames in it, as an expression: (own, up) => (step) => a promise of its answer. Where
+ *  D is the page's own script or, in the app's window, what runs that (src/appDrive.ts). */
+export const routeJs = (): string => ROUTE_JS;
+/** What a frame is sent with its first step: the page's script and the way on into its own frames. "up" is the bridge's. */
+export const framedJs = (): string => `(${ROUTE_JS})(${driverJs()},up)`;
+
 /** Carl's own click or key in a frame of the app, told to the app (at most every 300 ms, nothing of what it was): it ends
  *  a run in the app's own window (src/appDrive.ts), which can't see into the frame. `post` sends the message up. */
 export const HAND_JS = (post: string) => `(function(){var n=0;["pointerdown","keydown"].forEach(function(t){addEventListener(t,function(e){var a=Date.now();if(e.isTrusted&&a-n>300){n=a;${post}({vcHand:1})}},true)})})();`;
 
-/** In a vault page's head (src/pageHead.ts): the app's steps, run only for the app's own window. The script comes with
- *  the first step the page has none for (need), so a page nobody drives carries only this. */
-export const PAGE_DRIVE_BRIDGE = `<script>(function(){var P=window.parent,D=null;if(P===window)return;addEventListener("message",function(e){var q=e.data&&e.data.vcDrive;if(!q||e.source!==P||!q.op||typeof q.op!=="object")return;e.stopImmediatePropagation();if(q.js)D=(0,eval)("("+q.js+")");P.postMessage({vcDriven:String(q.id),answer:D?D(q.op):null,need:!D},"*")},true);${HAND_JS('(function(m){P.postMessage(m,"*")})')}})();</script>`;
+/** In the head of every page of ours that a window shows in a frame (src/pageHead.ts, src/inlineHtml.ts, src/apps): the
+ *  steps, run only for the window it is in. The script comes with the first step the page has none for (need), so a page
+ *  nobody drives carries only this. A frame the page writes itself (srcdoc) gets the bridges too, this and the one before
+ *  it (PAGE_SNAP_BRIDGE), as it is added. The script is put in as a script element: these pages' policy has no eval. */
+export const PAGE_DRIVE_BRIDGE = `<script>(function(){var P=window.parent,D=null,me=document.currentScript,pre=me.previousElementSibling,X="</"+"script>",ME="<script data-vc-bridge>"+(pre&&pre.tagName==="SCRIPT"&&pre.textContent.indexOf("__vc_snap_result")>0?pre.textContent+X+"<script>":"")+me.textContent+X;function up(m){P.postMessage(m,"*")}function load(js){var s=document.createElement("script");window.__vcLoad=function(f){D=f(up)};s.textContent="__vcLoad(function(up){return "+js+"})";document.documentElement.appendChild(s);s.remove();delete window.__vcLoad;if(!D)try{D=(0,eval)("(function(up){return "+js+"})")(up)}catch(e){}}if(P!==window&&!window.__vcPane){addEventListener("message",function(e){var q=e.data&&e.data.vcDrive;if(!q||e.source!==P||!q.op||typeof q.op!=="object")return;e.stopImmediatePropagation();if(q.js){load(q.js)}var id=String(q.id);if(!D)return up({vcDriven:id,answer:null,need:true});Promise.resolve(D(q.op)).then(function(a){if(window.__vcDrive)window.__vcDrive.over=function(){up({vcOver:1})};up({vcDriven:id,answer:typeof a==="string"?a:JSON.stringify(a)})})},true);${HAND_JS("up")}}function give(f){var h=f.getAttribute&&f.getAttribute("srcdoc");if(h===null||h===undefined||h.indexOf("data-vc-bridge")>=0)return;var m=/^\\s*<!doctype[^>]*>/i.exec(h),i=m?m[0].length:0;f.setAttribute("srcdoc",h.slice(0,i)+ME+h.slice(i))}new MutationObserver(function(l){l.forEach(function(r){if(r.type==="attributes")return r.target.tagName==="IFRAME"&&give(r.target);r.addedNodes.forEach(function(x){if(x.nodeType!==1)return;if(x.tagName==="IFRAME")give(x);else if(x.firstElementChild)x.querySelectorAll("iframe[srcdoc]").forEach(give)})})}).observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:["srcdoc"]})})();</script>`;
 
 /** The script for one step, ready for web_embed_eval: an expression whose value is the step's answer as JSON text. */
 export function driveScript(op: DriveOp & { hold?: string }): string {
@@ -795,8 +1040,15 @@ export function seenOf(a: Record<string, unknown>, max = ELEMENTS_MAX): WebPageS
     ...(n(a.elementCount) > elements.length ? { elementCount: n(a.elementCount) } : {}),
     ...(n(vw.width) ? { view: { width: n(vw.width), height: n(vw.height) } } : {}),
     scroll: { y: n(sc.y), max: n(sc.max) },
+    ...(a.routine && typeof a.routine === "object" ? { routine: routineOf(a.routine as Record<string, unknown>) } : {}),
     at: new Date().toISOString(),
   };
+}
+
+/** A routine as the page says it is, bounded: what it said stays the program's own words (JSON). */
+function routineOf(r: Record<string, unknown>): NonNullable<WebPageSeen["routine"]> {
+  const said = r.said === undefined ? undefined : (JSON.stringify(r.said) ?? "");
+  return { on: r.on === true, ms: Math.max(0, Math.round(Number(r.ms) || 0)), frames: Math.max(0, Math.round(Number(r.frames) || 0)), ...(said !== undefined ? { said: said.length > 6000 ? str(said, 6000) : r.said } : {}), ...(r.ended ? { ended: str(r.ended, 300) } : {}), ...(typeof r.in === "string" ? { in: str(r.in, 40) } : {}) };
 }
 
 /** A picked element, bounded. `pane`: the pane's address, when the page's own is not an http(s) one. */
@@ -816,14 +1068,24 @@ export type WebStep =
   /** Typed key by key at the caret, at a person's pace (speed: characters a second); a spot is clicked first. */
   | ({ do: "write"; value: string; speed: number } & Spot)
   | { do: "press"; key: string; times: number }
+  /** Keys down together for ms; wait false: the next step runs meanwhile. */
+  | { do: "hold"; keys: string[]; ms: number; wait: boolean }
+  /** A program of the agent's in the page's frame (op routine); ref: the frame it runs in. */
+  | { do: "routine"; code: string; ms: number; goal?: unknown; ref?: string }
+  | { do: "tell"; goal: unknown }
+  | { do: "stop" }
   | { do: "scroll"; ref?: string; by?: number | "top" | "bottom" }
   /** ms, or until the page shows text (ms: how long at most). */
   | { do: "wait"; ms: number; text?: string };
 export type WebStepDo = WebStep["do"];
-export const WEB_STEP_DO: readonly WebStepDo[] = ["click", "doubleClick", "rightClick", "hover", "drag", "type", "write", "press", "scroll", "wait"];
+export const WEB_STEP_DO: readonly WebStepDo[] = ["click", "doubleClick", "rightClick", "hover", "drag", "type", "write", "press", "hold", "scroll", "wait", "routine", "tell", "stop"];
 /** A run's bounds: how many steps, and how long it may take (the box waits this long for the answer). */
 export const RUN_MAX = { steps: 60, ms: 90_000 } as const;
 const WRITE_SPEED = 20;
+/** A routine's code, and how long after the agent's last word it may go on. */
+export const ROUTINE_MAX = { code: 40_000, goal: 20_000, ms: 180_000 } as const;
+/** A ref, in a frame ("e5.e12") or not. */
+export const REF = /^e\d{1,6}(\.e\d{1,6}){0,5}$/;
 
 const KEY_NAMES: Record<string, string> = { ctrl: "Control", control: "Control", shift: "Shift", alt: "Alt", option: "Alt", cmd: "Meta", meta: "Meta", command: "Meta", esc: "Escape", escape: "Escape", enter: "Enter", return: "Enter", space: " ", tab: "Tab", backspace: "Backspace", delete: "Delete", del: "Delete", up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", arrowup: "ArrowUp", arrowdown: "ArrowDown", arrowleft: "ArrowLeft", arrowright: "ArrowRight", home: "Home", end: "End", pageup: "PageUp", pagedown: "PageDown", insert: "Insert" };
 /** "ctrl+enter" as the page script reads it ("Control+Enter"), or null: not a key. */
@@ -836,9 +1098,15 @@ export function keyName(raw: string): string | null {
   return named.join("+");
 }
 
+/** One key alone, a modifier too, as the page names it. */
+function oneKey(raw: string): string | null {
+  const m = KEY_NAMES[raw.trim().toLowerCase()];
+  return m ?? (raw.includes("+") && raw.length > 1 ? null : keyName(raw));
+}
+
 /** Where, from a step's arguments: undefined when none is given, a string when it is not one. */
 function spotOf(a: Record<string, unknown>, what: string): Spot | undefined | string {
-  if (a.ref !== undefined && !(typeof a.ref === "string" && /^e\d{1,6}$/.test(a.ref))) return 'ref is one the page read gave, like "e12"';
+  if (a.ref !== undefined && !(typeof a.ref === "string" && REF.test(a.ref))) return 'ref is one the page read gave, like "e12"';
   if (a.ref !== undefined) return { ref: a.ref as string };
   if (typeof a.text === "string" && a.text.trim()) return { text: a.text.trim().slice(0, 200) };
   if (a.text !== undefined) return `${what}'s text is what the element reads`;
@@ -859,6 +1127,22 @@ export function webStepOf(raw: unknown): WebStep | string {
     if (typeof times !== "number" || !Number.isInteger(times) || times < 1 || times > 50) return "press's times is 1 to 50";
     return { do: what, key, times };
   }
+  if (what === "hold") {
+    const keys = Array.isArray(a.keys) && a.keys.length && a.keys.length <= 6 ? a.keys.map((k) => (typeof k === "string" ? oneKey(k) : null)) : [];
+    if (!keys.length || keys.some((k) => !k)) return 'hold needs keys: 1 to 6 of them, each alone: ["ArrowUp", "Shift"]';
+    if (!(typeof a.ms === "number" && a.ms >= 10 && a.ms <= 20_000)) return "hold needs ms, 10 to 20000";
+    return { do: what, keys: [...new Set(keys as string[])], ms: Math.round(a.ms), wait: a.wait !== false };
+  }
+  if (what === "routine") {
+    if (typeof a.code !== "string" || !a.code.trim() || a.code.length > ROUTINE_MAX.code) return `routine needs code: the body of a function of io that returns the function to call each frame (at most ${ROUTINE_MAX.code} characters)`;
+    const ms = a.ms ?? 60_000;
+    if (!(typeof ms === "number" && ms >= 1000 && ms <= ROUTINE_MAX.ms)) return `routine's ms (how long it goes on after your last word) is 1000 to ${ROUTINE_MAX.ms}`;
+    if (a.ref !== undefined && !(typeof a.ref === "string" && REF.test(a.ref))) return "routine's ref is the frame it runs in, as the page read gave it";
+    if (a.goal !== undefined && JSON.stringify(a.goal).length > ROUTINE_MAX.goal) return "routine's goal is too long";
+    return { do: what, code: a.code, ms, ...(a.goal !== undefined ? { goal: a.goal } : {}), ...(a.ref ? { ref: a.ref as string } : {}) };
+  }
+  if (what === "tell") return a.goal === undefined || JSON.stringify(a.goal).length > ROUTINE_MAX.goal ? "tell needs goal: what the routine reads as io.goal" : { do: what, goal: a.goal };
+  if (what === "stop") return { do: what };
   if (what === "wait") {
     if (a.text !== undefined && (typeof a.text !== "string" || !a.text.trim())) return "wait's text is what the page should show";
     if (a.ms !== undefined && !(typeof a.ms === "number" && a.ms >= 0 && a.ms <= 30_000)) return "wait's ms is 0 to 30000";
@@ -866,7 +1150,7 @@ export function webStepOf(raw: unknown): WebStep | string {
     return { do: what, ms: (a.ms as number | undefined) ?? 5000, ...(a.text !== undefined ? { text: a.text as string } : {}) };
   }
   if (what === "scroll") {
-    if (a.ref !== undefined && !(typeof a.ref === "string" && /^e\d{1,6}$/.test(a.ref))) return 'ref is one the page read gave, like "e12"';
+    if (a.ref !== undefined && !(typeof a.ref === "string" && REF.test(a.ref))) return 'ref is one the page read gave, like "e12"';
     const by = a.by === "top" || a.by === "bottom" ? a.by : typeof a.by === "number" && Number.isFinite(a.by) ? Math.round(a.by) : undefined;
     if (a.by !== undefined && by === undefined) return 'scroll\'s by is pixels (down; negative: up), "top" or "bottom"';
     return { do: what, ...(a.ref ? { ref: a.ref as string } : {}), ...(by !== undefined ? { by } : {}) };
@@ -907,12 +1191,14 @@ export function webStepsOf(raw: unknown): WebStep[] | string {
 }
 /** About how long steps take. */
 export function stepsMs(steps: WebStep[]): number {
-  return steps.reduce((n, s) => n + (s.do === "wait" ? s.ms : s.do === "write" ? 700 + (s.value.length * 1150) / s.speed : s.do === "press" ? s.times * 80 : 900), 0);
+  return steps.reduce((n, s) => n + (s.do === "wait" ? s.ms : s.do === "write" ? 700 + (s.value.length * 1150) / s.speed : s.do === "press" ? s.times * 80 : s.do === "hold" ? (s.wait ? s.ms : 0) : 900), 0);
 }
 /** A step in a few words, for the run's report. */
 export function stepText(s: WebStep): string {
   const at = (x: Spot) => (x.ref ?? (x.text !== undefined ? `"${x.text}"` : x.x !== undefined ? `${Math.round(x.x)}, ${Math.round(x.y!)}` : ""));
   if (s.do === "press") return `press ${s.key.trim() || "Space"}${s.times > 1 ? ` x${s.times}` : ""}`;
+  if (s.do === "hold") return `hold ${s.keys.map((k) => k.trim() || "Space").join(" + ")} ${s.ms} ms`;
+  if (s.do === "routine" || s.do === "tell" || s.do === "stop") return s.do;
   if (s.do === "wait") return s.text !== undefined ? `wait for "${s.text}"` : `wait ${s.ms} ms`;
   if (s.do === "scroll") return `scroll ${s.ref ?? s.by ?? ""}`.trim();
   return `${s.do} ${at(s)}${s.do === "drag" ? ` to ${at(s.to)}` : ""}`.trim();

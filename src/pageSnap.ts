@@ -15,6 +15,23 @@ export const PAGE_SNAP_BRIDGE = String.raw`<script>(function(){
   var secret = ${SECRET_FIELD_JS};
   function dots(v){ return new Array(Math.min(String(v || '').length, 12) + 1).join('\u2022'); }
   function done(id, r){ r.id = id; try { parent.postMessage({ __vc_snap_result: r }, '*'); } catch(_) {} }
+  // A frame in the page draws itself too, when it has this bridge; else it stays a grey box.
+  var frames = [];
+  function frame(n){
+    var b = document.createElement('div'), s = getComputedStyle(n), r = n.getBoundingClientRect(), to = n.contentWindow;
+    if (n.getAttribute('class')) b.setAttribute('class', n.getAttribute('class'));
+    b.setAttribute('style', (n.getAttribute('style') || '') + ';width:' + s.width + ';height:' + s.height + ';background:#888;overflow:hidden');
+    if (!to || r.bottom <= 0 || r.top >= innerHeight || r.width < 1 || frames.length > 11) return b;
+    frames.push(new Promise(function(ok){
+      var id = 'n' + Math.random().toString(36).slice(2);
+      function end(u){ clearTimeout(t); removeEventListener('message', on); if (u) { var im = document.createElement('img'); im.setAttribute('src', u); im.setAttribute('style', 'display:block;width:100%;height:100%'); b.style.background = 'none'; b.appendChild(im); } ok(); }
+      function on(e){ var m = e.data && e.data.__vc_snap_result; if (m && m.id === id && e.source === to) end(typeof m.dataUrl === 'string' && m.dataUrl.indexOf('data:image/png;base64,') === 0 ? m.dataUrl : null); }
+      var t = setTimeout(end, 1500);
+      addEventListener('message', on);
+      to.postMessage({ __vc_snap: id }, '*');
+    }));
+    return b;
+  }
   function clone(n){
     if (n.nodeType === 3) return document.createTextNode(n.nodeValue || '');
     if (n.nodeType !== 1) return null;
@@ -31,7 +48,8 @@ export const PAGE_SNAP_BRIDGE = String.raw`<script>(function(){
       if (url) im.setAttribute('src', url);
       return im;
     }
-    if (t === 'IFRAME' || t === 'VIDEO' || t === 'EMBED' || t === 'OBJECT') {
+    if (t === 'IFRAME') return frame(n);
+    if (t === 'VIDEO' || t === 'EMBED' || t === 'OBJECT') {
       var b = document.createElement('div'), s = getComputedStyle(n);
       b.setAttribute('style', 'width:' + s.width + ';height:' + s.height + ';background:#888');
       return b;
@@ -82,6 +100,7 @@ export const PAGE_SNAP_BRIDGE = String.raw`<script>(function(){
   function snap(id){ styles().then(function(css){ draw(id, css); }, function(){ draw(id, ''); }); }
   function draw(id, css){
     var W = innerWidth, H = innerHeight;
+    frames = [];
     try {
       var html = document.documentElement.cloneNode(false);
       var st = document.createElement('style');
@@ -92,6 +111,11 @@ export const PAGE_SNAP_BRIDGE = String.raw`<script>(function(){
         if (scrollX || scrollY) body.style.transform = 'translate(' + (-scrollX) + 'px,' + (-scrollY) + 'px)';
         html.appendChild(body);
       }
+      Promise.all(frames).then(function(){ paint(id, html, W, H); });
+    } catch (err) { done(id, { error: String(err && err.message || err) }); }
+  }
+  function paint(id, html, W, H){
+    try {
       html.style.width = W + 'px';
       html.style.height = H + 'px';
       html.style.overflow = 'hidden';
@@ -121,9 +145,9 @@ export const PAGE_SNAP_BRIDGE = String.raw`<script>(function(){
   });
 })();</script>`;
 
-/** The frames the window's drawing asks to draw themselves: the viewer's HTML pages and the box's dev servers in a pane
- *  (both carry PAGE_SNAP_BRIDGE: src/HtmlView.tsx, server/devProxy.ts). */
-export const SNAP_FRAME_SELECTOR = "iframe[data-look-frame], iframe[data-el=\"web-pane-frame\"]";
+/** The frames the window's drawing asks to draw themselves: every page of ours in a frame (it carries PAGE_SNAP_BRIDGE:
+ *  the viewer's HTML pages, apps, pages in a note or a chat, and the box's dev servers in a pane, server/devProxy.ts). */
+export const SNAP_FRAME_SELECTOR = "iframe[data-look-frame], iframe[data-el=\"web-pane-frame\"], iframe[data-vc-live], iframe[data-vc-page]";
 
 type FrameLike = { contentWindow: { postMessage: (m: unknown, origin: string) => void } | null };
 type WinLike = { addEventListener: (t: "message", f: (e: MessageEvent) => void) => void; removeEventListener: (t: "message", f: (e: MessageEvent) => void) => void };

@@ -28,7 +28,7 @@ export type LayoutOp =
    *  wait; an element by ref from its read or by text, or a point x, y), several in order (steps), select an element
    *  (Select: with ref it goes to the composer as a chip; without, Carl picks it on the page). pane "app": the app's
    *  own window instead of a page (src/appDrive.ts). */
-  | ({ op: "webPage"; do: "back" | "forward" | "reload" | "browser" | "read" | "click" | "doubleClick" | "rightClick" | "hover" | "drag" | "type" | "write" | "press" | "scroll" | "wait" | "select" | "steps"; pane?: PaneSide | "app"; tile?: string; id?: string; url?: string } & Partial<Record<"ref" | "text" | "value" | "enter" | "by" | "x" | "y" | "to" | "key" | "times" | "speed" | "ms" | "steps", unknown>>)
+  | ({ op: "webPage"; do: "back" | "forward" | "reload" | "browser" | "read" | "click" | "doubleClick" | "rightClick" | "hover" | "drag" | "type" | "write" | "press" | "hold" | "scroll" | "wait" | "routine" | "tell" | "stop" | "select" | "steps"; pane?: PaneSide | "app"; tile?: string; id?: string; url?: string } & Partial<Record<"ref" | "text" | "value" | "enter" | "by" | "x" | "y" | "to" | "key" | "times" | "speed" | "ms" | "steps" | "keys" | "wait" | "code" | "goal", unknown>>)
   | { op: "page"; page: "settings" | "notes"; open: boolean }
   | { op: "moveTile"; tile: string; spot: TileSpot }
   /** A tile's content zoomed (left out: the focused tile), as Ctrl+= / Ctrl+- / Ctrl+0: "in" / "out" one step, "reset", or a factor. */
@@ -73,6 +73,9 @@ export type WebPageSeen = {
   elementCount?: number;
   view?: { width: number; height: number };
   scroll?: { y: number; max: number };
+  /** A program of the agent's in the page (webPage routine): on or ended (and why), how long, the frames it saw, what it
+   *  said last; in: the frame it runs in. */
+  routine?: { on: boolean; ms: number; frames: number; said?: unknown; ended?: string; in?: string };
   /** What Carl did in it (src/pageInput.ts): the agent's box:workspace state `input`, not the layout's. */
   input?: PageInput;
   at: string;

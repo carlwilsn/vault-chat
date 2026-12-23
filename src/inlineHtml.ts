@@ -10,7 +10,8 @@
 import { liveScript } from "./liveBridge";
 import { PAGE_COMPAT } from "./pageCompat";
 import { pageLineMark } from "./pageReport";
-import { HAND_JS } from "./webDrive";
+import { PAGE_SNAP_BRIDGE } from "./pageSnap";
+import { PAGE_DRIVE_BRIDGE } from "./webDrive";
 import { modeOf, pageThemeFor, pageThemeHead, type PageTheme } from "./pageTheme";
 
 /** Optional: the stylesheet a page links to get the app's real CSS (Tailwind build, theme variables, fonts). */
@@ -189,7 +190,7 @@ const LINK_RE = /<link\b[^>]*\bhref\s*=\s*["']?(?:\.?\/)?app-styles\.css["']?[^>
 function sizeScript(theme: string | null): string {
   return `<script>(function(){var d=document.documentElement;${
     theme ? `if(!d.hasAttribute("data-theme"))d.setAttribute("data-theme",${JSON.stringify(theme)});` : ""
-  }${HAND_JS('(function(m){parent.postMessage(m,"*")})')}addEventListener("pointerdown",function(){focus();});var last=0,fill=null,fr="";function h(){var b=document.body;if(!b)return 0;var m=b.getBoundingClientRect().bottom+(parseFloat(getComputedStyle(b).marginBottom)||0);var k=b.querySelectorAll("*");for(var i=0;i<k.length&&i<4000;i++){var r=k[i].getBoundingClientRect();if(r.bottom>m)m=r.bottom;}return Math.ceil(m+window.scrollY);}function send(){var v=h();if(v&&Math.abs(v-last)>1){last=v;if(fill===null){var H=innerHeight;fill=H>0&&(Math.abs(document.body.getBoundingClientRect().height-H)<=1||Math.abs(d.getBoundingClientRect().height-H)<=1);var mm=document.querySelector('meta[name="vc-frame"]');fr=mm&&mm.getAttribute("content")||"";}parent.postMessage({type:${JSON.stringify(HTML_SIZE_MSG)},h:v,fill:fill,frame:fr},"*");}}addEventListener("load",send);var q=0;function soon(){if(!q){q=1;requestAnimationFrame(function(){q=0;send();});}}addEventListener("DOMContentLoaded",function(){send();if(window.ResizeObserver){var ro=new ResizeObserver(soon);ro.observe(document.body,{box:"border-box"});ro.observe(d);}if(window.MutationObserver)new MutationObserver(soon).observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true});});setTimeout(send,300);})();</script>`;
+  }addEventListener("pointerdown",function(){focus();});var last=0,fill=null,fr="";function h(){var b=document.body;if(!b)return 0;var m=b.getBoundingClientRect().bottom+(parseFloat(getComputedStyle(b).marginBottom)||0);var k=b.querySelectorAll("*");for(var i=0;i<k.length&&i<4000;i++){var r=k[i].getBoundingClientRect();if(r.bottom>m)m=r.bottom;}return Math.ceil(m+window.scrollY);}function send(){var v=h();if(v&&Math.abs(v-last)>1){last=v;if(fill===null){var H=innerHeight;fill=H>0&&(Math.abs(document.body.getBoundingClientRect().height-H)<=1||Math.abs(d.getBoundingClientRect().height-H)<=1);var mm=document.querySelector('meta[name="vc-frame"]');fr=mm&&mm.getAttribute("content")||"";}parent.postMessage({type:${JSON.stringify(HTML_SIZE_MSG)},h:v,fill:fill,frame:fr},"*");}}addEventListener("load",send);var q=0;function soon(){if(!q){q=1;requestAnimationFrame(function(){q=0;send();});}}addEventListener("DOMContentLoaded",function(){send();if(window.ResizeObserver){var ro=new ResizeObserver(soon);ro.observe(document.body,{box:"border-box"});ro.observe(d);}if(window.MutationObserver)new MutationObserver(soon).observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true});});setTimeout(send,300);})();</script>`;
 }
 
 /** The page's HTML, made safe and fitted to the chat. `css`: the app's stylesheet (fonts inlined). */
@@ -199,7 +200,7 @@ export function inlineHtmlDocument(html: string, opts: { css: string; theme?: st
   const styles = `<style data-vc-app-styles>${safeCss}</style><style>html,body{height:auto;overflow:visible}</style>`;
   const body = html.replace(LINK_RE, () => styles);
   const head =
-    `<meta http-equiv="Content-Security-Policy" content="${HTML_CSP}">` + pageThemeHead(opts.pageTheme ?? pageThemeFor(modeOf(opts.theme === "graphite" ? "dark" : opts.theme))) + PAGE_COMPAT + (html.includes(MEDIA_HANDOFF_PREFIX) ? pageMediaScript() : "") + (opts.live ? liveScript() : "") + sizeScript(opts.theme ?? null);
+    `<meta http-equiv="Content-Security-Policy" content="${HTML_CSP}">` + pageThemeHead(opts.pageTheme ?? pageThemeFor(modeOf(opts.theme === "graphite" ? "dark" : opts.theme))) + PAGE_COMPAT + (html.includes(MEDIA_HANDOFF_PREFIX) ? pageMediaScript() : "") + (opts.live ? liveScript() : "") + sizeScript(opts.theme ?? null) + PAGE_SNAP_BRIDGE + PAGE_DRIVE_BRIDGE;
   // The CSP first in <head>, after any doctype (a tag before the doctype would put the page in quirks mode).
   // Last in what is added: the mark that says how many lines went in above the page's own (src/pageReport.ts).
   const insertAfter = (m: RegExpExecArray, s: string) => body.slice(0, m.index + m[0].length) + s.replace(/(<\/head>)?$/, pageLineMark(body.slice(0, m.index)) + "$1") + body.slice(m.index + m[0].length);

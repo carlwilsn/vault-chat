@@ -154,7 +154,7 @@ function parseOps(a: Record<string, unknown>): Op[] | string {
         op.url = o.url.trim();
       }
       // Inside the page: checked here with the laptop's own check (src/webDrive.ts), sent as the agent gave it.
-      const args = ["ref", "text", "value", "enter", "by", "x", "y", "to", "key", "times", "speed", "ms"].filter((k) => o[k] !== undefined);
+      const args = ["ref", "text", "value", "enter", "by", "x", "y", "to", "key", "times", "speed", "ms", "keys", "wait", "code", "goal"].filter((k) => o[k] !== undefined);
       if (WEB_STEP_DO.includes(o.do as WebStepDo)) {
         const s = webStepOf(o);
         if (typeof s === "string") return `webPage: ${s}.`;

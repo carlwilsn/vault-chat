@@ -156,7 +156,6 @@ describe.skipIf(!findBrowser())("the agent in the app's own window", () => {
     for (const text of ["OK", "Install & restart", "Yes, do it", "Go"]) await no({ op: "click", text }, /only Carl presses/);
     await no({ op: "click", text: "Label of send" }, /only Carl presses/);
     await no({ op: "key", key: "Control+d" }, /voice\.toggle/);
-    await no({ op: "click", x: (await mid("fr"))[0], y: (await mid("fr"))[1] }, /page in a frame/);
     // The app itself put the agent's focus on his button or his draft: its keys do nothing there.
     await ev("snd.focus();0");
     for (const k of ["Enter", " "]) await no({ op: "key", key: k }, /only Carl presses/);
@@ -190,8 +189,8 @@ describe.skipIf(!findBrowser())("the agent in the app's own window", () => {
     await open();
     const post = (op: Record<string, unknown>, js = "") => ev(`new Promise(r=>{onmessage=e=>{if(e.data.vcDriven)r(e.data)};fr.contentWindow.postMessage({vcDrive:{id:"1",op:${JSON.stringify(op)}${js}}},"*")})`);
     expect(await post({ op: "read" })).toMatchObject({ need: true, answer: null });
-    const { driverJs } = await import("../../src/webDrive");
-    const a = await post({ op: "click", text: "In frame", hold: "p" }, `,js:${JSON.stringify(driverJs())}`);
+    const { framedJs } = await import("../../src/webDrive");
+    const a = await post({ op: "click", text: "In frame", hold: "p" }, `,js:${JSON.stringify(framedJs())}`);
     expect(JSON.parse(a.answer).did).toContain("clicked");
     expect(JSON.parse((await post({ op: "read" })).answer).text).toContain("In frame clicked");
     expect(await his()).toBe(HIS);
