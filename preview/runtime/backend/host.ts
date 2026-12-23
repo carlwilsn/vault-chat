@@ -1004,6 +1004,11 @@ export const hostCommands: Record<string, (a: Record<string, any>) => unknown> =
   "plugin:dialog|ask": () => true,
   "plugin:dialog|confirm": () => true,
   "plugin:opener|open_url": ({ url }) => {
+    // The mockup a person uses (a vault on the box's disk): a link he sends to the browser opens there.
+    if (new URLSearchParams(location.search).get("scenario") === "disk" && /^https?:/i.test(String(url))) {
+      window.open(String(url), "_blank", "noopener");
+      return null;
+    }
     report("refused", `open_url ${url} (outside links don't open from the preview)`);
     return null;
   },

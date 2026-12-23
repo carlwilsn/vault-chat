@@ -2,7 +2,6 @@
 // after it is not. The page it serves has an origin of its own, so it reaches nothing of vault-chat's.
 import { useEffect, useRef, useState } from "react";
 import type { AppInfo } from "./client";
-import { cn } from "../lib/utils";
 import { appLiveHost } from "../liveBridgeApp";
 
 type Version = { id: string; name: string; at: number; commit: string; subject: string };
@@ -53,7 +52,7 @@ export function ProcessFrame({ app }: { app: AppInfo }) {
           <div className="mx-auto max-w-[460px] px-6 pt-[14vh] text-muted-foreground">
             <p className="mb-2 text-[15px] font-medium text-foreground">{app.name} is running</p>
             <p className="mb-3">From this address it opens in a window of its own. It runs while this tile or that window is open.</p>
-            <a data-offer="box:apps.run" className={cn(button, "inline-block")} href={at} target="_blank" rel="noopener noreferrer">Open {app.name}</a>
+            <button type="button" data-offer="box:apps.run" className={button} onClick={() => window.open(at, "_blank", "noopener")}>Open {app.name}</button>
             <p className="mt-3 select-text break-all text-[12px]">{at}</p>
           </div>
         ) : r?.state === "up" ? (

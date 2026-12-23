@@ -48,8 +48,10 @@ export function LinkChoice() {
   }, [at]);
   if (!at) return null;
   const left = Math.max(4, Math.min(at.x, (typeof innerWidth === "number" ? innerWidth : 1e4) - 170));
+  // (a link at the foot of the window: the whole popover stays in sight)
+  const top = Math.max(4, Math.min(at.y + 4, (typeof innerHeight === "number" ? innerHeight : 1e4) - 78));
   return (
-    <div ref={ref} data-el="link-choice" className="fixed z-[1001] w-40 rounded-lg border border-border bg-card shadow-lg py-1" style={{ left, top: at.y + 4 }}>
+    <div ref={ref} data-el="link-choice" className="fixed z-[1001] w-40 rounded-lg border border-border bg-card shadow-lg py-1" style={{ left, top }}>
       <button
         data-offer="box:workspace.webPage"
         data-el="link-browser"

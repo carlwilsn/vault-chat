@@ -94,7 +94,9 @@ export function installNetworkGuard(): void {
   const realOpen = window.open.bind(window);
   window.open = ((u?: string | URL, target?: string, features?: string) => {
     const { same, url } = classify(String(u ?? ""));
-    if (!same && url) {
+    // (the mockup a person uses, on the box's disk: a link he clicks opens in his browser)
+    const his = /^https?:$/.test(url?.protocol ?? "") && new URLSearchParams(location.search).get("scenario") === "disk";
+    if (!same && url && !his) {
       refuse("window.open", url.href);
       return null;
     }
