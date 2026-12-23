@@ -10,7 +10,7 @@ import { useStore } from "../store";
 import { format, VALUE } from "./format";
 import { dataRoot, isNote } from "./blocks";
 import { sessionOf } from "./session";
-import { given, GUESS, numbersIn, proseNumbers, unheld, urlKey, WHEN } from "./trust";
+import { given, GUESS, numbersIn, proseNumbers, setNumbers, unheld, urlKey, WHEN } from "./trust";
 
 const norm = (p: string) => p.replace(/\\/g, "/");
 
@@ -71,10 +71,12 @@ export function mountValue(host: HTMLElement, said: string, file: string): () =>
   const vault = norm(useStore.getState().vaultPath ?? "");
   const paths = note ? [...new Set([`${me.replace(/\/[^/]*$/, "")}/${note}.files/shared.json`, `${vault}/${note}.files/shared.json`])] : [`${dataRoot(me)}/shared.json`];
   const draw = () => {
-    const vals = paths.map((p) => stores.get(p)?.vals).find((v) => v && name in v), has = vals?.[name] !== undefined;
-    const s = sessionOf(file), late = !note && !!s?.rows.some((r, i) => r.why && /\bshare\s*\(/.test(s.codes[i] ?? ""));
+    const s = sessionOf(file), plain = note ? undefined : setNumbers(s?.codes ?? []).get(name); // (a number the code sets by name needs no share())
+    const vals = plain ? { [name]: plain.value } : paths.map((p) => stores.get(p)?.vals).find((v) => v && name in v), has = vals?.[name] !== undefined;
+    const late = !note && !plain && !!s?.rows.some((r, i) => r.why && /\bshare\s*\(/.test(s.codes[i] ?? ""));
     host.className = `ln-value${has ? "" : " ln-value-none"}${late ? " ln-old" : ""}`;
     host.textContent = has ? format(vals![name], m[2]) : said;
+    if (plain?.guess) { const g = document.createElement("span"); g.className = "ln-mark"; g.textContent = "guess"; host.append(g); }
     host.title = has ? `${name}, from ${note || "this note"}'s code${late ? ". It changed since it ran" : ""}` : `${note || "This note"} shares no ${name} yet: share(${name}=…) in its code, and run it`;
   };
   const offs = paths.map((p) => hold(p, draw)), s = sessionOf(file);

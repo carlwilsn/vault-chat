@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { given, guessesOf, linksIn, lostGuesses, numbersIn, telling, unheld } from "./trust";
+import { answered, given, guessesOf, linksIn, lostGuesses, numbersIn, setNumbers, telling, twice, unheld } from "./trust";
 const code = (c: string) => `\`\`\`python run\n${c}\n\`\`\``;
 test("a guess stays a guess through a rewrite", () => {
   const was = `A motel is [$127](guess "one room").\n${code("motel = 127  # guess\nrate = 55")}`;
@@ -23,4 +23,17 @@ test("a typed number is followed when it says something", () => {
 test("words written for other values say which", () => {
   expect(unheld("level=0.95, B=2000", { level: 0.95, B: 2000 })).toBeNull();
   expect(unheld("level=0.95", { level: 0.99 })).toBe("level is 0.99 now, not 0.95");
+});
+test("one number, one place: a guess typed beside the code that holds it is told", () => {
+  const codes = ["room = 90   # guess: per night\ncar = 180  # guess: whole weekend\ntotal = car + room * 2"];
+  expect(setNumbers(codes).get("room")).toEqual({ value: 90, guess: true, why: "per night" });
+  expect(setNumbers([...codes, "room = car / 2"]).has("room")).toBe(false);
+  expect(twice('Count on [$90 a night](guess "no price found").', codes)).toHaveLength(1);
+  expect(twice("Count on {{room}} a night, [5 to 6 hours](guess).", codes)).toEqual([]);
+});
+test("a sourced number that may answer a guess names it", () => {
+  const codes = ["room = 90   # guess: per night\ncar = 180  # guess: whole weekend"];
+  expect(answered("A small car is [$43 a day](https://k.com/x), $129 for three.", codes)).toEqual(["car = 180 (whole weekend)"]);
+  expect(answered("A small car is {{car}}, from [$43 a day](https://k.com/x).", codes)).toEqual([]);
+  expect(answered("It is [235 miles](https://k.com/x).", codes)).toEqual([]);
 });

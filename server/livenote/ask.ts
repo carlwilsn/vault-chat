@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createSdkMcpServer, query, tool, type Query } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { dataRoot, pythonBlocks } from "../../src/livenote/blocks";
-import { linksIn, lostGuesses, urlKey } from "../../src/livenote/trust";
+import { answered, linksIn, lostGuesses, twice, urlKey } from "../../src/livenote/trust";
 import { resolveProposal, type EditDoc } from "../engine/proposeEdit";
 import type { EditProposal } from "../engine/backend";
 import type { NoteRunner } from "./runner";
@@ -25,7 +25,9 @@ Put exactly one edit into the note with Put, then stop. Be quick: they are waiti
 - What they typed themselves (short lines in their own voice, like "I hate overnight trains") stays word for word, also when your answer settles it: put yours under it. Only an ask to pull it together may fold it in.
 - If your answer makes a number, a sentence or a chart elsewhere on the page wrong, let your edit reach over it and put it right, or say in your line what it changes.
 - A fact you did not know for sure is looked up (WebSearch, WebFetch) and carries its link. Use only links you opened or saw in a search result: the app knows which, and marks the ones nobody opened. For a fact the answer turns on, open the page.
-- A number nobody looked up is a guess and is written as one: [$127](guess "one motel room, halfway") in the words, motel = 127  # guess in code. The mark stays on it, through every rewrite, until somebody looks it up; an edit that drops it is refused.
+- A number nobody looked up is a guess and is written as one: [$127](guess "one motel room, halfway") in the words, motel = 127  # guess in code. The mark stays on it, through every rewrite, until somebody looks it up; an edit that drops it is refused. When you find what a guess on the page stands for, put it in its place, in the code too.
+- One number, one place: a number the code sets by name is written {{room}} or {{room:,.0f}} in the words, never typed again.
+- Two sources that disagree about something the answer turns on are both said, with both links.
 - WHAT WAS ALREADY LOOKED UP is there to use: do not look the same thing up again.
 - A number that follows from other numbers is computed with TryPython, not in your head. If they may want to change the numbers, or see a chart, put the code in the note as a \`\`\`python run block: the app runs it as soon as it lands and shows its output under it, so do not write the output yourself. Keep such a block short, its assumptions as named values at the top. Blocks above it share their variables with it: use them instead of repeating them. Otherwise leave the code out and write the answer. In a sentence that says a number the code makes, share it (share(rate=…)) and write {{rate:.2f}} there. A judgement that holds only for certain values starts with {{when level=0.95}} (a shared name): it then says by itself when they have changed.
 - An assumption you had to make is said in a few words.
@@ -53,7 +55,7 @@ export function askPrompt(b: AskBody, results: string, looked: string[] = []): s
 type How = "opened" | "search";
 type Look = { how: How | "now"; what: string; said: string; by: string; at: number };
 /** One ask as whoever answers it gets it. put: null when it is in, else why not. */
-export type AskJob = { id: string; ask: string; prompt: string; put: (a: { action: "insert" | "replace" | "delete"; newText?: string; afterLine?: number; startLine?: number; endLine?: number }) => string | null; python: (code: string) => Promise<string>; /** A page it opened, or saw in a search result, and what it said. */ saw: (how: How, url: string, said?: string) => void; /** Something it is about to look up; a string back: another ask is on it, or was. */ looking: (what: string) => string | null; /** What is known by now. */ known: () => string; /** It looked, and the note needs nothing. */ nothing: () => void; say: (s: string) => void; stopped: () => boolean };
+export type AskJob = { id: string; ask: string; prompt: string; put: (a: { action: "insert" | "replace" | "delete"; newText?: string; afterLine?: number; startLine?: number; endLine?: number }) => Promise<string | null>; python: (code: string) => Promise<string>; /** A page it opened, or saw in a search result, and what it said. */ saw: (how: How, url: string, said?: string) => void; /** Something it is about to look up; a string back: another ask is on it, or was. */ looking: (what: string) => string | null; /** What is known by now. */ known: () => string; /** It looked, and the note needs nothing. */ nothing: () => void; say: (s: string) => void; stopped: () => boolean };
 
 export class NoteAsks {
   private runs = new Map<string, State & { q: Query | null; wake: Set<() => void>; at: number }>();
@@ -134,13 +136,25 @@ export class NoteAsks {
     const say = (s: string) => ((run.say = s), this.bump(run));
     const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
     const n = z.number().int().optional();
-    const put: AskJob["put"] = (a) => {
+    let nudged = false;
+    const put: AskJob["put"] = async (a) => {
       const r = resolveProposal(b.doc, a.action === "insert" && a.afterLine === undefined ? { ...a, afterLine: b.doc.text ? b.doc.text.slice(0, b.doc.to).split("\n").length : 0 } : a);
       if (!r.ok) return r.error;
       const now = r.proposal.newText ?? "", was = r.proposal.removed ?? "", src = this.sources(root), old = new Set(linksIn(b.doc.text));
       const unseen = linksIn(now).filter((u) => !src[u] && !old.has(u)), lost = lostGuesses(was, now);
       if (unseen.length) return `these links were neither opened nor in a search result here: ${unseen.join(" , ")}. Open them, or leave them out.`;
       if (lost.length) return `the edit states guesses as if they were known. Mark them again, or look them up and link them. ${lost.join(" | ")}`;
+      const page = b.doc.text.slice(0, r.proposal.from) + now + b.doc.text.slice(r.proposal.to ?? r.proposal.from), after = pythonBlocks(page).map((x) => x.code), two = twice(now, after);
+      if (two.length) return `a number is in two places, and they will drift apart. ${two.join(" | ")}`;
+      const open = nudged ? [] : answered(now, codes.filter((c) => after.includes(c)));
+      if (open.length) return (nudged = true), `your text gives sourced numbers, and the code still guesses: ${open.join(" | ")}. If you found what one of these stands for, let your edit reach the code and put it in, with its source as the comment. If not, send the same edit again.`;
+      // Code nobody has seen run does not land broken.
+      const fresh = after.reduce((n, c, i) => (codes.includes(c) ? n : i), -1);
+      if (fresh >= 0) {
+        say("trying its code");
+        const t = (await this.o.runner.try(this.o.vault, root, after.slice(0, fresh), after[fresh]!).catch(() => null)) as { ok?: boolean; error?: string; out?: unknown } | null;
+        if (t?.ok === false) return `its code fails: ${JSON.stringify({ error: t.error, out: t.out }).slice(0, 1500)}`;
+      }
       run.edit = r.proposal;
       return null;
     };
@@ -152,7 +166,7 @@ export class NoteAsks {
     const tools = createSdkMcpServer({
       name: "note", alwaysLoad: true, tools: [
         tool("Put", "Your one edit to the note. insert: newText is new lines, after afterLine (0: the top). replace: lines startLine to endLine become newText. delete: those lines go. Lines as numbered in NOTE. No line numbers in newText.", { action: z.enum(["insert", "replace", "delete"]), newText: z.string().optional(), afterLine: n, startLine: n, endLine: n }, async (a) => {
-          const bad = put(a);
+          const bad = await put(a);
           if (bad) return { ...text(`Not put: ${bad}`), isError: true };
           return text("It is in the note. Stop now.");
         }),

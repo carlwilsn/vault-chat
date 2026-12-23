@@ -48,7 +48,7 @@ export function askMail(dir: string, o: { lease?: number; unclaimed?: number } =
       const out = await j.python(String(r.code ?? "")).catch((e) => String(e));
       return log(r.id, "python", { who: r.who, ms: Date.now() - t }), back({ ok: true, out });
     }
-    const error = j.put(r.edit as never);
+    const error = await j.put(r.edit as never);
     log(r.id, error ? "bad edit" : "got", { who: r.who, ...(error ? { error } : {}) });
     back(error ? { ok: false, error } : { ok: true });
     if (!error) close(j);
