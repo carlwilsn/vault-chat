@@ -3,19 +3,19 @@
 // edit lands on the same words wherever they are now, and is asked again if somebody changed those very words. The cursor,
 // the line it is on and the typing never move for it. One Ctrl+Z takes one answer back.
 import { isolateHistory } from "@codemirror/commands";
-import { ChangeSet, EditorSelection, StateEffect, StateField, type Extension } from "@codemirror/state";
+import { type Text, MapMode, ChangeSet, EditorSelection, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { askAt } from "../askPlace";
 import { glide, keepPlace } from "../keepPlace";
-import { edits } from "../merge3";
+import { edits, merge3 } from "../merge3";
 import { boxGet, boxLinkFor, boxPost } from "../boxChat";
 import { useStore } from "../store";
 import { currentFileField } from "../livePreview";
 import { pythonBlocks } from "./blocks";
 import { sessionOf } from "./session";
 
-type Ask = { key: number; prompt: string; pos: number; since: ChangeSet; say: string; at: number; failed?: string; /** Another answer rewrote most of the page since. */ old?: boolean };
+type Ask = { key: number; prompt: string; pos: number; /** The page it was asked about, and what was changed since. */ base: Text; since: ChangeSet; say: string; at: number; failed?: string; /** Another answer rewrote most of the page since. */ old?: boolean };
 type Edit = { newText: string; from?: number; to?: number; removed?: string };
 type Done = { prompt: string; removed: string; inserted: string };
 
@@ -108,15 +108,17 @@ function land(view: EditorView, key: number, e: Edit): boolean {
     const tail = after === "" ? (here ? "\n\n" : "\n") : after.startsWith("\n\n") || (tight && after.startsWith("\n")) ? "" : after.startsWith("\n") ? (doc.lineAt(p).length ? "\n" : "\n") : "\n\n";
     changes = [{ from: p, to: p, insert: (inserted = lead + body + tail) }];
   } else {
-    if (a.since.touchesRange(f0, t0)) return false;
-    const from = a.since.mapPos(f0, 1), to = a.since.mapPos(t0, -1);
+    // He went on writing in the very part it rewrites: his lines stay beside the new ones. The same line: it is asked again.
+    const his = !!a.since.touchesRange(f0, t0), from = a.since.mapPos(f0, his ? -1 : 1), to = a.since.mapPos(t0, his ? 1 : -1), now = doc.sliceString(from, to);
+    const next = his ? merge3(a.base.sliceString(f0, t0), now, e.newText, true) : e.newText;
+    if (next === null) return false;
     // Only what really differs: a rewrite of the whole page leaves the cursor and the other asks where they are.
-    changes = edits(doc.sliceString(from, to), e.newText).map((c) => ({ ...c, from: from + c.from, to: from + c.to }));
+    changes = edits(now, next).map((c) => ({ ...c, from: from + c.from, to: from + c.to }));
   }
   const set = state.changes(changes), had = new Set(pythonBlocks(doc.toString()).map((b) => b.code));
-  // Most of the page is new ("pull it together"): it is read from its top. Else his line stays where it is.
+  // Most of the page is new ("pull it together"): it is read from its top. But the line he is on, if it is still there, stays where it is.
   const out = changes.reduce((n, c) => n + c.to - c.from, 0), most = f0 !== t0 && changes.reduce((n, c) => n + c.insert.length, out) > doc.length * 0.5; // (a page made over, not one that got its first answers)
-  const anew = doc.length > 1500 && out > doc.length * 0.5;
+  const anew = doc.length > 1500 && out > doc.length * 0.5 && set.mapPos(head, 1, MapMode.TrackDel) === null; // (his own line is gone too)
   const sel = state.selection.main, empty = !doc.lineAt(head).length;
   const go = () => view.dispatch({
     changes: set,
@@ -157,7 +159,7 @@ export function sendAsk(view: EditorView, prompt: string, at: { from: number; to
     const { doc } = view.state, { asks, done } = view.state.field(field), mine = asks.find((a) => a.key === key);
     const pos = mine?.pos ?? at.to, from = mine ? pos : at.from;
     const open = asks.filter((a) => a.key !== key && !a.failed).map((a) => a.prompt);
-    view.dispatch({ effects: put.of({ key, prompt: name, pos, since: ChangeSet.empty(doc.length), say: "sent", at: t0 }) });
+    view.dispatch({ effects: put.of({ key, prompt: name, pos, base: doc, since: ChangeSet.empty(doc.length), say: "sent", at: t0 }) });
     const link = await boxLinkFor(useStore.getState().vaultPath);
     const fail = (why: string) => void (view.dom.isConnected && view.dispatch({ effects: name === prompt ? say.of({ key, failed: why }) : drop.of(key) })); // (a question he did not ask himself goes quietly)
     if (!link) return fail("this app is not connected to the box");
