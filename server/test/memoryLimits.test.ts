@@ -17,6 +17,7 @@ describe("a chat's memory limit", () => {
   it("bounds RAM and swap, and ends a command, never the unit", () => {
     const a = unitArgs("abc").join(" ");
     for (const p of ["MemoryMax=", "MemorySwapMax=", "OOMPolicy=continue", "DelegateSubgroup=cli"]) expect(a).toContain(p);
+    for (const p of ["IOReadIOPSMax=", "IOWriteIOPSMax=", "IOReadBandwidthMax=", "IOWriteBandwidthMax="]) expect(a).toMatch(new RegExp(`${p}/\\S* \\d+M?( |$)`));
     // All chats together: a limit that ends something, not one that only slows everyone.
     const slice = readFileSync(join(__dirname, "..", "deploy", "vault-chat-sessions.slice"), "utf8");
     expect(slice).toMatch(/^MemoryHigh=infinity$/m);

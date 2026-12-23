@@ -29,7 +29,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import type { SpawnedProcess, SpawnOptions } from "@anthropic-ai/claude-agent-sdk";
@@ -207,7 +207,7 @@ exec "$CLAUDE_CODE_SHELL" -c "$*"
 `;
 
 /**
- * A chat's memory limits. Measured over 144 finished sessions, 12-09 to 12-22 (their units' peaks in the journal): real
+ * A chat's memory and disk limits. Measured over 144 finished sessions, 12-09 to 12-22 (their units' peaks in the journal): real
  * work, several workers testing and building at once, peaked at 5.8 GB of RAM and 1.7 GB of swap; the two runaways took
  * 12 and 13 GB of swap. So its commands get 6 GB and 2 GB of swap (without a swap limit a runaway only moves to swap and
  * is never ended), and the unit 1 GB of each on top for Claude Code itself (0.1-0.3 GB). All chats together:
@@ -216,6 +216,10 @@ exec "$CLAUDE_CODE_SHELL" -c "$*"
 const LIMITS = {
   tools: { max: process.env.VC_CHAT_MEMORY_MAX || "6G", swap: process.env.VC_CHAT_SWAP_MAX || "2G" },
   unit: ["MemoryMax=7G", "MemorySwapMax=3G"],
+  // The disk, for the whole unit: on 2026-12-23 one chat's workers kept the box's SSD busy and the other chats stood still.
+  // Under these caps five workers ran at once with the disk waiting about 5% of the time (before: about 73%); at 400 and
+  // 200 operations a second commands seemed to hang. systemd finds the disk that holds the path, and ignores a cap where there is none.
+  disk: ["IOReadIOPSMax", "IOWriteIOPSMax", "IOReadBandwidthMax", "IOWriteBandwidthMax"].map((p, i) => `${p}=${homedir()} ${["1500", "600", "150M", "100M"][i]}`),
 };
 
 /** A command the kernel ended because the chat's (`own`) or all chats' memory was used up. */
@@ -225,7 +229,7 @@ export type EndedCommand = { cmd: string; mb: number; limitMb: number; own: bool
  *  default ends the whole unit, the chat with it, when the kernel ends any process in it. */
 export const unitArgs = (id: string): string[] => [
   "--user", "--quiet", "--collect", `--unit=vc-session-${id}`, "--slice=vault-chat-sessions.slice",
-  ...["KillMode=control-group", "TimeoutStopSec=15", "OOMPolicy=continue", "Delegate=memory pids", "DelegateSubgroup=cli", ...LIMITS.unit].flatMap((p) => ["-p", p]),
+  ...["KillMode=control-group", "TimeoutStopSec=15", "OOMPolicy=continue", "Delegate=memory pids", "DelegateSubgroup=cli", ...LIMITS.unit, ...(/\s/.test(homedir()) ? [] : LIMITS.disk)].flatMap((p) => ["-p", p]),
 ];
 
 /** The shell Claude Code would pick (zsh, else bash, on the PATH), named so the prefix runs the same one. */
