@@ -4,10 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import type { AppInfo } from "./client";
 import { appLiveHost } from "../liveBridgeApp";
 
-type Version = { id: string; name: string; at: number; commit: string; subject: string };
-type Run = { state: "ask" | "starting" | "up" | "ended"; port?: number; path?: string; log?: string; why?: string; command?: string; reads?: string[]; version?: Version | null; versions?: Version[] };
+type Run = { state: "ask" | "starting" | "up" | "ended"; port?: number; path?: string; at?: string; log?: string; why?: string; command?: string; reads?: string[]; version?: { id: string } | null };
 
-const ago = (ms: number) => { const m = Math.round((Date.now() - ms) / 60_000); return m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
 const button = "rounded-md border border-border px-3 py-1 text-[13px] text-foreground hover:bg-accent/50";
 
 export function ProcessFrame({ app }: { app: AppInfo }) {
@@ -34,29 +32,17 @@ export function ProcessFrame({ app }: { app: AppInfo }) {
     void ask();
     return () => { on = false; clearTimeout(t); };
   }, [app.id]);
-  const v = r?.version, at = `${location.protocol}//${location.hostname}:${r?.port}${r?.path ?? "/"}`;
-  // The box's https addresses (server/devProxy.ts) let no page of another port stand in a page: it would stay blank.
-  const apart = location.hostname.endsWith(".ts.net");
+  // Under this page's own address when the server says so: then its document is sandboxed to an origin of its own (no
+  // allow-same-origin). Else its port is another origin already.
+  const src = r?.at ?? `${location.protocol}//${location.hostname}:${r?.port}${r?.path ?? "/"}`;
+  const [shown, setShown] = useState("");
+  const page = r?.state === "up" ? `${src}|${r.version?.id}` : "";
   return (
     <div className="absolute inset-0 flex flex-col text-[13px]" data-el="program" data-state={r?.state ?? "asking"}>
-      {r?.versions && v && (
-        <div className="flex items-center gap-3 border-b border-border/60 px-3 py-1.5">
-          <select data-offer="box:apps.run" aria-label="Version" value={v.id} onChange={(e) => say.current({ version: e.target.value })} className="max-w-[45%] rounded border border-border bg-background px-1.5 py-0.5 text-foreground">
-            {r.versions.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-          </select>
-          <span className="min-w-0 flex-1 truncate text-muted-foreground" title={`${v.commit} ${v.subject}`}>{v.commit.slice(0, 8)}, {ago(v.at)}: {v.subject}</span>
-        </div>
-      )}
       <div className="relative flex-1">
-        {r?.state === "up" && apart ? (
-          <div className="mx-auto max-w-[460px] px-6 pt-[14vh] text-muted-foreground">
-            <p className="mb-2 text-[15px] font-medium text-foreground">{app.name} is running</p>
-            <p className="mb-3">From this address it opens in a window of its own. It runs while this tile or that window is open.</p>
-            <button type="button" data-offer="box:apps.run" className={button} onClick={() => window.open(at, "_blank", "noopener")}>Open {app.name}</button>
-            <p className="mt-3 select-text break-all text-[12px]">{at}</p>
-          </div>
-        ) : r?.state === "up" ? (
-          <iframe key={`${r.port}|${v?.id}`} src={at} title={app.name} data-el="program-frame" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads" referrerPolicy="no-referrer" allow="clipboard-write" className="absolute inset-0 h-full w-full border-0" />
+        {page && <iframe key={page} src={src} title={app.name} data-el="program-frame" onLoad={() => setShown(page)} sandbox={`allow-scripts allow-forms allow-popups allow-downloads allow-pointer-lock${r?.at ? "" : " allow-same-origin"}`} referrerPolicy="no-referrer" allow="clipboard-write; fullscreen" className="absolute inset-0 h-full w-full border-0" />}
+        {page && shown === page ? null : !error && (!r || r.state === "starting" || r.state === "up") ? (
+          <div data-el="program-starting" className="absolute inset-0 flex items-center justify-center bg-background text-muted-foreground">{`Starting ${app.name}…`}</div>
         ) : (
           <div className="mx-auto max-w-[460px] px-6 pt-[14vh] text-muted-foreground">
             {error ? <p>{error}</p> : r?.state === "ask" ? (
@@ -74,12 +60,7 @@ export function ProcessFrame({ app }: { app: AppInfo }) {
                 {r.log ? <pre className="mb-3 max-h-48 overflow-auto rounded border border-border/60 px-2.5 py-1.5 text-[11.5px] whitespace-pre-wrap">{r.log}</pre> : null}
                 <button type="button" data-offer="box:apps.run" className={button} onClick={() => say.current({ again: true })}>Start it again</button>
               </>
-            ) : (
-              <>
-                <p className="mb-1 text-[15px] font-medium text-foreground">Starting {app.name}</p>
-                <p className="truncate text-[12px]">{r?.log ?? ""}</p>
-              </>
-            )}
+            ) : null}
           </div>
         )}
       </div>

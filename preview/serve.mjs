@@ -189,7 +189,24 @@ function sideOf(pathname) {
   return m && sides[m[1]] ? m[1] : null;
 }
 
+/** /program/<port>/… → a program an app of the mockup runs (server/apps/process.ts), on this origin because the box's https
+ *  proxy lets no page of another port be framed. The page is kept apart all the same: `sandbox` gives it an origin of its
+ *  own, so it reaches no storage, cookie or page of this one, and what it asks of this server comes in as cross-site. */
+const PROGRAMS = (process.env.VC_PREVIEW_PROGRAMS ?? "").split(",").map(Number).filter(Boolean);
+const programOf = (pathname) => { const n = Number(/^\/program\/(\d+)\//.exec(pathname)?.[1]); return PROGRAMS.includes(n) ? n : null; };
+function program(req, res, port) {
+  const up = httpRequest({ host: "127.0.0.1", port, path: req.url, method: req.method, headers: req.headers }, (r) => {
+    const csp = r.headers["content-security-policy"];
+    res.writeHead(r.statusCode ?? 502, { ...r.headers, "access-control-allow-origin": "*", "content-security-policy": [...[csp ?? []].flat(), "sandbox allow-scripts allow-forms allow-downloads allow-pointer-lock"] });
+    r.pipe(res);
+  });
+  up.on("error", (e) => { if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" }); res.end(e.message); });
+  req.pipe(up);
+}
+
 function proxy(req, res, side) {
+  // A program's page may read the app's own scripts, as anyone may; it changes nothing here.
+  if (req.method !== "GET" && req.method !== "HEAD" && req.headers["sec-fetch-site"] === "cross-site") return void res.writeHead(403).end("not from this page");
   const up = httpRequest({ host: "127.0.0.1", port: PORTS[side], path: req.url, method: req.method, headers: req.headers }, (r) => {
     res.writeHead(r.statusCode ?? 502, r.headers);
     r.pipe(res);
@@ -203,7 +220,8 @@ function proxy(req, res, side) {
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://x");
-  const side = sideOf(url.pathname);
+  const side = sideOf(url.pathname), prog = programOf(url.pathname);
+  if (prog) return program(req, res, prog);
   if (side) {
     if (url.pathname === `/${side}`) {
       res.writeHead(302, { location: `/${side}/${url.search}` });
@@ -296,9 +314,9 @@ const server = createServer(async (req, res) => {
 // back to ws://127.0.0.1:<side port>, which a page opened through another host (the box's tailnet
 // proxy, Carl's viewer) can't reach and the preview's network guard refuses: no hot reload there.
 server.on("upgrade", (req, socket, head) => {
-  const side = sideOf(new URL(req.url ?? "/", "http://x").pathname);
-  if (!side) return void socket.destroy();
-  const up = connect(PORTS[side], "127.0.0.1", () => {
+  const { pathname } = new URL(req.url ?? "/", "http://x"), side = sideOf(pathname), port = programOf(pathname) ?? (side && PORTS[side]);
+  if (!port) return void socket.destroy();
+  const up = connect(port, "127.0.0.1", () => {
     const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
     for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
     up.write(lines.join("\r\n") + "\r\n\r\n");

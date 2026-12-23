@@ -176,7 +176,7 @@ async function askAgent(q: Parameters<typeof claudeApp>[3]): Promise<string> {
   for (const t = Date.now(); Date.now() - t < 280_000; await new Promise((r) => setTimeout(r, 60))) if (existsSync(`${f}.answer`)) return readFileSync(`${f}.answer`, "utf8");
   throw new Error("The agent did not answer.");
 }
-const apps = new AppHost({ vault: VAULT, stateDir: join(resolve(arg("state", join(VAULT, "..", "disk-bridge-state"))!), "apps"), wrote, log: console.error, sources, ask: askAgent, ports: JSON.parse(arg("app-ports", "[0,0]")!) });
+const apps = new AppHost({ vault: VAULT, stateDir: join(resolve(arg("state", join(VAULT, "..", "disk-bridge-state"))!), "apps"), wrote, log: console.error, sources, ask: askAgent, ports: JSON.parse(arg("app-ports", "[0,0]")!), ...(arg("app-ports") ? { under: (port: number) => `/program/${port}/` } : {}) });
 apps.start();
 const VAULTS = JSON.parse(arg("vaults", "{}")!) as Record<string, string>;
 for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => (runner.closeAll(), apps.close(), process.exit(0)));

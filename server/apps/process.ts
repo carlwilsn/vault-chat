@@ -21,7 +21,7 @@ import { treeMB } from "./host";
 
 export type Version = { id: string; name: string; at: number; commit: string; subject: string };
 export type RunState = {
-  state: "ask" | "starting" | "up" | "ended"; port?: number; path?: string; log?: string; why?: string;
+  state: "ask" | "starting" | "up" | "ended"; port?: number; path?: string; /** Its address when that is a path of the page's own origin (else: its port). */ at?: string; log?: string; why?: string;
   /** What Carl is asked about. */
   command?: string; reads?: string[];
   version?: Version | null; versions?: Version[];
@@ -42,7 +42,7 @@ export class Programs {
   private ended = new Map<string, { why: string; log: string }>();
   private timer: NodeJS.Timeout;
   /** `shown`: whether a window shows this app now. `ports`: the loopback ports to hand out (0: any free one). */
-  constructor(private o: { stateDir: string; ports?: number[]; keepMs?: number; changed: () => void }) {
+  constructor(private o: { stateDir: string; ports?: number[]; /** Where whoever serves the window passes a port on: a path of its own origin ("/program/18944/"). */ under?: (port: number) => string; keepMs?: number; changed: () => void }) {
     this.timer = setInterval(() => { for (const [id, r] of this.runs) if (r.open.size) r.asked = Date.now(); else if (Date.now() - r.asked > (o.keepMs ?? 15_000)) this.stop(id); }, 2000);
     this.timer.unref();
     for (const x of o.ports ?? []) if (x) this.park(x);
@@ -92,7 +92,7 @@ export class Programs {
       try { r = this.start(id, appDir, p, tree, key); } catch (e) { const why = String((e as Error).message ?? e); this.ended.set(id, { why, log: "" }); return { state: "ended", why, ...more }; }
     }
     r.asked = Date.now();
-    return { state: r.up ? "up" : "starting", port: r.port, path: p.path, log: r.log.split("\n").filter(Boolean).at(-1)?.slice(0, 160), ...more };
+    return { state: r.up ? "up" : "starting", port: r.port, path: p.path, ...(this.o.under ? { at: this.o.under(r.port) + p.path.replace(/^\//, "") } : {}), log: r.log.split("\n").filter(Boolean).at(-1)?.slice(0, 160), ...more };
   }
   private start(id: string, appDir: string, p: Program, tree: string | null, key: string): Run {
     const bw = findBwrap();
@@ -108,7 +108,7 @@ export class Programs {
     const ro = [...["/nix", "/usr", "/bin", "/lib", "/lib64", "/run/current-system/sw"].filter(existsSync), ...p.reads.map(real), ...(tree ? [real(tree)] : []), ...(mods && existsSync(mods) ? [mods] : [])];
     const args = [`--data=${p.memoryMB * 1048576}`, "--core=0", bw, "--unshare-all", "--die-with-parent", "--new-session", "--clearenv", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
       ...ro.flatMap((d) => ["--ro-bind", d, d]), "--ro-bind", appDir, appDir, "--bind", data, data, "--bind", dir, "/run/app", "--ro-bind", relay, "/run/relay.mjs",
-      ...Object.entries({ PORT: "8000", DATA: data, APP: appDir, HOME: "/tmp", TMPDIR: "/tmp", TREE: tree ?? "", PATH: `${dirname(process.execPath)}:/run/current-system/sw/bin:/usr/bin:/bin`, NODE_OPTIONS: `--max-old-space-size=${Math.floor(p.memoryMB * 0.6)}` }).flatMap(([k, v]) => ["--setenv", k, v]),
+      ...Object.entries({ PORT: "8000", BASE: this.o.under?.(port) ?? "/", DATA: data, APP: appDir, HOME: "/tmp", TMPDIR: "/tmp", TREE: tree ?? "", PATH: `${dirname(process.execPath)}:/run/current-system/sw/bin:/usr/bin:/bin`, NODE_OPTIONS: `--max-old-space-size=${Math.floor(p.memoryMB * 0.6)}` }).flatMap(([k, v]) => ["--setenv", k, v]),
       "--chdir", appDir, "--", process.execPath, "/run/relay.mjs", "/run/app/s", "8000", p.command];
     const child = spawn("prlimit", args, { stdio: ["ignore", "pipe", "pipe"] });
     const server = createServer({ allowHalfOpen: true }, (a) => {
@@ -132,7 +132,7 @@ export class Programs {
       if (this.runs.get(id) !== r || r.up) return clearInterval(t);
       const c = connect(sock); let got = "";
       c.on("error", () => {}); c.setTimeout(20_000, () => c.destroy());
-      c.on("connect", () => c.write(`GET ${p.path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`));
+      c.on("connect", () => c.write(`GET ${(this.o.under?.(port) ?? "/") + p.path.replace(/^\//, "")} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`));
       c.on("data", (d) => { got += d; if (!r.up && /^HTTP\/1\.[01] [23]/.test(got)) (r.up = true), c.destroy(), this.o.changed(); });
     }, 300);
     this.o.changed();

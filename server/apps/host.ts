@@ -150,6 +150,8 @@ export type HostOptions = {
   sources?: Record<string, Source>;
   /** The loopback ports for apps' programs (server/apps/process.ts), as many as may run at once; absent: any two. */
   ports?: number[];
+  /** Programs reached under a path of the window's own origin (Programs, `under`). */
+  under?: (port: number) => string;
   /** Put a question of Carl's, asked from inside an app (app "": from the menu, for a new one), to the agent: what it says when it is done. */
   ask?: (q: { app: string; file: string | null; text: string; ui: string; state: string }) => Promise<string>;
   now?: () => number;
@@ -179,7 +181,7 @@ export class AppHost {
     this.tz = o.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     mkdirSync(join(o.stateDir, "acts"), { recursive: true });
     try { this.switches = JSON.parse(readFileSync(join(o.stateDir, "switches.json"), "utf8")); } catch { /* none yet */ }
-    this.programs = new Programs({ stateDir: o.stateDir, ports: o.ports ?? [0, 0], changed: () => this.listChanged() });
+    this.programs = new Programs({ stateDir: o.stateDir, ports: o.ports ?? [0, 0], under: o.under, changed: () => this.listChanged() });
     this.sources = { ...o.sources, "box:apps": this.own() };
   }
   readonly sources: Record<string, Source>;
