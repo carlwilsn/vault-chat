@@ -1,6 +1,6 @@
 // What someone else does to a note he is writing in (an agent's edit, a run's result) never moves the line he is on. The
 // editor by itself holds only the top of the window still; this holds his caret's line, or the block whose Run he pressed.
-import { Annotation } from "@codemirror/state";
+import { Annotation, MapMode, type ChangeSet } from "@codemirror/state";
 import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 
 /** Marks a change that came from outside this editor (the file changed underneath it), not from his keys. */
@@ -59,6 +59,28 @@ export function keepPlace(view: EditorView, change: () => void): void {
   const was = inView(view, topOf(view));
   change();
   if (was !== null) back(view, was, () => topOf(view));
+}
+/** The same for a change that may take his own line away: then the nearest line in sight that is still there afterwards keeps
+ *  its place, and his cursor goes to that side of what is new. `dispatch` gets which side: before (-1) or after (1). */
+export function keepNearest(view: EditorView, set: ChangeSet, dispatch: (side: -1 | 1) => void): void {
+  const { doc, selection } = view.state, { head } = selection.main, own = doc.lineAt(head), empty = !own.length;
+  const stays = (from: number, to: number) => set.mapPos(from, 1, MapMode.TrackDel) !== null && !set.touchesRange(from, to);
+  if (empty ? set.mapPos(head, 1, MapMode.TrackDel) !== null : stays(own.from, own.to)) return keepPlace(view, () => dispatch(empty ? 1 : -1));
+  const y = view.coordsAtPos(head)?.top ?? 0;
+  let best: { pos: number; far: number } | null = null;
+  for (const { from, to } of view.visibleRanges)
+    for (let l = doc.lineAt(from); ; l = doc.line(l.number + 1)) {
+      const top = l.text.trim() && stays(l.from, l.to) ? inView(view, view.coordsAtPos(l.from)?.top) : null;
+      if (top !== null && (!best || Math.abs(top - y) < best.far)) best = { pos: l.from, far: Math.abs(top - y) };
+      if (l.to >= to || l.number === doc.lines) break;
+    }
+  const side = best && best.pos > head ? 1 : -1;
+  if (!best) return keepPlace(view, () => dispatch(side));
+  let at = best.pos;
+  const was = view.coordsAtPos(at)!.top, top = () => view.coordsAtPos(at)?.top;
+  dispatch(side);
+  at = set.mapPos(at, 1);
+  back(view, was, top);
 }
 /** Scroll by what `by` says is missing, softly; asked again at each frame (more may come meanwhile). He scrolls: it stops. */
 const gliding = new WeakMap<EditorView, { by: () => number }>();
