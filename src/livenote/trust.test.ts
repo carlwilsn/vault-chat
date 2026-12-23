@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { answered, given, guessesOf, guessesUnder, linksIn, lostClashes, lostGuesses, numbersIn, setNumbers, telling, twice, unheld } from "./trust";
+import { answered, given, guessesOf, guessesUnder, linksIn, lostClashes, lostGuesses, numbersIn, setNumbers, telling, twice, unsearched, unheld } from "./trust";
 const code = (c: string) => `\`\`\`python run\n${c}\n\`\`\``;
 test("a guess stays a guess through a rewrite", () => {
   const was = `A motel is [$127](guess "one room").\n${code("motel = 127  # guess\nrate = 55")}`;
@@ -47,4 +47,12 @@ test("a total worked out from guesses is an estimate, through dicts, loops and s
   const codes = ["car = 55  # guess: small\ngas = 3.67\nmiles = 440", "costs = {'Car': car * 3,\n  'Gas': miles * gas}\ntotal = sum(costs.values())\nshare(each=total / 2, gas=gas, fuel=round(miles * gas, 2))"];
   expect(["each", "gas", "fuel", "total", "car"].map((n) => guessesUnder(n, codes))).toEqual([["car"], [], [], ["car"], ["car"]]);
   expect(guessesOf(["a = 2  # guess", "print(f'{a * 2:.0f} each')", "print('a')"])).toEqual([["a"], ["a"], []]);
+});
+
+test("nothing found needs a search that had a word of it", () => {
+  const row = "| L, Purple Line Express | $175 | no figure found |";
+  expect(unsearched("", row, ["Metra UP-N on-time performance 2026"])).toEqual([row]);
+  expect(unsearched("", row, ["CTA purple line express delays"])).toEqual([]);
+  expect(unsearched(row, row, [])).toEqual([]);
+  expect(unsearched("", "| L | not looked up |\nWe found the L is cheaper.", [])).toEqual([]);
 });

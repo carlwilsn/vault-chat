@@ -149,3 +149,9 @@ export function unheld(said: string, vals: Record<string, unknown> | null): stri
   }
   return off.length ? off.join(", ") : null;
 }
+
+/** Lines new in an edit that say nothing was found, which no search on this note had a word of: nobody looked. */
+export function unsearched(was: string, now: string, searches: string[]): string[] {
+  const words = (s: string) => new Set(s.toLowerCase().match(/[a-z]{4,}/g) ?? []), plain = words("figure number found find nothing could with from data source that this there about line looked have been"), asked = searches.map(words);
+  return now.split("\n").filter((l) => /\b(?:no|nothing|none)\b[^.|\n]{0,40}\bfound\b|\bfound\s+(?:no|nothing|none)\b|\b(?:could\s*n[o']t|can\s*n[o']t|didn't|did not)\s+find\b|\bnot\s+found\b/i.test(l) && !was.includes(l.trim()) && ![...words(l)].some((w) => !plain.has(w) && asked.some((q) => q.has(w)))).map((l) => l.trim().slice(0, 160));
+}
