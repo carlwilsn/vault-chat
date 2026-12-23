@@ -186,6 +186,8 @@ export function previewPlugin(opts) {
         res.setHeader("Access-Control-Allow-Origin", "*");
         // [roleplay] /__realbox/* → a real vault-chat server (VC_REALBOX): see host.ts realBox.
         if (url.pathname.startsWith("/__realbox/") && process.env.VC_REALBOX) {
+          // Only the app's own page: a page or a program shown inside it (another origin) reaches no file and no switch here.
+          if (/^(cross-site|same-site)$/.test(req.headers["sec-fetch-site"] ?? "")) { res.statusCode = 403; return void res.end('{"error":"not from this page"}'); }
           const chunks = [];
           for await (const c of req) chunks.push(c);
           try {

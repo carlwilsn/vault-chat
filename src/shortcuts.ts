@@ -123,7 +123,7 @@ export const SHORTCUTS = [
   { id: "code.out", keys: ["Mod+Enter"], label: "Write on below", group: "Editing", where: "a note's code block (Enter on its second empty last line does it too)", files: ["src/codeBlocks.ts"] },
   { id: "code.keys", keys: ["Enter", "Backspace", "Delete", "Mod+/", "Mod+A"], label: "Edit code", group: "Editing", where: "a note's code block: new line, join lines, comment, select the code", files: ["src/codeBlocks.ts"] },
   { id: "code.language", keys: ["Enter", "Esc"], label: "Set / keep language", group: "Editing", where: "a code block's language box", files: ["src/codeBlocks.ts"] },
-  { id: "app.ask", keys: ["Mod+K"], label: "Ask, or change this app", group: "Editing", where: "inside an app", files: ["src/apps/base.ts"] },
+  { id: "app.ask", keys: ["Mod+K"], label: "Ask this app", group: "Editing", where: "inside an app", files: ["src/apps/base.ts"] },
   { id: "app.undo", keys: ["Mod+Z"], label: "Undo in this app", group: "Editing", where: "inside an app, no field with the cursor", files: ["src/apps/base.ts"] },
   { id: "app.send", keys: ["Enter", "Mod+Enter"], label: "Send a form", group: "Editing", where: "inside an app: a field, the question box (Mod+Enter in a field of several lines)", files: ["src/apps/base.ts"] },
   { id: "edit.mode", keys: ["Mod+E"], label: "Edit / view", group: "Editing", where: "an open file", files: ["src/App.tsx"] },
