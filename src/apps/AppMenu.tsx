@@ -86,8 +86,9 @@ function Entries({ look, opened, left }: { look: Look; opened?: () => void; left
 let asked: { text: string; said: string; busy: boolean } = { text: "", said: "", busy: false };
 const heard = new Set<() => void>();
 const tellNew = (a: Partial<typeof asked>) => { asked = { ...asked, ...a }; for (const f of [...heard]) f(); };
-function NewApp() {
-  const [, again] = useState(0);
+function NewApp({ opened }: { opened: () => void }) {
+  const [, again] = useState(0), n = useApps().length, was = useRef(n);
+  useEffect(() => { if (n > was.current && asked.busy) opened(); was.current = n; }, [n]); // (it is there: out of its way)
   useEffect(() => { const f = () => again((n) => n + 1); heard.add(f); return () => void heard.delete(f); }, []);
   const send = () => {
     const text = asked.text.trim();
@@ -133,7 +134,7 @@ function GridButton({ from }: { from: "corner" | "titlebar" }) {
       {open && (
         <div data-el="app-grid" className={cn("absolute z-[70] w-[252px] rounded-lg border border-border bg-card p-2 shadow-lg", corner ? "bottom-10 left-0" : "top-8 right-0", away && "invisible")}>
           <Entries look="grid" opened={() => setOpen(false)} left={() => setAway(true)} />
-          <NewApp />
+          <NewApp opened={() => setOpen(false)} />
         </div>
       )}
     </div>
