@@ -188,6 +188,7 @@ export async function laptopRoots(now = Date.now()): Promise<unknown> {
     rootsCache = { at: now, v };
     return v;
   } catch {
+    rootsCache = { at: now, v: null }; // (the state is read many times a second: a profile that cannot be listed is asked for once a minute too)
     return null;
   }
 }

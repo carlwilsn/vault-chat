@@ -91,7 +91,7 @@ function MarkdownViewer({ file, content, md }: ViewerProps) {
   );
   // What the note can do besides hold words (src/livenote/): its code, its embeds, its own style.
   return (
-    <NotePage content={content}>
+    <NotePage file={file} content={content}>
       <NoteCode file={file} content={content}>
         {page}
       </NoteCode>
@@ -114,7 +114,7 @@ const LIVE_NOTE = liveNoteEditor();
 export function SourceEditor({ file, content, ext, type, onChange, md }: ViewerProps) {
   if (type === "markdown") {
     return (
-      <NotePage content={content}>
+      <NotePage file={file} content={content}>
         <div className="flex-1 min-h-0">
           <LiveEditor extra={LIVE_NOTE} value={content} onChange={onChange} initialScrollRatio={md.scrollRatioRef.current} onScrollRatio={md.onEditorScrollRatio} file={file} />
         </div>

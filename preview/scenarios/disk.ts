@@ -11,6 +11,7 @@ const BOX = { box: "https://thinkbox.tail0a1b2.ts.net", vault: "notes" };
 const DISK = ["read_text_file", "write_text_file", "read_binary_file", "delete_file", "edit_text_file", "glob_files", "grep_files", "list_dir", "list_markdown_files", "path_exists", "create_dir", "rename_path", "write_binary_file_unique"];
 
 async function disk(cmd: string, args: Record<string, unknown>): Promise<unknown> {
+  if (cmd === "list_dir" && /^[A-Z]:/.test(String(args.path))) return []; // (the made-up laptop's profile is not on this disk)
   const r = await fetch(`${VIA}/disk`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cmd, args }) });
   const j = (await r.json()) as { ok?: unknown; error?: string };
   if (j.error) throw j.error;
