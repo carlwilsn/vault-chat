@@ -3,10 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { AppInfo } from "./client";
 import { appLiveHost } from "../liveBridgeApp";
+import { PAGE_FRAME_ATTR } from "../pageTheme";
 
 type Run = { state: "ask" | "starting" | "up" | "ended"; port?: number; path?: string; at?: string; log?: string; why?: string; command?: string; reads?: string[]; version?: { id: string } | null };
 
 const button = "rounded-md border border-border px-3 py-1 text-[13px] text-foreground hover:bg-accent/50";
+const MIN_WIDTH = 500;
 
 export function ProcessFrame({ app }: { app: AppInfo }) {
   const [r, setR] = useState<Run | null>(null), [error, setError] = useState("");
@@ -36,11 +38,14 @@ export function ProcessFrame({ app }: { app: AppInfo }) {
   // allow-same-origin). Else its port is another origin already.
   const src = r?.at ?? `${location.protocol}//${location.hostname}:${r?.port}${r?.path ?? "/"}`;
   const [shown, setShown] = useState("");
+  // A program's page is made for a window: a tile narrower than one shows it whole, drawn smaller.
+  const box = useRef<HTMLDivElement>(null), [scale, setScale] = useState(1);
+  useEffect(() => { const o = new ResizeObserver(([e]) => e.contentRect.width > 0 && setScale(Math.min(1, e.contentRect.width / MIN_WIDTH))); o.observe(box.current!); return () => o.disconnect(); }, []);
   const page = r?.state === "up" ? `${src}|${r.version?.id}` : "";
   return (
     <div className="absolute inset-0 flex flex-col text-[13px]" data-el="program" data-state={r?.state ?? "asking"}>
-      <div className="relative flex-1">
-        {page && <iframe key={page} src={src} title={app.name} data-el="program-frame" onLoad={() => setShown(page)} sandbox={`allow-scripts allow-forms allow-popups allow-downloads allow-pointer-lock${r?.at ? "" : " allow-same-origin"}`} referrerPolicy="no-referrer" allow="clipboard-write; fullscreen" className="absolute inset-0 h-full w-full border-0" />}
+      <div ref={box} className="relative flex-1 overflow-hidden">
+        {page && <iframe key={page} src={src} title={app.name} data-el="program-frame" {...{ [PAGE_FRAME_ATTR]: "" }} onLoad={() => setShown(page)} sandbox={`allow-scripts allow-forms allow-popups allow-downloads allow-pointer-lock${r?.at ? "" : " allow-same-origin"}`} referrerPolicy="no-referrer" allow="clipboard-write; fullscreen" style={{ width: `${100 / scale}%`, height: `${100 / scale}%`, transform: scale < 1 ? `scale(${scale})` : undefined }} className="absolute left-0 top-0 origin-top-left border-0" />}
         {page && shown === page ? null : !error && (!r || r.state === "starting" || r.state === "up") ? (
           <div data-el="program-starting" className="absolute inset-0 flex items-center justify-center bg-background text-muted-foreground">{`Starting ${app.name}…`}</div>
         ) : (
