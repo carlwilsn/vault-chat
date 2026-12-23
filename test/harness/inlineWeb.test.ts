@@ -178,7 +178,7 @@ test("a busy shell never gets a queue of old places: one call on its way, the ne
   assert.equal(v.moving, false);
 });
 
-test("a sash drag: the view hides once its size keeps changing and shows at the final size; one change just moves it", async () => {
+test("a sash drag: the view hides once its size keeps changing and shows at the final size; one change just moves it", async (t) => {
   const shell = fakeShell(40);
   let movingSeen = 0;
   const v = viewPlacer("d", shell.calls("d"), undefined, { onMoving: (m) => { if (m) movingSeen++; } });
@@ -190,6 +190,7 @@ test("a sash drag: the view hides once its size keeps changing and shows at the 
     const at = shell.at.get("d");
     if (at?.visible) bleed = Math.max(bleed, at.x + at.width - right);
   }, 1);
+  t.after(() => clearInterval(sample)); // also when a check below fails: a timer left on kept the whole test run from ending
   for (let i = 0; i < 30; i++) {
     right -= 20;
     v.to(body(160, right));
