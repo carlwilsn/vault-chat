@@ -146,6 +146,8 @@ export function NoteRunAll({ file, content }: { file: string; content: string })
   const paper = useMemo(() => runs || !!noteStyle(content), [runs, content]);
   const view = useStore((st) => st.mode) === "view";
   const [said, setSaid] = useState("");
+  const [bare, setBare] = useState(true);
+  useEffect(() => setBare(true), [file]);
   return (
     <>
       {paper && view && (
@@ -154,6 +156,16 @@ export function NoteRunAll({ file, content }: { file: string; content: string })
           setSaid("Printing…");
           void import("./paper").then((m) => m.savePdf(file)).then(setSaid, (x) => setSaid(String((x as Error).message ?? x)));
         }}>{said || "PDF"}</button>
+      )}
+      {runs && view && (
+        <button type="button" data-offer="app/notes.code" className="text-[11px] text-muted-foreground hover:text-foreground transition-colors" title="Read the page without its code, or with it" onClick={(e) => {
+          e.stopPropagation();
+          // The page this header is over: the nearest one around or beside the button.
+          let p: HTMLElement | null = e.currentTarget;
+          while (p && !p.querySelector("[data-ln-page]")) p = p.parentElement;
+          p?.querySelectorAll<HTMLElement>("[data-ln-page]").forEach((x) => x.toggleAttribute("data-ln-nocode", bare));
+          setBare(!bare);
+        }}>{bare ? "Hide code" : "Show code"}</button>
       )}
       {runs && <RunAll file={file} />}
     </>

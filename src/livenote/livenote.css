@@ -82,3 +82,4 @@ span.ln-placed { display: block; }
 .ln-asked { padding-bottom: 50vh; }
 .ln-value-none { color: var(--muted-foreground); text-decoration: underline dotted; }
 .cm-editor .ln-value { cursor: text; }
+[data-ln-nocode] .ln-code { display: none; }
