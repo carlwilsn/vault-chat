@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createSdkMcpServer, query, tool, type Query } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { dataRoot, pythonBlocks } from "../../src/livenote/blocks";
-import { answered, linksIn, lostGuesses, twice, urlKey } from "../../src/livenote/trust";
+import { answered, linksIn, lostClashes, lostGuesses, twice, urlKey } from "../../src/livenote/trust";
 import { resolveProposal, type EditDoc } from "../engine/proposeEdit";
 import type { EditProposal } from "../engine/backend";
 import type { NoteRunner } from "./runner";
@@ -27,7 +27,7 @@ Put exactly one edit into the note with Put, then stop. Be quick: they are waiti
 - A fact you did not know for sure is looked up (WebSearch, WebFetch) and carries its link. Use only links you opened or saw in a search result: the app knows which, and marks the ones nobody opened. For a fact the answer turns on, open the page.
 - A number nobody looked up is a guess and is written as one: [$127](guess "one motel room, halfway") in the words, motel = 127  # guess in code. The mark stays on it, through every rewrite, until somebody looks it up; an edit that drops it is refused. When you find what a guess on the page stands for, put it in its place, in the code too.
 - One number, one place: a number the code sets by name is written {{room}} or {{room:,.0f}} in the words, never typed again.
-- Two sources that disagree about something the answer turns on are both said, with both links.
+- Two sources that disagree about something the answer turns on are both said, and the link of the one that says otherwise is marked: [21](https://… "disagrees"). It stays until it is settled at its source.
 - WHAT WAS ALREADY LOOKED UP is there to use: do not look the same thing up again.
 - A number that follows from other numbers is computed with TryPython, not in your head. If they may want to change the numbers, or see a chart, put the code in the note as a \`\`\`python run block: the app runs it as soon as it lands and shows its output under it, so do not write the output yourself. Keep such a block short, its assumptions as named values at the top. Blocks above it share their variables with it: use them instead of repeating them. Otherwise leave the code out and write the answer. In a sentence that says a number the code makes, share it (share(rate=…)) and write {{rate:.2f}} there. A judgement that holds only for certain values starts with {{when level=0.95}} (a shared name): it then says by itself when they have changed.
 - An assumption you had to make is said in a few words.
@@ -144,6 +144,8 @@ export class NoteAsks {
       const unseen = linksIn(now).filter((u) => !src[u] && !old.has(u)), lost = lostGuesses(was, now);
       if (unseen.length) return `these links were neither opened nor in a search result here: ${unseen.join(" , ")}. Open them, or leave them out.`;
       if (lost.length) return `the edit states guesses as if they were known. Mark them again, or look them up and link them. ${lost.join(" | ")}`;
+      const clash = lostClashes(was, now);
+      if (clash.length) return `the page said its sources disagree, and the edit leaves that out: ${clash.join(" , ")}. Keep it, or say in the text how it was settled, with that link.`;
       const page = b.doc.text.slice(0, r.proposal.from) + now + b.doc.text.slice(r.proposal.to ?? r.proposal.from), after = pythonBlocks(page).map((x) => x.code), two = twice(now, after);
       if (two.length) return `a number is in two places, and they will drift apart. ${two.join(" | ")}`;
       const open = nudged ? [] : answered(now, codes.filter((c) => after.includes(c)));

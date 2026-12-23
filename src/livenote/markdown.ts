@@ -55,7 +55,7 @@ function values(n: Node, runs: boolean): void {
     if (c.tagName === "a") {
       const u = String(c.properties?.href ?? "");
       if (u === "guess") return [{ type: "element", tagName: "span", properties: {}, children: c.children ?? [] }, data(`guess:${c.properties?.title ?? ""}`)];
-      return /^https?:/.test(u) ? [c, data(`src:${urlKey(u)}`)] : [c];
+      return /^https?:/.test(u) ? [c, data(`src:${urlKey(u)}`), ...(c.properties?.title === "disagrees" ? [data("clash:")] : [])] : [c];
     }
     if (c.type !== "text") return values(c, runs && level(c) === 0), [c];
     return c.value!.split(/(\{\{[^{}\n]+\}\})/).filter(Boolean).flatMap((t): Node[] => {

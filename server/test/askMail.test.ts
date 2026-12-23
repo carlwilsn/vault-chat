@@ -10,7 +10,7 @@ import { NoteAsks } from "../livenote/ask";
 const cli = join(import.meta.dirname, "../../preview/ask-mail.mjs");
 const setup = (o = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "askmail-"));
-  const asks = new NoteAsks({ runner: { try: async () => ({ out: "4" }), report: async () => null } as never, vault: dir, model: () => "", env: () => ({}), by: askMail(dir, o) });
+  const asks = new NoteAsks({ runner: { try: async (_v: string, _r: string, _c: string[], code: string) => (/boom/.test(code) ? { ok: false, out: ["NameError"] } : { out: "4" }), report: async () => null } as never, vault: dir, model: () => "", env: () => ({}), by: askMail(dir, o) });
   const run = (who: string, args: string[], input = "") => new Promise<string>((ok) => { const p = execFile("node", [cli, dir, who, ...args], (_e, out, err) => ok(out + err)); p.stdin!.end(input); });
   const send = (prompt: string) => asks.start("A.md", { note: "A.md", prompt, doc: { text: "one\ntwo\n", from: 3, to: 3 } }).id;
   const end = async (id: string) => { for (;;) { const s = (await asks.poll(id, 1e9, 5000))!; if (s.done) return s; } };
@@ -75,4 +75,14 @@ test("trust is the app's: a made-up link or a dropped guess is refused, the reco
   await run("b", ["nothing", b]);
   const s = (await asks.poll(b, 1e9, 5000))!;
   assert.deepEqual([s.done, s.none, s.error, s.edit], [true, true, null, null]);
+});
+test("code that fails does not land; a lookup that answers a guess is asked once to put it in", async () => {
+  const { dir, asks, run } = setup(), text = "Trip.\n\n```python run\ncar = 180  # guess: whole weekend\n```\n";
+  const id = asks.start(join(dir, "B.md"), { note: "B.md", prompt: "car price", doc: { text, from: 0, to: 0 } }).id;
+  await run("a", ["wait", "2"]);
+  assert.match(await run("a", ["insert", id, "1"], "```python run\nboom\n```"), /its code fails.*NameError/);
+  await run("a", ["opened", id, "https://k.com/x", "43 a day"]);
+  const price = "A small car is [$43 a day](https://k.com/x), $129 for three.";
+  assert.match(await run("a", ["insert", id, "1"], price), /still guesses: car = 180/);
+  assert.match(await run("a", ["insert", id, "1"], price), /in the note/);
 });

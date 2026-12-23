@@ -36,11 +36,12 @@ function hold(path: string, fn: () => void): () => void {
 }
 
 /** What a mark says of the words before it (trust.ts). "src:<url>", "guess:<why>", "num:<8.33>", "{{when a=1}}". */
-export const isMark = (said: string): boolean => /^(?:src:|guess:|num:|\{\{\s*when\s)/.test(said);
+export const isMark = (said: string): boolean => /^(?:src:|guess:|num:|clash:|\{\{\s*when\s)/.test(said);
 function mountMark(host: HTMLElement, said: string, file: string): () => void {
   const me = norm(file), root = dataRoot(me), s = sessionOf(file), offs: (() => void)[] = [];
   const show = (text: string, title: string, cls = "") => { host.className = `ln-mark${text ? "" : " ln-mark-none"}${cls && ` ${cls}`}`; host.textContent = text; host.title = title; };
-  if (said.startsWith("guess:")) show("guess", said.slice(6) || "Nobody looked this up");
+  if (said.startsWith("clash:")) show("sources disagree", "This source and another on the page say different things");
+  else if (said.startsWith("guess:")) show("guess", said.slice(6) || "Nobody looked this up");
   else if (said.startsWith("src:")) {
     const p = `${root}/sources.json`, u = urlKey(said.slice(4));
     const draw = () => { const how = stores.get(p)?.vals?.[u]; how === "search" ? show("not opened", "Only seen in a search result: nobody opened this page") : show("", ""); };
@@ -128,7 +129,7 @@ export const noteValues = (): Extension => ViewPlugin.fromClass(class {
         if (plain(a + 1) && !v.state.selection.ranges.some((r) => r.from <= b && r.to >= a)) out.push(Decoration.replace({ widget: new Value(m[0], file) }).range(a, b));
       }
       for (const m of text.matchAll(GUESS)) if (plain(from + m.index + 1)) mark(from + m.index + m[0].indexOf("]("), `guess:${m[2] ?? ""}`, -1); // (inside the link's end: what follows it is hidden)
-      for (const m of text.matchAll(/(?<!!)\[[^\]\n]+\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)(?:\s+"[^"\n]*")?\)/g)) if (plain(from + m.index + 1)) mark(from + m.index + m[0].indexOf("]("), `src:${m[1]}`, -1);
+      for (const m of text.matchAll(/(?<!!)\[[^\]\n]+\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)(?:\s+"([^"\n]*)")?\)/g)) if (plain(from + m.index + 1)) { mark(from + m.index + m[0].indexOf("]("), `src:${m[1]}`, -1); if (m[2] === "disagrees") mark(from + m.index + m[0].indexOf("]("), "clash:", -1); }
       if (runs) for (const m of proseNumbers(text)) if (plain(from + m.index + 1, /Code|Math|Comment|URL|Link|Heading/)) mark(from + m.index + m[0].length, `num:${m[0]}`);
     }
     return Decoration.set(out, true);

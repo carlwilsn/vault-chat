@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { answered, given, guessesOf, linksIn, lostGuesses, numbersIn, setNumbers, telling, twice, unheld } from "./trust";
+import { answered, given, guessesOf, linksIn, lostClashes, lostGuesses, numbersIn, setNumbers, telling, twice, unheld } from "./trust";
 const code = (c: string) => `\`\`\`python run\n${c}\n\`\`\``;
 test("a guess stays a guess through a rewrite", () => {
   const was = `A motel is [$127](guess "one room").\n${code("motel = 127  # guess\nrate = 55")}`;
@@ -36,4 +36,9 @@ test("a sourced number that may answer a guess names it", () => {
   expect(answered("A small car is [$43 a day](https://k.com/x), $129 for three.", codes)).toEqual(["car = 180 (whole weekend)"]);
   expect(answered("A small car is {{car}}, from [$43 a day](https://k.com/x).", codes)).toEqual([]);
   expect(answered("It is [235 miles](https://k.com/x).", codes)).toEqual([]);
+});
+test("a source that disagrees is not left out", () => {
+  const was = 'Hertz says [20](https://h.com/a), another desk [21](https://h.com/b "disagrees").';
+  expect(lostClashes(was, "Hertz says [20](https://h.com/a).")).toEqual(["https://h.com/b"]);
+  expect(lostClashes(was, "Settled: [21](https://h.com/b), the desk said.")).toEqual([]);
 });
