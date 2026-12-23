@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { answered, answerLines, lostWords, given, guessesOf, guessesUnder, linksIn, lostClashes, lostGuesses, numbersIn, setNumbers, telling, twice, unsearched, unheld } from "./trust";
+import { answered, handsAfter, lostWords, newHands, given, guessesOf, guessesUnder, linksIn, lostClashes, lostGuesses, numbersIn, setNumbers, telling, twice, unsearched, unheld } from "./trust";
 const code = (c: string) => `\`\`\`python run\n${c}\n\`\`\``;
 test("a guess stays a guess through a rewrite", () => {
   const was = `A motel is [$127](guess "one room").\n${code("motel = 127  # guess\nrate = 55")}`;
@@ -57,10 +57,17 @@ test("nothing found needs a search that had a word of it", () => {
   expect(unsearched("", "| L | not looked up |\nWe found the L is cheaper.", [])).toEqual([]);
 });
 
-test("what the person typed does not go; what an answer wrote may", () => {
-  const page = "# Train or car?\n\nJune 14 to August 20, Monday to Friday.\n\nPriya hates being late. I have a car, she doesn't.\n\nThe L is $175 each.\n\n```python run\ncar = 1\n```\n", wrote = new Set(answerLines("", "The L is $175 each.", new Set()));
-  const after = "# Train or car?\n\nJune 14 to August 20, Monday to Friday, every day.\n\nTake Metra.\n\n- Priya hates being late, and Metra is on time.\n";
-  expect(lostWords(page, after, wrote)).toEqual(["Priya hates being late. I have a car, she doesn't."]);
-  expect(lostWords(page, `${after}- I have a car, she doesn't.`, wrote)).toEqual([]);
-  expect(answerLines(page, after, wrote)).toEqual(["take metra"]); // the line that holds their words stays theirs
+test("what the person typed does not go; what an answer wrote may, also after they share a line", () => {
+  const page = "# Train or car?\n\nJune 14 to August 20, Monday to Friday.\n\nBiking?\n\nPriya hates being late. I have a car, she doesn't.\n\nThe L is $175 each, biking is $0.\n", h = handsAfter("", "The L is $175 each, biking is $0.", newHands("", false));
+  const put = "June 14 to August 20, Monday to Friday, every day.\n\nTake Metra.\n\n| Biking | no figure found |\n\n- Priya hates being late, and Metra is on time.\n", after = `# Train or car?\n\n${put}`;
+  expect(lostWords(page, after, h).theirs).toEqual(["Priya hates being late. I have a car, she doesn't."]);
+  const all = `${after}- I have a car, she doesn't.\n`, h2 = handsAfter(page, `${put}- I have a car, she doesn't.\n`, h);
+  expect(lostWords(page, all, h)).toEqual({ theirs: [], unsure: [] });
+  expect(lostWords(all, all.replace("no figure found", "70 min").replace("Take Metra.", "Take the L."), h2)).toEqual({ theirs: [], unsure: [] }); // an answer corrects its own lines, though one holds a word they typed
+  expect(lostWords(all, all.replace("- Priya hates being late, and", "-"), h2).theirs).toEqual(["priya hates being late"]); // their sentence inside its line stays theirs
+});
+test("a page answers worked on before the list was kept: nobody knows whose a line is", () => {
+  const page = "I hate buses.\n\nIt is {{days}} days.\n";
+  expect(lostWords(page, "", newHands(page, false))).toEqual({ theirs: [], unsure: ["I hate buses.", "It is {{days}} days."] });
+  expect(lostWords("I hate buses.", "", newHands("I hate buses.", false)).theirs).toEqual(["I hate buses."]);
 });

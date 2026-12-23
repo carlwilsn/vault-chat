@@ -160,13 +160,22 @@ const letters = (s: string) => s.replace(/\]\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\
 /** The page's lines of words (not code, tables' rules, or blank), as they stand. */
 const wordLines = (t: string) => t.replace(/^[ \t>]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t>]*\1[ \t]*$|(?![\s\S]))/gm, "").split("\n").filter((l) => letters(l).length > 2);
 const sentences = (l: string) => l.split(/(?<=[.!?])\s+/).map(letters).filter((s) => s.length > 2);
-/** Lines the person wrote (no answer put them there) of which a sentence is gone from the page. Words may be added to one, or it may move. */
-export function lostWords(before: string, after: string, answers: Set<string>): string[] {
-  const now = ` ${letters(after)} `;
-  return wordLines(before).filter((l) => !answers.has(letters(l)) && sentences(l).some((s) => !now.includes(` ${s} `))).map((l) => l.trim());
+/** Who wrote what on a page, kept beside it. lines: the answers' own. kept: the person's sentences that an answer's line now
+ *  holds. unsure: lines that stood there when the list began on a page answers had already worked on: anybody's. */
+export type Hands = { lines: string[]; kept: string[]; unsure: string[] };
+/** The list of a page that has none yet. A page with an answer's marks on it had answers before the list was kept. */
+export const newHands = (page: string, answered: boolean): Hands => ({ lines: [], kept: [], unsure: answered || /\]\(guess\b|\{\{/.test(page) ? wordLines(page).map(letters) : [] });
+/** The person's lines of which a sentence is gone from the page (words may be added, or the line may move), and lines gone that may have been theirs. */
+export function lostWords(before: string, after: string, h: Hands): { theirs: string[]; unsure: string[] } {
+  const now = ` ${letters(after)} `, was = ` ${letters(before)} `, own = new Set(h.lines), un = new Set(h.unsure), out = { theirs: [] as string[], unsure: [] as string[] };
+  for (const l of wordLines(before)) if (!own.has(letters(l)) && sentences(l).some((s) => !now.includes(` ${s} `))) out[un.has(letters(l)) ? "unsure" : "theirs"].push(l.trim());
+  for (const s of h.kept) if (was.includes(` ${s} `) && !now.includes(` ${s} `)) out.theirs.push(s);
+  return out;
 }
-/** The lines an answer brings in as its own: none that holds the person's words. */
-export function answerLines(before: string, put: string, answers: Set<string>): string[] {
-  const theirs = wordLines(before).filter((l) => !answers.has(letters(l))).flatMap(sentences);
-  return wordLines(put).map(letters).filter((l) => !theirs.some((s) => ` ${l} `.includes(` ${s} `)));
+/** The list after an edit: its new lines are the answer's, and the person's sentences inside them stay theirs. */
+export function handsAfter(before: string, put: string, h: Hands): Hands {
+  const own = new Set(h.lines), un = new Set(h.unsure), mine = wordLines(before).filter((l) => !own.has(letters(l)) && !un.has(letters(l))), whole = new Set(mine.map(letters));
+  const fresh = wordLines(put).map(letters).filter((l) => !whole.has(l) && !un.has(l)), held = mine.flatMap(sentences).filter((s) => fresh.some((l) => ` ${l} `.includes(` ${s} `)));
+  const add = (a: string[], b: string[]) => [...new Set([...a, ...b])].slice(-2000);
+  return { lines: add(h.lines, fresh), kept: add(h.kept, held), unsure: h.unsure };
 }

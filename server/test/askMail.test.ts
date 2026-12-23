@@ -110,3 +110,12 @@ test("a line the person typed is not taken away by an answer, unless they asked"
   await run("a", ["wait", "2"]);
   assert.match(await run("a", ["delete", id, "3", "3"]), /in the note/);
 });
+test("on a page answers worked on before, a line nobody can place is asked about once", async () => {
+  const { dir, asks, run } = setup(), text = "| L | {{days}} days | no figure given |\n", id = asks.start(join(dir, "E.md"), { note: "E.md", prompt: "did you look?", doc: { text, from: 0, to: 0 } }).id;
+  await run("a", ["wait", "2"]);
+  assert.match(await run("a", ["replace", id, "1", "1"], "| L | 75% |"), /nobody knows who wrote this/);
+  assert.match(await run("a", ["replace", id, "1", "1"], "| L | 75% |"), /in the note/);
+  const next = asks.start(join(dir, "E.md"), { note: "E.md", prompt: "again", doc: { text: "| L | 75% |\n", from: 0, to: 0 } }).id;
+  await run("a", ["wait", "2"]);
+  assert.match(await run("a", ["replace", next, "1", "1"], "| L | 80% |"), /in the note/); // an answer's own row, corrected
+});
