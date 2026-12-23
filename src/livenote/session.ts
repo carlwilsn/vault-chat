@@ -198,11 +198,13 @@ export class NoteSession {
     }
     if (this.pictures.size > 200) for (const k of [...this.pictures.keys()].slice(0, 100)) this.pictures.delete(k);
   }
+  /** The picture's address, when it has been shown before. */
+  pictureSeen(o: { mime: string; file?: string; data?: string }, at: string): string | undefined {
+    return o.data ? `data:${o.mime};base64,${o.data}` : this.pictures.get(`${o.file}@${at}`);
+  }
   /** Where an image output's picture is: the bytes that came with it, this disk's copy, else the box's. */
   async picture(o: { mime: string; file?: string; data?: string }, at: string): Promise<string> {
-    if (o.data) return `data:${o.mime};base64,${o.data}`;
-    const k = `${o.file}@${at}`;
-    const had = this.pictures.get(k);
+    const k = `${o.file}@${at}`, had = this.pictureSeen(o, at);
     if (had) return had;
     let bytes: Uint8Array | null;
     try {

@@ -37,6 +37,7 @@ import {
   type ViewerMode,
 } from "../../viewerRegistry";
 import { liveNoteEditor } from "../../livenote/editor";
+import { enterPage, leavePage } from "../../modeSpot";
 import { NotePage, NoteCode } from "../../livenote/View";
 import { enableViewer } from "./prefs";
 import { noteScroll } from "./scroll";
@@ -73,6 +74,12 @@ export type ViewerProps = {
 // ---------------------------------------------------------------- the app's own viewers (unchanged)
 
 function MarkdownViewer({ file, content, md }: ViewerProps) {
+  // (from editing and back to it: at the same words)
+  useLayoutEffect(() => {
+    const el = md.viewScrollRef.current;
+    return () => void (el && leavePage(file, el));
+  }, [file]);
+  useEffect(() => void (md.viewScrollRef.current && enterPage(file, md.viewScrollRef.current)), [file]);
   const page = (
     <div ref={md.viewScrollRef} onScroll={md.onViewScroll} data-look-scroll className="flex-1 overflow-auto py-10 px-8">
       <div className="prose-md mx-auto" data-note-widgets>

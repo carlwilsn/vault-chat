@@ -1,5 +1,5 @@
 import { setCaret, registerEditor } from "./editorState";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EditorSelection, EditorState, Transaction, type ChangeDesc } from "@codemirror/state";
 import type { Extension } from "@codemirror/state";
 import { invoke } from "@tauri-apps/api/core";
@@ -10,7 +10,7 @@ import { Table } from "@lezer/markdown";
 // `$$ … $$` / `\[ … \]` as a block, so TeX lines are never setext / list / rule markup.
 import { DisplayMath } from "./mdMathBlock";
 import { indentUnit } from "@codemirror/language";
-import { history, historyKeymap, isolateHistory, defaultKeymap, indentWithTab } from "@codemirror/commands";
+import { history, historyField, historyKeymap, isolateHistory, defaultKeymap, indentWithTab } from "@codemirror/commands";
 import {
   InlineEditPrompt,
   type InlineEditRequest,
@@ -31,6 +31,7 @@ import { edits } from "./merge3";
 // of state we just received, not user edits, and routing them through
 // the autosave path was the cause of cross-file content swaps when
 // switching between files quickly.
+import { enterEditor, heldEditor, leaveEditor } from "./modeSpot";
 import { ExternalSet, keepPlace, placeKeeper } from "./keepPlace";
 import { askBoxes } from "./plugins/ask/view";
 
@@ -300,6 +301,8 @@ type InlineEditContext = InlineEditRequest & {
 /** An open Ctrl+K box, and what has happened to the text since it opened: its edit lands where it was asked for. */
 type OpenEdit = { id: number; ctx: InlineEditContext; since: ChangeDesc | null };
 let editSeq = 0;
+/** What goes with an editor's text when he looks at the page and comes back (src/modeSpot.ts). */
+const KEEP = { history: historyField };
 
 export function LiveEditor({
   value,
@@ -430,8 +433,10 @@ export function LiveEditor({
 
   useEffect(() => {
     if (!hostRef.current) return;
+    // Back from reading the page: the same text, cursor and undo (what changed meanwhile comes in just below, by `value`).
+    const held = file ? heldEditor(file) : undefined;
     const view = new EditorView({
-      state: EditorState.create({ doc: value, extensions }),
+      state: held ? EditorState.fromJSON(held.json, { extensions }, KEEP) : EditorState.create({ doc: value, extensions }),
       parent: hostRef.current,
     });
     viewRef.current = view;
@@ -459,19 +464,27 @@ export function LiveEditor({
     if (file) {
       view.dispatch({ effects: setCurrentFileEffect.of(file) });
     }
-    if (initialScrollRatio && initialScrollRatio > 0) {
+    if (!(file && enterEditor(file, view)) && initialScrollRatio && initialScrollRatio > 0) {
       requestAnimationFrame(() => {
         const el = view.scrollDOM;
         const max = el.scrollHeight - el.clientHeight;
         if (max > 0) el.scrollTop = initialScrollRatio * max;
       });
     }
+    if (held?.focused) view.focus();
     return () => {
       offHandle();
       view.destroy();
       viewRef.current = null;
     };
   }, [extensions]);
+  useLayoutEffect(
+    () => () => {
+      const view = viewRef.current;
+      if (view && currentFileRef.current) leaveEditor(currentFileRef.current, view, KEEP); // (still on the page here)
+    },
+    [],
+  );
 
   // Show / ScrollTo with a source line while the markdown is being edited: the editor goes there and selects the range.
   const pendingScrollAnchor = useStore((s) => s.pendingScrollAnchor);

@@ -165,7 +165,9 @@ function one(o: Output, session: NoteSession, at: string, resized: () => void, c
         img.width = p.w;
         img.style.aspectRatio = `${p.w} / ${p.h}`; // its place is held before it loads
       };
+      const seen = first && session.pictureSeen(p, at);
       if (first) size();
+      if (seen) return void (img.src = seen);
       session.picture(p, at).then(
         async (u) => {
           if (u === img.src) return size();
@@ -179,6 +181,7 @@ function one(o: Output, session: NoteSession, at: string, resized: () => void, c
       );
     };
     img.onload = resized;
+    if (o.w && o.h) (img.width = o.w), (img.style.aspectRatio = `${o.w} / ${o.h}`); // (its room is there from the first moment)
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(pick);
     if (ro) ro.observe(box);
     else pick();
