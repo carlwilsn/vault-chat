@@ -26,12 +26,15 @@ import { localPathFromUrl, safeUrl } from "./mdPipeline";
 import { markdownHtml } from "./mdHtml";
 import { isHtmlSrc } from "./inlineHtml";
 import { isLiving, noteStyle, placeOf, type Place } from "./livenote/blocks";
+import { canSit, guestOf, heightOf, pageGuest, pageKey, sit, stand, type Drawn } from "./livenote/guests";
+import { calmBlock, calmTable, forget, remember, strutsOf } from "./calmSource";
 import { applyPlace, beside } from "./livenote/place";
 import { drawFence, fenceOf, languageOf, wrapFence, type Fence } from "./codeBlocks";
 import { changedRev, onFileChanged, useChangedFiles } from "./changedFiles";
 
 const hideDeco = Decoration.replace({});
 
+let values: typeof import("./livenote/values") | null = null;
 /** A rendered fragment of markdown (a table, an HTML block), through the viewer's pipeline. Block quote / list
  *  prefixes on its lines go first. */
 class RenderedBlockWidget extends WidgetType {
@@ -46,7 +49,7 @@ class RenderedBlockWidget extends WidgetType {
   }
   private end = () => {};
   private gone = false;
-  destroy() { this.gone = true; this.end(); }
+  destroy(wrap: HTMLElement) { this.gone = true; this.end(); forget(wrap); }
   toDOM(view: EditorView) {
     const wrap = document.createElement("div");
     // Spacing is PADDING on the wrapper, not margin on the table: CodeMirror
@@ -60,10 +63,12 @@ class RenderedBlockWidget extends WidgetType {
     if (this.kind === "table") wrap.querySelectorAll("table").forEach((t) => t.classList.add("cm-table"));
     const fill = (n: number) => { // (a page just opened is drawn before the editor knows whose it is)
       const f = view.state.field(currentFileField, false);
-      if (f) void import("./livenote/values").then((m) => { if (!this.gone) this.end = m.fillMarks(wrap, f); }); // (the store with it: not for a headless read of this file)
+      if (f && values) this.end = values.fillMarks(wrap, f); // at once: its raw {{words}} are never seen
+      else if (f) void import("./livenote/values").then((m) => { values = m; if (!this.gone) this.end = m.fillMarks(wrap, f); }); // (the store with it: not for a headless read of this file)
       else if (n) { const t = setTimeout(() => fill(n - 1), 50); this.end = () => clearTimeout(t); }
     };
     fill(20);
+    remember(wrap, this.src);
     return wrap;
   }
   ignoreEvent() {
@@ -283,9 +288,7 @@ export const embedFacet = Facet.define<(src: string, alt: string, title: string 
 /** A vault .html in image syntax: the live page a chat shows (InlineHtmlFrame's NotePageEmbed, a React root of its own
  *  in the widget). eq() keeps one frame across rebuilds (typing elsewhere, a cursor move), so the page keeps its state;
  *  its own clicks and keys stay its own (ignoreEvent). */
-const pageRoots = new WeakMap<HTMLElement, { unmount(): void; show?(path: string, alt?: string, sizeHint?: string): void }>();
-/** How tall a page last stood, by its address: drawn again (scrolled back to), it takes that room at once. */
-const pageHeights = new Map<string, number>();
+const pageRoots = new WeakMap<HTMLElement, Drawn>();
 class PageWidget extends WidgetType {
   constructor(
     readonly path: string,
@@ -299,39 +302,30 @@ class PageWidget extends WidgetType {
     return other.path === this.path && other.alt === this.alt && other.sizeHint === this.sizeHint && samePlace(other.place, this.place);
   }
   get estimatedHeight() {
-    return beside(this.place) ? 0 : pageHeights.get(this.path) ?? -1;
+    return beside(this.place) ? 0 : heightOf(pageKey(this.path)) ?? -1;
   }
   /** Another size, label or place of the same page: the page itself stays as it is. */
   updateDOM(wrap: HTMLElement, _view: EditorView, from: WidgetType) {
-    const root = pageRoots.get(wrap);
+    const root = pageRoots.get(wrap) ?? guestOf(wrap);
     if (!root?.show || !(from instanceof PageWidget) || from.path !== this.path) return false;
     applyPlace(wrap, this.place);
-    root.show(this.path, this.alt, this.sizeHint);
+    root.show(this.alt, this.sizeHint);
     return true;
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const wrap = document.createElement("span");
     wrap.className = "cm-page-widget";
-    const stood = pageHeights.get(this.path);
-    if (stood) wrap.style.minHeight = `${stood}px`;
-    wrap.style.display = "block";
     applyPlace(wrap, this.place);
-    wrap.style.whiteSpace = "normal";
-    let gone = false;
-    pageRoots.set(wrap, { unmount: () => void (gone = true) });
-    // Loaded when drawn: the headless tests of this file never pull in React and the app.
-    void import("./InlineHtmlFrame").then(({ mountNotePage }) => {
-      if (!gone) pageRoots.set(wrap, mountNotePage(wrap, this.path, this.alt, this.sizeHint));
-      setTimeout(() => (wrap.style.minHeight = ""), 300);
-    });
+    if (canSit()) {
+      wrap.classList.add("cm-ln-seat");
+      sit(view, wrap, pageKey(this.path), 60, pageGuest(this.path, this.alt, this.sizeHint), (d) => d.show?.(this.alt, this.sizeHint));
+    } else pageRoots.set(wrap, pageGuest(this.path, this.alt, this.sizeHint)(wrap));
     return wrap;
   }
   destroy(dom: HTMLElement) {
-    const root = pageRoots.get(dom);
-    if (dom.offsetHeight > 40) pageHeights.set(this.path, dom.offsetHeight);
+    if (dom.classList.contains("cm-ln-seat")) return stand(dom);
+    pageRoots.get(dom)?.end();
     pageRoots.delete(dom);
-    // Not inside CodeMirror's own update (React warns on a synchronous unmount during a render it did not start).
-    queueMicrotask(() => root?.unmount());
   }
   ignoreEvent() {
     return true;
@@ -356,10 +350,30 @@ class MathWidget extends WidgetType {
     } catch {
       el.textContent = this.src;
     }
+    if (this.display) remember(el, this.src);
     return el;
+  }
+  destroy(el: HTMLElement) {
+    if (this.display) forget(el);
   }
   ignoreEvent() {
     return false;
+  }
+}
+
+/** Before the words of a formula the cursor is in: the height the formula gave its line. */
+class StrutWidget extends WidgetType {
+  constructor(readonly html: string) {
+    super();
+  }
+  eq(o: StrutWidget) {
+    return o.html === this.html;
+  }
+  toDOM() {
+    const el = document.createElement("span");
+    el.className = "cm-tex-strut";
+    el.innerHTML = this.html;
+    return el;
   }
 }
 
@@ -579,6 +593,7 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
           widgetBlocks.push([nFrom, nTo]);
           return false;
         }
+        (name === "Table" ? calmTable : calmBlock)(doc, nFrom, nTo, dedentBlock(doc.sliceString(nFrom, nTo)), builder);
         return;
       }
 
@@ -591,20 +606,24 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
     },
   });
 
+  // A block widget only when the formula owns its lines; inside a list
+  // item or a quote (`1. $$…`, `> $$…`) a display widget sits in the line.
+  const ownLines = (m: MathSpan) => /^[ \t]*$/.test(doc.sliceString(doc.lineAt(m.from).from, m.from)) && /^[ \t]*$/.test(doc.sliceString(m.to, doc.lineAt(m.to).to));
   for (const m of math) {
     if (widgetBlocks.some(([a, b]) => m.from >= a && m.to <= b)) continue;
     if (spanActive(m.from, m.to)) {
       // The cursor is in this formula: its source, tokenised. Other formulas
       // on the same line stay rendered.
       applyTexTokens(builder, doc, m.from, m.to);
+      if (!m.display) {
+        const strut = strutsOf(texForRender(m, text));
+        if (strut) builder.push(Decoration.widget({ widget: new StrutWidget(strut), side: -1 }).range(m.from));
+      } else if (ownLines(m)) calmBlock(doc, m.from, m.to, texForRender(m, text), builder);
       continue;
     }
     const tex = texForRender(m, text);
     if (m.display) {
-      // A block widget only when the formula owns its lines; inside a list
-      // item or a quote (`1. $$…`, `> $$…`) a display widget sits in the line.
-      const lead = doc.sliceString(doc.lineAt(m.from).from, m.from);
-      const block = /^[ \t]*$/.test(lead) && /^[ \t]*$/.test(doc.sliceString(m.to, doc.lineAt(m.to).to));
+      const block = ownLines(m);
       builder.push(Decoration.replace({ widget: new MathWidget(tex, true), block }).range(m.from, m.to));
     } else {
       builder.push(Decoration.replace({ widget: new MathWidget(tex, false) }).range(m.from, m.to));

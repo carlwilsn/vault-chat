@@ -67,7 +67,7 @@ function showReal(id: string, v: View, url: string, l: Look) {
     emitFromBackend("web-embed", { id, kind: "load", url, loading: false });
     emitFromBackend("web-embed", { id, kind: "title", title: l.title || new URL(url).host });
   };
-  if (l.frames) (v.frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups"), v.frame.removeAttribute("srcdoc"), (v.frame.src = l.url));
+  if (l.frames) (v.frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups"), v.frame.removeAttribute("srcdoc"), (v.frame.src = `${import.meta.env.BASE_URL}__web?url=${encodeURIComponent(l.url)}`));
   else (v.frame.setAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox"), v.frame.removeAttribute("src"), (v.frame.srcdoc = refused(l)));
 }
 function standIn(id: string, v: View, url: string) {

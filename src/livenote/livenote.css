@@ -18,6 +18,14 @@
 span.ln-placed { display: block; }
 /* A page beside something: as wide as what is left there, its buttons on one line (its hint gives way). */
 .cm-page-widget:not(.ln-placed), .ln-embed:not(.ln-embed-image):not(.ln-placed) { display: flow-root !important; contain: inline-size; }
+/* What is alive in a note lies over its empty seat in the text (guests.ts). */
+.cm-ln-seat { padding: 0; }
+.ln-guest { position: absolute; display: block; white-space: normal; line-height: 1.5; cursor: default; }
+.ln-guest[data-away] { top: -20000px; left: 0; visibility: hidden; pointer-events: none; }
+.ln-guest[data-lodged] { position: relative; }
+#ln-lot { position: fixed; top: 0; left: 0; width: 0; height: 0; }
+.ln-guest button { white-space: nowrap; flex-shrink: 0; }
+.ln-guest [data-el="chat-html-hint"] { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ln-beside button { white-space: nowrap; flex-shrink: 0; }
 .ln-beside [data-el="chat-html-hint"] { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ln-placed > img, .prose-md .ln-placed > img { margin-top: 0; margin-bottom: 0; width: 100%; }
@@ -71,7 +79,7 @@ span.ln-placed { display: block; }
 .ln-note-embed { border-left: 2px solid hsl(var(--border)); padding: 2px 0 2px 16px; overflow: auto; margin: 0; max-width: none; }
 .ln-missing { font-style: italic; }
 /* An ask sent from here, until its answer lands. */
-.ln-ask { display: flex; align-items: baseline; gap: 10px; font: 12.5px/20px Inter, system-ui, sans-serif; color: hsl(var(--muted-foreground)); padding: 3px 0 3px 12px; margin: 2px 0; border-left: 2px solid hsl(var(--foreground) / 0.35); }
+.ln-ask { display: flex; align-items: baseline; gap: 10px; font: 12.5px/20px Inter, system-ui, sans-serif; color: hsl(var(--muted-foreground)); padding: 5px 0 5px 12px; border-left: 2px solid hsl(var(--foreground) / 0.35); }
 .ln-ask[data-state="working"] { animation: ln-ask 1.6s ease-in-out infinite alternate; }
 @keyframes ln-ask { from { border-left-color: hsl(var(--foreground) / 0.12); } to { border-left-color: hsl(var(--foreground) / 0.6); } }
 .ln-ask > span:first-child { color: hsl(var(--foreground)); }

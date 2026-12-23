@@ -10,7 +10,7 @@ import { useStore } from "../store";
 import { format, VALUE } from "./format";
 import { dataRoot, isNote } from "./blocks";
 import { sessionOf } from "./session";
-import { given, GUESS, numbersIn, proseNumbers, setNumbers, unheld, urlKey, WHEN } from "./trust";
+import { given, GUESS, guessesUnder, numbersIn, proseNumbers, setNumbers, unheld, urlKey, WHEN } from "./trust";
 
 const norm = (p: string) => p.replace(/\\/g, "/");
 
@@ -32,7 +32,7 @@ function hold(path: string, fn: () => void): () => void {
     stores.set(path, (s = n));
   }
   s.subs.add(fn);
-  return () => { s!.subs.delete(fn); if (!s!.subs.size) (s!.off(), stores.delete(path)); };
+  return () => { s!.subs.delete(fn); if (!s!.subs.size) setTimeout(() => { if (!s!.subs.size && stores.get(path) === s) (s!.off(), stores.delete(path)); }, 60_000); }; // (kept a minute: scrolled back to, it is there at once)
 }
 
 /** What a mark says of the words before it (trust.ts). "src:<url>", "guess:<why>", "num:<8.33>", "{{when a=1}}". */
@@ -77,6 +77,8 @@ export function mountValue(host: HTMLElement, said: string, file: string): () =>
     const late = !note && !plain && !!s?.rows.some((r, i) => r.why && /\bshare\s*\(/.test(s.codes[i] ?? ""));
     host.className = `ln-value${has ? "" : " ln-value-none"}${late ? " ln-old" : ""}`;
     host.textContent = has ? format(vals![name], m[2]) : said;
+    const on = note ? [] : guessesUnder(name, s?.codes ?? []);
+    if (!plain?.guess && has && on.length) { const g = document.createElement("span"); g.className = "ln-mark"; g.textContent = "estimate"; g.title = `Worked out from guesses: ${on.map((x) => x.replace(/_/g, " ")).join(", ")}`; host.append(g); }
     if (plain?.guess) { const g = document.createElement("span"); g.className = "ln-mark"; g.textContent = "guess"; host.append(g); }
     host.title = has ? `${name}, from ${note || "this note"}'s code${late ? ". It changed since it ran" : ""}` : `${note || "This note"} shares no ${name} yet: share(${name}=…) in its code, and run it`;
   };

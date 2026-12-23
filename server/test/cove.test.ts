@@ -16,7 +16,7 @@ test("the same world, lived in small steps or caught up at once", () => {
   expect(JSON.parse(go(T + 12 * H, small))).toEqual(JSON.parse(go(T + 12 * H, born)));
 });
 test("a week away: they eat, build and make friends, and it takes well under a second", () => {
-  const t0 = performance.now(), s = JSON.parse(go(T + 7 * 24 * H, born)), ms = performance.now() - t0;
+  const t0 = process.cpuUsage(), s = JSON.parse(go(T + 7 * 24 * H, born)), ms = process.cpuUsage(t0).user / 1000; // its own work, not the box's load
   expect(s.built.length).toBeGreaterThan(3);
   expect(s.people.length).toBeGreaterThan(5);
   expect(s.people.every((p: any) => p.food > 5)).toBe(true);

@@ -14,6 +14,7 @@ IN THIS TEST the app cannot see your searches, so tell it, with the same command
   looking <id> <what>          before each search. It says when another ask has it: then run looked-up <id> and use that.
   found <id> <url> <words>     for each search result you use: the figure it gave, in a few words. Not opened.
   opened <id> <url> <words>    only after you really opened that page and saw it there.
+  unused <id> <url> <why>      a page you opened and leave out, and why. Log what you opened also when you do not use it.
   nothing <id>                 you looked, and the note needs nothing.`;
 export function askMail(dir: string, o: { lease?: number; unclaimed?: number } = {}): (j: AskJob) => Promise<void> {
   const lease = o.lease ?? 120_000, unclaimed = o.unclaimed ?? 300_000, at = (...p: string[]) => join(dir, ...p);
@@ -41,6 +42,7 @@ export function askMail(dir: string, o: { lease?: number; unclaimed?: number } =
     if (r.op === "looking") { const same = j.looking(String(r.text ?? "")); return log(r.id, same ? "looking again" : "looking", { who: r.who, text: r.text, ...(same ? { same } : {}) }), back({ ok: true, out: same ? `Another ask here is on this, or was: ${same}. Run "looked-up ${r.id}" to see what is known, and only look for what is missing.` : "ok" }); }
     if (r.op === "looked") return j.saw(r.how === "opened" ? "opened" : "search", String(r.url ?? ""), String(r.text ?? "")), log(r.id, "looked", { who: r.who, how: r.how, url: r.url }), back({ ok: true });
     if (r.op === "known") return back({ ok: true, out: j.known() || "Nothing yet." });
+    if (r.op === "unused") return j.unused(String(r.url ?? ""), String(r.text ?? "")), log(r.id, "unused", { who: r.who, url: r.url, text: r.text }), back({ ok: true });
     if (r.op === "nothing") return j.nothing(), log(r.id, "got", { who: r.who, nothing: true }), back({ ok: true }), close(j);
     if (r.op === "python") {
       const t = Date.now();
@@ -50,7 +52,7 @@ export function askMail(dir: string, o: { lease?: number; unclaimed?: number } =
     }
     const error = await j.put(r.edit as never);
     log(r.id, error ? "bad edit" : "got", { who: r.who, ...(error ? { error } : {}) });
-    back(error ? { ok: false, error } : { ok: true });
+    back(error ? { ok: false, error } : { ok: true, ...(j.ran() ? { out: "It is in the note; its code ran cleanly first. Wait for the next ask." } : {}) });
     if (!error) close(j);
   };
   setInterval(() => {

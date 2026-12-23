@@ -8,11 +8,12 @@ import { syntaxTree } from "@codemirror/language";
 import GithubSlugger from "github-slugger";
 import { currentFileField, embedFacet, setCurrentFileEffect } from "../livePreview";
 import { isVc, noteStyle, placeOf, placeWords, pythonBlocks, runInfo, type Block, type Place } from "./blocks";
-import { embedHeight, embedKind, mountEmbed } from "./embeds";
+import { embedGuest, embedHeight, embedKind, guestKey, isAlive, mountEmbed } from "./embeds";
+import { canSit, guestOf, heightOf, seatOf, sit, stand } from "./guests";
 import { noteAsks } from "./asks";
 import { noteValues } from "./values";
 import { cmKey } from "../shortcuts";
-import { keepPlace, lookAt } from "../keepPlace";
+import { glide, keepPlace, lookAt } from "../keepPlace";
 import { applyPlace, beside } from "./place";
 import { mountControls, mountResult, resultHeight, type ResultView } from "./resultView";
 import { holdSession, sessionOf } from "./session";
@@ -47,7 +48,6 @@ class RunWidget extends WidgetType {
 /** A run started with the keys: its output comes into view when it lands, as far as the block itself can stay in view.
  *  The page glides there, so he sees where things went. Over once he does anything else. */
 const following = new WeakMap<EditorView, { key: number; top: number; till: number; soon?: boolean }>();
-const GLIDE = 160;
 function follow(view: EditorView, host: HTMLElement, key: number): void {
   const f = following.get(view), n = indexOf(view, key), at = view.scrollDOM;
   if (!f || f.key !== key || !host.isConnected) return;
@@ -56,23 +56,15 @@ function follow(view: EditorView, host: HTMLElement, key: number): void {
   // Once the editor has measured what just changed: a scroll in the middle of that it would take back.
   if (f.soon) return;
   f.soon = true;
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let last = 0, left = GLIDE;
-  const step = (now: number) => {
-    const b = view.state.field(noteField).blocks[indexOf(view, key)];
-    if (following.get(view) !== f || !host.isConnected || !b || Math.abs(at.scrollTop - f.top) > 2) return void (f.soon = false);
-    // (asked again at each frame: more may have come out meanwhile)
-    const pane = at.getBoundingClientRect(), top = view.coordsAtPos(b.from)?.top ?? pane.top;
-    const by = Math.min(host.getBoundingClientRect().bottom + 20 - pane.bottom, top - pane.top - 24);
-    const dt = last ? now - last : 16;
-    last = now;
-    if (by > 1) at.scrollTop += still || dt >= left ? by : Math.max(1, by * (1 - ((left - dt) / left) ** 2));
-    f.top = at.scrollTop;
-    left -= dt;
-    if (by > 1 && left > 0 && !still) requestAnimationFrame(step);
-    else f.soon = false;
-  };
-  setTimeout(() => requestAnimationFrame(step), 40);
+  setTimeout(() => {
+    f.soon = false;
+    glide(view, () => {
+      const b = view.state.field(noteField).blocks[indexOf(view, key)];
+      if (following.get(view) !== f || !host.isConnected || !b) return 0;
+      const pane = at.getBoundingClientRect(), top = view.coordsAtPos(b.from)?.top ?? pane.top;
+      return Math.min(host.getBoundingClientRect().bottom + 20 - pane.bottom, top - pane.top - 24);
+    }, () => (f.top = at.scrollTop));
+  }, 40);
 }
 
 /** Each result as drawn, by its block's number. What is around it may be laid out anew (it goes from the side to the
@@ -161,14 +153,32 @@ class EmbedWidget extends WidgetType {
     return o.src === this.src && o.alt === this.alt && o.title === this.title && o.file === this.file;
   }
   get estimatedHeight() {
-    return beside(placeOf(this.title)) ? 0 : embedHeight(embedKind(this.src), this.title);
+    return beside(placeOf(this.title)) ? 0 : heightOf(guestKey(this)) ?? embedHeight(embedKind(this.src), this.title);
   }
   toDOM(view: EditorView) {
     const host = document.createElement("span");
+    if (this.alive) {
+      host.className = "cm-page-widget cm-ln-seat";
+      host.dataset.src = this.src;
+      applyPlace(host, placeOf(this.title));
+      sit(view, host, guestKey(this), embedHeight(embedKind(this.src), this.title), embedGuest(this), (d) => d.show?.(this.alt, this.title));
+      return host;
+    }
     ends.set(host, mountEmbed(host, this, () => view.requestMeasure()));
     return host;
   }
+  get alive() {
+    return canSit() && isAlive(embedKind(this.src));
+  }
+  /** Another place, size or label: the same thing, still going. */
+  updateDOM(dom: HTMLElement, _view: EditorView, from: WidgetType) {
+    if (!(from instanceof EmbedWidget) || from.src !== this.src || from.file !== this.file || !dom.classList.contains("cm-ln-seat") || !guestOf(dom)) return false;
+    applyPlace(dom, placeOf(this.title));
+    guestOf(dom)!.show?.(this.alt, this.title);
+    return true;
+  }
   destroy(dom: HTMLElement) {
+    if (dom.classList.contains("cm-ln-seat")) return stand(dom);
     ends.get(dom)?.();
     ends.delete(dom);
   }
@@ -301,7 +311,8 @@ const placer = ViewPlugin.define((view) => {
     b.addEventListener("mousedown", (e) => (e.preventDefault(), e.stopPropagation()));
     b.addEventListener("click", (e) => (e.preventDefault(), e.stopPropagation(), on && put(on, side))); // data-offer="app/viewer.type"
   }
-  const find = (el: HTMLElement): { from: number; to: number; now: Place | null; write: (p: Place | null) => string } | null => {
+  const find = (over: HTMLElement): { from: number; to: number; now: Place | null; write: (p: Place | null) => string } | null => {
+    const el = seatOf(over);
     const { state } = view, block = el.closest<HTMLElement>("[data-ln-block]");
     if (block) {
       const b = state.field(noteField).blocks[indexOf(view, Number(block.dataset.lnBlock))];
@@ -328,7 +339,7 @@ const placer = ViewPlugin.define((view) => {
   };
   const hide = () => ((on = null), bar.remove());
   const over = (e: Event) => {
-    const el = (e.target as HTMLElement).closest?.<HTMLElement>(".ln-image, .cm-image-widget, .cm-page-widget, .ln-embed, .ln-frame");
+    const el = (e.target as HTMLElement).closest?.<HTMLElement>(".ln-guest, .ln-image, .cm-image-widget, .cm-page-widget, :not(.ln-guest) > .ln-embed, .ln-frame");
     if (!el || el === on || bar.contains(e.target as Node)) return;
     const t = find(el);
     if (!t) return;
@@ -337,15 +348,15 @@ const placer = ViewPlugin.define((view) => {
     el.append(bar);
   };
   const out = (e: MouseEvent) => on && !on.contains(e.relatedTarget as Node) && hide();
-  view.contentDOM.addEventListener("mouseover", over);
-  view.contentDOM.addEventListener("mouseout", out);
+  view.scrollDOM.addEventListener("mouseover", over);
+  view.scrollDOM.addEventListener("mouseout", out);
   return {
     update(u: ViewUpdate) {
       if (u.docChanged && on) hide();
     },
     destroy() {
-      view.contentDOM.removeEventListener("mouseover", over);
-      view.contentDOM.removeEventListener("mouseout", out);
+      view.scrollDOM.removeEventListener("mouseover", over);
+      view.scrollDOM.removeEventListener("mouseout", out);
     },
   };
 });
