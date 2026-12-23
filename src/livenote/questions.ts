@@ -51,7 +51,7 @@ export function parseAsk(id: string, body: string): Ask {
 
 /** A number as people type one: 12, .61, 2.7x, 1/3, −0.2, 95%. */
 export function readNumber(s: string): number | null {
-  const t = s.trim().replace(/[−–]/g, "-").replace(/,(?=\d{3}\b)/g, "").replace(/^(?:about|around|~|≈|=)\s*/i, ""), m = /^(-?(?:\d+\.?\d*|\.\d+))\s*(?:\/\s*(\d+\.?\d*))?\s*(?:%|x|×|times|patients?|of them|weeks?)?\s*$/i.exec(t);
+  const t = s.trim().replace(/[−–]/g, "-").replace(/,(?=\d{3}\b)/g, "").replace(/^(?:[^=]*=)?\s*(?:about|around|~|≈)?\s*/i, ""), m = /^(-?(?:\d+\.?\d*|\.\d+))\s*(?:\/\s*(\d+\.?\d*))?\s*(?:%|x|×|times|patients?|of them|weeks?)?\s*$/i.exec(t);
   return m ? Number(m[1]) / (m[2] ? Number(m[2]) : 1) : null;
 }
 
@@ -61,7 +61,7 @@ type Fn = (x: Record<string, number>) => number;
 const NAMES: Record<string, string> = { λ: "lambda", η: "eta", β: "beta", θ: "theta", μ: "mu", Σ: "sum", lam: "lambda", b: "beta" };
 /** What he typed as a function of its letters; null: it cannot be read. `y η − e^η`, `y*eta - exp(eta)`, `(y-λ)u` alike. */
 export function readFormula(src: string): { f: Fn; names: string[] } | null {
-  let s = src.replace(/\\(?:cdot|times)/g, "*").replace(/\\(?:left|right|,|;)/g, "").replace(/\\([a-zA-Z]+)/g, " $1 ").replace(/[−–]/g, "-").replace(/[·×]/g, "*").replace(/[{[]/g, "(").replace(/[}\]]/g, ")").replace(/_\(?[a-zA-Z0-9]\)?/g, " ").replace(/[ᵣ]/g, " ");
+  let s = src.replace(/^[^=]*=/, "").replace(/²/g, "^2").replace(/\\(?:cdot|times)/g, "*").replace(/\\(?:left|right|,|;)/g, "").replace(/\\([a-zA-Z]+)/g, " $1 ").replace(/[−–]/g, "-").replace(/[·×]/g, "*").replace(/[{[]/g, "(").replace(/[}\]]/g, ")").replace(/_\(?[a-zA-Z0-9]\)?/g, " ").replace(/[ᵣ]/g, " ");
   s = s.replace(/[λημβθ]/g, (c) => ` ${NAMES[c]} `);
   const toks = s.match(/\d+\.?\d*|\.\d+|[a-zA-Z]+|[-+*/^()]|\S/g) ?? [], names = new Set<string>();
   let i = 0;

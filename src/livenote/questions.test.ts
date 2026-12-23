@@ -18,4 +18,5 @@ test("a question in plain markdown, its slips, and what an answer opens", () => 
   expect(["y9", "y9:right", "y9:wrong", "p:wrong and y9", "z", "y9:wrong or p", "z or p:right"].map((w) => opens(w, a))).toEqual([true, true, false, true, false, true, false]);
   expect([readAnswers("{oops"), GATE.exec("<!-- open after y9:wrong and p -->")?.[1], GATE.test("<!-- open -->"), GATE.test("<!-- opened -->")]).toEqual([null, "y9:wrong and p", true, false]);
   expect(answersFile("/v/Case 1/A, b.md", "x\n<!-- answers in What Carl has shown.json -->\n")).toBe("/v/Case 1/What Carl has shown.json");
+  expect([readNumber("M = 0.97"), readNumber("= about 3"), sameFormula("β = log(S/K)", "log(S/K)"), sameFormula("λu²", "lambda*u^2"), sameFormula("log(S)/K", "log(S/K)")]).toEqual([0.97, 3, true, true, false]);
 });

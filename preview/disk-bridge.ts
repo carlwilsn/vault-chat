@@ -223,8 +223,9 @@ createServer(async (req, res) => {
     }
     if (url.pathname === "/raw") {
       const p = toDisk(url.searchParams.get("path"));
+      const b = readFileSync(p); // (first: a file that is not there must not throw after the head is sent, which ends the bridge)
       res.writeHead(200, { "content-type": MIME[extname(p).toLowerCase()] ?? "application/octet-stream" });
-      return void res.end(readFileSync(p));
+      return void res.end(b);
     }
     if (url.pathname === "/watch") {
       const after = Number(url.searchParams.get("after") ?? -1);

@@ -98,15 +98,15 @@ export function Question({ id, body }: { id: string; body: string }) {
           <button type="button" className="ln-quiet" data-offer="app/viewer.answer" onClick={() => keep({ ...base, shown: false, answer: "I don't know yet" })}>I don't know yet</button>
         </form>
       )}
-      {note && <div className="ln-ask-say"><Words text={note} /></div>}
+      {note && <div className="ln-ask-tell"><Words text={note} /></div>}
       {mine && !told && (
-        <div className="ln-ask-say">
+        <div className="ln-ask-tell">
           <Words text={q.is} />
           <p className="ln-ask-mark not-prose"><button type="button" data-offer="app/viewer.answer" onClick={() => keep({ ...base, shown: true, answer: said, by: "him" })}>Mine says this</button><button type="button" data-offer="app/viewer.answer" onClick={() => keep({ ...base, shown: false, answer: said, by: "him" })}>Mine missed it</button></p>
         </div>
       )}
       {told && (
-        <div className="ln-ask-say">
+        <div className="ln-ask-tell">
           {q.kind === "line" ? <Words text={q.is} /> : <Words text={over && "say" in over ? over.say || q.other : q.other} />}
           {!good && q.kind !== "line" && q.kind !== "pick" && <p className="ln-ask-is"><Words inline text={q.kind === "formula" ? `It is \`${q.is}\`.` : `It is ${q.is.replace(/\s*\+-.*/, "")}.`} /></p>}
           {!good && rightOne && <Words text={rightOne.say} />}
