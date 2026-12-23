@@ -13,6 +13,8 @@ const WEATHER = ["clear", "clear", "clear", "clouds", "clouds", "rain", "snow"],
 const JOBS = { gardener: ["garden", "weeding the garden"], fisher: ["dock", "fishing off the dock"], builder: ["woods", "cutting wood"], cook: ["square", "cooking for everyone"], painter: ["hill", "painting the bay"], keeper: ["lighthouse", "minding the lamp"] };
 const PLANS = ["bench", "swing", "greenhouse", "bridge", "library", "lighthouse", "bandstand", "boathouse", "observatory"];
 const person = (name, job, i) => ({ id: name.toLowerCase().replace(/\W/g, ""), name, job, at: `home`, doing: "asleep", until: 0, energy: 80, food: 70, company: 60, friends: {}, late: (i * 7) % 12 });
+// Some pairs hit it off in days, some take weeks, a few never do.
+const bond = (a, b) => 10 + Math.round(roll([...[a.id, b.id].sort().join()].reduce((n, c) => (n * 31 + c.charCodeAt(0)) | 0, 7), 3) ** 1.6 * 260), close = (s, p) => Object.entries(p.friends).map(([id, v]) => [s.people.find((x) => x.id === id), v]).filter(([x, v]) => x && v >= bond(p, x)).sort((x, y) => y[1] - x[1]).map(([x]) => x.name);
 const tell = (s, text) => { s.diary.push({ n: s.n, text }); if (s.diary.length > 120) s.diary.splice(0, 20); };
 const list = (l) => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l.at(-1)}`, an = (w) => `${/^[aeiou]/i.test(w) ? "an" : "a"} ${w}`;
 function step(s) {
@@ -38,8 +40,8 @@ function step(s) {
   for (let i = 0; i < s.people.length; i++) for (let j = i + 1; j < s.people.length; j++) {
     const a = s.people[i], b = s.people[j];
     if (a.at === "home" || a.at !== b.at || roll(n, i * 17 + j + 400) > 0.35) continue;
-    const was = a.friends[b.id] ?? 0; a.friends[b.id] = b.friends[a.id] = Math.min(200, was + 1); a.company = Math.min(100, a.company + 6); b.company = Math.min(100, b.company + 6);
-    if (was + 1 === 12) tell(s, `${a.name} and ${b.name} have become friends`); else if (was + 1 === 90) tell(s, `${a.name} and ${b.name} are hard to keep apart`);
+    const was = a.friends[b.id] ?? 0; if (was < 999) a.friends[b.id] = b.friends[a.id] = was + 1; a.company = Math.min(100, a.company + 6); b.company = Math.min(100, b.company + 6);
+    if (was < 999 && was + 1 === bond(a, b)) tell(s, `${a.name} and ${b.name} have become friends`); else if (was + 1 === bond(a, b) * 2 + 60) tell(s, `${a.name} and ${b.name} are hard to keep apart`);
   }
   if (!s.plan && s.wood >= 14 && h > 8 && h < 9) { const what = s.wishes.shift() ?? PLANS.find((p) => !s.built.some((b) => b.what === p)); if (what) { s.plan = { what, done: 0, need: 60 + s.built.length * 10, hands: {} }; tell(s, `They started on ${an(what)}`); } }
   if (s.food <= 0 && n % DAY === 60) tell(s, "The larder is empty, so everyone went out for food");
@@ -140,7 +142,7 @@ view((s0, ui) => {
   </div>
   ${o ? html`<div pop="#g-${o.id}" close="${{ who: null }}" key="pop"><h1>${o.name}</h1><div class="soft">${an(o.job).replace(/^a/, "A")}, ${o.doing}</div>
     <div class="bars">${[["Rest", o.energy], ["Food", o.food], ["Company", o.company]].map(([n, v]) => html`<span>${n}</span><i style="--v:${Math.round(v)}%"></i>`)}</div>
-    ${Object.entries(o.friends).some((f) => f[1] >= 12) ? html`<p>Friends with ${list(Object.entries(o.friends).filter((f) => f[1] >= 12).sort((x, y) => y[1] - x[1]).map(([id]) => s.people.find((p) => p.id === id)?.name).filter(Boolean))}</p>` : ""}
+    ${close(s, o).length ? html`<p>Friends with ${list(close(s, o))}</p>` : ""}
     <form do="gift" with="${{ to: o.id }}" class="row"><input name="what" placeholder="Give ${o.name} something" class="grow" required maxlength="40"><button>Give</button></form></div>` : ""}`;
 });
 on("click", "[data-guy]", (g) => set({ who: g.dataset.guy }));

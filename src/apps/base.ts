@@ -27,6 +27,7 @@ export const BASE_CSS = `
 html{height:100%}
 body{margin:0;min-height:100%;font:14px/1.45 var(--vc-font);color:var(--fg);background:var(--bg);-webkit-font-smoothing:antialiased}
 #app{padding:16px 18px}
+.tile #app:not(.fill){padding-bottom:56px}
 #app.fill{padding:0;height:100vh;display:flex;flex-direction:column;overflow:hidden}
 h1{font-size:19px;font-weight:600;letter-spacing:-.012em;line-height:1.25;margin:0 0 4px}
 h2{font-size:14px;font-weight:600;margin:22px 0 6px}
@@ -231,7 +232,10 @@ W.frame=function(f){
 };
 W.on=function(ev,sel,f){
   if(typeof sel==="function"){W.addEventListener(ev,sel);own(function(){W.removeEventListener(ev,sel);});return;}
-  var cap=/^(focus|blur|scroll|mouseenter|mouseleave|load)$/.test(ev),h=function(e){var el=e.target.closest&&e.target.closest(sel);if(el&&root.contains(el))f(el,e);};
+  var cap=/^(focus|blur|scroll|mouseenter|mouseleave|load)$/.test(ev),hit=null,h=function(e){if(cap)hit=e.target.closest&&e.target.closest(sel);if(hit&&root.contains(hit))f(hit,e);};
+  // (what was pressed is settled before anything handles it: an action's render may turn a button into its neighbour)
+  var see=function(e){hit=e.target.closest&&e.target.closest(sel);};
+  if(!cap){D.addEventListener(ev,see,true);own(function(){D.removeEventListener(ev,see,true);});}
   D.addEventListener(ev,h,cap?true:ev==="wheel"||ev==="touchmove"?{passive:false}:false);own(function(){D.removeEventListener(ev,h,cap);});
 };
 var typing=function(){var a=D.activeElement;return !!a&&(/^(TEXTAREA|SELECT)$/.test(a.tagName)||a.tagName==="INPUT"&&!/^(checkbox|radio|range|button)$/.test(a.type)||a.isContentEditable);};
@@ -370,7 +374,7 @@ function plain(s){
 addEventListener("message",function(e){
   var m=e.data;if(e.source!==parent||!m||m[A]!==1)return;
   if(m.id&&waits[m.id]){var w=waits[m.id];delete waits[m.id];m.error!==undefined?w[1](new Error(m.error)):w[0](m.value);return;}
-  if(m.ev==="env"){var first=!env;env=m;if(first&&m.ui){try{Object.assign(ui,JSON.parse(m.ui));}catch(x){}}if(m.state)take(m.state);if(m.source!=null)apply(m.source);}
+  if(m.ev==="env"){var first=!env;env=m;document.documentElement.classList.toggle("tile",m.where==="tile");if(first&&m.ui){try{Object.assign(ui,JSON.parse(m.ui));}catch(x){}}if(m.state)take(m.state);if(m.source!=null)apply(m.source);}
   else if(m.ev==="state"){if(m.error!==undefined){say2("state",m.error.charAt(0).toUpperCase()+m.error.slice(1)+".");return;}if(strip.dataset.why==="state")hideStrip();if(take(m.state)){recompute();render();}}
   else if(m.ev==="web"){var was=app.web.tabs;app.web.tabs=m.tabs.map(function(t){t.seen=was.some(function(x){return x.url===t.url&&x.title===t.title;});return t;});if(webOn)webOn(app.web.tabs);render();}
   else if(m.ev==="source"){if(m.draft)draft(m.source);else{drafting=false;if(strip.dataset.why==="draft")hideStrip();apply(m.source,{force:source!==m.source||spec.draft});}}
