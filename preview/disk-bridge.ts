@@ -154,7 +154,7 @@ const claude: Claude | null = arg("asks") ? {
 const sides = claude && claudeSide(claude);
 const noteAsks = arg("asks") || arg("mail") ? new NoteAsks({
   ...(arg("mail") ? { by: askMail(resolve(arg("mail")!)) } : {}), // a test hookup: agents somebody else runs answer, through this folder
-  wrote: (paths) => wrote(paths), runner, vault: VAULT, model: () => claude!.model, effort: () => claude!.effort, cli: claude?.cli, env: () => claude!.env(),
+  wrote: (paths) => wrote(paths), runner, vault: VAULT, model: () => claude!.model, effort: () => claude!.effort, cli: claude?.cli, limitMs: claude?.limitMs, env: () => claude!.env(),
   log: (l) => appendFileSync(join(resolve(arg("state")!), "asks.jsonl"), JSON.stringify({ at: new Date().toISOString(), ...l }) + "\n"),
 }) : undefined;
 /** The vault's apps (server/apps/host.ts): real, as the runner above. --vaults '{"Research":"/dir"}': where a copy may go. */

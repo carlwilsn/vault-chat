@@ -301,13 +301,14 @@ W.app={
 // Ctrl+K: ask the agent about this app, or tell it what to change here; it uses the same actions, so it can be undone.
 function asking(){
   var f=D.getElementById("vc-ask");
-  if(f&&!f.dataset.on){f.hidden=!f.hidden;if(!f.hidden)f.elements[0].focus();return;}
+  if(f&&!f.dataset.on){f.hidden=!f.hidden&&f.contains(D.activeElement);if(!f.hidden)f.elements[0].focus();return;}
   if(f)return;
   f=D.createElement("form");f.id="vc-ask";f.innerHTML='<input aria-label="Ask the agent" placeholder="Ask, or say what to change" maxlength="2000" autocomplete="off"><p hidden></p>';D.body.append(f);
   var i=f.elements[0],p=f.lastChild;i.focus();
   f.onkeydown=function(e){e.stopPropagation();if(e.key==="Escape"){f.hidden=true;return;}if(e.key!=="Enter"||f.dataset.on||!i.value.trim())return;e.preventDefault();
     f.dataset.on="1";p.hidden=false;p.textContent="Working on it…";
-    app.ask(i.value).then(function(t){i.value="";p.textContent=t||"Done.";},function(x){p.textContent=text(x);}).then(function(){delete f.dataset.on;});};
+    var slow=setTimeout(function(){p.textContent="Still working on it. It stops by itself when no answer comes.";},75000);
+    app.ask(i.value).then(function(t){i.value="";p.textContent=t||"Done.";},function(x){p.textContent=text(x);}).then(function(){clearTimeout(slow);delete f.dataset.on;});};
 }
 // A click, a submit, a change → an action
 function values(el){
