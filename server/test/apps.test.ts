@@ -125,6 +125,10 @@ describeBox("the apps' host", () => {
     expect(uses()).toEqual([{ name: "Counter", allowed: false, asks: true }]);
     host.set("Watcher", { uses: { Counter: false } });
     expect(uses()).toEqual([{ name: "Counter", allowed: false }]);
+    host.set("Watcher", { uses: { Counter: true } });
+    const was = readFileSync(join(vault, ".apps/Watcher/app.html"), "utf8");
+    rmSync(join(vault, ".apps/Watcher"), { recursive: true }); host.make("Watcher", "another"); writeFileSync(join(vault, ".apps/Watcher/app.html"), was + " ");
+    expect(uses()).toEqual([{ name: "Counter", allowed: false, asks: true }]);
     const [first] = await host.wait("w", [{ app: "Counter", after: -1, peek: true }, { app: "Nothing", after: -1, peek: true }], 0), w = host.wait("w", [{ app: "Counter", after: first!.state!.v, peek: true }], 5000);
     expect(host.list().find((a) => a.name === "Counter")!.open).toBe(0);
     setTimeout(() => void host.act("Counter", null, "add", {}, me), 50);
