@@ -39,7 +39,7 @@ export function ProcessFrame({ app }: { app: AppInfo }) {
     <div className="absolute inset-0 flex flex-col text-[13px]" data-el="program" data-state={r?.state ?? "asking"}>
       {r?.versions && v && (
         <div className="flex items-center gap-3 border-b border-border/60 px-3 py-1.5">
-          <select aria-label="Version" value={v.id} onChange={(e) => say.current({ version: e.target.value })} className="max-w-[45%] rounded border border-border bg-background px-1.5 py-0.5 text-foreground">
+          <select data-offer-exempt="a program app's own bar: letting a program run, and which version, is Carl's click alone" aria-label="Version" value={v.id} onChange={(e) => say.current({ version: e.target.value })} className="max-w-[45%] rounded border border-border bg-background px-1.5 py-0.5 text-foreground">
             {r.versions.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
           </select>
           <span className="min-w-0 flex-1 truncate text-muted-foreground" title={`${v.commit} ${v.subject}`}>{v.commit.slice(0, 8)}, {ago(v.at)}: {v.subject}</span>
@@ -56,14 +56,14 @@ export function ProcessFrame({ app }: { app: AppInfo }) {
                 <p className="mb-2">It gets no network and none of your notes. It can write only in its own folder, and it ends when you close it.</p>
                 {r.reads?.length ? <p className="mb-2">It reads {r.reads.join(", ")}.</p> : null}
                 <pre className="mb-3 overflow-x-auto rounded border border-border/60 px-2.5 py-1.5 text-[12px]">{r.command}</pre>
-                <button type="button" className={button} onClick={() => say.current({ yes: true })}>Run it</button>
+                <button type="button" data-offer-exempt="a program app's own bar: letting a program run, and which version, is Carl's click alone" className={button} onClick={() => say.current({ yes: true })}>Run it</button>
               </>
             ) : r?.state === "ended" ? (
               <>
                 <p className="mb-2 text-[15px] font-medium text-foreground">{app.name} is not running</p>
                 <p className="mb-2">{r.why}</p>
                 {r.log ? <pre className="mb-3 max-h-48 overflow-auto rounded border border-border/60 px-2.5 py-1.5 text-[11.5px] whitespace-pre-wrap">{r.log}</pre> : null}
-                <button type="button" className={button} onClick={() => say.current({ again: true })}>Start it again</button>
+                <button type="button" data-offer-exempt="a program app's own bar: letting a program run, and which version, is Carl's click alone" className={button} onClick={() => say.current({ again: true })}>Start it again</button>
               </>
             ) : (
               <>

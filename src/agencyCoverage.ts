@@ -145,4 +145,5 @@ export const EXEMPT_REASONS: readonly string[] = [
   "a markdown checkbox (a GFM task box): ticking writes the file, which the agent edits as a file",
   "a menu's container: it only keeps a click from reaching the tree (its items name their offers)",
   "Copy path: puts a path on Carl's clipboard; the agent reads the path from the chat itself",
+  "a program app's own bar: letting a program run, and which version, is Carl's click alone",
 ];
