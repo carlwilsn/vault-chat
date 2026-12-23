@@ -122,12 +122,17 @@ export class Workers {
     }
     return this.chats.by.get(session) ?? null;
   }
-  /** The sessions whose claude process runs now. */
-  private alive(): Set<string> {
-    const out = new Set<string>();
+  /** The sessions whose claude process runs now, and since when. */
+  private alive(): Map<string, number> {
+    const out = new Map<string, number>(), boot = 1000 * Number(/^btime (\d+)/m.exec(readFileSync("/proc/stat", "utf8"))?.[1] ?? 0);
     for (const p of readdirSync("/proc")) {
       if (!/^\d+$/.test(p)) continue;
-      try { const m = /--(?:resume|session-id)[=\0]([0-9a-f-]{36})/.exec(readFileSync(`/proc/${p}/cmdline`, "utf8")); if (m) out.add(m[1]!); } catch { /* gone */ }
+      try {
+        const m = /--(?:resume|session-id)[=\0]([0-9a-f-]{36})/.exec(readFileSync(`/proc/${p}/cmdline`, "utf8"));
+        if (!m) continue;
+        const stat = readFileSync(`/proc/${p}/stat`, "utf8"), began = boot + 10 * Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]); // (field 22, in hundredths of a second)
+        out.set(m[1]!, Math.min(out.get(m[1]!) ?? Infinity, began));
+      } catch { /* gone */ }
     }
     return out;
   }
@@ -143,7 +148,7 @@ export class Workers {
   }
 
   read(): { at: number; workers: VillageWorker[] } {
-    const now = this.now(), alive = this.o.alive ? new Set(this.o.alive) : this.alive(), rows: (VillageWorker & { asked: Kept["asked"]; quietAt: number })[] = [];
+    const now = this.now(), alive = this.o.alive ? new Map(this.o.alive.map((x) => [x, 0])) : this.alive(), rows: (VillageWorker & { asked: Kept["asked"]; quietAt: number })[] = [];
     const root = join(this.o.configDir, "projects");
     for (const proj of existsSync(root) ? readdirSync(root) : []) {
       for (const session of readdirSync(join(root, proj))) {
@@ -156,7 +161,8 @@ export class Workers {
           try {
             const old = now - statSync(file).mtimeMs;
             if (old > CUT) continue;
-            const { facts, doing, asked } = this.transcript(file), chat = this.chat(session), seen = this.notice(join(root, proj, `${session}.jsonl`)).get(id) ?? null, up = alive.has(session);
+            const { facts, doing, asked } = this.transcript(file), chat = this.chat(session), seen = this.notice(join(root, proj, `${session}.jsonl`)).get(id) ?? null, began = alive.get(session);
+            const up = began !== undefined && facts.lastAt > began - 5_000; // (a chat started again since does not carry it on)
             let title = id, over = false;
             try { const m = JSON.parse(readFileSync(file.replace(/\.jsonl$/, ".meta.json"), "utf8")); title = String(m.description ?? id); over = m.finished === true; } catch { /* no meta */ }
             // A notice counts until the transcript goes on after it (it was woken again).
