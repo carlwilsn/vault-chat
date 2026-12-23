@@ -11,14 +11,14 @@ import { currentFileField } from "../livePreview";
 import { pythonBlocks } from "./blocks";
 import { sessionOf } from "./session";
 
-type Ask = { key: number; prompt: string; pos: number; since: ChangeSet; say: string; at: number; failed?: string };
+type Ask = { key: number; prompt: string; pos: number; since: ChangeSet; say: string; at: number; failed?: string; /** Another answer rewrote most of the page since. */ old?: boolean };
 type Edit = { newText: string; from?: number; to?: number; removed?: string };
 type Done = { prompt: string; removed: string; inserted: string };
 
 const put = StateEffect.define<Ask>();
 const say = StateEffect.define<{ key: number; say?: string; failed?: string }>();
 const drop = StateEffect.define<number>();
-const did = StateEffect.define<Done>();
+const did = StateEffect.define<Done & { most: boolean }>();
 
 class Line extends WidgetType {
   constructor(readonly a: { key: number; prompt: string; say: string; failed?: string; at: number }) { super(); }
@@ -67,7 +67,10 @@ const field = StateField.define<Val>({
       if (e.is(put)) asks = [...asks.filter((a) => a.key !== e.value.key), e.value];
       else if (e.is(say)) asks = asks.map((a) => (a.key === e.value.key ? { ...a, say: e.value.say ?? a.say, failed: e.value.failed } : a));
       else if (e.is(drop)) asks = asks.filter((a) => a.key !== e.value);
-      else if (e.is(did)) done = [...done, e.value].slice(-6);
+      else if (e.is(did)) {
+        done = [...done, { prompt: e.value.prompt, removed: e.value.removed, inserted: e.value.inserted }].slice(-6);
+        if (e.value.most) asks = asks.map((a) => ({ ...a, old: true }));
+      }
     }
     if (asks === v.asks && done === v.done) return v;
     return { asks, done, deco: asks.length ? Decoration.set(asks.map((a) => Decoration.widget({ widget: new Line(a), block: true, side: 2 }).range(tr.newDoc.lineAt(a.pos).to)), true) : Decoration.none };
@@ -142,14 +145,14 @@ function land(view: EditorView, key: number, e: Edit): boolean {
   }
   const set = state.changes(changes), had = new Set(pythonBlocks(doc.toString()).map((b) => b.code));
   // Most of the page is new ("pull it together"): it is read from its top. Else his line stays where it is.
-  const anew = doc.length > 1500 && changes.reduce((n, c) => n + c.to - c.from, 0) > doc.length * 0.5;
+  const most = changes.reduce((n, c) => n + c.to - c.from, 0) > doc.length * 0.5, anew = doc.length > 1500 && most;
   if (!anew) view.plugin(still)?.hold();
   const sel = state.selection.main, empty = !doc.lineAt(head).length;
   view.dispatch({
     changes: set,
     // On an empty line where the answer goes, he is about to write what comes next: his line stays under it.
     selection: EditorSelection.single(set.mapPos(sel.anchor, empty ? 1 : -1), set.mapPos(sel.head, empty ? 1 : -1)),
-    effects: [drop.of(key), did.of({ prompt: a.prompt, removed: (e.removed ?? "").slice(0, 4000), inserted: inserted.trim().slice(0, 4000) })],
+    effects: [drop.of(key), did.of({ prompt: a.prompt, removed: (e.removed ?? "").slice(0, 4000), inserted: inserted.trim().slice(0, 4000), most })],
     annotations: isolateHistory.of("full"),
     userEvent: "ask", // (not "input": the guards on typing would drop an answer that moves a code block)
   });
@@ -178,7 +181,7 @@ export function sendAsk(view: EditorView, prompt: string, at: { from: number; to
   if (name === prompt) queueMicrotask(() => premise(view));
   const key = ++keys, vault = (useStore.getState().vaultPath ?? "").replace(/\\/g, "/"), file = (view.state.field(currentFileField, false) ?? "").replace(/\\/g, "/");
   const note = file.replace(`${vault}/`, ""), t0 = Date.now();
-  const go = async (tries: number): Promise<void> => {
+  const go = async (tries: number, sent = ""): Promise<void> => {
     const { doc } = view.state, { asks, done } = view.state.field(field), mine = asks.find((a) => a.key === key);
     const pos = mine?.pos ?? at.to, from = mine ? pos : at.from;
     const open = asks.filter((a) => a.key !== key && !a.failed).map((a) => a.prompt);
@@ -186,7 +189,7 @@ export function sendAsk(view: EditorView, prompt: string, at: { from: number; to
     const link = await boxLinkFor(useStore.getState().vaultPath);
     const fail = (why: string) => void (view.dom.isConnected && view.dispatch({ effects: name === prompt ? say.of({ key, failed: why }) : drop.of(key) })); // (a question he did not ask himself goes quietly)
     if (!link) return fail("this app is not connected to the box");
-    const r = await boxPost(link, "/api/v1/python/ask", { note, prompt, doc: { text: doc.toString(), from, to: pos }, open, done, ...(tries ? { again: "The words you were changing were changed by somebody while you worked: this is the note now. Do it again on this." } : {}) });
+    const r = await boxPost(link, "/api/v1/python/ask", { note, prompt, doc: { text: doc.toString(), from, to: pos }, open, done, ...(tries ? { again: sent ? `The page was rewritten while you worked: this is the note now. You had sent: ${JSON.stringify(sent.slice(0, 4000))}. Put in only what the page still lacks of it, where it belongs now; if it lacks nothing, put nothing in. Do not look things up again.` : "The words you were changing were changed by somebody while you worked: this is the note now. Do it again on this." } : {}) });
     if (!r.ok || !r.data) return fail(r.error ?? "the box did not answer");
     let s = r.data as { id: string; v: number; say: string; done: boolean; error: string | null; edit: Edit | null; none?: boolean };
     stops.set(key, () => void boxPost(link, "/api/v1/python/ask", { note, stop: s.id }));
@@ -198,6 +201,7 @@ export function sendAsk(view: EditorView, prompt: string, at: { from: number; to
     stops.delete(key);
     if (s.none) return view.dispatch({ effects: drop.of(key) });
     if (s.error || !s.edit) return fail(s.error ?? "nothing came back");
+    if (!sent && tries < 2 && view.state.field(field).asks.find((a) => a.key === key)?.old) return go(tries + 1, s.edit.newText || "(lines taken out)"); // written for a page that is gone: once more, on this one
     if (!land(view, key, s.edit)) return tries < 2 ? go(tries + 1) : fail("the same words kept changing");
   };
   // Sent from low on the screen: its line goes up to the middle, once, so there is room to see the answer under it.

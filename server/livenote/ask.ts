@@ -3,12 +3,12 @@
 // things up and try code, and ends by putting ONE edit into the note, which the editor lands where it belongs now
 // (src/livenote/asks.ts). It never touches the file itself, so it cannot overwrite what is being typed.
 import { randomUUID } from "node:crypto";
-import { readFileSync, renameSync } from "node:fs";
+import { existsSync as isFile, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { createSdkMcpServer, query, tool, type Query } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { dataRoot, pythonBlocks } from "../../src/livenote/blocks";
-import { answered, answerLines, lostWords, linksIn, setNumbers, lostClashes, lostGuesses, twice, unsearched, urlKey } from "../../src/livenote/trust";
+import { answered, handsAfter, lostWords, newHands, type Hands, linksIn, setNumbers, lostClashes, lostGuesses, twice, unsearched, urlKey } from "../../src/livenote/trust";
 import { resolveProposal, type EditDoc } from "../engine/proposeEdit";
 import type { EditProposal } from "../engine/backend";
 import type { NoteRunner } from "./runner";
@@ -72,16 +72,16 @@ export class NoteAsks {
     const f = join(dataRoot(root), "sources.json");
     try { return isLink(f) ? {} : JSON.parse(readFileSync(f, "utf8")); } catch { return {}; }
   }
-  /** The lines answers wrote, kept beside the note: every other line is the person's own, and no answer takes it away. */
-  private answers(root: string): Set<string> {
-    const f = join(dataRoot(root), "answers.json");
-    try { return new Set(isLink(f) ? [] : (JSON.parse(readFileSync(f, "utf8")) as string[])); } catch { return new Set(); }
+  /** Who wrote which line, kept beside the note, so that no answer takes away what the person typed (trust.ts). */
+  private hands(root: string, page: string): Hands {
+    const dir = dataRoot(root), f = join(dir, "answers.json");
+    try { const h = JSON.parse(isLink(f) ? "" : readFileSync(f, "utf8")) as Hands; if (Array.isArray(h.lines) && Array.isArray(h.kept) && Array.isArray(h.unsure)) return h; } catch { /* none yet */ }
+    return newHands(page, Object.keys(this.sources(root)).length > 0);
   }
-  private wroteLines(root: string, lines: string[]): void {
-    if (!lines.length) return;
+  private keepHands(root: string, h: Hands): void {
     const dir = dataRoot(root), f = join(dir, "answers.json");
     ownDir(dir);
-    putFile(`${f}.tmp`, JSON.stringify([...new Set([...this.answers(root), ...lines])].slice(-2000)));
+    putFile(`${f}.tmp`, JSON.stringify(h));
     renameSync(`${f}.tmp`, f);
   }
   private saw(root: string, by: string, how: How, url: string, said = ""): void {
@@ -121,6 +121,7 @@ export class NoteAsks {
     const run = { id, v: 1, say: "", done: false, error: null as string | null, edit: null as EditProposal | null, ms: 0, q: null as Query | null, wake: new Set<() => void>(), at };
     for (const [k, r] of this.runs) if (r.done && at - r.at > 600_000) this.runs.delete(k);
     this.runs.set(id, run);
+    if (!isFile(join(dataRoot(root), "answers.json"))) this.keepHands(root, this.hands(root, b.doc.text)); // before anything is looked up or put in
     void this.go(run, root, b).catch((e) => (run.error = String((e as Error).message ?? e))).finally(() => {
       run.done = true;
       run.ms = Date.now() - at;
@@ -157,7 +158,7 @@ export class NoteAsks {
     const say = (s: string) => ((run.say = s), this.bump(run));
     const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
     const n = z.number().int().optional();
-    let nudged = false, nagged = false, ran = false;
+    let nudged = false, nagged = false, warned = false, ran = false;
     const put: AskJob["put"] = async (a) => {
       const lines = numbered(b.doc.text).split("\n").length;
       if (a.afterLine !== undefined && a.afterLine > lines) a = { ...a, afterLine: lines };
@@ -177,9 +178,12 @@ export class NoteAsks {
       if (clash.length) return `the page said its sources disagree, and the edit leaves that out: ${clash.join(" , ")}. Keep it, or say in the text how it was settled, with that link.`;
       const page = b.doc.text.slice(0, r.proposal.from) + now + b.doc.text.slice(r.proposal.to ?? r.proposal.from), after = pythonBlocks(page).map((x) => x.code), two = twice(now, after);
       if (two.length) return `a number is in two places, and they will drift apart. ${two.join(" | ")}`;
-      const mine = this.answers(root), chosen = b.doc.from < b.doc.to ? b.doc.text.slice(b.doc.text.lastIndexOf("\n", b.doc.from - 1) + 1, b.doc.to) : "";
-      const gone = /\b(?:remove|delete|rewrite|reword|rephrase|erase|shorten|translate|take out|get rid|clean up|fix (?:the |my )?(?:spelling|typos?|grammar|wording))\b/i.test(b.prompt) ? [] : lostWords(b.doc.text, page, mine).filter((l) => !chosen.includes(l));
-      if (gone.length) return `they typed this themselves, and the edit takes it away or changes it: ${gone.map((l) => JSON.stringify(l)).join(" ; ")}. Keep every sentence of it, in their words. You may move it, or add to it.`;
+      const h = this.hands(root, b.doc.text), chosen = b.doc.from < b.doc.to ? b.doc.text.slice(b.doc.text.lastIndexOf("\n", b.doc.from - 1) + 1, b.doc.to) : "";
+      if (!/\b(?:remove|delete|rewrite|reword|rephrase|erase|shorten|translate|take out|get rid|clean up|fix (?:the |my )?(?:spelling|typos?|grammar|wording))\b/i.test(b.prompt)) {
+        const lost = lostWords(b.doc.text, page, h), q = (l: string[]) => l.filter((x) => !chosen.includes(x)).map((x) => JSON.stringify(x)).join(" ; "), theirs = q(lost.theirs), maybe = q(lost.unsure);
+        if (theirs) return `they typed this themselves, and the edit takes it away or changes it: ${theirs}. Keep every sentence of it, in their words. You may move it, or add to it.`;
+        if (maybe && !warned) return (warned = true), `nobody knows who wrote this, and the edit takes it away or changes it: ${maybe}. What is in their own voice, or says something about them, stays word for word. What an answer wrote may go: then send the edit again.`;
+      }
       const open = nudged ? [] : answered(now, codes.filter((c) => after.includes(c)));
       if (open.length) return (nudged = true), `your text gives sourced numbers, and the code still guesses: ${open.join(" | ")}. If you found what one of these stands for, let your edit reach the code and change that very line, with its source as the comment; no second set of numbers beside the first. If not, send the same edit again.`;
       // Code nobody has seen run does not land broken.
@@ -191,7 +195,7 @@ export class NoteAsks {
         ran = t?.ok !== false && !!t;
         if (t?.ok === false) return `its code fails: ${JSON.stringify({ error: t.error, out: t.out }).slice(0, 1500)}`;
       }
-      this.wroteLines(root, answerLines(b.doc.text, now, mine));
+      this.keepHands(root, handsAfter(b.doc.text, now, this.hands(root, b.doc.text))); // (read again: another answer may have landed while its code ran)
       run.edit = r.proposal;
       return null;
     };
