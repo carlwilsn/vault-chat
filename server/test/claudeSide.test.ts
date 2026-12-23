@@ -3,6 +3,8 @@
 // forking and the /api/v1/side shape are real.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { deflateSync, crc32 } from "node:zlib";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { tmp, cleanup } from "./helpers";
 import { fakeAnthropic, type FakeApi } from "./claudeFakeApi";
@@ -10,6 +12,8 @@ import { findClaude } from "../engine/claude/install";
 import { ClaudeSideRuns, isClaudeSide } from "../engine/claude/side";
 import type { Handlers, SideStart, ToolSpec } from "../engine/backend";
 import { proposeEditSpec } from "../engine/proposeEdit";
+import { pdfPagesAnswer, pdfPagesSpec } from "../engine/extraTools";
+import { makePdf, textPage } from "./pdfgen";
 import { McpRuntime } from "../mcp/runtime";
 
 const root = tmp("vccsd-");
@@ -17,6 +21,42 @@ let api: FakeApi;
 let side: ClaudeSideRuns;
 let handlers: Handlers | null = null;
 const toolCalls: string[] = [];
+
+/** What PdfPages answers here: the box's real tool, unless a test swaps it. */
+const realPdfPages = (args: any) => pdfPagesAnswer(join(root, "cwd"), args);
+let pdfPages: typeof realPdfPages = realPdfPages;
+
+/** A real PNG of noise (it does not compress), as a data: URL. */
+function png(w: number, h: number): string {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const len = Buffer.alloc(4), crc = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([len, body, crc]);
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(w, 0);
+  head.writeUInt32BE(h, 4);
+  head.set([8, 2, 0, 0, 0], 8);
+  const rows = Buffer.concat(Array.from({ length: h }, () => Buffer.concat([Buffer.from([0]), randomBytes(w * 3)])));
+  return `data:image/png;base64,${Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", head), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]).toString("base64")}`;
+}
+const bytes = (url: string) => url.slice(url.indexOf(",") + 1);
+/** Every image and PDF in a request the CLI sent the model, tool results included. */
+function seen(body: any, type: "image" | "document"): string[] {
+  const out: string[] = [];
+  const walk = (c: any) => {
+    if (!Array.isArray(c)) return;
+    for (const b of c) {
+      if (b?.type === type) out.push(b.source.data);
+      if (b?.type === "tool_result") walk(b.content);
+    }
+  };
+  for (const m of body.messages) walk(m.content);
+  return out;
+}
+const last = () => api.requests[api.requests.length - 1];
 
 const READ_ONLY: ToolSpec[] = [
   { type: "function", name: "ReadConversation", description: "Read another chat.", inputSchema: { type: "object", properties: {}, additionalProperties: false }, readOnly: true },
@@ -32,8 +72,9 @@ beforeAll(async () => {
     toolCatalog: async () => READ_ONLY,
     toolCall: async () => ({ ok: false, text: "not here" }),
     userInput: async () => "",
-    sideTool: async (convId, name) => {
+    sideTool: async (convId, name, args) => {
       toolCalls.push(`${name}@${convId ?? "none"}`);
+      if (name === "PdfPages") return pdfPages(args);
       return { ok: true, text: "the other chat says hello" };
     },
     you: async () => ({ text: "<you>Carl renamed a note.</you>", until: 1 }),
@@ -144,6 +185,62 @@ describe("a side thread on Claude Code", () => {
     // Dropped as soon as the caller is done with it.
     side.forget(r.id);
     expect(await side.poll(r.id, -1, 0)).toBeNull();
+  }, 180_000);
+
+  it("an image sent with the request reaches the model, byte for byte, in a first question and a follow-up", async () => {
+    const a = png(40, 30), b = png(30, 40);
+    const r = await side.start(base({ kind: "inline", text: "IMG-ONE: what is this figure?", images: [a], hostTools: READ_ONLY }));
+    expect((await side.wait(r.id)).error).toBeNull();
+    expect(seen(last(), "image")).toEqual([bytes(a)]);
+    expect(JSON.stringify(last().messages)).toContain("IMG-ONE");
+    await side.start(base({ kind: "inline", side: r.id, text: "IMG-ONE: and this one?", images: [b], hostTools: READ_ONLY }));
+    expect((await side.wait(r.id)).error).toBeNull();
+    // The new one, with the first still in the thread.
+    expect(seen(last(), "image")).toEqual([bytes(a), bytes(b)]);
+  }, 180_000);
+
+  it("a one-shot's image reaches the model too", async () => {
+    const a = png(20, 20);
+    const r = await side.start(base({ kind: "once", system: "You read pictures.", ephemeral: true, text: "ONCE-IMG: read it", images: [a] }));
+    expect((await side.wait(r.id)).error).toBeNull();
+    expect(seen(last(), "image")).toEqual([bytes(a)]);
+  }, 180_000);
+
+  it("an image the model's API would refuse is left out and said, and the question is still answered", async () => {
+    const a = png(20, 20);
+    const huge = `data:image/png;base64,${"A".repeat(5 * 1024 * 1024 + 4)}`;
+    const r = await side.start(base({ kind: "inline", text: "IMG-BIG: these?", images: [huge, "data:image/svg+xml;base64,PHN2Zy8+", a] }));
+    expect((await side.wait(r.id)).error).toBeNull();
+    expect(seen(last(), "image")).toEqual([bytes(a)]);
+    expect(JSON.stringify(last().messages)).toContain("2 of the 3 images could not be attached");
+  }, 180_000);
+
+  it("PdfPages: the page itself reaches the model in the tool's result, not a path it cannot open", async () => {
+    writeFileSync(join(root, "cwd", "scan.pdf"), makePdf([textPage("One", ["first"]), textPage("Two", ["second"])]));
+    const want = (await realPdfPages({ path: "scan.pdf", pages: "2" })).resources![0]!.blob;
+    const r = await side.start(base({ kind: "inline", text: 'CALL mcp__vault_chat__PdfPages {"path":"scan.pdf","pages":"2"}', hostTools: [...READ_ONLY, pdfPagesSpec] }));
+    expect((await side.wait(r.id)).error).toBeNull();
+    expect(seen(last(), "document")).toEqual([want]);
+    expect(JSON.stringify(last().messages)).not.toContain("Binary content");
+  }, 180_000);
+
+  it("PdfPages: a heavy scan (6 MB) arrives whole; one past the API's limit asks for fewer pages", async () => {
+    const answer = (size: number) => async () => ({ ok: true, text: `scan of ${size}`, resources: [{ uri: "vault-chat://pdf-pages/x.pdf", mimeType: "application/pdf", blob: randomBytes(size).toString("base64") }] });
+    const ask = async () => {
+      const r = await side.start(base({ kind: "inline", text: 'CALL mcp__vault_chat__PdfPages {"path":"scan.pdf","pages":"1-9"}', hostTools: [pdfPagesSpec] }));
+      expect((await side.wait(r.id)).error).toBeNull();
+    };
+    try {
+      pdfPages = answer(6 * 1024 * 1024) as never;
+      await ask();
+      expect(seen(last(), "document").map((d) => d.length)).toEqual([8 * 1024 * 1024]);
+      pdfPages = answer(16 * 1024 * 1024) as never;
+      await ask();
+      expect(seen(last(), "document")).toEqual([]);
+      expect(JSON.stringify(last().messages)).toContain("Ask for fewer pages");
+    } finally {
+      pdfPages = realPdfPages;
+    }
   }, 180_000);
 
   it("polling waits for something new, and says when it is gone", async () => {

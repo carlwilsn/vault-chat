@@ -16,9 +16,10 @@ import { fileKind } from "../../fileKind";
 import { cn } from "../../lib/utils";
 import type { NoteAnchor } from "../../notes";
 import { runInline, stripCodeFence, type InlineTurn } from "./request";
+import { askImages } from "./images";
 import type { EditProposal } from "../../complete";
 import { loadVaultNorthStar } from "../../meta";
-import { contextImageFor, flushActivity, recordActivity } from "../../activity";
+import { contextImageFor, fitCapture, flushActivity, recordActivity } from "../../activity";
 import { editSummary } from "../../activityCore";
 
 import { askChanged, emitAskEvent, nextAskId, registerAskBox, shownProposal, type InlineEditAnchor, type InlineEditRequest } from "./view";
@@ -134,6 +135,8 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
   const sideRef = useRef<string | null>(null);
   // Captures this popover already sent with a request (never twice).
   const imagesGivenRef = useRef<string[]>([]);
+  // The pictures on screen it already sent, by content (./images.ts).
+  const picturesGivenRef = useRef(new Set<string>());
   // Refs + state for the bottom-edge resize-to-expand handle. The
   // result area defaults to a ~20-line cap; dragging the handle at the
   // popup's bottom unfurls it (scroll-style) until either the user
@@ -319,7 +322,7 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
     // "This figure", "what I circled": the latest capture itself, when the
     // request is about it and carries no image of its own (one, capped, once
     // per popover). With a selection, "this" is the selection, not an image.
-    let turnImages = extraImages;
+    let turnImages = await Promise.all(extraImages.map(async (x) => ({ ...x, imageDataUrl: await fitCapture(x.imageDataUrl) })));
     if (extraImages.length === 0 && !request.imageDataUrl) {
       const img = await contextImageFor(vaultPath, currentPrompt, { deictic: !request.selection?.trim(), exclude: imagesGivenRef.current });
       if (img) {
@@ -329,6 +332,16 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
     }
     try {
       const attachedFiles = await resolveAttachedFiles(currentPrompt);
+      // What he is looking at, unless he pointed at a region himself (a marquee or a capture is the subject).
+      if (extraImages.length === 0 && !request.imageDataUrl) {
+        const seen = await askImages({ vault: vaultPath, file: currentFile, doc: request.doc, mentioned: attachedFiles.map((f) => f.path), given: picturesGivenRef.current }).catch(() => []);
+        if (seen.length) {
+          turnImages = [
+            ...seen,
+            ...turnImages.map((x) => ({ ...x, caption: x.caption?.replace("the image this request refers to", "he may mean this one or an image above") })),
+          ];
+        }
+      }
       const out = await runInline(
         {
           prompt: currentPrompt,
@@ -336,7 +349,7 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
           before: request.before,
           after: request.after,
           language: request.language,
-          imageDataUrl: request.imageDataUrl,
+          imageDataUrl: request.imageDataUrl && (await fitCapture(request.imageDataUrl)),
           pdfContext: request.pdfContext,
           attachedFiles,
           side: sideId,

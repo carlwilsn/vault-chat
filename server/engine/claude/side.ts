@@ -14,13 +14,14 @@
 // One-shots (a note's title, spoken maths) are the same machinery with nothing
 // attached: their own system prompt, no tools, and no session kept.
 import { randomUUID } from "node:crypto";
-import { query, type Options, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { query, type HookCallback, type Options, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { ProcessServices } from "../../mcp/runtime";
 import type { McpRuntime } from "../../mcp/runtime";
 import { PROPOSE_EDIT, resolveProposal, type EditDoc } from "../proposeEdit";
 import type { EditProposal, Handlers, ToolAnswer, SideLog, SideRunner, SideStart, SideState, ToolSpec } from "../backend";
 import { TurnRecorder } from "../turnLog";
-import { CLAUDE_BUILTINS_OFF } from "./session";
+import { pdfPagesSpec } from "../extraTools";
+import { CLAUDE_BUILTINS_OFF, userContent } from "./session";
 
 /** Side-run ids this engine owns, so a router can tell them apart with no state. */
 export const CLAUDE_SIDE_PREFIX = "cc-side-";
@@ -28,6 +29,14 @@ export const isClaudeSide = (id: string): boolean => id.startsWith(CLAUDE_SIDE_P
 
 /** How long a finished run is kept, so a popover can still read it. */
 const FORGET_MS = 60 * 60_000;
+
+/** What the model's API takes as an image; one it refuses would fail the whole request. */
+const IMAGE_URL = /^data:image\/(png|jpeg|gif|webp);base64,/;
+/** The most one image may weigh (base64, the API's own limit), and how many go with one request (as a chat message). */
+const IMAGE_MAX_CHARS = 5 * 1024 * 1024;
+const IMAGES_MAX = 8;
+/** The most a PdfPages slice may weigh (base64): the API refuses a request past 32 MB. */
+const PDF_MAX_CHARS = 20 * 1024 * 1024;
 
 type Run = {
   id: string;
@@ -43,6 +52,8 @@ type Run = {
   busy: boolean;
   endedAt: number;
   waiters: Set<() => void>;
+  /** The PDF each PdfPages answer of this request goes with, by the answer's text, until `showPages` hands it over. */
+  pages: Map<string, string>;
   /** What it was opened with, so its next question runs the same way. */
   meta: {
     cwd: string;
@@ -102,6 +113,7 @@ export class ClaudeSideRuns implements SideRunner {
         busy: false,
         endedAt: 0,
         waiters: new Set(),
+        pages: new Map(),
         meta: {
           cwd: o.cwd,
           model: o.model,
@@ -197,12 +209,21 @@ export class ClaudeSideRuns implements SideRunner {
           ? { systemPrompt: { type: "preset" as const, preset: "claude_code" as const, append: run.meta.instr } }
           : {}),
       ...(tools ? { mcpServers: tools.servers as never, allowedTools: tools.allowed } : {}),
+      ...(tools && run.meta.hostTools.some((t) => t.name === pdfPagesSpec.name)
+        ? { hooks: { PostToolUse: [{ matcher: `mcp__vault_chat__${pdfPagesSpec.name}`, hooks: [this.showPages(run)] }] } }
+        : {}),
       // Its own next question resumes it; a fork starts from the conversation's.
       ...(run.sessionId ? { resume: run.sessionId } : forkFrom ? { resume: forkFrom, forkSession: true } : {}),
       // Nothing a one-shot says is kept.
       ...(run.meta.ephemeral ? { persistSession: false } : {}),
     };
-    const prompt = [o.context?.trim(), await this.youLayer(run), o.text].filter(Boolean).join("\n\n");
+    const given = o.images ?? [];
+    const images = given.filter((u) => IMAGE_URL.test(u) && u.length <= IMAGE_MAX_CHARS).slice(0, IMAGES_MAX);
+    const lost = given.length - images.length;
+    // Said, never guessed at (as a chat message does for an attachment that arrived empty).
+    const lostNote = lost ? `[${lost} of the ${given.length} images could not be attached (too big, too many, or not a PNG, JPEG, GIF or WebP): you have NOT seen ${lost === 1 ? "it" : "them"}. Say so plainly if the answer needs ${lost === 1 ? "it" : "them"}.]` : "";
+    const text = [o.context?.trim(), await this.youLayer(run), o.text, lostNote].filter(Boolean).join("\n\n");
+    const prompt = images.length ? withImages(text, images) : text;
     let errored: string | null = null;
     try {
       const q = query({ prompt, options });
@@ -213,6 +234,7 @@ export class ClaudeSideRuns implements SideRunner {
     } finally {
       await tools?.revoke().catch(() => undefined);
       run.q = null;
+      run.pages.clear();
       this.finish(run, errored);
     }
   }
@@ -254,10 +276,11 @@ export class ClaudeSideRuns implements SideRunner {
     const scope = await this.o.mcp.bind(
       {
         specs,
-        call: (name, args, context) => {
+        call: async (name, args, context) => {
           // ProposeEdit changes nothing here: the proposal goes to the popover, where Carl accepts or rejects it.
           if (name === PROPOSE_EDIT) return this.propose(run, args);
-          return h.sideTool!(convId, name, args, context.signal);
+          const answer = await h.sideTool!(convId, name, args, context.signal);
+          return name === pdfPagesSpec.name ? this.keepPages(run, answer) : answer;
         },
       },
       services,
@@ -273,6 +296,30 @@ export class ClaudeSideRuns implements SideRunner {
       },
       allowed: ["mcp__vault_chat"],
       revoke: scope.revoke,
+    };
+  }
+
+  /**
+   * PdfPages answers with a PDF. Claude Code saves an MCP tool's PDF to a file and gives the model only its path: a chat
+   * opens that with its own Read, which a side thread does not have. So the PDF is kept here and `showPages` puts it in
+   * the tool's result, as the document block the model reads.
+   */
+  private keepPages(run: Run, answer: ToolAnswer): ToolAnswer {
+    const pdf = answer.resources?.find((r) => r.mimeType === "application/pdf");
+    if (!pdf) return answer;
+    if (pdf.blob.length > PDF_MAX_CHARS) return { ok: false, text: "Those pages are too big to show together. Ask for fewer pages." };
+    run.pages.set(answer.text, pdf.blob);
+    return { ok: answer.ok, text: answer.text };
+  }
+
+  private showPages(run: Run): HookCallback {
+    return async (input) => {
+      const said = (input as { tool_response?: unknown }).tool_response;
+      if (!Array.isArray(said)) return {};
+      const data = run.pages.get(String(said[0]?.text ?? ""));
+      if (!data) return {};
+      const document = { type: "document", source: { type: "base64", media_type: "application/pdf", data } };
+      return { hookSpecificOutput: { hookEventName: "PostToolUse" as const, updatedToolOutput: [...said, document] } };
     };
   }
 
@@ -325,4 +372,9 @@ export class ClaudeSideRuns implements SideRunner {
     const now = Date.now();
     for (const [id, run] of [...this.runs]) if (!run.busy && run.endedAt && now - run.endedAt > FORGET_MS) this.runs.delete(id);
   }
+}
+
+/** A request that carries images: one user message, its text and its image blocks (a chat turn's shape). */
+async function* withImages(text: string, images: string[]): AsyncGenerator<SDKUserMessage> {
+  yield { type: "user", message: { role: "user", content: userContent(text, images) }, parent_tool_use_id: null, session_id: "" } as SDKUserMessage;
 }

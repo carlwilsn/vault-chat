@@ -441,9 +441,7 @@ export class ClaudeSession {
   send(s: SessionSend): string {
     if (this.closed || this.ending) throw new Error("this Claude Code session has ended");
     const uuid = s.uuid ?? randomUUID();
-    const content: SDKUserMessage["message"]["content"] = s.images?.length
-      ? [{ type: "text", text: s.text }, ...s.images.map(imageBlock).filter(Boolean) as any[]]
-      : s.text;
+    const content = userContent(s.text, s.images);
     this.buf.push({
       type: "user",
       message: { role: "user", content },
@@ -553,6 +551,11 @@ export class ClaudeSession {
 }
 
 /** A data: URL as the API's image block; null if it is not one we can send. */
+/** A user message as the model gets it: its text, then its images (data: URLs) as image blocks. */
+export function userContent(text: string, images?: string[]): SDKUserMessage["message"]["content"] {
+  return images?.length ? [{ type: "text", text }, ...images.map(imageBlock).filter(Boolean) as any[]] : text;
+}
+
 function imageBlock(url: string): { type: "image"; source: { type: "base64"; media_type: string; data: string } } | null {
   const m = /^data:([^;,]+);base64,(.+)$/s.exec(url);
   if (!m) return null;

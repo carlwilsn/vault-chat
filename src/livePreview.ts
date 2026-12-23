@@ -158,7 +158,7 @@ export const currentFileField = StateField.define<string | null>({
 
 // Resolve a possibly-relative image src against the file the editor is
 // showing (MarkdownView's resolution: `%20` decoded, file:// dropped).
-function resolveImageSrc(baseFile: string, rel: string): string {
+export function resolveImageSrc(baseFile: string, rel: string): string {
   const cleaned = localPathFromUrl(rel);
   if (/^([a-zA-Z]:[\/\\]|[\/\\])/.test(cleaned)) return cleaned;
   const sep = baseFile.includes("\\") ? "\\" : "/";
@@ -189,7 +189,7 @@ const IMAGE_EXT_MIME: Record<string, string> = {
 // read is never kept, so the next change tries again.
 const imageBlobCache = new Map<string, { rev: number; url: Promise<string> }>();
 
-function imageBlobUrl(resolved: string): Promise<string> {
+export function imageBlobUrl(resolved: string): Promise<string> {
   const rev = changedRev(useChangedFiles.getState(), resolved);
   const hit = imageBlobCache.get(resolved);
   if (hit && hit.rev === rev) return hit.url;

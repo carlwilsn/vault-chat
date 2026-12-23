@@ -100,6 +100,8 @@ async function drawElement(el: LookEl): Promise<string> {
   }
 }
 let draw: (el: LookEl) => Promise<string> = drawElement;
+/** A loaded image, drawn as one in view is. */
+export const drawPicture = (el: LookEl): Promise<string> => draw(el);
 /** [tests] Replace how a shown image is drawn (the harness has no canvas). */
 export function setLookDrawForTests(f: ((el: LookEl) => Promise<string>) | null): void {
   draw = f ?? drawElement;
@@ -133,9 +135,7 @@ function scrollOf(root: LookEl): { above: boolean; below: boolean; region: strin
 
 /** Read what the pane `root` shows right now (`view`: the window, to clip to). */
 export async function lookInPane(root: LookEl, view?: Box): Promise<Look> {
-  const r = root.getBoundingClientRect();
-  const win = view ?? { left: 0, top: 0, right: (globalThis as { innerWidth?: number }).innerWidth ?? r.right, bottom: (globalThis as { innerHeight?: number }).innerHeight ?? r.bottom };
-  const frame = clip(r, win);
+  const frame = frameOf(root, view);
   const shown = (el: LookEl) => area(clip(el.getBoundingClientRect(), frame)) > 0;
   const skipped = (el: LookEl) => !!el.closest?.(SKIP);
 
@@ -149,27 +149,7 @@ export async function lookInPane(root: LookEl, view?: Box): Promise<Look> {
   let text = blocks.map(textOf).filter(Boolean).join("\n");
   if (text.length > TEXT_CAP) text = text.slice(0, TEXT_CAP) + "\n[…more text in view, cut here]";
 
-  // Images: everything drawn in view (icons aside), top to bottom.
-  const images: LookImage[] = [];
-  const failed: string[] = [];
-  const pics = Array.from(root.querySelectorAll("img, canvas")).filter((el) => {
-    if (skipped(el)) return false;
-    const b = el.getBoundingClientRect();
-    return b.right - b.left >= MIN_SIDE && b.bottom - b.top >= MIN_SIDE && shown(el);
-  });
-  pics.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
-  for (const [i, el] of pics.entries()) {
-    const label = labelOf(el, i);
-    if (images.length >= MAX_LOOK_IMAGES) {
-      failed.push(`${label}: more than ${MAX_LOOK_IMAGES} images in view (the first ${MAX_LOOK_IMAGES} are attached)`);
-      continue;
-    }
-    try {
-      images.push({ label, dataUrl: await draw(el), partial: !inside(el.getBoundingClientRect(), frame) });
-    } catch (e) {
-      failed.push(`${label}: ${(e as Error)?.message ?? String(e)}`);
-    }
-  }
+  const { images, failed } = await picturesInPane(root, view);
 
   // An HTML page (sandboxed frame): it reports its own view.
   const iframe = root.querySelector?.("iframe[data-look-frame]") ?? null;
@@ -197,6 +177,39 @@ export async function lookInPane(root: LookEl, view?: Box): Promise<Look> {
     images,
     failed,
   };
+}
+
+/** The part of `root` on screen. */
+function frameOf(root: LookEl, view?: Box): Box {
+  const r = root.getBoundingClientRect();
+  return clip(r, view ?? { left: 0, top: 0, right: (globalThis as { innerWidth?: number }).innerWidth ?? r.right, bottom: (globalThis as { innerHeight?: number }).innerHeight ?? r.bottom });
+}
+
+/** Every image and drawing the pane shows right now (icons and a code editor's own canvases aside), top to bottom. */
+export async function picturesInPane(root: LookEl, view?: Box): Promise<{ images: LookImage[]; failed: string[] }> {
+  const frame = frameOf(root, view);
+  const shown = (el: LookEl) => area(clip(el.getBoundingClientRect(), frame)) > 0;
+  const images: LookImage[] = [];
+  const failed: string[] = [];
+  const pics = Array.from(root.querySelectorAll("img, canvas")).filter((el) => {
+    if (el.closest?.(`${SKIP}, .monaco-editor`)) return false;
+    const b = el.getBoundingClientRect();
+    return b.right - b.left >= MIN_SIDE && b.bottom - b.top >= MIN_SIDE && shown(el);
+  });
+  pics.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+  for (const [i, el] of pics.entries()) {
+    const label = labelOf(el, i);
+    if (images.length >= MAX_LOOK_IMAGES) {
+      failed.push(`${label}: more than ${MAX_LOOK_IMAGES} images in view (the first ${MAX_LOOK_IMAGES} are attached)`);
+      continue;
+    }
+    try {
+      images.push({ label, dataUrl: await draw(el), partial: !inside(el.getBoundingClientRect(), frame) });
+    } catch (e) {
+      failed.push(`${label}: ${(e as Error)?.message ?? String(e)}`);
+    }
+  }
+  return { images, failed };
 }
 
 type FrameLook = { text: string; images: LookImage[]; failed: string[]; above: boolean; below: boolean; region: string };
