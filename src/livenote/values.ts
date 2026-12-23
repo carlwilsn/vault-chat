@@ -75,12 +75,14 @@ export function mountValue(host: HTMLElement, said: string, file: string): () =>
     const s = sessionOf(file), plain = note ? undefined : setNumbers(s?.codes ?? []).get(name); // (a number the code sets by name needs no share())
     const vals = plain ? { [name]: plain.value } : paths.map((p) => stores.get(p)?.vals).find((v) => v && name in v), has = vals?.[name] !== undefined;
     const late = !note && !plain && !!s?.rows.some((r, i) => r.why && /\bshare\s*\(/.test(s.codes[i] ?? ""));
-    host.className = `ln-value${has ? "" : " ln-value-none"}${late ? " ln-old" : ""}`;
-    host.textContent = has ? format(vals![name], m[2]) : said;
+    // Before its code ran there is no number to say, and no fault either: said so in words, not in braces.
+    const yet = !has && (note ? paths.every((q) => !stores.get(q)?.vals) : !!s?.codes.length && s.rows.some((r) => !r.result));
+    host.className = `ln-value${yet ? " ln-value-yet" : ""}${has ? "" : " ln-value-none"}${late ? " ln-old" : ""}`;
+    host.textContent = has ? format(vals![name], m[2]) : yet ? "not run yet" : said;
     const on = note ? [] : guessesUnder(name, s?.codes ?? []);
     if (!plain?.guess && has && on.length) { const g = document.createElement("span"); g.className = "ln-mark"; g.textContent = "estimate"; g.title = `Worked out from guesses: ${on.map((x) => x.replace(/_/g, " ")).join(", ")}`; host.append(g); }
     if (plain?.guess) { const g = document.createElement("span"); g.className = "ln-mark"; g.textContent = "guess"; host.append(g); }
-    host.title = has ? `${name}, from ${note || "this note"}'s code${late ? ". It changed since it ran" : ""}` : `${note || "This note"} shares no ${name} yet: share(${name}=…) in its code, and run it`;
+    host.title = yet ? `${said}: ${note ? `run the note ${note}` : "run the code"} to fill this in` : has ? `${name}, from ${note || "this note"}'s code${late ? ". It changed since it ran" : ""}` : `${note || "This note"} shares no ${name} yet: share(${name}=…) in its code, and run it`;
   };
   const offs = paths.map((p) => hold(p, draw)), s = sessionOf(file);
   if (s) offs.push(s.subscribe(draw));

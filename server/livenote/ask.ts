@@ -63,6 +63,7 @@ type Look = { how: How | "now"; what: string; said: string; by: string; at: numb
 /** One ask as whoever answers it gets it. put: null when it is in, else why not. */
 export type AskJob = { id: string; ask: string; prompt: string; put: (a: { action: "insert" | "replace" | "delete"; newText?: string; afterLine?: number; startLine?: number; endLine?: number; unused?: { url: string; why: string }[] }) => Promise<string | null>; python: (code: string) => Promise<string>; /** A page it opened, or saw in a search result, and what it said. */ saw: (how: How, url: string, said?: string) => void; /** Something it is about to look up; a string back: another ask is on it, or was. */ looking: (what: string) => string | null; /** Why a page it opened is left out. */ unused: (url: string, why: string) => void; /** Its code ran before it landed. */ ran: () => boolean; /** What is known by now. */ known: () => string; /** It looked, and the note needs nothing. */ nothing: () => void; say: (s: string) => void; stopped: () => boolean };
 
+const span = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60_000)} minute${ms < 90_000 ? "" : "s"}`);
 export class NoteAsks {
   private runs = new Map<string, State & { q: Query | null; wake: Set<() => void>; at: number }>();
   /** What the asks of a note looked up, newest last: the next ones do not look again. */
@@ -114,29 +115,39 @@ export class NoteAsks {
     for (const l of this.looks.get(root) ?? []) if (Date.now() - l.at < 3 * 3600_000 && (l.how !== "now" || running.has(l.by))) { const was = by.get(l.what); if (!was || was.how !== "opened" || l.how === "opened") by.set(l.what, l); }
     return [...by.values()].map((l) => (l.how === "now" ? `being looked up right now by another ask: ${l.what}` : `${l.how === "opened" ? "opened" : "in a search result, not opened"}: ${l.what}${l.said ? `. It said: ${l.said}` : ""}${l.unused ? `. Not used: ${l.unused}` : ""}`)).slice(-25);
   }
-  constructor(private o: { wrote?: (paths: string[]) => void; runner: NoteRunner; vault: string; model: () => string; effort?: () => "low" | "medium" | "high" | undefined; env: () => NodeJS.ProcessEnv; cli?: string; /** Answered by somebody else instead of a run of our own (preview/askMail.ts). */ by?: (j: AskJob) => Promise<void>; log?: (l: object) => void }) {}
+  constructor(private o: { wrote?: (paths: string[]) => void; runner: NoteRunner; vault: string; model: () => string; effort?: () => "low" | "medium" | "high" | undefined; /** How long a run of our own may take (2 minutes). */ limitMs?: number; env: () => NodeJS.ProcessEnv; cli?: string; /** Answered by somebody else instead of a run of our own (preview/askMail.ts). */ by?: (j: AskJob) => Promise<void>; log?: (l: object) => void }) {}
 
   start(root: string, b: AskBody): State {
     const at = Date.now(), id = `ask-${at}-${randomUUID().slice(0, 4)}`;
-    const run = { id, v: 1, say: "", done: false, error: null as string | null, edit: null as EditProposal | null, ms: 0, q: null as Query | null, wake: new Set<() => void>(), at };
+    const run = { id, v: 1, say: "", done: false, error: null as string | null, edit: null as EditProposal | null, ms: 0, q: null as Query | null, wake: new Set<() => void>(), at, slow: false, none: undefined as boolean | undefined };
     for (const [k, r] of this.runs) if (r.done && at - r.at > 600_000) this.runs.delete(k);
     this.runs.set(id, run);
     if (!isFile(join(dataRoot(root), "answers.json"))) this.keepHands(root, this.hands(root, b.doc.text)); // before anything is looked up or put in
-    void this.go(run, root, b).catch((e) => (run.error = String((e as Error).message ?? e))).finally(() => {
+    // Done once: when it ends, or when its time is up, whatever its run is still doing then.
+    const over = () => {
+      if (run.done) return;
       run.done = true;
+      clearTimeout(soon), clearTimeout(end);
       run.ms = Date.now() - at;
       run.say = "";
       this.bump(run);
       this.o.log?.({ id, prompt: b.prompt, ms: run.ms, error: run.error, edit: run.edit });
-    });
+    };
+    const ms = this.o.by ? 0 : (this.o.limitMs ?? 120_000), soon = ms ? setTimeout(() => ((run.slow = true), this.bump(run)), ms * 0.65) : undefined, end = ms ? setTimeout(() => {
+      if (!run.edit && !run.none) run.error = `it stopped after ${span(ms)} without an answer`;
+      void run.q?.interrupt().catch(() => {});
+      over();
+      setTimeout(() => run.q?.close?.(), 2000);
+    }, ms) : undefined;
+    void this.go(run, root, b).catch((e) => void (run.done || (run.error = String((e as Error).message ?? e)))).finally(over);
     return this.state(run);
   }
   private bump(r: { v: number; wake: Set<() => void> }): void {
     r.v++;
     for (const w of [...r.wake]) w();
   }
-  private state(r: State): State {
-    return { id: r.id, v: r.v, say: r.say, done: r.done, error: r.error, edit: r.edit, none: r.none, ms: r.ms };
+  private state(r: State & { slow?: boolean }): State {
+    return { id: r.id, v: r.v, say: r.slow && r.say && !r.done ? `${r.say}. Slow: it stops at ${span(this.o.limitMs ?? 120_000)}` : r.say, done: r.done, error: r.error, edit: r.edit, none: r.none, ms: r.ms };
   }
   async poll(id: string, after: number, ms: number): Promise<State | null> {
     const r = this.runs.get(id);
@@ -160,6 +171,7 @@ export class NoteAsks {
     const n = z.number().int().optional();
     let nudged = false, nagged = false, warned = false, ran = false;
     const put: AskJob["put"] = async (a) => {
+      if (run.done) return "this ask has ended";
       const lines = numbered(b.doc.text).split("\n").length;
       if (a.afterLine !== undefined && a.afterLine > lines) a = { ...a, afterLine: lines };
       const r = resolveProposal(b.doc, a.action === "insert" && a.afterLine === undefined ? { ...a, afterLine: b.doc.text ? b.doc.text.slice(0, b.doc.to).split("\n").length : 0 } : a);

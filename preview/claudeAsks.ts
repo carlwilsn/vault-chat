@@ -12,7 +12,7 @@ import { appsNoun } from "../server/model/apps";
 import type { EditProposal } from "../server/engine/backend";
 
 export const OFF = "Answers aren't switched on in this mockup yet. Your question is kept.";
-export type Claude = { model: string; cli?: string; env: () => NodeJS.ProcessEnv; cwd: string; effort?: "low" | "medium" | "high" };
+export type Claude = { model: string; cli?: string; env: () => NodeJS.ProcessEnv; cwd: string; /** How long one answer may take (2 minutes; a whole new app: 5). */ limitMs?: number; effort?: "low" | "medium" | "high" };
 const said = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 const failed = (t: string) => ({ ...said(t), isError: true });
 
@@ -37,6 +37,16 @@ async function follow(q: Query, on: (text: string) => void, session?: (id: strin
   }
   return text.trim();
 }
+
+const span = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60_000)} minutes`);
+/** An answer that does not come ends, whatever its run is doing: `stop` ends the run, and what he asked is still in his box. */
+function within<T>(ms: number, p: Promise<T>, stop: () => void, slow?: () => void): Promise<T> {
+  return new Promise((ok, no) => {
+    const a = slow && setTimeout(slow, ms * 0.65), b = setTimeout(() => (stop(), no(new Error(`It stopped after ${span(ms)} without an answer. Your words are kept: send them again.`))), ms);
+    p.then(ok, no).finally(() => (clearTimeout(a), clearTimeout(b)));
+  });
+}
+const end = (q?: Query) => { void q?.interrupt().catch(() => {}); setTimeout(() => q?.close?.(), 2000); };
 
 const NOTE = `You answer Ctrl+K in a note app: Carl typed a few words into a small box beside the text he has open. FILE below is that text; his cursor or selection is marked. Asked for a change, call ProposeEdit once (he sees it and accepts or rejects), then say in one short line what it does. Asked a question, answer in a few plain sentences. A living note's code is a \`\`\`python run block; its output is made by the app, never written by you. A page style is a <!-- style ... --> comment at the top of the note, holding CSS for page, h1, h2, p, pre and so on. An app stands in a note as ![Name](app:Name "height=400").`;
 
@@ -66,7 +76,8 @@ export function claudeSide(c: Claude) {
       const pictures = (b.images ?? []).flatMap((u) => { const m = /^data:(image\/(?:png|jpeg|gif|webp));base64,(.+)$/.exec(u); return m ? [{ type: "image" as const, source: { type: "base64" as const, media_type: m[1] as "image/png", data: m[2]! } }] : []; });
       const prompt = pictures.length ? (async function* () { yield { type: "user" as const, parent_tool_use_id: null, session_id: "", message: { role: "user" as const, content: [...pictures, { type: "text" as const, text: words }] } }; })() : words;
       const q = (r.q = query({ prompt, options: { ...base(c), systemPrompt: b.system ?? NOTE, ...(b.editable && doc ? { mcpServers: { note: edits } } : {}), allowedTools: ["WebSearch", "WebFetch", "mcp__note"], ...(r.session ? { resume: r.session } : {}) } }));
-      void follow(q, (t) => ((r.text = t), bump()), (s) => (r.session = s)).then((t) => (r.text = t || r.text), (e) => { if (!r.error) r.error = String((e as Error).message ?? e).slice(0, 300); }).finally(() => ((r.done = true), bump()));
+      const ms = c.limitMs ?? 120_000;
+      void within(ms, follow(q, (t) => { if (!r.done) (r.text = t), bump(); }, (s) => (r.session = s)), () => end(q), () => { if (!r.text) (r.text = `Still working. It stops at ${span(ms)}.`), bump(); }).then((t) => (r.text = t || r.text), (e) => { if (!r.error) r.error = String((e as Error).message ?? e).slice(0, 300); }).finally(() => ((r.done = true), bump()));
       return { id, ...state(r) };
     },
     async poll(id: string, after: number, ms: number) {
@@ -93,7 +104,7 @@ ${guide}
 THE APPS THERE ARE:
 ${apps}`;
 /** A new app, asked for in the menu: written in one answer, drawn as it comes, then checked; sent back at most twice. */
-async function claudeNew(c: Claude, host: AppHost, vault: string, text: string): Promise<string> {
+async function claudeNew(c: Claude, host: AppHost, vault: string, text: string, run: (q: Query) => Query): Promise<string> {
   const guide = (await appsNoun(host).actions!.guide!.run({}, "agent")).text ?? "";
   const there = (await Promise.all(host.list().map(async (a) => { const d = await host.describe(a.id).catch(() => null); return `${a.name}: ${a.about}${d ? `. ${d.actions.map((x) => `${x.name}(${Object.entries(x.args).map(([k, v]) => `${k}: ${v}`).join("; ")}) ${x.about}`).join(" | ")}` : ""}`; }))).join("\n");
   let made = "", shown = 0, session: string | undefined;
@@ -107,7 +118,7 @@ async function claudeNew(c: Claude, host: AppHost, vault: string, text: string):
       return r.ok ? said("It is sound.") : failed(r.problems.join("\n"));
     }),
   ] });
-  const ask = (prompt: string, on: (t: string) => void) => follow(query({ prompt, options: { ...base(c), systemPrompt: NEW(guide, there), tools: [], mcpServers: { apps: tools }, allowedTools: ["mcp__apps"], ...(session ? { resume: session } : {}) } }), on, (id) => (session = id));
+  const ask = (prompt: string, on: (t: string) => void) => follow(run(query({ prompt, options: { ...base(c), systemPrompt: NEW(guide, there), tools: [], mcpServers: { apps: tools }, allowedTools: ["mcp__apps"], ...(session ? { resume: session } : {}) } })), on, (id) => (session = id));
   const parts = (t: string) => /^\s*NAME: *(.+)\nABOUT: *(.+)\n+```html\n([\s\S]*?)(?:\n```([\s\S]*))?$/.exec(t);
   const whole = await ask(`NOW: ${new Date().toString()}\nHE SAYS: ${text}`, (t) => {
     const p = parts(t);
@@ -131,7 +142,10 @@ async function claudeNew(c: Claude, host: AppHost, vault: string, text: string):
 }
 /** Ctrl+K inside an app: its actions and its page, nothing else. */
 export async function claudeApp(c: Claude, host: AppHost, vault: string, a: { app: string; file: string | null; text: string; ui: string; state: string }): Promise<string> {
-  if (!a.app) return claudeNew(c, host, vault, a.text);
+  const ms = (c.limitMs ?? 120_000) * (a.app ? 1 : 2.5);
+  let q: Query | undefined, over = false;
+  const run1 = (x: Query) => { if (over) end(x); return (q = x); };
+  if (!a.app) return within(ms, claudeNew(c, host, vault, a.text, run1), () => ((over = true), end(q)));
   const acts = appsNoun(host).actions!, run = async (k: string, x: Record<string, unknown>) => { const r = await acts[k]!.run(x, "agent"); return r.ok ? said(r.text ?? "Done.") : failed(r.text ?? "It did not work."); };
   const page = () => join(vault, host.find(a.app).id), name = z.string().describe("the app's name");
   const tools = createSdkMcpServer({ name: "apps", alwaysLoad: true, tools: [
@@ -149,5 +163,5 @@ export async function claudeApp(c: Claude, host: AppHost, vault: string, a: { ap
       return failed(`Not changed: ${r.problems.join("; ")}`);
     }),
   ] });
-  return follow(query({ prompt: `THE APP: ${a.app}${a.file ? ` (showing ${a.file})` : ""}\nNOW: ${new Date().toString()}\nWHAT IT SHOWS (its view's own memory): ${a.ui}\nITS STATE:\n${a.state}\n\nHE SAYS: ${a.text}`, options: { ...base(c), systemPrompt: APP, persistSession: false, mcpServers: { apps: tools }, allowedTools: ["WebSearch", "WebFetch", "mcp__apps"] } }), () => {});
+  return within(ms, follow(run1(query({ prompt: `THE APP: ${a.app}${a.file ? ` (showing ${a.file})` : ""}\nNOW: ${new Date().toString()}\nWHAT IT SHOWS (its view's own memory): ${a.ui}\nITS STATE:\n${a.state}\n\nHE SAYS: ${a.text}`, options: { ...base(c), systemPrompt: APP, persistSession: false, mcpServers: { apps: tools }, allowedTools: ["WebSearch", "WebFetch", "mcp__apps"] } })), () => {}), () => ((over = true), end(q)));
 }

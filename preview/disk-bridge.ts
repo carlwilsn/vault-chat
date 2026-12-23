@@ -148,7 +148,7 @@ const runner = new NoteRunner({
 /** Who answers Ctrl+K: a real Claude Code (--asks <model>), signed in by the CLAUDE_CONFIG_DIR this process alone is given;
  *  or, for tests, whoever reads the mailboxes (--mail, --ask); or nobody, and each question is told so at once. */
 const claude: Claude | null = arg("asks") ? {
-  model: arg("asks")!, cli: arg("cli"), cwd: VAULT, effort: arg("effort") as "low" | undefined,
+  model: arg("asks")!, cli: arg("cli"), cwd: VAULT, effort: arg("effort") as "low" | undefined, ...(arg("ask-limit") ? { limitMs: Number(arg("ask-limit")) } : {}),
   env: () => Object.fromEntries(Object.entries(process.env).filter(([k]) => k === "CLAUDE_CONFIG_DIR" || !/^CLAUDE|KEY|TOKEN|SECRET/.test(k))),
 } : null;
 const sides = claude && claudeSide(claude);
@@ -212,7 +212,11 @@ createServer(async (req, res) => {
   try {
     if (url.pathname === "/disk") {
       const { cmd, args } = await body(req);
-      return json(res, 200, { ok: disk(cmd, args) });
+      try { return json(res, 200, { ok: disk(cmd, args) }); } catch (e) {
+        // A file that is not there yet (a note never run has no results) is an answer, not a fault of the bridge.
+        if (/^(read|list|edit|delete)_/.test(cmd) && typeof args?.path === "string" && !existsSync(toDisk(args.path))) return json(res, 200, { error: `not there: ${args.path}` });
+        throw e;
+      }
     }
     if (url.pathname === "/raw") {
       const p = toDisk(url.searchParams.get("path"));
