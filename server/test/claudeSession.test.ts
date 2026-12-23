@@ -7,9 +7,9 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { BUILTIN_TOOL_NAMES, createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { tmp, cleanup } from "./helpers";
-import { fakeAnthropic, type FakeApi } from "./claudeFakeApi";
+import { chatText, fakeAnthropic, type FakeApi } from "./claudeFakeApi";
 import { ClaudeSession } from "../engine/claude/session";
 import { findClaude } from "../engine/claude/install";
 
@@ -222,6 +222,58 @@ describe("one warm Claude Code session per conversation", () => {
     }
     run.session.close();
     await run.session.finished();
+  }, 240_000);
+
+  it("stop ends the chat's turn and spares its background worker; one worker is stopped by its id", async () => {
+    const cwd = join(root, "spare");
+    const cfg = join(root, "spare-cfg");
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(cfg, { recursive: true });
+    const run = open({ cwd, configDir: cfg, mcp: true, builtins: ["Agent", "Task", "Bash"] });
+    const until = async (fn: () => boolean, what: string) => {
+      const t0 = Date.now();
+      while (!fn()) {
+        if (Date.now() - t0 > 60_000) throw new Error(`timed out waiting for ${what}`);
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    };
+    const has = (f: string) => existsSync(join(cwd, f));
+    const started = () => run.messages.filter((m) => m.subtype === "task_started" && m.task_type === "local_agent");
+    const ended = (id: string) => run.messages.find((m) => m.subtype === "task_notification" && m.task_id === id)?.status;
+    // Two chat turns, each: start a worker in the background, then sit in a tool. Each worker runs one command.
+    const uses = (body: any, name: string) => body.messages.flatMap((m: any) => (Array.isArray(m.content) ? m.content : [])).filter((b: any) => b.type === "tool_use" && b.name === name).length;
+    api.respond = (body) => {
+      const all = chatText(body);
+      const worker = /WORKER-(\w+): do the task/.exec(all)?.[1];
+      if (worker) return uses(body, "Bash") ? { text: `${worker} reported` } : { toolCall: { name: "Bash", args: { command: `touch ${worker}.began; sleep ${worker === "one" ? 4 : 30}; touch ${worker}.finished`, description: "the work" } } };
+      const n = all.includes("START two") ? 2 : 1;
+      if (uses(body, "Agent") < n) return { toolCall: { name: "Agent", args: { description: `worker ${n}`, prompt: `WORKER-${n === 1 ? "one" : "two"}: do the task`, subagent_type: "general-purpose", run_in_background: true } } };
+      if (n === 1 && !uses(body, "mcp__vault_chat__slow")) return { toolCall: { name: "mcp__vault_chat__slow", args: {} } };
+      return { text: "OK." };
+    };
+    try {
+      run.session.send({ text: "START one" });
+      await until(() => has("one.began") && uses(api.requests.filter((b) => !chatText(b).includes("WORKER-one: do")).at(-1) ?? { messages: [] }, "Agent") === 1, "the first worker at work");
+      expect(has("one.finished")).toBe(false);
+      await run.session.interrupt();
+      await until(() => has("one.finished"), "the worker to finish its command after the stop");
+      const one = started()[0].task_id as string;
+      await until(() => !!ended(one), "the worker's report");
+      expect(ended(one)).toBe("completed");
+
+      run.session.send({ text: "START two" });
+      await until(() => has("two.began"), "the second worker at work");
+      const two = started()[1].task_id as string;
+      await run.session.stopTask(two);
+      await until(() => !!ended(two), "the second worker's end");
+      expect(ended(two)).toBe("stopped");
+      expect(has("two.finished")).toBe(false);
+    } finally {
+      api.respond = null;
+      api.reply = null;
+      run.session.close();
+      await run.session.finished();
+    }
   }, 240_000);
 
   it("no Claude Code built-in is on: only vault-chat's own tools are there", async () => {

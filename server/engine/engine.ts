@@ -1421,6 +1421,13 @@ export class Engine {
     return r.ok ? { ok: true } : { ok: false, error: r.text };
   }
 
+  /** The conversation's Agent-tool workers that have not ended. */
+  private async liveAgents(convId: string): Promise<{ id: string; title: string; startedAt: number }[]> {
+    const threadId = (await readConv(this.d.vault, convId))?.threadId;
+    const rows = threadId ? (this.d.backend.workerReport?.(threadId) ?? []) : [];
+    return rows.filter((r) => /^(running|waiting|idle)/.test(r.state)).map((r) => ({ id: r.id, title: r.title, startedAt: r.facts.startedAt }));
+  }
+
   /** Stop or steer one of a conversation's workers or StartJob jobs (box:jobs and the chat's chip both come here). */
   private async jobControl(convId: string, id: string, op: "stop" | "steer", message?: string): Promise<{ ok: boolean; text: string }> {
     if (!id) return { ok: false, text: "No id: the list (box:jobs) names them. Nothing was changed." };
@@ -1430,6 +1437,11 @@ export class Engine {
       const r = await this.d.backend.subagentControl(id, op, message);
       if (!r.ok) return { ok: false, text: `Not ${op === "stop" ? "stopped" : "passed"}: ${r.error ?? "it is not running"}.` };
       return { ok: true, text: op === "stop" ? `Stopping worker ${id}; its "Delegated work failed (stopped)" turn follows.` : `Passed to worker ${id}; it takes it up after its current step.` };
+    }
+    const agent = op === "stop" ? (await this.liveAgents(convId)).find((r) => r.id === id.replace(/^agent-/, "")) : undefined;
+    if (agent) {
+      const r = await this.d.backend.subagentControl(agent.id, "stop");
+      return r.ok ? { ok: true, text: `Stopped worker ${agent.id} ("${agent.title}").` } : { ok: false, text: `Not stopped: ${r.error ?? "it is not running"}.` };
     }
     // A StartJob job (a dev server, a build): stop stops its unit; there is no one to steer.
     if (op === "steer") return { ok: false, text: rec ? "A shell job can't be steered: stop it, or tell the agent." : `No background worker ${id} in this conversation (box:jobs lists them).` };
@@ -2033,7 +2045,9 @@ export class Engine {
    *  workers). How many workers were stopped. */
   async stopWork(convId: string, since?: number, stopped?: string[]): Promise<number> {
     const turn = await this.interrupt(convId, true).catch(() => false);
-    const running = ((this.picture(convId)?.meta.subagents ?? []) as { threadId: string; state?: string; status?: string; startedAt?: number; kind?: string }[]).filter((s) => (s.state ?? s.status) === "running" && s.kind !== "job");
+    const running: { threadId: string; title?: string; startedAt?: number }[] = ((this.picture(convId)?.meta.subagents ?? []) as { threadId: string; title?: string; state?: string; status?: string; startedAt?: number; kind?: string }[]).filter((s) => (s.state ?? s.status) === "running" && s.kind !== "job");
+    // Stopping the turn spares the workers it started (claude/session.ts SPARES_WORKERS), so his word stops them here.
+    for (const w of await this.liveAgents(convId)) if (!running.some((s) => s.threadId === w.id)) running.push({ threadId: w.id, title: w.title, startedAt: w.startedAt });
     // "Never mind" is about what he just asked for: the work started since his previous line. Older work he didn't
     // mention keeps going ("forget the flashcards" stopped the midterm guide started minutes before). With nothing that
     // new and no turn running, it is the newest work ("how's it going?" … "never mind, cancel it").

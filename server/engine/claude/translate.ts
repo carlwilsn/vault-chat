@@ -570,6 +570,11 @@ export class ClaudeTranslator {
     return this.running.size;
   }
 
+  /** What to stop to stop `id`: it, and the background work it started, whatever of that still runs here. */
+  runningUnder(id: string): string[] {
+    return [...this.running].filter((x) => x === id || this.parents.get(x) === id);
+  }
+
   /** What this process saw of a task (null: it never saw it start, so it belongs to an earlier process). */
   taskView(id: string): TaskView {
     return this.views.get(id) ?? null;

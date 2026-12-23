@@ -115,6 +115,12 @@ export type SessionOptions = {
 };
 
 /**
+ * Stop ends the chat's turn, never the work it started (Carl 12-23: a Stop killed three workers). Claude Code spares
+ * background workers only for a host that says it can stop them one by one, which is stopTask() below.
+ */
+const SPARES_WORKERS = { perTaskStopAffordance: true } as const;
+
+/**
  * Every Claude Code built-in is off by default, and vault-chat's own tools come
  * in as MCP (phase 4). Not only the obvious ones: Glob, Grep and WebFetch read
  * the box too, and vault-chat has one path policy — realpath and deny rules,
@@ -162,6 +168,7 @@ export class ClaudeSession {
       disallowedTools: [...(this.o.disallowedTools ?? CLAUDE_BUILTINS_OFF)],
       settingSources: this.o.settingSources ?? [],
       settings: JSON.stringify({ autoMemoryEnabled: false }),
+      ...SPARES_WORKERS,
       ...(this.o.onCompacted || this.o.onPrompt || this.o.onToolUse || this.o.onWrote || this.o.onToolDone || this.o.onToolFailed ? { hooks: this.hooks() } : {}),
       ...this.spawner(),
     };
@@ -293,6 +300,7 @@ export class ClaudeSession {
       settingSources: this.o.settingSources ?? [],
       // Its own memory is off: vault-chat's memory files are the only memory.
       settings: JSON.stringify({ autoMemoryEnabled: false }),
+      ...SPARES_WORKERS,
       // Two hooks, both for context the session would otherwise miss: what a
       // summary dropped, and memory that changed after the session read it.
       ...(this.o.onCompacted || this.o.onPrompt || this.o.onToolUse || this.o.onWrote || this.o.onToolDone || this.o.onToolFailed ? { hooks: this.hooks() } : {}),
@@ -471,9 +479,15 @@ export class ClaudeSession {
     return true;
   }
 
-  /** Stop the running turn. The session keeps taking input. */
+  /** Stop the running turn. The session keeps taking input, and its background workers keep running (SPARES_WORKERS). */
   async interrupt(): Promise<void> {
     await this.q?.interrupt().catch(() => undefined);
+  }
+
+  /** Stop one background worker or command, by its id (an id Claude Code does not know is ignored without a word). */
+  async stopTask(id: string): Promise<void> {
+    if (!this.q) throw new Error("the session is not running");
+    await this.q.stopTask(id);
   }
 
   /**

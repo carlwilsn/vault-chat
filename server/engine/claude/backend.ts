@@ -1039,14 +1039,14 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     }
     if (op !== "stop") return { ok: false, error: "a Claude Code subagent cannot be steered" };
     for (const live of this.live.values()) {
-      const stop = (live.session as unknown as { stopTask?: (id: string) => Promise<void> }).stopTask;
-      if (stop) {
-        try {
-          await stop.call(live.session, childId);
-          return { ok: true };
-        } catch {
-          /* not this session's task */
-        }
+      // Claude Code answers a stop for a task it does not have as if it had stopped it: only the owner is asked.
+      const ids = live.translator.runningUnder(childId);
+      if (!ids.length) continue;
+      try {
+        for (const id of ids) await live.session.stopTask(id);
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, error: (e as Error).message };
       }
     }
     return { ok: false, error: "no such background task" };

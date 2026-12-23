@@ -174,6 +174,26 @@ describe("engine guards", () => {
     // No previous line (the call's first words): everything, as before.
     backend.stopped = [];
     expect(await engine.stopWork(r.convId)).toBe(2);
+    // Claude Code's own workers (the Agent tool) are not in that list, and stopping the turn spares them: the same rule.
+    const row = (id: string, startedAt: number, state = "running") => ({ id, title: id, state, facts: { startedAt } });
+    (backend as any).workerReport = (th: string) => (th === tid ? [row("agent-old", t - 120_000), row("agent-new", t - 2_000), row("agent-done", t - 1_000, "finished")] : []);
+    await patchMeta(vault, r.convId, { subagents: [] });
+    await until(() => (engine.picture(r.convId)?.meta.subagents ?? []).length === 0);
+    backend.stopped = [];
+    expect(await engine.stopWork(r.convId, t - 5_000)).toBe(1);
+    expect(backend.stopped).toEqual(["agent-new"]);
+    delete (backend as any).workerReport;
+  });
+
+  it("the chat's Stop and box:jobs stop end one Agent-tool worker by its id", async () => {
+    const r = await engine.message({ text: "Start the research." });
+    await until(async () => !!(await readConv(vault, r.convId))?.threadId);
+    (backend as any).workerReport = () => [{ id: "a1b2c3d4", title: "research", state: "waiting-tool", facts: { startedAt: Date.now() } }];
+    backend.stopped = [];
+    expect(await engine.subagent(r.convId, "a1b2c3d4", "stop", {})).toEqual({ ok: true });
+    expect(backend.stopped).toEqual(["a1b2c3d4"]);
+    expect((await engine.subagent(r.convId, "ffffffff", "stop", {})).ok).toBe(false);
+    delete (backend as any).workerReport;
   });
 
   it("native parallel questions cannot replace each other and SDK cancellation clears only its own question", async () => {
