@@ -158,8 +158,12 @@ export function TileArea() {
       setTarget(d ? at(d.x, d.y, null, true, !onScreen({ file: d.path })) : null);
     };
     const offTreeMove = treeDrag.subscribe(treeMoved);
-    // An app over the middle of a note: a line of it (src/apps/noteDrop.ts); over its own menu: the menu's.
-    const inNote = (d: { what: TileDragWhat; x: number; y: number } | null) => (d?.what.kind === "app" && (zone === null || zone === "center") ? noteSpotAt(d.x, d.y) : null);
+    // An app over a note's words: a line of it (src/apps/noteDrop.ts); over the note's title row, its margins or the
+    // viewer's edges: a spot, as a file. Over its own menu: the menu's.
+    const inNote = (d: { what: TileDragWhat; x: number; y: number } | null) => {
+      const r = d?.what.kind === "app" ? areaRef.current?.getBoundingClientRect() : null;
+      return d && r && d.x > r.left + 40 && d.x < r.right - 40 && d.y < r.bottom - 40 ? noteSpotAt(d.x, d.y) : null;
+    };
     const overMenu = (d: { what: TileDragWhat; x: number; y: number }) => d.what.kind === "app" && document.elementsFromPoint(d.x, d.y).some((e) => e.closest("[data-app-menu]"));
     let lifted: HTMLElement | null = null;
     const tileMoved = () => {

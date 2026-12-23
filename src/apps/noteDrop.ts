@@ -10,11 +10,12 @@ export function noteSpotAt(x: number, y: number): NoteSpot | null {
   if (!dom || !/\.(md|markdown)$/i.test(pane?.dataset.file ?? "")) return null;
   const view = EditorView.findFromDOM(dom);
   if (!view || view.state.readOnly) return null;
+  const c = view.contentDOM.getBoundingClientRect(), pad = parseFloat(getComputedStyle(view.contentDOM).paddingLeft) || 0;
+  if (x < c.left + pad || x > c.right - pad) return null;
   const block = view.lineBlockAtHeight(y - view.documentTop);
   let at = y - view.documentTop > (block.top + block.bottom) / 2 ? block.to : block.from - 1;
   // Never inside a code block, a table or the note's settings: after it.
   for (let n = syntaxTree(view.state).resolveInner(Math.max(0, at), 1); n.parent; n = n.parent) if (/^(FencedCode|Table|HTMLBlock|FrontMatter|YAMLFrontMatter)$/.test(n.name) && n.from < at && n.to > at) at = n.to;
-  const c = view.contentDOM.getBoundingClientRect(), pad = parseFloat(getComputedStyle(view.contentDOM).paddingLeft) || 0;
   const top = at < 0 ? view.documentTop : view.documentTop + view.lineBlockAt(at).bottom;
   return { view, at, box: { left: c.left + pad, top, width: c.width - 2 * pad } };
 }
