@@ -59,12 +59,15 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
       const subs: Record<string, unknown>[] = [...live.values()].map((l) => ({ app: l.page, file: l.file, after: l.v, page: l.at, draft: l.draft, ...(l.error ? { error: l.error } : {}) }));
       for (const w of follows) subs.push({ app: "box:apps", file: null, after: w.v });
       try {
-        const { changes } = await call("wait", { client, subs, ms: 20_000 });
-        slow = 0;
+        const t0 = Date.now(), { changes } = await call("wait", { client, subs, ms: 20_000 });
         if (mine !== polling) return;
-        for (const c of changes ?? []) if (c.open) void host.open(c.open.app ? `app:${c.open.app}` : c.open.file, null, null).catch(() => {});
-        for (const c of changes ?? []) if (c.app === "box:apps" && c.state) for (const w of follows) if (w.v !== c.state.v) (w.v = c.state.v), w.fn(JSON.parse(c.state.text));
-        for (const c of changes ?? []) for (const [f, l] of live) {
+        // (a server that knows no apps may answer anything at once: never ask again without a pause)
+        if (!Array.isArray(changes)) throw new Error("it has no apps");
+        slow = 0;
+        if (!changes.length && Date.now() - t0 < 1000) await new Promise((r) => setTimeout(r, 1000));
+        for (const c of changes) if (c.open) void host.open(c.open.app ? `app:${c.open.app}` : c.open.file, null, null).catch(() => {});
+        for (const c of changes) if (c.app === "box:apps" && c.state) for (const w of follows) if (w.v !== c.state.v) (w.v = c.state.v), w.fn(JSON.parse(c.state.text));
+        for (const c of changes) for (const [f, l] of live) {
           if (l.page !== c.app || (l.file ?? null) !== (c.file ?? null)) continue;
           if (c.draft !== undefined) {
             const i = c.draft.indexOf(":");
