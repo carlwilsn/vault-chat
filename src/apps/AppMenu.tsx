@@ -97,8 +97,8 @@ function NewApp({ opened }: { opened: () => void }) {
     void boxApps<{ text: string }>("ask", { app: "", text }).then((r) => tellNew({ busy: false, text: "", said: r.text }), (e) => tellNew({ busy: false, said: String((e as Error).message ?? e) }));
   };
   return (
-    <form data-el="new-app" className="mt-1.5 border-t border-border px-1 pt-2 pb-0.5" onSubmit={(e) => { e.preventDefault(); send(); }}>
-      <textarea rows={asked.text.length > 34 ? 3 : 1} aria-label="A new app" data-offer="box:apps.make" readOnly={asked.busy} value={asked.text} placeholder="A new app: what should it do?" onChange={(e) => tellNew({ text: e.target.value })}
+    <form data-el="new-app" data-offer="box:apps.make" className="mt-1.5 border-t border-border px-1 pt-2 pb-0.5" onSubmit={(e) => { e.preventDefault(); send(); }}>
+      <textarea aria-label="A new app" data-offer="box:apps.make" rows={asked.text.length > 34 ? 3 : 1} readOnly={asked.busy} value={asked.text} placeholder="A new app: what should it do?" onChange={(e) => tellNew({ text: e.target.value })}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
         className="block w-full resize-none bg-transparent text-[12.5px] leading-[1.4] outline-none placeholder:text-muted-foreground" />
       {(asked.busy || asked.said) && <p role="status" className="pt-1 text-[11.5px] text-muted-foreground">{asked.busy ? "The agent is on it. It opens as it is written." : asked.said}</p>}

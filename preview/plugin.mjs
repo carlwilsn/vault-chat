@@ -150,10 +150,22 @@ const CSP = [
   "media-src 'self' data: blob:",
   "connect-src 'self' ws://127.0.0.1:* ws://localhost:* data: blob:",
   "worker-src 'self' blob:",
-  "frame-src 'self' blob: data: about: https://www.youtube-nocookie.com http://localhost:* https://*.ts.net:*" + (process.env.VC_PREVIEW_WEB === "1" ? " https:" : ""), // (VC_PREVIEW_WEB: a mockup that shows real sites, webEmbed.ts)
+  "frame-src 'self' blob: data: about: https://www.youtube-nocookie.com http://localhost:* https://*.ts.net:*",
   "child-src 'self' blob: data:",
   "frame-ancestors http://127.0.0.1:* http://localhost:*",
 ].join("; ");
+
+// A real site in a mockup's Browser (VC_PREVIEW_WEB=1, webEmbed.ts) stands inside this small page, which has a policy of its
+// own. The app's own policy stays shut: opened there, every app page and every page note code prints could carry data out in an
+// address. For the same reason only the app itself may open this page (a page in a sandboxed frame says cross-site).
+const WEB_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-src https:; frame-ancestors 'self'";
+export function webWrapper(raw, site) {
+  let u = null;
+  try { u = new URL(raw ?? ""); } catch { /* said below */ }
+  if (site !== "same-origin" || u?.protocol !== "https:") return null;
+  const href = u.href.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  return `<!doctype html><style>html,body,iframe{margin:0;border:0;width:100%;height:100%;display:block}</style><iframe src="${href}" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="no-referrer"></iframe>`;
+}
 
 /**
  * @param {{ side: string, tree: string, label: string, base?: string }} opts
@@ -184,6 +196,13 @@ export function previewPlugin(opts) {
         if (prefix !== "/" && (url.pathname + "/").startsWith(prefix)) url.pathname = "/" + url.pathname.slice(prefix.length);
         res.setHeader("Content-Security-Policy", CSP);
         res.setHeader("Access-Control-Allow-Origin", "*");
+        if (url.pathname === "/__web") {
+          const page = process.env.VC_PREVIEW_WEB === "1" ? webWrapper(url.searchParams.get("url"), req.headers["sec-fetch-site"]) : null;
+          res.statusCode = page ? 200 : 403;
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          if (page) res.setHeader("Content-Security-Policy", WEB_CSP);
+          return void res.end(page ?? "not from this page");
+        }
         // [roleplay] /__realbox/* → a real vault-chat server (VC_REALBOX): see host.ts realBox.
         if (url.pathname.startsWith("/__realbox/") && process.env.VC_REALBOX) {
           // Only the app's own page: a page or a program shown inside it (another origin) reaches no file and no switch here.
