@@ -14,7 +14,7 @@ const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'no
 const attr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 const INNER = `<!doctype html><title>Inner</title><body style="margin:0;background:#0a0"><button onclick="this.textContent='Deep '+(event.isTrusted?'Carl':'agent')">Deep button</button><input aria-label="Deep field"></body>`;
 const GAME = `<!doctype html><html><head>${CSP}${PAGE_SNAP_BRIDGE}${PAGE_DRIVE_BRIDGE}</head><body style="margin:0"><canvas id="c" width="200" height="100" tabindex="0" style="display:block;width:200px;height:100px"></canvas>
-<iframe id="in" sandbox="allow-scripts" title="Nested" style="border:0;display:block;width:200px;height:80px" srcdoc="${attr(INNER)}"></iframe><p id="log"></p>
+<iframe id="in" sandbox="allow-scripts" title="Nested" style="border:0;display:block;width:200px;height:80px" srcdoc="${attr(INNER)}"></iframe><input type="checkbox" role="switch" aria-label="A switch"><p id="log"></p>
 <script>var L=[],down={},x=0,c=document.getElementById("c"),g=c.getContext("2d");c.onkeydown=function(e){if(e.repeat)return;down[e.key]=performance.now();L.push("+"+e.key+(e.shiftKey?"^":""))};c.onkeyup=function(e){L.push("-"+e.key+":"+Math.round((performance.now()-down[e.key])/100));delete down[e.key]};c.onclick=function(e){L.push("click "+Math.round(e.offsetX)+","+Math.round(e.offsetY))};
 var target=150;function draw(){if(down.ArrowRight)x+=2;if(down.ArrowLeft)x-=2;g.fillStyle="#fff";g.fillRect(0,0,200,100);g.fillStyle="#f00";g.fillRect(target,0,4,100);g.fillStyle="#00f";g.fillRect(x,50,4,4);log.textContent=L.join(" ");requestAnimationFrame(draw)}draw();
 window.vcReadings={x:function(){return x},aim:function(t){target=t}};</script></body></html>`;
@@ -68,6 +68,7 @@ describe.skipIf(!findBrowser())("the agent's steps inside frames", () => {
     await open();
     const r = await look();
     const els = r.elements.join("\n");
+    expect(els).toMatch(/switch "A switch" \[ \]/);
     expect(els).toMatch(/^e\d+ frame "Game" \(view 400 x 400\)$/m);
     expect(els).toMatch(/^e\d+\.e\d+ frame "Nested"/m);
     expect(els).toMatch(/^e\d+\.e\d+\.e\d+ button "Deep button"$/m);

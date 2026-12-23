@@ -147,7 +147,7 @@ function line(el) {
   var tag = el.tagName.toLowerCase();
   if (r === "link") { var h = el.getAttribute("href") || ""; try { var u = new URL(h, location.href); h = u.origin === location.origin ? u.pathname + u.search + u.hash : u.href; } catch (e) {} if (h && h !== "#") s += " -> " + sq(h, 80); }
   if (tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable) {
-    if (r === "checkbox" || r === "radio") s += el.checked ? " [x]" : " [ ]";
+    if (r === "checkbox" || r === "radio" || el.type === "checkbox") s += el.checked ? " [x]" : " [ ]";
     else if (secret(el)) s += (el.isContentEditable ? el.textContent : el.value) ? " (filled)" : " (empty)";
     else { var v = tag === "select" ? (el.selectedOptions && el.selectedOptions[0] ? el.selectedOptions[0].text : "") : el.isContentEditable ? el.innerText : el.value; if (v) s += ' = "' + sq(v, 60).replace(/"/g, "'") + '"'; }
   }
