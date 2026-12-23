@@ -8,7 +8,7 @@ import { embedKind, mountEmbed } from "./embeds";
 import { applyPlace } from "./place";
 import { mountControls, mountResult } from "./resultView";
 import { holdSession, type NoteSession } from "./session";
-import { mountValue } from "./values";
+import { isMark, mountValue } from "./values";
 import { longestWord, scopeCss } from "./style";
 import { useStore } from "../store";
 
@@ -71,9 +71,9 @@ function Running({ session, code, place, children }: { session: NoteSession; cod
 }
 /** {{rate:.2f}} in the words (src/livenote/values.ts). */
 export function NoteValue({ value, children }: { value?: unknown; children?: ReactNode }) {
-  const ctx = useContext(CodeContext), ref = useRef<HTMLSpanElement | null>(null), said = String(value ?? "");
-  useLayoutEffect(() => (ctx && ref.current && said.startsWith("{{") ? mountValue(ref.current, said, ctx.file) : undefined), [ctx, said]);
-  return said.startsWith("{{") ? <span ref={ref} /> : <data value={said}>{children}</data>;
+  const ctx = useContext(CodeContext), ref = useRef<HTMLSpanElement | null>(null), said = String(value ?? ""), ours = said.startsWith("{{") || isMark(said);
+  useLayoutEffect(() => (ctx && ref.current && ours ? mountValue(ref.current, said, ctx.file) : undefined), [ctx, said]);
+  return ours ? <span ref={ref} /> : <data value={said}>{children}</data>;
 }
 type Coded = HTMLElement & { lnCode?: string };
 const placeKey = (p: Place | null) => (p ? `${p.side}${p.width ?? ""}` : "");

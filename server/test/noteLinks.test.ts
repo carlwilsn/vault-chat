@@ -73,4 +73,15 @@ describe.skipIf(!findBwrap() || !has("python3") || !has("uv"))("notes that stand
     expect(r).toContain("refused");
     expect([existsSync(join(V, "new.txt")), existsSync(join(V, "Try.files"))]).toEqual([false, false]);
   });
+  it("a number the results no longer say is remembered, until one says it again", async () => {
+    const was = async () => readFileSync(join(V, "Was.files", "results.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).was ?? []);
+    put("Was", "print('rate', 8.3333)");
+    await go("Was");
+    put("Was", "print('rate', 8.9123)");
+    await go("Was");
+    expect(await was()).toEqual([["8.3333"]]);
+    put("Was", "print('rate', 8.3333)");
+    await go("Was");
+    expect(await was()).toEqual([["8.9123"]]);
+  });
 });

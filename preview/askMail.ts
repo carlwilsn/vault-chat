@@ -8,11 +8,18 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renam
 import { join } from "node:path";
 import { RULES, type AskJob } from "../server/livenote/ask";
 
+const HOW = `
+
+IN THIS TEST the app cannot see your searches, so tell it, with the same command you answer with. This is part of the job: a link it has not heard of is refused.
+  looking <id> <what>          before each search. It says when another ask has it: then run looked-up <id> and use that.
+  found <id> <url> <words>     for each search result you use: the figure it gave, in a few words. Not opened.
+  opened <id> <url> <words>    only after you really opened that page and saw it there.
+  nothing <id>                 you looked, and the note needs nothing.`;
 export function askMail(dir: string, o: { lease?: number; unclaimed?: number } = {}): (j: AskJob) => Promise<void> {
   const lease = o.lease ?? 120_000, unclaimed = o.unclaimed ?? 300_000, at = (...p: string[]) => join(dir, ...p);
   for (const d of ["new", "claimed", "rpc", "idle", "done"]) mkdirSync(at(d), { recursive: true });
   for (const d of ["new", "claimed", "rpc"]) for (const f of readdirSync(at(d))) rmSync(at(d, f)); // of an app that is gone
-  writeFileSync(at("rules.txt"), RULES);
+  writeFileSync(at("rules.txt"), RULES + HOW);
   const write = (f: string, v: unknown) => (writeFileSync(`${f}.tmp`, JSON.stringify(v)), renameSync(`${f}.tmp`, f));
   const log = (id: string, ev: string, more: object = {}) => appendFileSync(at("events.jsonl"), JSON.stringify({ at: Date.now(), id, ev, ...more }) + "\n");
   type Live = AskJob & { end: (e?: Error) => void; since: number; who: string | null; freed: number };
@@ -26,11 +33,15 @@ export function askMail(dir: string, o: { lease?: number; unclaimed?: number } =
     j.end(e);
   };
   const rpc = async (f: string) => {
-    const r = JSON.parse(readFileSync(at("rpc", f), "utf8")) as { op: string; id: string; who: string; code?: string; text?: string; edit?: Record<string, unknown> };
+    const r = JSON.parse(readFileSync(at("rpc", f), "utf8")) as { op: string; id: string; who: string; code?: string; text?: string; how?: string; url?: string; edit?: Record<string, unknown> };
     rmSync(at("rpc", f));
     const back = (v: object) => write(at("rpc", f.replace(/\.json$/, ".out.json")), v), j = live.get(r.id);
     if (!j || !claims().some((c) => c.id === r.id && c.who === r.who)) return log(r.id, "refused", { who: r.who, op: r.op }), back({ ok: false, gone: true, error: "This ask is no longer yours (stopped, finished, or given to another after silence). Drop it and wait for the next." });
     if (r.op === "say") return j.say(String(r.text ?? "").slice(0, 80)), back({ ok: true });
+    if (r.op === "looking") { const same = j.looking(String(r.text ?? "")); return log(r.id, same ? "looking again" : "looking", { who: r.who, text: r.text, ...(same ? { same } : {}) }), back({ ok: true, out: same ? `Another ask here is on this, or was: ${same}. Run "looked-up ${r.id}" to see what is known, and only look for what is missing.` : "ok" }); }
+    if (r.op === "looked") return j.saw(r.how === "opened" ? "opened" : "search", String(r.url ?? ""), String(r.text ?? "")), log(r.id, "looked", { who: r.who, how: r.how, url: r.url }), back({ ok: true });
+    if (r.op === "known") return back({ ok: true, out: j.known() || "Nothing yet." });
+    if (r.op === "nothing") return j.nothing(), log(r.id, "got", { who: r.who, nothing: true }), back({ ok: true }), close(j);
     if (r.op === "python") {
       const t = Date.now();
       j.say("trying it in Python");

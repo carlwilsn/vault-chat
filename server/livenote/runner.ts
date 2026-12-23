@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { isLink, ownDir, putFile, within } from "./within";
 import { dataRoot, hash, knows, wordsOf, matchResults, pageSignatures, parseResults, pythonBlocks, signature, type Kernel, type Names, type Output, type Result, type RunState } from "../../src/livenote/blocks";
+import { given, numbersIn, telling } from "../../src/livenote/trust";
 import { findBwrap } from "../engine/sandbox-build";
 
 export type RunnerOptions = {
@@ -366,6 +367,13 @@ class Session {
   }
 
   private save(r: Result): void {
+    const old = this.results.find((x) => x.id === r.id);
+    if (old && !r.ok) r.was = old.was; // (a failure says nothing: what the last good run said still stands)
+    else if (old) {
+      const say = (x: Result) => numbersIn(x.out.flatMap((o) => (o.type === "text" ? [o.text] : o.type === "table" ? o.rows.flat() : []))).filter(telling), now = say(r);
+      const was = [...new Set([...say(old), ...(old.was ?? [])])].filter((n) => !given(n, now) && !now.some((x) => given(x, [n]))).slice(0, 300);
+      if (was.length) r.was = was;
+    }
     if (this.scratch) return void (this.results = [...this.results.filter((x) => x.id !== r.id), r]);
     const dir = join(this.root, "results");
     const wrote = ["results.jsonl"];

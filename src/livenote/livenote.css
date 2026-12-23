@@ -83,3 +83,7 @@ span.ln-placed { display: block; }
 .ln-value-none { color: var(--muted-foreground); text-decoration: underline dotted; }
 .cm-editor .ln-value { cursor: text; }
 [data-ln-nocode] .ln-code { display: none; }
+
+.ln-mark { font-size: 0.72em; color: hsl(var(--muted-foreground)); margin-left: 0.3em; white-space: nowrap; font-style: normal; font-weight: 400; }
+.ln-mark-none { margin: 0; }
+.ln-mark.ln-unsaid { color: hsl(var(--destructive)); white-space: normal; margin-right: 0.3em; }

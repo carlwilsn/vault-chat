@@ -10,6 +10,7 @@ import { useStore } from "../store";
 import { format, VALUE } from "./format";
 import { dataRoot, isNote } from "./blocks";
 import { sessionOf } from "./session";
+import { given, GUESS, numbersIn, proseNumbers, unheld, urlKey, WHEN } from "./trust";
 
 const norm = (p: string) => p.replace(/\\/g, "/");
 
@@ -34,8 +35,36 @@ function hold(path: string, fn: () => void): () => void {
   return () => { s!.subs.delete(fn); if (!s!.subs.size) (s!.off(), stores.delete(path)); };
 }
 
+/** What a mark says of the words before it (trust.ts). "src:<url>", "guess:<why>", "num:<8.33>", "{{when a=1}}". */
+export const isMark = (said: string): boolean => /^(?:src:|guess:|num:|\{\{\s*when\s)/.test(said);
+function mountMark(host: HTMLElement, said: string, file: string): () => void {
+  const me = norm(file), root = dataRoot(me), s = sessionOf(file), offs: (() => void)[] = [];
+  const show = (text: string, title: string, cls = "") => { host.className = `ln-mark${text ? "" : " ln-mark-none"}${cls && ` ${cls}`}`; host.textContent = text; host.title = title; };
+  if (said.startsWith("guess:")) show("guess", said.slice(6) || "Nobody looked this up");
+  else if (said.startsWith("src:")) {
+    const p = `${root}/sources.json`, u = urlKey(said.slice(4));
+    const draw = () => { const how = stores.get(p)?.vals?.[u]; how === "search" ? show("not opened", "Only seen in a search result: nobody opened this page") : show("", ""); };
+    offs.push(hold(p, draw));
+    draw();
+  } else if (said.startsWith("num:")) {
+    const n = said.slice(4);
+    const draw = () => {
+      const rs = s?.rows.flatMap((r) => (r.result ? [r.result] : [])) ?? [], now = () => numbersIn(rs.flatMap((r) => r.out.flatMap((o) => (o.type === "text" ? [o.text] : o.type === "table" ? o.rows.flat() : []))));
+      rs.some((r) => r.was && given(n, r.was)) && !given(n, now()) ? show("old number", `A result here said ${n} before it last changed. None does now`, "ln-unsaid") : show("", "");
+    };
+    if (s) offs.push(s.subscribe(draw));
+    draw();
+  } else {
+    const p = `${root}/shared.json`, want = said.replace(/^\{\{\s*when\s+|\}\}$/g, "");
+    const draw = () => { const no = unheld(want, stores.get(p)?.vals ?? null); no ? show(`written before a change: ${no}.`, "Read this again: it was written for other values", "ln-unsaid") : show("", ""); };
+    offs.push(hold(p, draw));
+    draw();
+  }
+  return () => offs.forEach((f) => f());
+}
 /** Fill `host` with the value `said` ("rate:.2f") and keep it true. */
 export function mountValue(host: HTMLElement, said: string, file: string): () => void {
+  if (isMark(said)) return mountMark(host, said, file);
   const m = new RegExp(VALUE.source).exec(said);
   if (!m) return () => {};
   const at = m[1]!.lastIndexOf("."), note = at > 0 ? m[1]!.slice(0, at).trim() : "", name = m[1]!.slice(at + 1), me = norm(file);
@@ -54,6 +83,16 @@ export function mountValue(host: HTMLElement, said: string, file: string): () =>
   return () => offs.forEach((f) => f());
 }
 
+/** The values and marks inside a drawn fragment (a table in the editor). */
+export function fillMarks(host: HTMLElement, file: string): () => void {
+  const offs = [...host.querySelectorAll<HTMLElement>("data[value]")].flatMap((d) => {
+    const said = d.getAttribute("value")!, e = document.createElement("span");
+    if (!said.startsWith("{{") && !isMark(said)) return [];
+    d.replaceWith(e);
+    return [mountValue(e, said, file)];
+  });
+  return () => offs.forEach((f) => f());
+}
 class Value extends WidgetType {
   private end = () => {};
   constructor(readonly said: string, readonly file: string) { super(); }
@@ -66,7 +105,7 @@ class Value extends WidgetType {
 export const noteValues = (): Extension => ViewPlugin.fromClass(class {
   deco: DecorationSet;
   constructor(v: EditorView) { this.deco = this.make(v); }
-  update(u: ViewUpdate) { if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged) this.deco = this.make(u.view); }
+  update(u: ViewUpdate) { if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged || syntaxTree(u.startState) !== syntaxTree(u.state) || u.startState.field(currentFileField, false) !== u.state.field(currentFileField, false)) this.deco = this.make(u.view); }
   make(v: EditorView): DecorationSet {
     const file = v.state.field(currentFileField, false) ?? "", out = [];
     if (!isNote(file)) return Decoration.none;
@@ -77,6 +116,19 @@ export const noteValues = (): Extension => ViewPlugin.fromClass(class {
       while (n && !/Code|Math|Comment|URL/.test(n.name)) n = n.parent;
       if (!n) out.push(Decoration.replace({ widget: new Value(m[0], file) }).range(a, b));
     }
-    return Decoration.set(out);
+    const runs = !!sessionOf(file)?.codes.length;
+    for (const { from, to } of [v.viewport]) { // (visibleRanges leaves out what is hidden: half of every link)
+      const text = v.state.sliceDoc(from, to), tree = syntaxTree(v.state);
+      const plain = (p: number, but = /Code|Math|Comment|URL/) => { let n: typeof tree.topNode | null = tree.resolveInner(p, 0); while (n && !but.test(n.name)) n = n.parent; return !n; };
+      const mark = (p: number, said: string, side = 1) => out.push(Decoration.widget({ widget: new Value(said, file), side }).range(p));
+      for (const m of text.matchAll(WHEN)) {
+        const a = from + m.index, b = a + m[0].length;
+        if (plain(a + 1) && !v.state.selection.ranges.some((r) => r.from <= b && r.to >= a)) out.push(Decoration.replace({ widget: new Value(m[0], file) }).range(a, b));
+      }
+      for (const m of text.matchAll(GUESS)) if (plain(from + m.index + 1)) mark(from + m.index + m[0].indexOf("]("), `guess:${m[2] ?? ""}`, -1); // (inside the link's end: what follows it is hidden)
+      for (const m of text.matchAll(/(?<!!)\[[^\]\n]+\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)(?:\s+"[^"\n]*")?\)/g)) if (plain(from + m.index + 1)) mark(from + m.index + m[0].indexOf("]("), `src:${m[1]}`, -1);
+      if (runs) for (const m of proseNumbers(text)) if (plain(from + m.index + 1, /Code|Math|Comment|URL|Link|Heading/)) mark(from + m.index + m[0].length, `num:${m[0]}`);
+    }
+    return Decoration.set(out, true);
   }
 }, { decorations: (p) => p.deco });

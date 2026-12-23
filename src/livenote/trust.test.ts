@@ -1,0 +1,26 @@
+import { expect, test } from "vitest";
+import { given, guessesOf, linksIn, lostGuesses, numbersIn, telling, unheld } from "./trust";
+const code = (c: string) => `\`\`\`python run\n${c}\n\`\`\``;
+test("a guess stays a guess through a rewrite", () => {
+  const was = `A motel is [$127](guess "one room").\n${code("motel = 127  # guess\nrate = 55")}`;
+  expect(lostGuesses(was, "A motel is $127 a night.")).toHaveLength(1);
+  expect(lostGuesses(was, "About $127, a guess.")).toEqual([]);
+  expect(lostGuesses(was, "A motel is [$127](https://a.b/c).")).toEqual([]);
+  expect(lostGuesses(was, "It is $1,127 in all, 127.5 of it here.")).toEqual([]);
+  expect(lostGuesses(was, code("motel = 140"))).toHaveLength(1);
+  expect(lostGuesses(was, code("motel = 140  # guess"))).toEqual([]);
+});
+test("a result names the guesses it stands on, through names made above", () => {
+  expect(guessesOf(["motel = 127  # guess\ngas = 215", "trip = gas + motel", "print(trip)\nprint('motel')", "print(gas)"])).toEqual([["motel"], ["motel"], ["motel"], []]);
+});
+test("links, without the code's and the punctuation", () => {
+  expect(linksIn(`See [a](https://a.b/c_(d)/), https://x.y/z. ${"\n"}${code("u = 'https://no.no'")}`)).toEqual(["https://a.b/c_(d)", "https://x.y/z"]);
+});
+test("a typed number is followed when it says something", () => {
+  expect(["8.33", "0.02", "2026", "1,800", "214", "0.114"].map(telling)).toEqual([true, false, false, false, true, true]);
+  expect([given("8.33", numbersIn(["rate 8.333"])), given("8.33", ["8.9"]), given("22,941", ["22941"])]).toEqual([true, false, true]);
+});
+test("words written for other values say which", () => {
+  expect(unheld("level=0.95, B=2000", { level: 0.95, B: 2000 })).toBeNull();
+  expect(unheld("level=0.95", { level: 0.99 })).toBe("level is 0.99 now, not 0.95");
+});

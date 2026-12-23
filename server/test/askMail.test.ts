@@ -56,3 +56,23 @@ test("a bad edit is told and can be put right; Python answers; stop and nobody e
   assert.match(await run("a", ["wait", "2"]), /CLOSED/);
   assert.match(readFileSync(join(dir, "events.jsonl"), "utf8"), /"ev":"claimed"/);
 });
+test("trust is the app's: a made-up link or a dropped guess is refused, the record says who opened what, the next ask is told", async () => {
+  const { dir, asks, run } = setup(), doc = 'Motel [$127](guess "one room").\n';
+  const send = (prompt: string) => asks.start(join(dir, "A.md"), { note: "A.md", prompt, doc: { text: doc, from: 0, to: 0 } }).id, a = send("one");
+  await run("a", ["wait", "2"]);
+  assert.match(await run("a", ["replace", a, "1", "1"], "Motel $127, food [$40](https://made.up/x)."), /neither opened/);
+  await run("a", ["looking", a, "evanston median rent two bedroom"]);
+  await run("a", ["found", a, "https://made.up/x", "food is 40"]);
+  assert.match(await run("a", ["replace", a, "1", "1"], "Motel $127, food is cheap."), /guesses as if they were known/);
+  const b = send("two");
+  const told = await run("b", ["wait", "2"]);
+  assert.match(told, /in a search result, not opened: https:\/\/made\.up\/x\. It said: food is 40/);
+  assert.match(told, /being looked up right now by another ask: evanston median rent/);
+  assert.match(await run("b", ["looking", b, "median rent evanston two bedroom apartment"]), /Another ask here is on this/);
+  assert.match(await run("a", ["replace", a, "1", "1"], 'Motel [$127](guess), food [$40](https://made.up/x).'), /in the note/);
+  await run("b", ["opened", b, "https://made.up/x/", "still 40"]);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "A.files/sources.json"), "utf8")), { "https://made.up/x": '{"value":"opened"}' });
+  await run("b", ["nothing", b]);
+  const s = (await asks.poll(b, 1e9, 5000))!;
+  assert.deepEqual([s.done, s.none, s.error, s.edit], [true, true, null, null]);
+});

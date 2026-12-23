@@ -146,22 +146,34 @@ function land(view: EditorView, key: number, e: Edit): boolean {
   return true;
 }
 
+/** The first ask of a page that asks something: what the question itself stands on is looked at once, beside it. */
+const PREMISE = "Look at the question at the top, not at my other asks. What does it take for granted that could settle it by itself: a rule, a date, who is allowed, whether an option exists at all? Pick the one most likely to, and look it up at its source. If it could change the answer, put one or two lines right under the title that start with **Check first:**, with the link and what we should find out about ourselves. If nothing like that turns up, put nothing in.";
+const looked = new WeakSet<object>();
+function premise(view: EditorView): void {
+  const { doc } = view.state, first = /^(?:<!--[\s\S]*?-->\s*)?#\s+.*\?[ \t]*$/m.exec(doc.toString());
+  if (looked.has(view) || !first || doc.length > 2500 || /check first/i.test(doc.toString())) return;
+  looked.add(view);
+  const at = first.index + first[0].length;
+  sendAsk(view, PREMISE, { from: at, to: at }, "what does the question itself stand on?");
+}
+
 let keys = 0;
 /** Send an ask from here and go on. */
-export function sendAsk(view: EditorView, prompt: string, at: { from: number; to: number } = view.state.selection.main): void {
+export function sendAsk(view: EditorView, prompt: string, at: { from: number; to: number } = view.state.selection.main, name = prompt): void {
+  if (name === prompt) queueMicrotask(() => premise(view));
   const key = ++keys, vault = (useStore.getState().vaultPath ?? "").replace(/\\/g, "/"), file = (view.state.field(currentFileField, false) ?? "").replace(/\\/g, "/");
   const note = file.replace(`${vault}/`, ""), t0 = Date.now();
   const go = async (tries: number): Promise<void> => {
     const { doc } = view.state, { asks, done } = view.state.field(field), mine = asks.find((a) => a.key === key);
     const pos = mine?.pos ?? at.to, from = mine ? pos : at.from;
     const open = asks.filter((a) => a.key !== key && !a.failed).map((a) => a.prompt);
-    view.dispatch({ effects: put.of({ key, prompt, pos, since: ChangeSet.empty(doc.length), say: "sent", at: t0 }) });
+    view.dispatch({ effects: put.of({ key, prompt: name, pos, since: ChangeSet.empty(doc.length), say: "sent", at: t0 }) });
     const link = await boxLinkFor(useStore.getState().vaultPath);
     const fail = (why: string) => void (view.dom.isConnected && view.dispatch({ effects: say.of({ key, failed: why }) }));
     if (!link) return fail("this app is not connected to the box");
     const r = await boxPost(link, "/api/v1/python/ask", { note, prompt, doc: { text: doc.toString(), from, to: pos }, open, done, ...(tries ? { again: "The words you were changing were changed by somebody while you worked: this is the note now. Do it again on this." } : {}) });
     if (!r.ok || !r.data) return fail(r.error ?? "the box did not answer");
-    let s = r.data as { id: string; v: number; say: string; done: boolean; error: string | null; edit: Edit | null };
+    let s = r.data as { id: string; v: number; say: string; done: boolean; error: string | null; edit: Edit | null; none?: boolean };
     stops.set(key, () => void boxPost(link, "/api/v1/python/ask", { note, stop: s.id }));
     while (!s.done) {
       s = (await boxGet(link, `/api/v1/python/asked?note=${encodeURIComponent(note)}&id=${s.id}&after=${s.v}`, 35_000)) as typeof s;
@@ -169,6 +181,7 @@ export function sendAsk(view: EditorView, prompt: string, at: { from: number; to
       if (!s.done && s.say) view.dispatch({ effects: say.of({ key, say: s.say }) });
     }
     stops.delete(key);
+    if (s.none) return view.dispatch({ effects: drop.of(key) });
     if (s.error || !s.edit) return fail(s.error ?? "nothing came back");
     if (!land(view, key, s.edit)) return tries < 2 ? go(tries + 1) : fail("the same words kept changing");
   };

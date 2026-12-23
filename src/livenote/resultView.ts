@@ -3,6 +3,7 @@
 // table as cells; HTML a block made runs in a frame with no access to the app, the vault or the network.
 import type { Output, Result } from "./blocks";
 import type { Row, NoteSession } from "./session";
+import { guessesOf } from "./trust";
 
 const el = (tag: string, cls = "", text?: string) => {
   const e = document.createElement(tag);
@@ -76,7 +77,7 @@ export function mountResult(host: HTMLElement, session: NoteSession, index: () =
   host.dataset.el = "ln-result";
   const outs = el("div", "ln-outs");
   host.replaceChildren(outs);
-  let rev = "?", at = "", drawn: Output[] = [], nodes: Drawn[] = [], said: HTMLElement | null = null;
+  let rev = "?", at = "", drawn: Output[] = [], nodes: Drawn[] = [], said: HTMLElement | null = null, on: HTMLElement | null = null;
   const drop = (from = 0) => {
     for (const n of nodes.splice(from)) (n.off?.(), n.node.remove());
     drawn = drawn.slice(0, from);
@@ -121,6 +122,9 @@ export function mountResult(host: HTMLElement, session: NoteSession, index: () =
       outs.append(d.node);
     }
     at = when;
+    on?.remove();
+    const g2 = out.length ? guessesOf(session.codes.slice(0, i + 1))[i]! : [];
+    if (g2.length) host.append((on = el("div", "ln-note ln-guesses", `Stands on ${g2.length === 1 ? "a guess" : `${g2.length} guesses`}: ${g2.map((x) => x.replace(/_/g, " ")).join(", ")}`)));
     nodes.forEach((d, i) => d.node.classList.toggle("ln-old", row.live ? i >= fresh.length : !!row.why));
     resized();
   }

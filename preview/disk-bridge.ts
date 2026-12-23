@@ -123,7 +123,7 @@ const runner = new NoteRunner({
 /** Asks sent from a note, answered by a real Claude Code (--asks <model>), signed in as this shell is. */
 const noteAsks = arg("asks") || arg("mail") ? new NoteAsks({
   ...(arg("mail") ? { by: askMail(resolve(arg("mail")!)) } : {}), // a test hookup: agents somebody else runs answer, through this folder
-  runner, vault: VAULT, model: () => arg("asks")!, effort: () => arg("effort") as "low" | undefined, cli: arg("cli"),
+  wrote: (paths) => wrote(paths), runner, vault: VAULT, model: () => arg("asks")!, effort: () => arg("effort") as "low" | undefined, cli: arg("cli"),
   env: () => Object.fromEntries(Object.entries(process.env).filter(([k]) => k === "CLAUDE_CONFIG_DIR" || !/^CLAUDE|KEY|TOKEN|SECRET/.test(k))),
   log: (l) => appendFileSync(join(resolve(arg("state")!), "asks.jsonl"), JSON.stringify({ at: new Date().toISOString(), ...l }) + "\n"),
 }) : undefined;
