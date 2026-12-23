@@ -12,7 +12,7 @@ const setup = (o = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "askmail-"));
   const asks = new NoteAsks({ runner: { try: async (_v: string, _r: string, _c: string[], code: string) => (/boom/.test(code) ? { ok: false, out: ["NameError"] } : { out: "4" }), report: async () => null } as never, vault: dir, model: () => "", env: () => ({}), by: askMail(dir, o) });
   const run = (who: string, args: string[], input = "") => new Promise<string>((ok) => { const p = execFile("node", [cli, dir, who, ...args], (_e, out, err) => ok(out + err)); p.stdin!.end(input); });
-  const send = (prompt: string) => asks.start("A.md", { note: "A.md", prompt, doc: { text: "one\ntwo\n", from: 3, to: 3 } }).id;
+  const send = (prompt: string) => asks.start(join(dir, "A.md"), { note: "A.md", prompt, doc: { text: "one\ntwo\n", from: 3, to: 3 } }).id;
   const end = async (id: string) => { for (;;) { const s = (await asks.poll(id, 1e9, 5000))!; if (s.done) return s; } };
   return { dir, asks, run, send, end };
 };
