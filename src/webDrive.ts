@@ -649,16 +649,15 @@ function liftAll() { (st.keys || []).slice().forEach(function (h) { lift(h.k); }
 //   io.move(x, y)  io.down()  io.up()  the pointer, in the page's view      io.pixels(canvas or its selector)  ImageData
 //   io.readings  what the page offers to be read live (window.vcReadings: its own functions)      io.done(why)
 function routineNow() { var r = st.run || st.ran; return r ? { on: r === st.run, ms: Math.round((r.end || performance.now()) - r.from), frames: r.n, said: r.said, ended: r.why } : undefined; }
-function endRoutine(why) {
+function endRoutine(why, next) {
   var r = st.run; if (!r) return;
   st.run = null; st.ran = r; r.why = why; r.end = performance.now(); clearTimeout(r.t); cancelAnimationFrame(r.id);
   liftAll(); if (st.btn && st.cursor) step1(function () { var c = st.cursor; up({ x: c.x, y: c.y, hit: topAt(c.x, c.y) || d.body }, 1); });
-  if (st.over) st.over();
+  if (st.over && !next) st.over();
 }
 function lease(r, ms) { clearTimeout(r.t); r.ms = ms; r.t = setTimeout(function () { endRoutine("no word from the agent for " + Math.round(ms / 1000) + " s"); release(); }, ms); }
 function routine(o) {
   if (w === w.top || st.app) throw new Error("a routine runs in an app, a vault page or a dev server's page, not here");
-  endRoutine("another routine took its place");
   var made = null, why = "", on = function (e) { why = (e.lineno ? "line " + e.lineno + ": " : "") + e.message; e.preventDefault(); e.stopImmediatePropagation(); };
   // (As a script element: these pages' policy allows no eval.)
   w.addEventListener("error", on, true);
@@ -680,6 +679,8 @@ function routine(o) {
   r.io = io;
   var tick = made.call(ctx, io);
   if (typeof tick !== "function") throw new Error("the routine's code returns the function to call each frame: return () => { ... }");
+  // (One after another: the agent's hand stays on the page.)
+  endRoutine("another routine took its place", true);
   st.run = r;
   lease(r, o.ms);
   (function go() {

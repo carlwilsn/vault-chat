@@ -124,6 +124,11 @@ describe.skipIf(!findBrowser())("the agent's steps inside frames", () => {
     let r = (await look()).routine;
     expect(r).toMatchObject({ on: true, said: { t: 150, goal: "a" } });
     expect(Math.abs(r.said.x - 150)).toBeLessThan(6);
+    // Another in its place: still the agent's, all the way.
+    await ok({ op: "routine", code, ms: 3000, goal: "a" });
+    await ok({ op: "release" });
+    await sleep(300);
+    expect(await ev("game.hasAttribute('data-vc-driven')")).toBe(true);
     await ok({ op: "tell", goal: "b" });
     await sleep(100);
     expect((await look()).routine.said.goal).toBe("b");
