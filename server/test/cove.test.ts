@@ -23,3 +23,23 @@ test("a week away: they eat, build and make friends, and it takes well under a s
   expect(ms).toBeLessThan(1500);
   console.log(Math.round(ms), "ms", s.built.map((b: any) => b.what).join(), s.people.length, s.food, s.wood, s.diary.slice(-12).map((d: any) => d.text));
 });
+
+const act = (name: string, args: object, t: number, text: string | null) => c.K.run(name, args, "json", text, { now: t, seed: 1, who: "carl" }).text ?? text;
+test("what he asks for stands within a minute or two of watching, and what he tells one is passed on", () => {
+  let s = act("watch", {}, T, born);
+  s = act("tell", { to: "Ada", words: "The ferry comes on Friday." }, T + 500, act("wish", { what: "a treehouse" }, T, s));
+  let done = 0;
+  for (let t = T; t < T + 240_000; t += 5000) { s = act("watch", {}, t, s); if (!done && JSON.parse(s).built.some((b: any) => b.what === "treehouse" && b.by === "you")) done = t - T; }
+  expect(done).toBeGreaterThan(10_000);
+  expect(done).toBeLessThan(120_000);
+  expect(JSON.parse(s).people.filter((p: any) => p.mem.some((m: any) => m.say === "The ferry comes on Friday")).length).toBeGreaterThan(2);
+});
+test("whenever he opens it, someone is up", () => {
+  let s = born;
+  for (let i = 0; i < 288; i++) { s = go(T + i * 25_000, s); expect(JSON.parse(s).people.filter((p: any) => p.doing !== "asleep").length, `step ${i}`).toBeGreaterThan(0); }
+});
+test("paused it stands still while he looks, and goes on once he is gone", () => {
+  const s = act("watch", { speed: 0 }, T, born), n = JSON.parse(s).n;
+  expect(JSON.parse(act("watch", {}, T + 60_000, s)).n).toBe(n);
+  expect(JSON.parse(go(T + H, s)).n).toBeGreaterThan(n + 100);
+});

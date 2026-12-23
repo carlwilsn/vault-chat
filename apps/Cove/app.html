@@ -1,150 +1,369 @@
 <!doctype html>
 <script type="application/json" id="app">
-{"name":"Cove","about":"A small village by the sea that lives on while you are away; an hour here is a day there","state":"cove.json","background":{"clock":[{"every":"10m","do":"live","about":"writes down what happened"}]},"icon":"M3 19q3-2 6 0t6 0t6 0M5 15v-5l5-4 5 4v5M18 6a2 2 0 1 0 .01 0"}
+{"name":"Cove","about":"A small village by the sea. They work, talk, want things and remember; it lives on while you are away","state":"cove.json","fill":true,"height":420,"background":{"clock":[{"every":"10m","do":"live","about":"writes down what happened"}]},"icon":"M3 19q3-2 6 0t6 0t6 0M5 15v-5l5-4 5 4v5M18 6a2 2 0 1 0 .01 0"}
 </script>
 <script id="actions">
-// The world goes in steps of ten minutes of its day; a step takes 25 seconds of ours, so a day there is an hour here.
-// What happens in a step depends only on the world and the step's number: lived a minute at a time or caught up at once
-// after a week away, it is the same world. So while it is closed it need not run at all.
-const STEP = 25000, DAY = 144, MOST = 100000;
+// The world goes in steps of ten minutes of its day. While someone watches, a step takes 4 seconds (or faster, as he sets
+// it); while nobody does, 25, so a day there is an hour here. What happens in a step depends only on the world and the
+// step's number: lived bit by bit or caught up at once after a week away, it is the same world, so closed it need not run.
+const DAY = 144, SEEN = 4000, AWAY = 25000, MOST = 60000, W = 1000, H = 640;
 const roll = (n, k) => { let t = Math.imul(n ^ (k * 0x9e3779b1), 0x6d2b79f5) + 0x3c6ef372; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-const hour = (n) => ((n % DAY) + DAY) % DAY / 6, dayOf = (n) => Math.floor(n / DAY);
-const WEATHER = ["clear", "clear", "clear", "clouds", "clouds", "rain", "snow"], weather = (n) => WEATHER[Math.floor(roll(dayOf(n), 77) * 7)];
-const JOBS = { gardener: ["garden", "weeding the garden"], fisher: ["dock", "fishing off the dock"], builder: ["woods", "cutting wood"], cook: ["square", "cooking for everyone"], painter: ["hill", "painting the bay"], keeper: ["lighthouse", "minding the lamp"] };
-const PLANS = ["bench", "swing", "greenhouse", "bridge", "library", "lighthouse", "bandstand", "boathouse", "observatory"];
-const person = (name, job, i) => ({ id: name.toLowerCase().replace(/\W/g, ""), name, job, at: `home`, doing: "asleep", until: 0, energy: 80, food: 70, company: 60, friends: {}, late: (i * 7) % 12 });
-// Some pairs hit it off in days, some take weeks, a few never do.
-const bond = (a, b) => 10 + Math.round(roll([...[a.id, b.id].sort().join()].reduce((n, c) => (n * 31 + c.charCodeAt(0)) | 0, 7), 3) ** 1.6 * 260), close = (s, p) => Object.entries(p.friends).map(([id, v]) => [s.people.find((x) => x.id === id), v]).filter(([x, v]) => x && v >= bond(p, x)).sort((x, y) => y[1] - x[1]).map(([x]) => x.name);
+const pick = (l, r) => l[Math.floor(r * l.length)], hour = (n) => (((n % DAY) + DAY) % DAY) / 6, dayOf = (n) => Math.floor(n / DAY) + 1;
+const list = (l) => (l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l.at(-1)}`), an = (w) => (/s$/i.test(w) && !/(ss|us)$/i.test(w) ? w : `${/^[aeiou]/i.test(w) ? "an" : "a"} ${w}`);
+const weather = (n) => pick(["clear", "clear", "clear", "clouds", "clouds", "rain", "snow"], roll(dayOf(n), 77));
+const SPOTS = { woods: [140, 185], hill: [440, 95], garden: [205, 385], square: [500, 350], dock: [868, 470] };
+const HOMES = [[345, 235], [735, 335], [610, 215], [390, 465], [530, 200], [650, 460], [285, 300], [710, 235], [520, 500], [300, 470], [800, 260], [440, 550], [610, 555], [250, 215]];
+const LOTS = [[590, 330], [410, 330], [480, 260], [570, 420], [330, 380], [665, 300], [430, 400], [740, 420], [300, 180], [560, 120], [665, 145], [180, 285], [480, 460], [330, 545], [770, 545], [858, 372], [690, 585]]; // (the last three: by the sea)
+// job: where, what it is called, the tool in hand
+const JOBS = { gardener: ["garden", "weeding the garden", "hoe"], fisher: ["dock", "fishing off the dock", "rod"], builder: ["woods", "cutting wood", "axe"], cook: ["square", "cooking for everyone", "ladle"], painter: ["hill", "painting the bay", "brush"], keeper: ["lighthouse", "minding the lamp", "lamp"] };
+const LATE = { fisher: -3.4, painter: 5, cook: 0.4, gardener: -0.6, builder: 1.4, keeper: 6 }; // (someone is always up)
+const DREAMS = ["bench", "swing", "greenhouse", "fountain", "library", "lighthouse", "bandstand", "boathouse", "observatory", "windmill"];
+const person = (name, job, i) => ({ id: name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""), name, job, at: "home", doing: "asleep", x: HOMES[i % 14][0], y: HOMES[i % 14][1] + 14, fx: 0, fy: 0, t0: 0, t1: 0, until: 0, energy: 85, food: 75, company: 60, friends: {}, mem: [], want: null, has: [], hush: 0 });
 const tell = (s, text) => { s.diary.push({ n: s.n, text }); if (s.diary.length > 120) s.diary.splice(0, 20); };
-const list = (l) => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l.at(-1)}`, an = (w) => `${/^[aeiou]/i.test(w) ? "an" : "a"} ${w}`;
+/** What someone remembers: in their words for him, and as they would say it to another. Old hearsay is forgotten first. */
+function remember(p, n, key, text, say, from) {
+  if (p.mem.some((m) => m.key === key)) return;
+  p.mem.push({ n, key, text, say, ...(from ? { from } : {}) });
+  if (p.mem.length > 24) p.mem.splice(Math.max(0, p.mem.findIndex((m) => m.from)), 1);
+}
+// Some pairs hit it off in days, some take weeks, a few never do.
+const bond = (a, b) => 8 + Math.round(roll([...[a.id, b.id].sort().join()].reduce((n, c) => (n * 31 + c.charCodeAt(0)) | 0, 7), 3) ** 1.5 * 110);
+const close = (s, p) => Object.entries(p.friends).map(([id, v]) => [s.people.find((x) => x.id === id), v]).filter(([x, v]) => x && v >= bond(p, x)).sort((x, y) => y[1] - x[1]).map(([x]) => x);
+const named = (s, id) => s.people.find((p) => p.id === id);
+function spot(s, p, at) {
+  const i = s.people.indexOf(p), side = [[-26, 12], [26, 14], [-4, 26], [-48, 22], [48, 24], [18, 38], [-24, 40], [66, 8], [-66, 6], [0, 52], [40, 46], [-46, 48], [80, 30], [-80, 28]][i % 14];
+  if (at === "home") return [HOMES[i % 14][0], HOMES[i % 14][1] + 14];
+  const b = at === "site" ? s.plan : s.built.find((x) => x.what === at), [x, y] = b ? LOTS[b.lot] : SPOTS[at] ?? SPOTS.square;
+  return at === "dock" ? [x + (i % 5) * 15, y + 3] : [x + side[0], y + side[1]];
+}
+/** Where someone is at a moment (a step and its fraction). */
+const whereIs = (p, t) => { const f = p.t1 > p.t0 ? Math.max(0, Math.min(1, (t - p.t0) / (p.t1 - p.t0))) : 1; return [p.fx + (p.x - p.fx) * f, p.fy + (p.y - p.fy) * f, f < 1]; };
+function go(s, p, at, doing, len) {
+  const [x, y] = whereIs(p, s.n), [tx, ty] = spot(s, p, at), far = Math.hypot(tx - x, ty - y);
+  Object.assign(p, { fx: x, fy: y, x: tx, y: ty, t0: s.n, t1: s.n + (far < 4 ? 0 : Math.max(1, Math.ceil(far / 95))), at, doing });
+  p.until = p.t1 + len;
+}
+const has = (s, k) => s.built.some((b) => b.what === k), upAt = (p, n) => ((hour(n) - 22.6 - (LATE[p.job] ?? 0) + 48) % 24) >= 7;
+const freeLot = (s, what = "") => { const free = LOTS.map((_, i) => i).filter((i) => !s.built.some((b) => b.lot === i) && s.plan?.lot !== i), sea = /light ?house|boat|ship|raft|harbou?r|pier/.test(what); return (sea ? [15, 14, 16].find((i) => free.includes(i)) : free[0]) ?? free[0] ?? -1; };
+/** What each wants built, and who is for it. */
+const wanted = (s) => { const m = new Map(); for (const p of s.people) if (p.want?.build) m.set(p.want.build, [...(m.get(p.want.build) ?? []), p.name]); return [...m].sort((a, b) => b[1].length - a[1].length); };
+function begin(s, what, by) {
+  s.plan = null; s.plan = { what, lot: freeLot(s, what), by, n: s.n, done: 0, need: by === "you" ? 34 : 60, hands: {} };
+  tell(s, by === "you" ? `They started on the ${what} you asked for` : `They started on ${an(what)}. It was ${by}'s idea`);
+  for (const p of s.people) if (upAt(p, s.n) && p.doing !== "asleep") p.until = Math.min(p.until, Math.max(s.n, p.hush));
+}
 function step(s) {
-  const n = ++s.n, h = hour(n), w = weather(n), wet = w === "rain" || w === "snow", has = (k) => s.built.some((b) => b.what === k);
-  if (n % DAY === 0 && w === "snow" && weather(n - 1) !== "snow" && roll(n, 9) < 0.5) tell(s, "Snow in the night");
-  if (n % DAY === 30 && w === "rain" && !s.plan && s.built.length > 2 && roll(n, 8) < 0.5) { const b = s.built[Math.floor(roll(n, 11) * s.built.length)]; s.plan = { what: b.what, again: true, done: 0, need: 25, hands: {} }; tell(s, `The storm took part of the ${b.what}`); }
+  const n = ++s.n, h = hour(n), w = weather(n), wet = w === "rain" || w === "snow";
+  s.talk = s.talk.filter((t) => n - t.n < 3);
+  if (n % DAY === 0 && w === "snow" && weather(n - 1) !== "snow") { tell(s, "Snow in the night"); for (const p of s.people) remember(p, n, `snow${dayOf(n)}`, "Woke up to snow", "it snowed in the night"); }
   s.people.forEach((p, i) => {
-    const r = (k) => roll(n * 31 + i, k), night = h < 6 + p.late / 12 || h >= 21.5 + p.late / 12;
-    p.energy = Math.max(0, Math.min(100, p.energy + (p.doing === "asleep" ? 2 : -0.8))); p.food = Math.max(0, p.food - 0.75); p.company = Math.max(0, p.company - 0.45);
-    if (p.doing === "asleep" ? night && p.energy < 100 || p.energy < 60 : n < p.until && !night) return work(s, p, r, wet);
-    const go = (at, doing, len) => { p.at = at; p.doing = doing; p.until = n + len; };
-    if (night || p.energy < 12) go("home", "asleep", 1);
-    else if (p.food < 40 && s.food > 0) { s.food--; p.food = Math.min(100, p.food + 50); go(h > 17 ? "square" : "home", h < 10 ? "having breakfast" : h > 17 ? "having supper" : "having lunch", 3); }
-    else if (p.food < 25) go(wet ? "garden" : "dock", "looking for something to eat", 6);
-    else if (p.company < 35 || h > 18) { const f = Object.entries(p.friends).sort((a, b) => b[1] - a[1])[0]; go(has("bandstand") && h > 19 && r(2) < 0.5 ? "bandstand" : "square", h > 18 ? "by the fire" : f && r(1) < 0.7 ? `looking for ${s.people.find((x) => x.id === f[0])?.name ?? "company"}` : "out for a chat", 5); }
-    else if (s.plan && (p.job === "builder" || r(3) < 0.3) && s.wood > 0 && !wet) go("site", `building the ${s.plan.what}`, 9);
-    else if (wet && r(4) < 0.4) go(has("library") ? "library" : "home", has("library") ? "reading in the library" : "mending nets indoors", 6);
-    else if (r(5) < 0.12 && s.built.length) { const b = s.built[Math.floor(r(6) * s.built.length)]; go(b.what, `at the ${b.what}`, 4); }
-    else { const [at, doing] = JOBS[p.job] ?? ["hill", "walking on the hill"]; go(at === "lighthouse" && !has("lighthouse") ? "hill" : at, at === "lighthouse" && !has("lighthouse") ? "watching the sea" : doing, 8); }
+    const r = (k) => roll(n * 31 + i, k), up = upAt(p, n), asleep = p.doing === "asleep" && n >= p.t1;
+    p.energy = Math.max(0, Math.min(100, p.energy + (asleep ? 2.4 : -0.75))); p.food = Math.max(0, p.food - (asleep ? 0.2 : 0.7)); p.company = Math.max(0, p.company - (asleep ? 0 : 0.5));
+    if (up && !p.want && r(30) < 0.02) dream(s, p, r);
+    if (n < p.hush) return;
+    if (asleep ? !up && p.energy < 100 : n < p.until && (up || p.t1 > n)) return work(s, p, r, wet);
+    if (!up || p.energy < 6) return go(s, p, "home", "asleep", 1);
+    const cross = p.cross && named(s, p.cross.id), pal = close(s, p)[0];
+    if (p.food < 45 && s.food >= 1) { s.food--; p.food = Math.min(100, p.food + 50); go(s, p, h > 17 || h < 4 ? "square" : "home", h < 4 ? "warming some soup" : h < 10 ? "having breakfast" : h > 17 ? "having supper" : "having lunch", 2); }
+    else if (p.food < 25) go(s, p, i % 2 ? "garden" : "dock", "looking for something to eat", 5);
+    else if (cross && n - p.cross.n > 50 && cross.doing !== "asleep" && r(12) < 0.5) go(s, p, cross.at, `going to make it up with ${cross.name}`, 3);
+    else if (s.plan && r(3) < (s.plan.by === "you" ? 0.92 : p.job === "builder" || p.name === s.plan.by ? 0.75 : 0.3) && (!wet || s.plan.by === "you")) s.wood > 0.5 ? go(s, p, "site", `building the ${s.plan.what}`, 6) : go(s, p, "woods", `fetching wood for the ${s.plan.what}`, 4);
+    else if (p.want?.see && r(13) < 0.25) go(s, p, p.want.see, "looking at the bay", 4);
+    else if (h > 18.5 || h < 3) p.job === "painter" && h < 3 ? go(s, p, "hill", w === "clear" ? "painting the stars" : "painting by lantern light", 7) : p.job === "fisher" && h < 5 && h > 1 ? go(s, p, "dock", "fishing by lantern light", 7) : go(s, p, has(s, "bandstand") && r(2) < 0.3 ? "bandstand" : "square", "by the fire", 5);
+    else if (p.company < 35 || r(14) < 0.12) pal && pal.doing !== "asleep" && r(1) < 0.7 ? go(s, p, pal.at === "home" ? "square" : pal.at, `looking for ${pal.name}`, 3) : go(s, p, "square", "out for a chat", 4);
+    else if (wet && r(4) < 0.35) go(s, p, has(s, "library") ? "library" : "home", has(s, "library") ? "reading in the library" : "mending nets indoors", 4);
+    else if (r(5) < 0.2 && s.built.length) { const b = pick(s.built, r(6)); go(s, p, b.what, `at the ${b.what}`, 3); }
+    else { const [at, doing] = JOBS[p.job], none = at === "lighthouse" && !has(s, at); go(s, p, none ? "hill" : at, none ? "watching the sea" : h < 5 && at === "dock" ? "fishing by lantern light" : doing, 6); }
     work(s, p, r, wet);
   });
-  // Whoever is out together talks.
+  // Whoever stands together may talk; what is said is what one of them remembers, wants or feels.
   for (let i = 0; i < s.people.length; i++) for (let j = i + 1; j < s.people.length; j++) {
     const a = s.people[i], b = s.people[j];
-    if (a.at === "home" || a.at !== b.at || roll(n, i * 17 + j + 400) > 0.35) continue;
-    const was = a.friends[b.id] ?? 0; if (was < 999) a.friends[b.id] = b.friends[a.id] = was + 1; a.company = Math.min(100, a.company + 6); b.company = Math.min(100, b.company + 6);
-    if (was < 999 && was + 1 === bond(a, b)) tell(s, `${a.name} and ${b.name} have become friends`); else if (was + 1 === bond(a, b) * 2 + 60) tell(s, `${a.name} and ${b.name} are hard to keep apart`);
+    if (n < a.hush || n < b.hush || n < a.t1 || n < b.t1 || a.doing === "asleep" || b.doing === "asleep" || a.at === "home" || Math.hypot(a.x - b.x, a.y - b.y) > 95 || roll(n, i * 17 + j + 400) > 0.2) continue;
+    roll(n, i * 19 + j) < 0.5 ? talk(s, a, b, (k) => roll(n * 7 + i, k + j)) : talk(s, b, a, (k) => roll(n * 7 + j, k + i));
   }
-  if (!s.plan && s.wood >= 14 && h > 8 && h < 9) { const what = s.wishes.shift() ?? PLANS.find((p) => !s.built.some((b) => b.what === p)); if (what) { s.plan = { what, done: 0, need: 60 + s.built.length * 10, hands: {} }; tell(s, `They started on ${an(what)}`); } }
-  if (s.food <= 0 && n % DAY === 60) tell(s, "The larder is empty, so everyone went out for food");
-  if (s.people.length < 9 && s.built.length >= (s.people.length - 4) * 2 && n % DAY === 70) { const name = ["Ines", "Tomas", "Wren", "Olu", "Pia"].find((x) => !s.people.some((p) => p.name === x)); if (name) { s.people.push(person(name, ["keeper", "gardener", "fisher", "painter", "cook"][s.people.length % 5], s.people.length)); tell(s, `${name} came by boat and stayed`); } }
+  if (!s.plan && freeLot(s) >= 0) {
+    if (s.wishes.length) begin(s, s.wishes.shift(), "you");
+    else if (h > 7.8 && h < 10 && s.wood >= 10 && s.built.length < 11) { const w0 = wanted(s).find(([k]) => !has(s, k)); if (w0) begin(s, w0[0], w0[1][0]); }
+  }
+  if (s.people.length < 9 && s.built.length >= (s.people.length - 4) * 2 && n % DAY === 70) { const name = ["Ines", "Tomas", "Wren", "Olu"].find((x) => !s.people.some((p) => p.name === x)); if (name) { const p = person(name, ["keeper", "gardener", "fisher", "painter"][s.people.length % 4], s.people.length); p.doing = "just off the boat"; p.fx = p.x = 940; p.fy = p.y = 480; p.until = n + 2; p.at = "dock"; s.people.push(p); tell(s, `${name} came by boat and stayed`); remember(p, n, "came", "Came here by boat and liked it", "I came by boat"); } }
 }
-const CATCH = ["a fish as long as an arm", "an old boot", "a bottle with a letter in it", "nothing all day and did not mind", "a crab, and let it go"];
+function dream(s, p, r) {
+  const open = DREAMS.filter((d) => !has(s, d) && s.plan?.what !== d), near = s.people.filter((x) => x !== p && (p.friends[x.id] ?? 0) < bond(p, x));
+  p.want = open.length && freeLot(s) >= 0 && r(31) < 0.6 ? { build: r(32) < 0.4 && wanted(s)[0] ? wanted(s)[0][0] : pick(open, r(33)) } : near.length && r(34) < 0.6 ? { know: pick(near, r(35)).id } : { see: pick(["hill", "dock", "woods"], r(36)) };
+  p.want.n = s.n;
+}
+function got(s, p, text, say) { p.want = null; p.company = Math.min(100, p.company + 25); remember(p, s.n, `got${s.n}`, text, say); }
+function talk(s, a, b, r) {
+  const n = s.n, lines = [], say = (p, t) => lines.push([p.id, t.charAt(0).toUpperCase() + t.slice(1)]), fresh = a.mem.filter((m) => m.key !== "came" && !b.mem.some((x) => x.key === m.key) && n - m.n < DAY * 6), news = fresh.find((m) => m.told) ?? fresh.at(-1);
+  const was = a.friends[b.id] ?? 0, need = bond(a, b);
+  if (a.cross?.id === b.id && n - a.cross.n > 40) {
+    say(a, "Sorry about the other day."); say(b, pick(["It is all right.", "I was no better.", "Forget it. Have some soup."], r(1)));
+    delete a.cross; delete b.cross; remember(a, n, `peace${n}`, `Made it up with ${b.name}`, `${a.name} and ${b.name} made it up`); remember(b, n, `peace${n}`, `${a.name} came and said sorry`, `${a.name} and ${b.name} made it up`); tell(s, `${a.name} and ${b.name} made it up`);
+  } else if (a.cross?.id === b.id) return;
+  else if (need > 75 && (a.energy < 35 || b.energy < 35 || s.food < 3) && r(2) < 0.1) {
+    const over = s.plan ? `where the ${s.plan.what} should go` : s.food < 5 ? "who ate the last of the bread" : "the noise at night";
+    say(a, s.plan ? `That is no place for ${an(s.plan.what)}.` : s.food < 5 ? "You ate the last of the bread." : "You were loud last night."); say(b, pick(["Then do it yourself.", "I did not.", "Not this again."], r(3)));
+    for (const [p, q] of [[a, b], [b, a]]) { p.cross = { id: q.id, n }; p.friends[q.id] = Math.max(0, (p.friends[q.id] ?? 0) - 8); remember(p, n, `row${n}`, `Fell out with ${q.name} over ${over}`, `${a.name} and ${b.name} fell out`); }
+    tell(s, `${a.name} and ${b.name} fell out over ${over}`);
+  } else if (news && r(4) < (news.told ? 0.95 : 0.75)) {
+    say(a, `${pick(["Did you hear? ", "You know, ", ""], r(5))}${news.say}.`); say(b, pick(["Nobody told me!", "Is that so.", "Good to know.", "I have to see that.", "Well, well."], r(6)));
+    remember(b, n, news.key, `Heard from ${a.name}: ${news.say}`, news.say, a.name);
+    if (news.told && s.people.every((p) => p.mem.some((m) => m.key === news.key))) tell(s, `Everyone has heard it now: ${news.say}`);
+    if (news.told) b.mem.at(-1).told = true;
+  } else if (a.want?.build && r(7) < 0.7) {
+    say(a, pick([`I keep thinking about ${an(a.want.build)}.`, `We could do with ${an(a.want.build)}.`], r(8)));
+    if (b.want?.build === a.want.build) say(b, "So do I. Let us ask the others."); else if (r(9) < 0.4 && !b.want?.know) { b.want = { build: a.want.build, n }; say(b, "Yes. Down by the path."); } else say(b, pick(["Maybe in spring.", "Who would build it?", b.want?.build ? `I would rather have ${an(b.want.build)}.` : "Hm."], r(10)));
+  } else {
+    const w = weather(n), h = hour(n);
+    say(a, h > 18.5 || h < 4 ? pick(["Warm by the fire, at least.", "Look at the stars.", "Stay a bit longer."], r(11)) : w === "rain" ? "Wet again." : w === "snow" ? "My feet are frozen." : s.food < 5 ? "The larder is nearly empty." : pick([`How is the ${JOBS[b.job][0]}?`, "Good light today.", "Are you eating with us tonight?"], r(12)));
+    say(b, pick(["It will do.", "Same as ever.", "Better than yesterday.", "Sit down a while."], r(13)));
+  }
+  s.talk.push({ n, a: a.id, b: b.id, lines });
+  a.hush = b.hush = n + 2; a.until = Math.max(a.until, n + 2); b.until = Math.max(b.until, n + 2);
+  a.friends[b.id] = b.friends[a.id] = Math.min(999, (a.friends[b.id] ?? 0) + 1); a.company = Math.min(100, a.company + 14); b.company = Math.min(100, b.company + 14);
+  if (was < need && (a.friends[b.id] ?? 0) >= need && !a.mem.some((m) => m.key === `pal-${b.id}`)) {
+    tell(s, `${a.name} and ${b.name} have become friends`);
+    for (const [p, q] of [[a, b], [b, a]]) { remember(p, n, `pal-${q.id}`, `${q.name} is a friend now`, `${q.name} is good company`); if (p.want?.know === q.id) got(s, p, `Got to know ${q.name}`, `${p.name} and ${q.name} get on well`); }
+  }
+}
 function work(s, p, r, wet) {
-  if (p.at === "dock" && p.job === "fisher" && r(20) < 0.002) tell(s, `${p.name} caught ${CATCH[Math.floor(r(21) * CATCH.length)]}`);
-  if (p.at === "hill" && p.job === "painter" && r(22) < 0.001) { const o = s.people[Math.floor(r(23) * s.people.length)]; tell(s, `${p.name} finished a painting of ${o === p ? "the bay" : s.built.length && r(24) < 0.5 ? `the ${s.built[Math.floor(r(25) * s.built.length)].what}` : o.name}`); }
-  if (p.at === "garden") s.food = Math.min(60, s.food + 0.09); else if (p.at === "dock" && !wet) s.food = Math.min(60, s.food + (r(7) < 0.1 ? 1 : 0));
-  else if (p.at === "woods") s.wood = Math.min(60, s.wood + 0.16);
-  else if (p.at === "square" && p.job === "cook" && p.doing.startsWith("cooking")) s.food = Math.min(60, s.food + 0.05);
+  if (s.n < p.t1 || p.doing === "asleep") return;
+  if (p.want?.see === p.at && s.n - p.t1 > 1) got(s, p, `Spent a while ${{ hill: "on the hill", dock: "on the dock", woods: "in the woods" }[p.at]}`, `${p.name} has been ${{ hill: "up on the hill", dock: "sitting on the dock", woods: "off in the woods" }[p.at]}`);
+  if (p.at === "dock") { if (r(7) < 0.09) s.food = Math.min(60, s.food + 1.5); if (r(20) < 0.004) { const c = pick(["a fish as long as an arm", "an old boot", "a bottle with a letter in it", "a crab, and let it go"], r(21)); tell(s, `${p.name} caught ${c}`); remember(p, s.n, `catch${s.n}`, `Caught ${c}`, `${p.name} caught ${c}`); } }
+  else if (p.at === "garden") s.food = Math.min(60, s.food + 0.12);
+  else if (p.at === "woods") s.wood = Math.min(60, s.wood + 0.3);
+  else if (p.job === "cook" && p.doing.startsWith("cooking")) s.food = Math.min(60, s.food + 0.08);
+  else if (p.at === "hill" && p.job === "painter" && r(22) < 0.006) { const o = pick(s.people, r(23)), of = o === p ? "the bay" : s.built.length && r(24) < 0.5 ? `the ${pick(s.built, r(25)).what}` : o.name; tell(s, `${p.name} finished a painting of ${of}`); remember(p, s.n, `paint${s.n}`, `Finished a painting of ${of}`, `${p.name} painted ${of}`); }
   else if (p.at === "site" && s.plan) {
-    s.wood = Math.max(0, s.wood - 0.2); s.plan.done++; s.plan.hands[p.name] = 1;
-    if (s.plan.done >= s.plan.need) { const { what, hands, again } = s.plan; if (!again) s.built.push({ what, n: s.n }); s.plan = null; tell(s, `${list(Object.keys(hands))} ${again ? "mended" : "finished"} the ${what}`); for (const q of s.people) if (q.at === "site") (q.at = what), (q.doing = `trying out the ${what}`), (q.until = s.n + 5); }
+    const plan = s.plan; s.wood = Math.max(0, s.wood - 0.15); plan.done++; plan.hands[p.name] = (plan.hands[p.name] ?? 0) + 1;
+    if (plan.done < plan.need) return;
+    const hands = Object.entries(plan.hands).sort((a, b) => b[1] - a[1]).map((x) => x[0]);
+    s.built.push({ what: plan.what, lot: plan.lot, by: plan.by, hands, n0: plan.n, n: s.n }); s.plan = null;
+    tell(s, `${list(hands)} finished the ${plan.what}${plan.by === "you" ? " you asked for" : ""}`);
+    for (const q of s.people) {
+      if (hands.includes(q.name)) remember(q, s.n, `built-${plan.what}`, `Helped build the ${plan.what}${plan.by === "you" ? " you asked for" : ""}`, `the ${plan.what} is finished`);
+      if (q.want?.build === plan.what) got(s, q, `Got the ${plan.what} I wanted`, `${q.name} is happy with the ${plan.what}`);
+      if (q.at === "site") { q.at = plan.what; q.doing = `trying out the ${plan.what}`; q.until = s.n + 4; }
+    }
+  } else if (p.at === "site") p.until = s.n;
+}
+const born = (now) => {
+  const s = { v: 3, n: 34, at: 0, watched: 0, speed: 1, food: 24, wood: 16, people: [["Ada", "gardener"], ["Bo", "fisher"], ["Cleo", "builder"], ["Dev", "cook"], ["Emi", "painter"]].map(([n, j], i) => person(n, j, i)), built: [], plan: null, wishes: [], diary: [], talk: [] };
+  while (s.n < DAY * 3 + 57) step(s); // (three days have gone by, and it is half past nine)
+  s.at = Math.floor(now / 1000) * 1000; return s;
+};
+/** The world as it is at this moment. */
+function live(s, now) {
+  if (s.v !== 3) { for (const k of Object.keys(s)) delete s[k]; Object.assign(s, born(now)); }
+  s.at = Math.max(s.at, now - MOST * AWAY);
+  for (;;) {
+    const seen = s.at < s.watched;
+    if (seen && !s.speed) { if (now <= s.watched) return s; s.at = s.watched; continue; }
+    const ms = seen ? SEEN / s.speed : AWAY;
+    if (s.at + ms > now) return s;
+    s.at += ms; step(s);
   }
 }
-const stepAt = (now) => Math.floor(now / STEP) - 71000000;
-/** The world as it is at this moment. */
-function live(s, now) { const to = stepAt(now); if (to - s.n > MOST) s.n = to - MOST; while (s.n < to) step(s); return s; }
+const now = (s, p) => (p.t1 <= s.n ? p.doing : p.doing === "asleep" ? "going home to bed" : p.doing);
 const who = (s, word) => { const p = s.people.find((x) => x.id === String(word).toLowerCase() || x.name.toLowerCase() === String(word).toLowerCase()); if (!p) throw new Error(`nobody here is called ${word}. There is ${list(s.people.map((x) => x.name))}`); return p; };
+const wantSays = (s, p) => (p.cross ? `to be on good terms with ${named(s, p.cross.id)?.name} again` : p.want?.build ? `${an(p.want.build)} here` : p.want?.know ? `to know ${named(s, p.want.know)?.name} better` : p.want?.see ? `a quiet hour ${{ hill: "on the hill", dock: "on the dock", woods: "in the woods" }[p.want.see]}` : "nothing just now");
+const clockOf = (n) => { const h = Math.floor(hour(n)), m = Math.round((hour(n) % 1) * 60); return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`; };
 actions({
-  fresh: () => ({ n: stepAt(Date.now()) - DAY * 2, food: 20, wood: 6, people: [["Ada", "gardener"], ["Bo", "fisher"], ["Cleo", "builder"], ["Dev", "cook"], ["Emi", "painter"]].map(([n, j], i) => person(n, j, i)), built: [], plan: null, wishes: [], diary: [] }),
+  fresh: () => born(Date.now()),
   do: {
-    live: { about: "Bring the world up to now and write it down", args: {}, run(s, a, c) { const k = s.diary.at(-1)?.n ?? 0; live(s, c.now); return s.diary.filter((d) => d.n > k).map((d) => d.text).slice(-3).join(". "); } },
-    wish: { about: "Ask them to build something next; any one thing", args: { what: "text: like treehouse" }, run(s, a, c) { live(s, c.now); const w = a.what.trim().toLowerCase().replace(/^(an?|the) /, "").slice(0, 24); if (!w) return; if (s.wishes.includes(w)) throw new Error(`they already mean to build ${an(w)}`); s.wishes.push(w); tell(s, `Someone asked for ${an(w)}`); return `${s.plan ? `After the ${s.plan.what}, ` : ""}${an(w)} it is`; } },
-    gift: { about: "Give someone something", args: { to: "text: who", what: "text" }, run(s, a, c) { live(s, c.now); const p = who(s, a.to); p.company = Math.min(100, p.company + 30); p.food = Math.min(100, p.food + 10); p.energy = Math.min(100, p.energy + 10); tell(s, `${p.name} was given ${a.what.trim().slice(0, 40)}`); } },
-    invite: { about: "Bring someone new to live here", args: { name: "text", job: `text?: ${Object.keys(JOBS).join(", ")}` }, run(s, a, c) { live(s, c.now); if (s.people.length >= 14) throw new Error("there is no room for more than 14"); const n = a.name.trim().slice(0, 14); if (s.people.some((p) => p.name.toLowerCase() === n.toLowerCase())) throw new Error(`there is a ${n} here already`); if (a.job && !JOBS[a.job]) throw new Error(`the jobs are ${Object.keys(JOBS).join(", ")}`); s.people.push(person(n, a.job ?? "painter", s.people.length)); tell(s, `${n} moved in`); } },
+    live: { about: "Bring the world up to now and write it down", args: {}, run(s, a, c) { const k = s.diary?.at(-1)?.n ?? 0; live(s, c.now); return s.diary.filter((d) => d.n > k).map((d) => d.text).slice(-3).join(". "); } },
+    watch: { about: "Someone is looking (the view says so while it shows): the world goes at watching pace for the next minute", args: { speed: "number?: 0 stands still, 1, 3 or 12 times" }, run(s, a, c) { live(s, c.now); if (a.speed != null) { if (s.speed === 0 || a.speed === 0) s.at = c.now; s.speed = Math.max(0, Math.min(12, a.speed)); } s.watched = c.now + 70000; } },
+    wish: { about: "Ask them to build something; any one thing. They start at once", args: { what: "text: like treehouse" }, run(s, a, c) { live(s, c.now); const w = a.what.trim().toLowerCase().replace(/^(an?|the|some) /, "").slice(0, 24); if (!w) return; if (s.wishes.includes(w) || s.plan?.what === w) throw new Error(`they are on it already`); if (has(s, w)) throw new Error(`there is ${an(w)} here already`); if (freeLot(s) < 0) throw new Error("there is no room left; have them take something down first"); if (s.plan && s.plan.by !== "you") { const p = s.plan; s.plan = null; for (const q of s.people) if (q.name === p.by && !q.want) q.want = { build: p.what, n: s.n }; begin(s, w, "you"); return `They put the ${p.what} aside for it`; } if (s.plan) { s.wishes.push(w); return `After the ${s.plan.what}`; } begin(s, w, "you"); return ""; } },
+    takedown: { about: "Have them take something down", args: { what: "text" }, run(s, a, c) { live(s, c.now); const b = s.built.find((x) => x.what === a.what.toLowerCase()); if (!b) throw new Error(`there is no ${a.what} here`); s.built = s.built.filter((x) => x !== b); for (const p of s.people) if (p.at === b.what) p.until = s.n, p.at = "square"; tell(s, `The ${b.what} was taken down`); } },
+    tell: { about: "Tell someone something. They remember it, and pass it on when they talk", args: { to: "text: who", words: "text" }, run(s, a, c) { live(s, c.now); const p = who(s, a.to), w = a.words.trim().replace(/[.\s]+$/, "").slice(0, 90); if (!w) return; remember(p, s.n, `told${s.n}${p.id}`, `You told me: ${w}`, w); p.mem.at(-1).told = true; } },
+    gift: { about: "Give someone something", args: { to: "text: who", what: "text" }, run(s, a, c) { live(s, c.now); const p = who(s, a.to), w = a.what.trim().toLowerCase().replace(/^(an?|the|some) /, "").slice(0, 30); if (!w) return; p.has = [...p.has, w].slice(-6); p.shows = s.n + 12; p.company = Math.min(100, p.company + 30); remember(p, s.n, `gift${s.n}`, `You gave me ${an(w)}`, `${p.name} was given ${an(w)}`); tell(s, `You gave ${p.name} ${an(w)}`); } },
+    invite: { about: "Bring someone new to live here", args: { name: "text", job: `text?: ${Object.keys(JOBS).join(", ")}` }, run(s, a, c) { live(s, c.now); if (s.people.length >= 14) throw new Error("there is no room for more than 14"); const n = a.name.trim().slice(0, 14); if (!n || s.people.some((p) => p.name.toLowerCase() === n.toLowerCase())) throw new Error(`there is a ${n} here already`); if (a.job && !JOBS[a.job]) throw new Error(`the jobs are ${Object.keys(JOBS).join(", ")}`); const p = person(n, a.job ?? "painter", s.people.length); p.fx = p.x = 940; p.fy = p.y = 480; p.doing = "just off the boat"; p.at = "dock"; p.until = s.n + 2; s.people.push(p); tell(s, `${n} came by boat to live here`); } },
     job: { about: "Give someone another job", args: { name: "text", job: `text: ${Object.keys(JOBS).join(", ")}` }, run(s, a, c) { live(s, c.now); if (!JOBS[a.job]) throw new Error(`the jobs are ${Object.keys(JOBS).join(", ")}`); const p = who(s, a.name); p.job = a.job; p.until = 0; tell(s, `${p.name} is ${an(a.job)} now`); } },
   },
   read: {
-    now: { about: "Everyone, where they are and how they feel, the stores, what is being built", args: {}, run(s, a, c) { live(s, c.now); return { hour: Math.floor(hour(s.n)), weather: weather(s.n), food: Math.round(s.food), wood: Math.round(s.wood), building: s.plan && `${s.plan.what}, ${Math.round((s.plan.done / s.plan.need) * 100)}%`, built: s.built.map((b) => b.what), people: s.people.map((p) => ({ name: p.name, job: p.job, doing: p.doing, energy: Math.round(p.energy), food: Math.round(p.food), company: Math.round(p.company) })) }; } },
-    diary: { about: "What happened, last first", args: {}, run(s, a, c) { live(s, c.now); return s.diary.slice(-30).reverse().map((d) => d.text); } },
+    now: { about: "The hour, the stores, what is being built, everyone and what they do", args: {}, run(s, a, c) { live(s, c.now); return { day: dayOf(s.n), time: clockOf(s.n), weather: weather(s.n), food: Math.round(s.food), wood: Math.round(s.wood), building: s.plan && `${s.plan.what}, ${Math.round((s.plan.done / s.plan.need) * 100)}%, for ${s.plan.by}`, next: s.wishes, built: s.built.map((b) => b.what), people: s.people.map((p) => ({ name: p.name, job: p.job, doing: now(s, p), wants: wantSays(s, p) })) }; } },
+    person: { about: "One of them: how they feel, what they want, have and remember", args: { name: "text" }, run(s, a, c) { live(s, c.now); const p = who(s, a.name); return { name: p.name, job: p.job, doing: now(s, p), wants: wantSays(s, p), energy: Math.round(p.energy), food: Math.round(p.food), company: Math.round(p.company), friends: close(s, p).map((x) => x.name), has: p.has, remembers: p.mem.map((m) => m.text).reverse() }; } },
+    diary: { about: "What happened, last first", args: {}, run(s, a, c) { live(s, c.now); return s.diary.slice(-30).reverse().map((d) => `Day ${dayOf(d.n)}: ${d.text}`); } },
     glance: { about: "The last thing that happened", args: {}, run(s, a, c) { live(s, c.now); return s.diary.at(-1)?.text ?? "A quiet day"; } },
   },
 });
 </script>
 <style>
-#app{padding:0 0 16px}
-#scene{display:block;height:290px;width:100%;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
-#scene svg{display:block;height:290px;min-width:100%;font:500 12px var(--vc-font)}
-.sky{transition:fill 4s}.ink{fill:none;stroke:var(--i);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.fill{stroke:var(--i);stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
-.guy{cursor:pointer;transition:transform 5s cubic-bezier(.4,0,.6,1)}.guy text{fill:var(--i);text-anchor:middle}.guy:hover .hit{fill:#8882}
-.lab{fill:var(--i);opacity:.62;text-anchor:middle;font-weight:400}
-.bob{animation:bob 1.7s ease-in-out infinite}@keyframes bob{50%{transform:translateY(-1.6px)}}
-.fall{animation:fall 2.4s linear infinite}@keyframes fall{from{transform:translateY(-40px)}to{transform:translateY(0)}}
-.fire{animation:bob .5s ease-in-out infinite}
-@media (prefers-reduced-motion:reduce){*{animation:none!important}}
-.under{padding:14px 18px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:4px 34px}.under h1{grid-column:1/-1}.under p{grid-column:1/-1}
-.diary{list-style:none;margin:0 0 0;padding:0}@media(max-width:560px){.diary{margin-top:14px}}.diary li{padding:4px 0;display:flex;gap:12px}.diary small{flex:none;width:84px}
-.guys>button{all:unset;cursor:pointer;display:flex;gap:10px;padding:4px 0;width:100%}.guys>button:hover b{text-decoration:underline;text-underline-offset:3px}.guys b{width:52px;flex:none;font-weight:600}
-form.row{margin:10px 0 0}
-.bars{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;align-items:center;margin:10px 0}.bars i{height:5px;border-radius:3px;background:linear-gradient(to right,var(--fg) var(--v),var(--rule) var(--v))}
+#app.fill{display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr) 292px}
+#scene{position:relative;min-width:0;min-height:0;overflow:hidden;background:#9cc3cf;touch-action:none}
+#c{position:absolute;inset:0;width:100%;height:100%;cursor:grab}#c.on{cursor:pointer}
+#hud{position:absolute;left:12px;right:12px;top:10px;display:flex;gap:10px;align-items:center;pointer-events:none;flex-wrap:wrap}
+#hud>*{pointer-events:auto;background:color-mix(in srgb,var(--bg) 90%,transparent);border-radius:7px}
+#hud p{margin:0;padding:4px 10px;font-variant-numeric:tabular-nums}#hud .tabs{margin-left:auto}
+aside{overflow:auto;padding:14px 16px 18px;border-left:1px solid var(--rule);scrollbar-width:thin;min-height:0}
+aside h1{margin:0}aside h2{margin:16px 0 4px}aside h2:first-child{margin-top:0}
+.folk button{all:unset;cursor:pointer;display:grid;grid-template-columns:14px 50px 1fr;gap:4px;align-items:baseline;padding:4px 0;width:100%}
+.folk button:hover b{text-decoration:underline;text-underline-offset:3px}.folk button:focus-visible{outline:2px solid currentColor}
+.folk i,h1 i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--c)}.folk b{font-weight:600}.folk span{color:var(--soft)}
+.ask{margin-top:12px}.log{list-style:none;margin:0;padding:0}.log li{padding:4px 0;display:grid;grid-template-columns:62px 1fr;gap:8px}.log small{padding-top:1px}
+.bars{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;align-items:center;margin:10px 0 0}.bars i{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--fg) var(--v),var(--rule) var(--v))}
+aside p{margin:2px 0}
+@media (max-width:719px){#app.fill{grid-template:minmax(0,54fr) minmax(0,46fr)/minmax(0,1fr)}aside{border-left:0;border-top:1px solid var(--rule);padding-top:12px}}
+#app.fill.small{grid-template:1fr/1fr}#app.small aside{display:none}
 </style>
 <script>
-const X = { woods: 60, hill: 165, garden: 275, square: 560, site: 745, dock: 1010 }, HOMES = [345, 405, 465, 640, 695, 505, 312, 612, 435];
-const slot = (i) => [835, 125, 905, 225, 790, 95, 870, 940, 200, 520][i % 10];
-const xOf = (s, at, i) => at === "home" ? HOMES[i % 9] : X[at] ?? slot(s.built.findIndex((b) => b.what === at));
-const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t)), css = (c) => `rgb(${c.join(",")})`;
-const clear = (h) => Math.max(0, Math.min(1, Math.min((h - 5) / 2, (21 - h) / 2)));
-const HUT = (x, lit, i) => html`<g transform="translate(${x} 200)"><path class="fill" fill="var(--g)" d="M-19 0v-24l19-15 19 15V0z"/><path class="ink" d="M-24-20L0-39l24 19"/><path class="fill" fill="${lit ? "#f3c14f" : "none"}" d="M-6-18h12v9H-6z"/></g>`;
-const THING = {
-  bench: "M-14 0v-9h28V0M-14-9v-9h28v9", swing: "M-14 0l5-34h18l5 34M-4-34v24h8v-24", greenhouse: "M-20 0v-16l20-14 20 14V0zM-20-16h40M0-30V0M-10 0v-23M10 0v-23", bridge: "M-26 0q26-30 52 0M-26-10q26-30 52 0M-13-17v9M0-25v10M13-17v9",
-  library: "M-22 0v-28h44V0zM-26-28L0-42l26 14zM-12 0v-22M0 0v-22M12 0v-22", lighthouse: "M-9 0l4-52h10l4 52zM-7-52h14v-9H-7zM-7-61L0-68l7 7M-7-18H8M-6-34H6", bandstand: "M-20 0v-6h40V0M-16-6v-20M16-6v-20M-21-26h42L0-40z", boathouse: "M-20 0v-20L0-32l20 12V0M-11 0v-13h22V0", observatory: "M-16 0v-18h32V0zM-16-18a16 16 0 0 1 32 0M4-31l12-9",
-};
-const guy = (p, i, x, k) => { const hue = [150, 215, 20, 45, 280, 340, 190, 95, 250][i % 9]; return html`<g key="${p.id}" class="guy" data-guy="${p.id}" style="transform:translate(${x}px,200px);opacity:${p.doing === "asleep" ? 0 : 1};pointer-events:${p.doing === "asleep" ? "none" : "auto"}"><rect class="hit" x="-17" y="-42" width="34" height="62" rx="6" fill="transparent"/><g class="bob" style="animation-delay:${-i * 0.37}s"><path class="ink" d="M-3-9V0M3-9V0"/><path class="fill" fill="hsl(${hue} 45% 62%)" d="M-6-9v-8q0-5 6-5t6 5v8z"/><circle class="fill" fill="#fff" cx="0" cy="-28" r="5.5"/></g><text y="${15 + (k % 2) * 13}">${p.name}</text></g>`; };
-const POND = (h) => html`<path fill="color-mix(in srgb,#4f8fc0 ${Math.round(35 + 45 * clear(h))}%,#18263a)" d="M960 203q12-4 24 0t24 0t24 0t24 0t24 0t24 0V290H960z"/>`;
-let world = null;
+const HUE = [150, 212, 18, 46, 285, 338, 178, 95, 250, 5, 120, 200, 65, 310], tone = (i, l = 52, sat = 42) => `hsl(${HUE[i % 14]} ${sat}% ${l}%)`;
+let world = null, last = null, cam = null, held = null, shownAt = 0;
 view((s0, ui) => {
-  const s = (world = live(structuredClone(s0), Date.now())), h = hour(s.n), l = clear(h), w = weather(s.n), dusk = Math.max(0, 1 - Math.abs(h - 6) / 1.6, 1 - Math.abs(h - 20) / 1.6);
-  const sky = mix(mix([22, 28, 48], w === "clear" ? [196, 224, 243] : [206, 213, 220], l), [240, 176, 128], dusk * 0.5), dark = l < 0.45, ground = w === "snow" ? mix([92, 100, 122], [243, 246, 249], l) : mix([38, 52, 52], [205, 217, 184], l);
-  const k = {}, spot = s.people.map((p, i) => { const n = (k[p.at === "home" ? `h${i}` : p.at] = (k[p.at === "home" ? `h${i}` : p.at] ?? -1) + 1); return [xOf(s, p.at, i) + (p.at === "home" ? 0 : [0, 24, -24, 48, -48, 72, -72, 96, -96][n] ?? 0) + (p.at === "dock" ? -34 : 0), n]; });
-  const o = s.people.find((p) => p.id === ui.who), t = ((h - 6 + 24) % 24) / 12, sun = t < 1, a = (sun ? t : t - 1) * Math.PI;
-  const since = ui.seen && s.diary.filter((d) => d.n > ui.seen), clock = `${Math.floor(h) % 12 || 12} ${h < 12 ? "am" : "pm"}`;
-  const ago = (n) => (dayOf(n) === dayOf(s.n) ? "today" : dayOf(s.n) - dayOf(n) === 1 ? "yesterday" : `${dayOf(s.n) - dayOf(n)} days ago`);
-  return html`<div id="scene"><svg viewBox="0 0 1080 290" preserveAspectRatio="xMidYMid slice" style="--i:${dark ? "#dfe5ee" : "#2b2f36"};--g:${css(mix(ground, dark ? [20, 26, 40] : [255, 255, 255], 0.45))}">
-    <rect class="sky" width="1080" height="290" fill="${css(sky)}"/>
-    ${dark && w === "clear" ? raw([...Array(40)].map((_, i) => `<circle cx="${roll(i, 5) * 1080}" cy="${roll(i, 6) * 130}" r="${0.6 + roll(i, 7)}" fill="#fff" opacity=".7"/>`).join("")) : ""}
-    ${w === "clear" || w === "clouds" ? html`<circle cx="${540 - Math.cos(a) * 470}" cy="${170 - Math.sin(a) * 135}" r="${sun ? 17 : 12}" fill="${sun ? "#f6c453" : "#e9edf5"}"/>` : ""}
-    ${w !== "clear" ? raw([[180, 60], [430, 38], [720, 66], [930, 42]].map(([x, y]) => `<path fill="${dark ? "#4a566c" : "#fff"}" opacity=".85" d="M${x} ${y}h74a14 14 0 0 0-5-27a22 22 0 0 0-41-6a17 17 0 0 0-28 12a11 11 0 0 0 0 21z"/>`).join("")) : ""}
-    <path fill="${css(mix(ground, sky, 0.35))}" d="M0 200V150q90-46 190-34t210 84zM620 200q120-60 250-34t210 34z"/>
-    <path fill="${css(ground)}" d="M0 200H1080V290H0z"/>${POND(h)}
-    <path class="ink" d="M0 200H960"/>
-    ${raw([30, 52, 80, 100].map((x, i) => `<path class="ink" d="M${x} 200v-12M${x - 12} 188h24l-12-${26 + (i % 2) * 9}z"/>`).join(""))}
-    <path class="ink" d="M${X.garden - 24} 200q3-9 0-14M${X.garden - 12} 200q3-9 0-14M${X.garden} 200q3-9 0-14M${X.garden + 12} 200q3-9 0-14M${X.garden + 24} 200q3-9 0-14"/>
-    <path class="ink" d="M948 200h74M960 200v22M984 200v22M1008 200v22"/>
-    ${s.people.map((p, i) => HUT(HOMES[i % 9], !(p.doing === "asleep") && p.at === "home" && l < 0.8, i))}
-    <g transform="translate(${X.square} 200)"><path class="ink" d="M-10 0l20-6M-10-6L10 0"/>${h > 17 || h < 1 ? raw('<path class="fire" fill="#ee8a35" d="M-6-5q-3-9 4-17q1 6 5 8q4 4 1 9z"/>') : ""}</g>
-    ${s.built.map((b, i) => html`<g transform="translate(${slot(i)} 200)"><path class="fill" fill="var(--g)" d="${THING[b.what] ?? "M-17 0v-22h34V0zM-20-22L0-36l20 14z"}"/><text class="lab" y="${i % 2 ? 41 : 28}">${b.what}</text></g>`)}
-    ${s.plan ? html`<g transform="translate(${X.site} 200)"><path class="ink" stroke-dasharray="3 4" d="${THING[s.plan.what] ?? "M-17 0v-22h34V0zM-20-22L0-36l20 14z"}"/><text class="lab" y="41">${s.plan.what}, ${Math.round((s.plan.done / s.plan.need) * 100)}%</text></g>` : ""}
-    ${s.people.map((p, i) => guy(p, i, ...spot[i]))}
-    ${w === "rain" || w === "snow" ? raw(`<g class="fall" style="animation-duration:${w === "rain" ? 0.5 : 4}s">${[...Array(90)].map((_, i) => { const x = roll(i, 1) * 1080, y = (i % 9) * 40 - 40 + roll(i, 2) * 6; return w === "rain" ? `<path d="M${x} ${y}l-2 9" stroke="${dark ? "#9fb6d0" : "#6f8aa5"}" opacity=".6"/>` : `<circle cx="${x}" cy="${y}" r="1.7" fill="#fff"/>`; }).join("")}</g>`) : ""}
-  </svg></div>
-  <div class="under"><h1>${s.diary.at(-1)?.text ?? "A quiet day"}</h1><p class="soft">${clock} there, ${{ clear: "clear", clouds: "cloudy", rain: "raining", snow: "snowing" }[w]}. Food ${Math.round(s.food)}, wood ${Math.round(s.wood)}.${s.wishes.length ? ` Asked for: ${list(s.wishes)}.` : ""}</p>
-    <div class="guys">${s.people.map((p) => html`<button key="${p.id}" id="g-${p.id}" set="${{ who: p.id }}"><b>${p.name}</b><span class="soft">${p.doing}</span></button>`)}
-      <form do="wish" class="row"><input name="what" placeholder="Ask them to build something" class="grow" required maxlength="24"><button>Ask</button></form></div>
-    <ul class="diary">${s.diary.slice(-(ui.long ? 60 : 9)).reverse().map((d) => html`<li><small>${ago(d.n)}</small><span>${d.text}</span></li>`)}</ul>
-  </div>
-  ${o ? html`<div pop="#g-${o.id}" close="${{ who: null }}" key="pop"><h1>${o.name}</h1><div class="soft">${an(o.job).replace(/^a/, "A")}, ${o.doing}</div>
-    <div class="bars">${[["Rest", o.energy], ["Food", o.food], ["Company", o.company]].map(([n, v]) => html`<span>${n}</span><i style="--v:${Math.round(v)}%"></i>`)}</div>
-    ${close(s, o).length ? html`<p>Friends with ${list(close(s, o))}</p>` : ""}
-    <form do="gift" with="${{ to: o.id }}" class="row"><input name="what" placeholder="Give ${o.name} something" class="grow" required maxlength="40"><button>Give</button></form></div>` : ""}`;
+  if (last !== s0) { last = s0; world = live(structuredClone(s0), Date.now()); }
+  const s = world, o = named(s, ui.who), b = s.built.find((x) => x.what === ui.thing), i = s.people.indexOf(o);
+  document.getElementById("app").classList.toggle("small", app.where === "note");
+  const ago = (n) => (dayOf(n) === dayOf(s.n) ? clockOf(n) : dayOf(s.n) - dayOf(n) === 1 ? "yesterday" : `day ${dayOf(n)}`), pc = s.plan && Math.round((s.plan.done / s.plan.need) * 100);
+  const row = (n, t) => html`<li><small>${ago(n)}</small><span>${t}</span></li>`, w = weather(s.n);
+  const back = html`<button class="bare" style="margin:0 0 6px -8px" set="${{ who: null, thing: null }}">‹ Everyone</button>`;
+  return html`<div id="scene"><canvas id="c" keep></canvas><div id="hud"><p>Day ${dayOf(s.n)}, ${clockOf(s.n)}, ${{ clear: "clear", clouds: "cloudy", rain: "rain", snow: "snow" }[w]}</p>
+      <div class="tabs" role="group" aria-label="Speed">${[[0, "Pause"], [1, "1×"], [3, "3×"], [12, "12×"]].map(([v, t]) => html`<button do="watch" with="${{ speed: v }}" aria-pressed="${String(s.speed === v)}" class="${s.speed === v ? "on" : ""}">${t}</button>`)}</div></div></div>
+  <aside>${o ? html`${back}<h1><i style="--c:${tone(i)}"></i> ${o.name}</h1><p class="soft">${an(o.job).replace(/^a/, "A")}, ${now(s, o)}</p>
+      <h2>Wants</h2><p>${wantSays(s, o).replace(/^./, (c) => c.toUpperCase())}${o.want?.build && !o.cross ? ((f) => (f.length ? `. ${list(f)} ${f.length > 1 ? "are" : "is"} for it too` : ""))(s.people.filter((p) => p !== o && p.want?.build === o.want.build).map((p) => p.name)) : ""}</p>
+      <div class="bars">${[["Rest", o.energy], ["Food", o.food], ["Company", o.company]].map(([n, v]) => html`<small>${n}</small><i style="--v:${Math.round(v)}%"></i>`)}</div>
+      ${close(s, o).length ? html`<h2>Friends</h2><p>${list(close(s, o).map((p) => p.name))}</p>` : ""}${o.has.length ? html`<h2>Has</h2><p>${list(o.has.map(an))}</p>` : ""}
+      <form do="tell" with="${{ to: o.id }}" class="row ask"><input name="words" placeholder="Tell ${o.name} something" class="grow" required maxlength="90"><button>Tell</button></form>
+      <form do="gift" with="${{ to: o.id }}" class="row" style="margin-top:6px"><input name="what" placeholder="Give ${o.name} something" class="grow" required maxlength="30"><button>Give</button></form>
+      <h2>Remembers</h2><ul class="log">${o.mem.length ? [...o.mem].reverse().slice(0, 14).map((m) => row(m.n, m.text)) : html`<li class="soft">Nothing yet</li>`}</ul>`
+    : b ? html`${back}<h1>${b.what.replace(/^./, (c) => c.toUpperCase())}</h1><p>${b.by === "you" ? "You asked for it" : `It was ${b.by}'s idea`} on day ${dayOf(b.n0)}. ${list(b.hands)} built it.</p><p class="soft">Finished day ${dayOf(b.n)}, ${clockOf(b.n)}</p><button style="margin-top:10px" do="takedown" with="${{ what: b.what }}">Have it taken down</button>`
+    : html`<div class="folk">${s.people.map((p, k) => html`<button key="${p.id}" id="g-${p.id}" set="${{ who: p.id }}"><i style="--c:${tone(k)}"></i><b>${p.name}</b><span>${now(s, p)}</span></button>`)}</div>
+      <form do="wish" class="row ask"><input name="what" placeholder="Ask for something, like a swing" aria-label="Ask them to build something" class="grow" required maxlength="24"><button>Ask</button></form>
+      ${s.plan ? html`<h2>Building</h2><p>${s.plan.what.replace(/^./, (c) => c.toUpperCase())}, ${pc}%${s.plan.by === "you" ? ", for you" : `, ${s.plan.by}'s idea`}${s.wishes.length ? `. Then ${list(s.wishes.map(an))}` : ""}</p>` : ""}
+      ${wanted(s).length ? html`<h2>They want</h2>${wanted(s).slice(0, 4).map(([k, l]) => html`<p>${an(k).replace(/^./, (c) => c.toUpperCase())} <small>${list(l)}</small></p>`)}` : ""}
+      <h2>What happened</h2><ul class="log">${s.diary.slice(-12).reverse().map((d) => row(d.n, d.text))}</ul>`}</aside>`;
 });
-on("click", "[data-guy]", (g) => set({ who: g.dataset.guy }));
-every(5000, () => set({}));
+// ---- the picture
+const el = () => document.getElementById("c"), still = matchMedia("(prefers-reduced-motion:reduce)").matches;
+const C = { w: "#b98b5e", d: "#8a6440", s: "#cfcbc2", r: "#c56f58", b: "#8db6cf", g: "#7da566", y: "#ecc865", p: "#f5efe2", k: "#6d7884", n: null }, INK = "#3b3f45";
+const P2 = {}, path = (d) => (P2[d] ??= new Path2D(d));
+const wall = "M-23 0v-24h46V0z", roof = "M-28-22L-18-40H18L28-22z", door = "M-5 0v-14H5V0z";
+// Things they can build: [fill, outline] drawn in turn, standing on (0, 0)
+const THING = [
+  [/tree ?house/, [["d", "M-6 0L-4-30H5L7 0z"], ["g", "M0-86a27 25 0 1 0 .1 0z"], ["w", "M-17-30v-19h34v19z"], ["r", "M-22-48L0-64L22-48z"], ["p", "M-5-34v-9H5v9z"], ["n", "M12 0v-30M19 0v-30M12-7h7M12-14h7M12-21h7"]]],
+  [/bench|seat/, [["w", "M-18-12h36v4h-36zM-18-22h36v5h-36z"], ["n", "M-13-8V0M13-8V0M-15-22v14M15-22v14"]]],
+  [/swing/, [["n", "M-24 0L-17-44L-10 0M10 0L17-44L24 0M-17-44H17M-6-44V-15M6-44V-15"], ["w", "M-9-15H9v3H-9z"]]],
+  [/greenhouse|glass/, [["b", "M-25 0v-20L0-36L25-20V0z"], ["n", "M-25-20H25M0-36V0M-12-28V0M12-28V0"]]],
+  [/fountain/, [["s", "M-26 0v-9h52V0z"], ["b", "M-22-9q22-7 44 0z"], ["s", "M-4-9v-15h8v15z"], ["n", "M0-24q-3-14-15-6M0-24q3-14 15-6M0-24v-13"]]],
+  [/statue|monument/, [["s", "M-13 0v-13h26V0z"], ["s", "M-7-13q-2-18 7-18t7 18z"], ["s", "M0-44a6.500 6.500 0 1 0 .1 0z"]]],
+  [/windmill|mill/, [["p", "M-13 0L-8-42H8L13 0z"], ["r", "M-11-41L0-54L11-41z"], ["d", door]], "sails"],
+  [/light ?house/, [["p", "M-11 0L-7-56H7L11 0z"], ["r", "M-10-14L-9-26H9L10-14zM-8-38L-7-48H7L8-38z"], ["y", "M-7-56v-10H7v10z"], ["r", "M-9-66L0-75L9-66z"]], "lamp"],
+  [/tower|castle|fort/, [["s", "M-14 0v-52h5v5h5v-5h8v5h5v-5h5V0z"], ["d", door], ["k", "M-3-30v-9H3v9z"]]],
+  [/bandstand|stage|theat|gazebo/, [["s", "M-27 0v-7h54V0z"], ["n", "M-22-7v-24M22-7v-24M-8-7v-24M8-7v-24"], ["r", "M-30-30H30L0-47z"]]],
+  [/boat ?house/, [["b", "M-25 0v-22L0-36L25-22V0z"], ["k", "M-14 0v-16h28V0z"], ["n", "M-14-5h28M-14-10h28"]]],
+  [/boat|ship|raft/, [["w", "M-28-10H28L20 0H-20z"], ["p", "M-2-13v-34L20-13z"], ["n", "M-2-10v-40"]]],
+  [/observatory|telescope|planet/, [["p", "M-20 0v-20h40V0z"], ["s", "M-20-20a20 20 0 0 1 40 0z"], ["k", "M4-34L22-50L27-45L10-29z"], ["d", door]]],
+  [/slide|playground/, [["n", "M-18 0v-32M-9 0v-32M-18-8h9M-18-16h9M-18-24h9"], ["y", "M-9-32h6Q6-6 26-4V0Q0 0-9-26z"]]],
+  [/bridge/, [["b", "M-36 2q18-9 36-7t36 7q-36 9-72 0z"], ["w", "M-32-2q32-26 64 0v-6q-32-26-64 0z"], ["n", "M-32-8v-9M0-20v-11M32-8v-9M-32-17Q0-44 32-17"]]],
+  [/garden|flower|orchard/, [["g", "M-28 0q0-9 9-9h38q9 0 9 9z"], ["r", "M-17-14a4 4 0 1 0 .1 0zM11-15a4 4 0 1 0 .1 0z"], ["y", "M-3-17a4 4 0 1 0 .1 0zM22-13a3 3 0 1 0 .1 0z"], ["n", "M-17-6v6M-3-9v9M11-7v7"]]],
+  [/pond|pool|lake|bath/, [["b", "M-34-3a34 10 0 1 0 68 0a34 10 0 1 0-68 0z"], ["n", "M-14-4h12M4-1h13"]]],
+  [/well\b/, [["s", "M-13 0v-13h26V0z"], ["n", "M-11-13v-22M11-13v-22M0-30v12"], ["r", "M-18-33L0-46L18-33z"]]],
+  [/tent|camp/, [["y", "M-27 0L0-36L27 0z"], ["d", "M-7 0L0-22L7 0z"]]],
+  [/library|school|museum|hall|temple/, [["p", "M-28 0v-26h56V0z"], ["s", "M-32-25L0-43L32-25z"], ["d", door], ["n", "M-20 0v-26M-12 0v-26M12 0v-26M20 0v-26"]]],
+  [/snowman/, [["p", "M0-24a12 12 0 1 0 .1 0zM0-39a8 8 0 1 0 .1 0z"], ["r", "M0-31l8 2-8 1z"], ["k", "M-7-39h14v-3h-3v-8h-8v8h-3z"]]],
+];
+const drawingOf = (what) => THING.find(([re]) => re.test(what)) ?? [0, [["p", wall], [["r", "b", "g", "y"][what.length % 4], roof], ["d", door], ["y", "M10-8v-8h8v8zM-18-8v-8h8v8z"]]];
+const TREES = [[70, 200], [100, 160], [125, 215], [155, 145], [178, 190], [85, 245], [195, 150], [135, 110], [60, 290], [205, 120], [250, 105], [835, 190], [790, 160], [870, 260], [560, 590], [250, 545], [205, 500], [700, 590], [385, 60], [510, 60], [115, 440], [900, 340]];
+const LAND = [[40, 250], [90, 110], [260, 55], [450, 25], [650, 60], [830, 110], [930, 240], [935, 400], [850, 540], [690, 620], [470, 632], [270, 600], [110, 500]];
+function blob(g, grow) { const m = LAND.map(([x, y]) => [500 + (x - 500) * grow, 335 + (y - 335) * grow]), mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; g.beginPath(); g.moveTo(...mid(m.at(-1), m[0])); m.forEach((p, i) => g.quadraticCurveTo(...p, ...mid(p, m[(i + 1) % m.length]))); g.closePath(); }
+const mix = (a, b, t) => `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(",")})`;
+const daylight = (h) => Math.max(0, Math.min(1, Math.min((h - 4.8) / 2.4, (20.8 - h) / 2.4)));
+function parts(g, l) { for (const [f, d] of l) { if (C[f]) { g.fillStyle = C[f]; g.fill(path(d)); } g.stroke(path(d)); } }
+function house(g, x, y, i, inside, asleep, t) {
+  g.save(); g.translate(x, y); g.fillStyle = C.p; g.fill(path(wall)); g.stroke(path(wall)); g.fillStyle = tone(i, 60, 32); g.fill(path("M14-44v-9h7v13z")); g.stroke(path("M14-34v-19h7v15")); g.fill(path(roof)); g.stroke(path(roof));
+  g.fillStyle = C.d; g.fill(path("M-15 0v-15h10V0z")); g.stroke(path("M-15 0v-15h10V0z")); g.fillStyle = inside && !asleep ? "#ffd467" : "#7f8c96"; g.fill(path("M4-7v-9h11v9z")); g.stroke(path("M4-7v-9h11v9zM9.500-7v-9"));
+  if (inside && !asleep) { g.strokeStyle = "#ffffff99"; for (let k = 0; k < 2; k++) { const f = (t / 3 + k / 2) % 1; g.globalAlpha = 1 - f; g.beginPath(); g.arc(18 + Math.sin(f * 6) * 3, -56 - f * 18, 2 + f * 3, 0, 7); g.stroke(); } }
+  g.restore();
+}
+function someone(g, p, i, x, y, walks, t, s) {
+  const on = walks ? Math.sin(t * 9 + i) : 0, busy = !walks && s.n >= p.hush, act = !busy ? "" : /building/.test(p.doing) ? "hammer" : /cutting|fetching/.test(p.doing) && p.at === "woods" ? "axe" : /weeding/.test(p.doing) ? "hoe" : /fishing/.test(p.doing) ? "rod" : /cooking|soup/.test(p.doing) ? "ladle" : /painting/.test(p.doing) ? "brush" : "";
+  const swing = ["hammer", "axe", "hoe", "ladle"].includes(act) ? Math.sin(t * (act === "ladle" ? 2.5 : 5) + i) : 0, face = walks ? (p.x < p.fx ? -1 : 1) : p.face ?? (i % 2 ? -1 : 1), sit = busy && /fire|bench|supper|reading/.test(p.doing);
+  g.save(); g.translate(x, y); g.fillStyle = "#0002"; g.beginPath(); g.ellipse(0, 1, 9, 3, 0, 0, 7); g.fill(); g.scale(face, 1); if (sit) g.translate(0, 5);
+  g.lineWidth = 2.4; g.beginPath(); if (sit) { g.moveTo(-3, -9); g.lineTo(6, -7); g.lineTo(7, -3); } else { g.moveTo(-2.500, -10); g.lineTo(-2.500 - on * 4, -Math.max(0, on) * 2); g.moveTo(2.500, -10); g.lineTo(2.500 + on * 4, -Math.max(0, -on) * 2); } g.stroke();
+  g.lineWidth = 1.3; const bob = walks ? Math.abs(on) * -1.2 : Math.sin(t * 1.6 + i) * 0.5; g.translate(0, bob);
+  g.fillStyle = tone(i); g.beginPath(); g.roundRect(-6.500, -25, 13, 17, 5); g.fill(); g.stroke();
+  g.fillStyle = ["#f2cfae", "#c98f63", "#8d5a3a", "#e8b98f", "#f5d9bf"][i % 5]; g.beginPath(); g.arc(0, -31, 6.200, 0, 7); g.fill(); g.stroke();
+  g.fillStyle = INK; g.beginPath(); g.arc(1.800, -31, 0.9, 0, 7); g.arc(4.600, -31, 0.9, 0, 7); g.fill();
+  const hat = { gardener: ["#e3c475", "M-11-34q11-5 22 0l-5-2q-6-8-12 0z"], fisher: ["#e0b34a", "M-7-33q0-9 7-9t7 9l4 1H-9z"], builder: [C.r, "M-7-33q0-8 7-8t7 8z"], cook: ["#fff", "M-6-35q-5-9 3-9q3-4 6 0q8 0 3 9z"], painter: ["#5c5f78", "M-8-35q6-9 14-3l3 1q-7 5-17 2z"], keeper: ["#4d6484", "M-7-34v-5H6v5h4v1.500H-7z"] }[p.job]; g.fillStyle = hat[0]; g.fill(path(hat[1])); g.stroke(path(hat[1]));
+  g.save(); g.translate(4, -20); g.rotate(swing * 0.7); g.lineWidth = 2; g.beginPath(); g.moveTo(0, 0); g.lineTo(act ? 8 : 4 + on * 3, act ? 1 : 8); g.stroke(); g.lineWidth = 1.5;
+  if (act === "rod") { g.beginPath(); g.moveTo(7, 2); g.lineTo(26, -14); g.quadraticCurveTo(30, 4, 30, 25 + Math.sin(t * 2)); g.stroke(); }
+  else if (act === "brush") { g.beginPath(); g.moveTo(8, 1); g.lineTo(12, -2); g.stroke(); } else if (act === "ladle") { g.beginPath(); g.moveTo(8, 1); g.lineTo(11, 11); g.stroke(); }
+  else if (act) { g.beginPath(); g.moveTo(8, 4); g.lineTo(11, act === "hoe" ? 16 : -11); g.stroke(); g.fillStyle = C.k; const e = act === "hoe" ? "M8 15h8v3H8z" : act === "axe" ? "M10-13l8-1v8l-7-2z" : "M6-14h10v5H6z"; g.fill(path(e)); g.stroke(path(e)); }
+  else if (p.shows > s.n) { g.fillStyle = C.y; g.fillRect(1, 4, 9, 8); g.strokeRect(1, 4, 9, 8); g.beginPath(); g.moveTo(5.500, 4); g.lineTo(5.500, 12); g.stroke(); }
+  g.restore();
+  if (act === "brush") { g.beginPath(); g.moveTo(17, 0); g.lineTo(20, -30); g.lineTo(24, 0); g.stroke(); g.fillStyle = "#fff"; g.fillRect(14, -28, 13, 12); g.strokeRect(14, -28, 13, 12); g.fillStyle = C.b; g.fillRect(15, -21, 11, 4); }
+  g.restore();
+}
+const zoom = (r) => Math.max(r.width / 1030, r.height / 690, r.width < 560 ? 0.7 : 0.86);
+let hits = [], dark = null;
+function draw(t) {
+  const cv = el(); if (!cv || !world) return;
+  const r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1), w = Math.round(r.width * dpr), hh = Math.round(r.height * dpr); if (!w || !hh) return;
+  if (cv.width !== w || cv.height !== hh) { cv.width = w; cv.height = hh; }
+  const s = world, now = Date.now(), seen = s.at < s.watched, ms = seen ? (s.speed ? SEEN / s.speed : Infinity) : AWAY, at = s.n + Math.max(0, Math.min(1, (now - s.at) / ms)), h = hour(at), day = daylight(h), wx = weather(s.n), sc = zoom(r);
+  const pos = s.people.map((p) => whereIs(p, at)), o = s.people.findIndex((p) => p.id === ui.who);
+  // The camera: on whom he picked, on what is being built, else on the middle; his own drag wins until he picks again.
+  const aim = held?.free ? held.free : o >= 0 ? pos[o] : s.plan?.by === "you" ? LOTS[s.plan.lot] : [500, 330], hw = r.width / 2 / sc, hv = r.height / 2 / sc, lim = (v, half, size) => (half * 2 >= size + 60 ? size / 2 : Math.max(half - 30, Math.min(size + 30 - half, v)));
+  const to = [lim(aim[0], hw, W), lim(aim[1] - 10, hv, H + 20)]; cam = !cam || held?.now ? to : [cam[0] + (to[0] - cam[0]) * 0.06, cam[1] + (to[1] - cam[1]) * 0.06];
+  const g = cv.getContext("2d"), k = sc * dpr; g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = mix([120, 170, 190], wx === "clear" ? [152, 199, 212] : [160, 184, 192], day); g.fillRect(0, 0, w, hh);
+  const base = () => g.setTransform(k, 0, 0, k, w / 2 - cam[0] * k, hh / 2 - cam[1] * k); base(); g.lineJoin = g.lineCap = "round"; g.strokeStyle = "#ffffff66"; g.lineWidth = 1.5;
+  for (let i = 0; i < 46; i++) { const x = ((roll(i, 41) * 1500 + (still ? 0 : t * 5)) % 1500) - 250, y = roll(i, 42) * 900 - 130; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 7, y - 4, x + 14, y); g.quadraticCurveTo(x + 21, y + 4, x + 28, y); g.stroke(); }
+  blob(g, 1.045 + (still ? 0 : Math.sin(t * 0.8) * 0.004)); g.fillStyle = "#ffffff55"; g.fill(); blob(g, 1.02); g.fillStyle = "#e9d9b0"; g.fill(); blob(g, 0.965); g.fillStyle = wx === "snow" ? "#e8eef0" : "#a9c78a"; g.fill();
+  g.strokeStyle = wx === "snow" ? "#d3dadd" : "#c9c79a"; g.lineWidth = 9; g.beginPath(); const sq = SPOTS.square, lane = ([x, y]) => { g.moveTo(sq[0], sq[1] + 8); g.quadraticCurveTo((x + sq[0]) / 2, y * 0.35 + sq[1] * 0.65 + 8, x, y + 8); };
+  for (const a of ["woods", "hill", "garden", "dock"]) lane(SPOTS[a]); s.people.forEach((_, i) => lane([HOMES[i % 14][0] - 10, HOMES[i % 14][1]])); g.stroke();
+  g.strokeStyle = INK; g.lineWidth = 1.3; // the garden's rows, the dock
+  for (let y = 0; y < 4; y++) { g.fillStyle = "#a07c55"; g.beginPath(); g.roundRect(150, 352 + y * 17, 106, 9, 4); g.fill(); for (let x = 0; x < 8; x++) { g.fillStyle = wx === "snow" ? "#cfdccf" : ["#5f9150", "#7fae58", "#d9824f", "#5f9150"][y]; g.beginPath(); g.arc(158 + x * 13, 352 + y * 17, 4, 0, 7); g.fill(); } }
+  g.fillStyle = C.w; g.fillRect(845, 462, 125, 18); g.strokeRect(845, 462, 125, 18); g.beginPath(); for (let x = 858; x < 970; x += 13) { g.moveTo(x, 462); g.lineTo(x, 480); } g.moveTo(866, 480); g.lineTo(866, 492); g.moveTo(960, 480); g.lineTo(960, 494); g.stroke();
+  const lights = [], things = [];
+  for (const [i, [x, y]] of TREES.entries()) things.push([y, () => { g.save(); g.translate(x, y); g.rotate(still ? 0 : Math.sin(t * 0.7 + i) * 0.012); g.fillStyle = C.d; g.fillRect(-3, -14, 6, 14); g.strokeRect(-3, -14, 6, 14); g.fillStyle = wx === "snow" ? "#dfe8e4" : i % 3 ? "#6f9a5c" : "#83a964"; const f = i % 2 ? path("M0-58L17-28H9L20-10H-20L-9-28H-17z") : path("M0-54a20 21 0 1 0 .1 0z"); g.fill(f); g.stroke(f); g.restore(); }]);
+  s.people.forEach((p, i) => { const [x, y] = HOMES[i % 14], here = p.at === "home" && !pos[i][2], sleeps = p.doing === "asleep"; things.push([y, () => house(g, x, y, i, here, sleeps, t)]); if (here && !sleeps) lights.push([x + 9, y - 10, 58]); });
+  things.push([sq[1] - 2, () => { g.save(); g.translate(...sq); g.fillStyle = C.s; for (let a = 0; a < 8; a++) { g.beginPath(); g.ellipse(Math.cos(a * 0.785) * 14, Math.sin(a * 0.785) * 6, 4, 3, 0, 0, 7); g.fill(); g.stroke(); } g.strokeStyle = C.d; g.lineWidth = 3; g.stroke(path("M-8 1L8-4M-8-4L8 1"));
+    if (h > 17 || h < 5 || s.people.some((p) => /cooking/.test(p.doing) && p.at === "square")) { const f = Math.sin(t * 11) * 2 + Math.sin(t * 7); g.fillStyle = "#ee8a35"; g.beginPath(); g.moveTo(-8, 0); g.quadraticCurveTo(-9, -12, f, -24 - f); g.quadraticCurveTo(10, -11, 8, 0); g.fill(); g.fillStyle = "#ffd05c"; g.beginPath(); g.moveTo(-4, 0); g.quadraticCurveTo(-4, -7, f / 2, -13); g.quadraticCurveTo(5, -6, 4, 0); g.fill(); } g.restore(); }]);
+  if (h > 17 || h < 5) lights.push([sq[0], sq[1] - 8, 135 + Math.sin(t * 9) * 4]);
+  const thing = (what, lot, part) => { const [x, y] = LOTS[lot], [, l, extra] = drawingOf(what); things.push([y, () => { g.save(); g.translate(x, y);
+    if (part < 1) { g.fillStyle = "#b39a6b88"; g.beginPath(); g.ellipse(0, 0, 38, 11, 0, 0, 7); g.fill(); g.save(); g.beginPath(); g.rect(-60, -8 - part * 84, 120, 100); g.clip(); parts(g, l); g.restore(); g.strokeStyle = C.d; g.stroke(path("M-34 0v-62M34 0v-62M-34-24h68M-34-48h68")); g.strokeStyle = INK; }
+    else { parts(g, l); if (extra === "sails") { g.translate(0, -42); g.rotate(still ? 0.4 : t * 0.7); g.fillStyle = C.p; for (let a = 0; a < 4; a++) { g.rotate(Math.PI / 2); g.fill(path("M1 0L3-30H11L5 0z")); g.stroke(path("M0 0V-30M3-30H11L5 0")); } } }
+    g.restore(); }]); if (part >= 1 && extra === "lamp") lights.push([x, y - 60, 120]); else if (part >= 1 && /house|library|cafe|bakery|shop|school|inn/.test(what)) lights.push([x, y - 12, 46]); };
+  for (const b of s.built) thing(b.what, b.lot, 1); if (s.plan) thing(s.plan.what, s.plan.lot, Math.min(0.97, (s.plan.done + (at - s.n)) / s.plan.need));
+  hits = [];
+  for (const t0 of s.talk) { const a = named(s, t0.a), b = named(s, t0.b); if (a && b) { a.face = b.x < a.x ? -1 : 1; b.face = -a.face; } }
+  s.people.forEach((p, i) => { const [x, y, walks] = pos[i]; if (!walks && p.at === "home") return; hits.push([x, y, p.id]); things.push([y, () => { if (i === o) { g.strokeStyle = "#fff"; g.lineWidth = 2.5; g.beginPath(); g.ellipse(x, y + 1, 14, 5.500, 0, 0, 7); g.stroke(); g.strokeStyle = INK; g.lineWidth = 1.3; } someone(g, p, i, x, y, walks && s.speed !== 0, t, s); }]); if (day < 0.5) lights.push([x, y - 14, 46]); });
+  things.sort((a, b) => a[0] - b[0]).forEach((x) => { g.strokeStyle = INK; g.lineWidth = 1.3; x[1](); });
+  // Night: a dark sheet with holes where there is light
+  if (day < 0.98) {
+    dark ??= document.createElement("canvas"); if (dark.width !== w || dark.height !== hh) { dark.width = w; dark.height = hh; }
+    const d = dark.getContext("2d"), dusk = Math.max(0, 1 - Math.abs(day - 0.5) * 2); d.setTransform(1, 0, 0, 1, 0, 0); d.globalCompositeOperation = "source-over"; d.clearRect(0, 0, w, hh); d.fillStyle = `rgba(${Math.round(18 + dusk * 90)},${Math.round(26 + dusk * 30)},${Math.round(62 + dusk * 6)},${(1 - day) * 0.66 + dusk * 0.05})`; d.fillRect(0, 0, w, hh); d.setTransform(k, 0, 0, k, w / 2 - cam[0] * k, hh / 2 - cam[1] * k);
+    for (const [x, y, q] of lights) { d.globalCompositeOperation = "destination-out"; const f = d.createRadialGradient(x, y, 0, x, y, q); f.addColorStop(0, "rgba(0,0,0,.92)"); f.addColorStop(0.45, "rgba(0,0,0,.5)"); f.addColorStop(1, "rgba(0,0,0,0)"); d.fillStyle = f; d.fillRect(x - q, y - q, q * 2, q * 2); }
+    g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(dark, 0, 0); base(); g.globalCompositeOperation = "soft-light"; for (const [x, y, q] of lights) { const f = g.createRadialGradient(x, y, 0, x, y, q); f.addColorStop(0, `rgba(255,190,90,${(1 - day) * 0.6})`); f.addColorStop(1, "rgba(255,190,90,0)"); g.fillStyle = f; g.fillRect(x - q, y - q, q * 2, q * 2); } g.globalCompositeOperation = "source-over";
+  }
+  if (wx === "rain" || wx === "snow") { g.setTransform(dpr, 0, 0, dpr, 0, 0); g.strokeStyle = "#dbe8f0aa"; g.fillStyle = "#fff"; g.lineWidth = 1; for (let i = 0; i < 110; i++) { const v = wx === "rain" ? 420 : 38, x = (roll(i, 1) * r.width + (wx === "snow" ? Math.sin(t + i) * 12 : 0)), y = (roll(i, 2) * r.height + (still ? 0 : t * v * (0.8 + roll(i, 3) * 0.4))) % r.height; g.beginPath(); if (wx === "rain") { g.moveTo(x, y); g.lineTo(x - 2, y + 9); g.stroke(); } else { g.arc(x, y, 1.800, 0, 7); g.fill(); } } }
+  // Names and words, in the window's own size
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); const scr = (x, y) => [(x - cam[0]) * sc + r.width / 2, (y - cam[1]) * sc + r.height / 2], font = getComputedStyle(document.body).fontFamily; g.textAlign = "center"; g.lineJoin = "round";
+  const word = (txt, x, y, size, weight = 500, a = 1) => { g.globalAlpha = a; g.font = `${weight} ${size}px ${font}`; g.lineWidth = 3; g.strokeStyle = day > 0.4 ? "#ffffffcc" : "#141b30cc"; g.strokeText(txt, x, y); g.fillStyle = day > 0.4 ? "#2a2d33" : "#f3f1ea"; g.fillText(txt, x, y); g.globalAlpha = 1; };
+  for (const b of s.built) word(b.what, ...scr(LOTS[b.lot][0], LOTS[b.lot][1] + 13), 10.5, 400, 0.75);
+  if (s.plan) word(`${s.plan.what} ${Math.round((s.plan.done / s.plan.need) * 100)}%`, ...scr(LOTS[s.plan.lot][0], LOTS[s.plan.lot][1] + 16), 11.5, 600);
+  s.people.forEach((p, i) => { const [x, y, walks] = pos[i]; if (!walks && p.at === "home") { if (p.doing === "asleep") { const [a, b] = scr(HOMES[i % 14][0] + 22, HOMES[i % 14][1] - 46), f = (t / 3 + i * 0.3) % 1; word("z", a + f * 5, b - f * 12, 10 + f * 3, 600, 1 - f); } word(p.name, ...scr(HOMES[i % 14][0], HOMES[i % 14][1] + 13), 11, 500, 0.7); } else word(p.name, ...scr(x, y + 14), 11, i === o ? 700 : 600); });
+  const shown = s.talk.filter((x) => at - x.n < 2.1).slice(-3);
+  for (const x of shown) {
+    const q = Math.max(0, Math.min(x.lines.length - 1, Math.floor(((at - x.n) / 2.1) * x.lines.length))), line = x.lines[q], i = s.people.findIndex((p) => p.id === line?.[0]); if (i < 0) continue;
+    g.font = `500 12.5px ${font}`; const rows = [""], [a, b] = scr(pos[i][0], pos[i][1] - 44); for (const v of line[1].split(" ")) { const c = rows.at(-1) ? `${rows.at(-1)} ${v}` : v; g.measureText(c).width > 168 && rows.at(-1) ? rows.push(v) : (rows[rows.length - 1] = c); }
+    const bw = Math.max(...rows.map((v) => g.measureText(v).width)) + 18, bh = rows.length * 16 + 9, bx = Math.max(bw / 2 + 6, Math.min(r.width - bw / 2 - 6, a)), by = Math.max(48, b - bh - 7);
+    g.fillStyle = "#fff"; g.strokeStyle = "#3b3f4566"; g.lineWidth = 1; g.beginPath(); g.roundRect(bx - bw / 2, by, bw, bh, 8); g.fill(); g.stroke(); g.beginPath(); g.moveTo(a - 5, by + bh - 0.5); g.lineTo(a, by + bh + 6); g.lineTo(a + 5, by + bh - 0.5); g.fill(); g.fillStyle = "#23262b"; rows.forEach((v, n) => g.fillText(v, bx, by + 17 + n * 16));
+  }
+  cv.dataset.shows = `${hits.length} out, ${shown.length} talking`;
+}
+let clock = 0;
+window.cove = () => ({ world, hits, cam, hour: hour(world.n) }); // (for a test to look at)
+frame((dt) => {
+  if (!world) return; const n = world.n; live(world, Date.now()); clock += world.speed === 0 && world.at < world.watched ? 0 : dt / 1000;
+  if (world.n !== n && Date.now() - shownAt > 450) { shownAt = Date.now(); refresh(); }
+  draw(clock);
+});
+const toWorld = (e) => { const r = el().getBoundingClientRect(), sc = zoom(r); return [(e.clientX - r.left - r.width / 2) / sc + cam[0], (e.clientY - r.top - r.height / 2) / sc + cam[1], sc]; };
+const under = (e) => { const [x, y] = toWorld(e), p = hits.map(([a, b, id]) => [Math.hypot(a - x, (b - 18 - y) * 0.8), id]).sort((a, b) => a[0] - b[0])[0]; if (p && p[0] < 22) return { who: p[1], thing: null }; const b = world.built.find((v) => Math.abs(LOTS[v.lot][0] - x) < 28 && y < LOTS[v.lot][1] + 8 && y > LOTS[v.lot][1] - 56); if (b) return { thing: b.what, who: null }; const i = world.people.findIndex((_, i) => Math.abs(HOMES[i][0] - x) < 26 && y < HOMES[i][1] + 6 && y > HOMES[i][1] - 44); return i >= 0 ? { who: world.people[i].id, thing: null } : null; };
+on("pointerdown", "#c", (_, e) => { held = { ...held, x: e.clientX, y: e.clientY, from: [...cam], now: false, down: true }; el().setPointerCapture?.(e.pointerId); });
+on("pointermove", "#c", (_, e) => { if (!held?.down) return el().classList.toggle("on", !!under(e)); const d = [e.clientX - held.x, e.clientY - held.y]; if (held.now || Math.hypot(...d) > 5) { const sc = toWorld(e)[2]; held.now = true; held.free = [held.from[0] - d[0] / sc, held.from[1] - d[1] / sc + 10]; } });
+on("pointerup", "#c", (_, e) => { if (!held?.down) return; const moved = held.now; held.down = held.now = false; if (!moved) { const u = under(e); held = null; set(u ?? { who: null, thing: null }); } });
+const seen = () => { if (!document.hidden) app.do("watch", {}).catch(() => {}); };
+seen(); every(40000, seen);
 </script>
