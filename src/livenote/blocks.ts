@@ -155,7 +155,7 @@ export type Output =
   | { type: "error"; name: string; message: string; lines: { line: number; text: string; block?: number }[]; trace: string; hint?: string };
 export type Names = { defs: string[]; uses: string[] };
 /** One line of results.jsonl. `sig`: what it ran on (its code and, through the names it reads, the blocks before it). */
-export type Result = Names & { id: string; n: number; code: string; sig: string; ok: boolean; ms: number; at: string; out: Output[]; /** The notes it used (use()), and what each shared then. */ from?: Record<string, string>; /** Numbers its earlier runs said and this one no longer does (trust.ts). */ was?: string[] };
+export type Result = Names & { id: string; n: number; code: string; sig: string; ok: boolean; ms: number; at: string; out: Output[]; /** The notes it used (use()), and what each shared then. */ from?: Record<string, string>; /** Numbers its earlier runs said and this one no longer does (trust.ts). */ was?: string[]; /** The names it shared. */ gives?: string[] };
 
 export function parseResults(text: string): Result[] {
   const out: Result[] = [];

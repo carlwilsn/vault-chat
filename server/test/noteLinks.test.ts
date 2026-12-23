@@ -84,4 +84,29 @@ describe.skipIf(!findBwrap() || !has("python3") || !has("uv"))("notes that stand
     await go("Was");
     expect(await was()).toEqual([["8.9123"]]);
   });
+  it("a name a note stops sharing is gone for the notes that used it, and they say so", async () => {
+    put("Src", "share(rent=1400, people=2)", "share(food=300)");
+    put("Dep", "print(use('Src').people)");
+    await go("Src"), await go("Dep");
+    put("Src", "share(rent=1400)", "share(food=300)");
+    await go("Src", [0]);
+    expect(Object.keys(JSON.parse(readFileSync(join(V, "Src.files", "shared.json"), "utf8")))).toEqual(["food", "rent"]);
+    expect((await runner.network(V, at("Src"))).usedBy).toEqual([{ note: "Dep.md", stale: true }]);
+    await go("Dep");
+    expect(JSON.stringify(await report("Dep"))).toContain("that note shares food, rent, not people");
+  });
+  it("a run that fills the disk, or that nobody looks at, is stopped and says why; a quiet long one is not", async () => {
+    const r2 = new NoteRunner({ here: resolve(__dirname, "../livenote"), stateDir: mkdtempSync(join(tmpdir(), "vc-state-")), diskBytes: 30e6, awayMs: 2500, guardMs: 200 });
+    const run = async (n: string, code: string, look: boolean) => {
+      put(n, code);
+      await r2.run(V, at(n), null, "all");
+      const s = r2.session(V, at(n));
+      for (;;) { if (look) await s.wait(s.v, 200); else await new Promise((r) => setTimeout(r, 200)); if (!Object.keys(s.live).length) break; }
+      return JSON.stringify(((await r2.report(V, at(n))) as { blocks: any[] }).blocks[0]);
+    };
+    expect(await run("Fill", "import os, time\nf = open('big.bin', 'wb')\nfor i in range(400):\n    f.write(os.urandom(1_000_000)); f.flush(); os.fsync(f.fileno()); time.sleep(0.02)", true)).toContain("in one run, so it was stopped before it filled the disk");
+    expect(await run("Loop", "while True: pass", false)).toContain("nobody looking");
+    expect(await run("Slow", "import time\ntime.sleep(4)\nprint('done')", true)).toContain("done");
+    r2.closeAll();
+  }, 60_000);
 });

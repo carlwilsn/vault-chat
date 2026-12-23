@@ -4,7 +4,7 @@
 // are there on reopen with no process alive.
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statfsSync, statSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { createServer as httpServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -23,6 +23,8 @@ export type RunnerOptions = {
   /** Where the notes' environments live, outside every vault. */
   stateDir: string;
   idleMs?: number;
+  /** What one run may write (5 GB), how long one may go with nobody looking (12 h), and how often that is checked. */
+  diskBytes?: number; awayMs?: number; guardMs?: number;
   /** After the runner wrote files of a note (vault-relative to `vault`): the box's file_changed. */
   wrote?: (vault: string, paths: string[]) => void;
   /** The other vaults on this box: where a note may have been moved or copied from (find). */
@@ -202,6 +204,9 @@ class Session {
   private idle: ReturnType<typeof setTimeout> | null = null;
   private net: Server | null = null;
   private waiters = new Set<() => void>();
+  /** The page's blocks when it last ran, and when somebody last looked. */
+  private page: string[] = [];
+  private seen = Date.now();
   readonly env: string;
   /** The folder of its results. */
   root: string;
@@ -232,6 +237,7 @@ class Session {
     this.o.changed?.();
   }
   wait(after: number, ms: number): Promise<void> {
+    this.seen = Date.now();
     if (this.v > after) return Promise.resolve();
     return new Promise((r) => {
       const w = () => (this.waiters.delete(w), clearTimeout(t), r());
@@ -253,6 +259,7 @@ class Session {
     // The page's order now, for results that moved; blocks gone for good give their results up (an undo re-runs).
     this.results = this.results.filter((r) => ids.includes(r.id)).map((r) => ({ ...r, n: ids.indexOf(r.id) }));
     this.names = names;
+    this.page = codes;
     if (above) which = this.withAbove(codes, names, which);
     for (const i of which) {
       if (i < 0 || i >= codes.length) continue;
@@ -315,10 +322,12 @@ class Session {
       l.since = Date.now();
       this.kernel = "busy";
       this.bump();
+      const guard = this.guard();
       end = await new Promise((done) => {
         this.settle.done = done;
         this.tell({ op: "exec", id: j.id, n: j.n + 1, code: j.code });
       });
+      guard();
     } catch (e) {
       l.out.push({ type: "error", name: (e as { title?: string }).title ?? "Could not run", message: String((e as Error).message ?? e), lines: [], trace: String((e as { trace?: string }).trace ?? "") });
     }
@@ -329,8 +338,8 @@ class Session {
     for (const u of j.names.uses) if (this.origin.has(u)) from[u] = this.origin.get(u)!;
     const sig = signature(j.code, from);
     for (const d of j.names.defs) this.origin.set(d, sig);
-    if (end.ok && j.shared) this.share(j.shared);
-    this.save({ id: j.id, n: j.n, code: j.code, sig, ok: end.ok, ms: end.ms, at: new Date().toISOString(), defs: j.names.defs, uses: j.names.uses, ...(j.from ? { from: j.from } : {}), out: l.out });
+    if (end.ok) this.share(j);
+    this.save({ id: j.id, n: j.n, code: j.code, sig, ok: end.ok, ms: end.ms, at: new Date().toISOString(), defs: j.names.defs, uses: j.names.uses, ...(j.from ? { from: j.from } : {}), ...(end.ok && j.shared ? { gives: Object.keys(j.shared) } : {}), out: l.out });
     this.job = null;
     delete this.live[j.id];
     if (!end.ok) {
@@ -339,6 +348,31 @@ class Session {
       this.queue = [];
     }
     this.bump();
+  }
+
+  /** While a block runs. Time alone never ends it: a long honest run is fine, and the page says how long it has been. What
+   *  ends it: filling the disk, or half a day with nobody looking. */
+  private guard(): () => void {
+    const pid = this.pid, wrote = new Map<number, number>(), most = this.o.diskBytes ?? 5e9, away = this.o.awayMs ?? 12 * 3600_000;
+    let from = -1;
+    const look = () => {
+      const up = new Map<number, number>();
+      for (const d of readdirSync("/proc")) if (/^\d+$/.test(d)) try { up.set(+d, +/^.*\) \S (\d+)/s.exec(readFileSync(`/proc/${d}/stat`, "utf8"))![1]!); } catch { /* ended */ }
+      const ours = (p: number): boolean => { for (let n = 0; p > 1 && n < 50; n++) { if (p === pid) return true; p = up.get(p) ?? 0; } return false; };
+      for (const p of up.keys()) if (ours(p)) try { const x = readFileSync(`/proc/${p}/io`, "utf8"); wrote.set(p, +/^write_bytes: (\d+)/m.exec(x)![1]! - +/^cancelled_write_bytes: (\d+)/m.exec(x)![1]!); } catch { /* ended */ }
+      const sum = [...wrote.values()].reduce((a, b) => a + b, 0);
+      if (from < 0) from = sum;
+      const d = statfsSync(this.vault), free = d.bavail * d.bsize;
+      if (sum - from > most) this.stop(`It wrote more than ${Math.round(most / 1e8) / 10} GB in one run, so it was stopped before it filled the disk.`);
+      else if (free < 1e9 && sum - from > 1e8) this.stop("The disk is nearly full, so it was stopped.");
+      else if (Date.now() - this.seen > away) this.stop("It ran for half a day with nobody looking, so it was stopped.");
+    };
+    if (process.platform !== "linux") return () => {};
+    this.seen = Date.now();
+    look();
+    const t = setInterval(() => { try { look(); } catch (e) { console.warn("[note] guard:", e); } }, this.o.guardMs ?? 3000);
+    t.unref?.();
+    return () => clearInterval(t);
   }
 
   /** A NameError about something an earlier block makes, in plain words. */
@@ -351,15 +385,19 @@ class Session {
   }
 
   private job: Job | null = null;
-  /** What this note shares with others (share() in its code), beside its results; names it shared before stay. */
-  private share(values: Record<string, unknown>): void {
+  /** What this note shares with others (share() in its code), beside its results. A name no block on the page shares any
+   *  more goes; while a block with share( in it has no good run to go by, what it may have shared stays. */
+  private share(j: Job): void {
+    const values = j.shared ?? {}, others = matchResults(this.page, this.results).flatMap((k, i) => (i === j.n || !/\bshare\s*\(/.test(this.page[i]!) ? [] : [this.results[k]]));
+    const kept = others.some((r) => !r?.gives) ? null : new Set([...others.flatMap((r) => r!.gives!), ...Object.keys(values)]);
     if (this.scratch || !existsSync(wordsOf(this.path))) return;
     const f = join(this.root, "shared.json");
     let had: Record<string, unknown> = {};
+    if (!j.shared && !existsSync(f)) return;
     ownDir(this.root);
     if (isLink(f)) rmSync(f);
     try { had = JSON.parse(readFileSync(f, "utf8")); } catch { /* the first */ }
-    const next = JSON.stringify(Object.fromEntries(Object.entries({ ...had, ...values }).sort(([a], [b]) => (a < b ? -1 : 1))));
+    const next = JSON.stringify(Object.fromEntries(Object.entries({ ...had, ...values }).filter(([k]) => !kept || kept.has(k)).sort(([a], [b]) => (a < b ? -1 : 1))));
     if (next === JSON.stringify(had)) return;
     putFile(`${f}.tmp`, next);
     renameSync(`${f}.tmp`, f);
@@ -547,7 +585,7 @@ class Session {
     this.queue = [];
     this.note = why;
     const p = this.proc;
-    if (this.pumping) this.stopping = "Python was restarted";
+    if (this.pumping) this.stopping = why;
     if (p?.pid) try { process.kill(-p.pid, "SIGKILL"); } catch { /* gone */ }
     // Gone at once, not when the exit is heard: a run asked for right after starts a new process.
     if (p) this.gone(why);
@@ -586,7 +624,7 @@ export function sandbox(o: { here: string; env: string; vault: string; cwd: stri
   const ro = ["/nix", "/usr", "/bin", "/lib", "/lib64", "/etc/ssl", "/etc/static", "/etc/profiles", "/run/current-system", "/etc/fonts", "/etc/localtime"].filter((d) => existsSync(d));
   const hidden = [".git", ".vault-chat"].map((d) => join(o.vault, d)).filter((d) => existsSync(d) && statSync(d).isDirectory());
   return [
-    bw, "--unshare-all", "--die-with-parent", "--new-session", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+    bw, "--unshare-all", "--die-with-parent", "--new-session", "--proc", "/proc", "--dev", "/dev", "--size", "2000000000", "--tmpfs", "/tmp",
     ...ro.flatMap((d) => ["--ro-bind", d, d]),
     o.readonly ? "--ro-bind" : "--bind", o.vault, o.vault, ...(o.also ? ["--ro-bind", o.also, o.also] : []), ...hidden.flatMap((d) => ["--tmpfs", d]),
     "--ro-bind", o.env, o.env, "--ro-bind", o.here, o.here,

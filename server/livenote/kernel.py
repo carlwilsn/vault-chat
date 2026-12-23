@@ -421,6 +421,10 @@ def main():
             out.flush()
 
     threading.Thread(target=beat, daemon=True).start()
+    try:  # on a busy box the app comes first
+        os.nice(10)
+    except OSError:
+        pass
     try:  # a runaway block gets a MemoryError, not the box's memory
         import resource
         room = int(os.environ.get("NOTE_MEMORY_MB", "3072")) << 20

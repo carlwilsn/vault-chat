@@ -139,6 +139,7 @@ const sameOut = (a: Output, b: Output, sameRun: boolean) =>
 
 function words(row: Row): string {
   const { live, result: r } = row;
+  if (live?.status === "running" && !live.say && live.since && Date.now() - live.since > 300_000) return `still running after ${time(Math.round((Date.now() - live.since) / 1000) * 1000)}. Stop it if you did not expect that`;
   if (live) return live.say ?? (live.status === "waiting" ? "waiting" : `running${live.since && Date.now() - live.since > 1500 ? `, ${time(Math.round((Date.now() - live.since) / 1000) * 1000)}` : ""}`);
   if (!r) return "not run yet";
   if (row.why === "edited") return "changed since it ran";
