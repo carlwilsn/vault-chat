@@ -158,7 +158,7 @@ test("a Ctrl+K box stands under the line it was asked from, or under the whole b
 test("a formula with the cursor in it keeps the height it gave its line; its words are all there", async () => {
   const { strutsOf } = await import("../../src/calmSource.ts");
   assert.match(strutsOf("\\frac{a}{b}"), /^<span class="katex">.*class="strut" style="height:1\.\d+em;vertical-align:-0\.\d+em;"/);
-  assert.doesNotMatch(strutsOf("\\text{<b>x</b>}"), /<b>|x/); // (only the struts: none of the formula's text)
+  assert.doesNotMatch(strutsOf("\\text{<b>x</b>}"), /<b>|mord/); // (only the struts: none of the formula's text)
   const e = editor("a $\\frac{a}{b}$ b and $x|$ c");
   const seen: string[] = [];
   e.state.field(livePreviewField).deco.between(0, e.state.doc.length, (from, to, d) => void (d.spec.widget && seen.push(`${from}-${to} ${d.spec.widget.constructor.name}`)));
