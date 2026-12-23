@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { answered, given, guessesOf, linksIn, lostClashes, lostGuesses, numbersIn, setNumbers, telling, twice, unheld } from "./trust";
+import { answered, given, guessesOf, guessesUnder, linksIn, lostClashes, lostGuesses, numbersIn, setNumbers, telling, twice, unsearched, unheld } from "./trust";
 const code = (c: string) => `\`\`\`python run\n${c}\n\`\`\``;
 test("a guess stays a guess through a rewrite", () => {
   const was = `A motel is [$127](guess "one room").\n${code("motel = 127  # guess\nrate = 55")}`;
@@ -32,8 +32,9 @@ test("one number, one place: a guess typed beside the code that holds it is told
   expect(twice("Count on {{room}} a night, [5 to 6 hours](guess).", codes)).toEqual([]);
 });
 test("a sourced number that may answer a guess names it", () => {
-  const codes = ["room = 90   # guess: per night\ncar = 180  # guess: whole weekend"];
-  expect(answered("A small car is [$43 a day](https://k.com/x), $129 for three.", codes)).toEqual(["car = 180 (whole weekend)"]);
+  const codes = ["room = 90   # guess: per night\ncar = 180  # guess: small, whole weekend"];
+  expect(answered("A small car is [$43 a day](https://k.com/x), $129 for three.", codes)).toEqual(["car = 180 (small, whole weekend)"]);
+  expect(answered("Two more people need a bigger car: [$90](https://k.com/x).", codes)).toEqual([]);
   expect(answered("A small car is {{car}}, from [$43 a day](https://k.com/x).", codes)).toEqual([]);
   expect(answered("It is [235 miles](https://k.com/x).", codes)).toEqual([]);
 });
@@ -41,4 +42,17 @@ test("a source that disagrees is not left out", () => {
   const was = 'Hertz says [20](https://h.com/a), another desk [21](https://h.com/b "disagrees").';
   expect(lostClashes(was, "Hertz says [20](https://h.com/a).")).toEqual(["https://h.com/b"]);
   expect(lostClashes(was, "Settled: [21](https://h.com/b), the desk said.")).toEqual([]);
+});
+test("a total worked out from guesses is an estimate, through dicts, loops and share()", () => {
+  const codes = ["car = 55  # guess: small\ngas = 3.67\nmiles = 440", "costs = {'Car': car * 3,\n  'Gas': miles * gas}\ntotal = sum(costs.values())\nshare(each=total / 2, gas=gas, fuel=round(miles * gas, 2))"];
+  expect(["each", "gas", "fuel", "total", "car"].map((n) => guessesUnder(n, codes))).toEqual([["car"], [], [], ["car"], ["car"]]);
+  expect(guessesOf(["a = 2  # guess", "print(f'{a * 2:.0f} each')", "print('a')"])).toEqual([["a"], ["a"], []]);
+});
+
+test("nothing found needs a search that had a word of it", () => {
+  const row = "| L, Purple Line Express | $175 | no figure found |";
+  expect(unsearched("", row, ["Metra UP-N on-time performance 2026"])).toEqual([row]);
+  expect(unsearched("", row, ["CTA purple line express delays"])).toEqual([]);
+  expect(unsearched(row, row, [])).toEqual([]);
+  expect(unsearched("", "| L | not looked up |\nWe found the L is cheaper.", [])).toEqual([]);
 });

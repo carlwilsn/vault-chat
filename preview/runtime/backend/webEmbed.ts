@@ -6,7 +6,18 @@
 import { emitFromBackend } from "../ipc";
 import { report } from "../overlay";
 
-type View = { box: HTMLDivElement; frame: HTMLIFrameElement; history: string[]; at: number };
+type View = { box: HTMLDivElement; frame: HTMLIFrameElement; history: string[]; at: number; /** A real site is in the frame: its words, as the box read them, for the page script. */ words?: HTMLIFrameElement };
+// A mockup over the disk bridge with --web shows real sites: in the frame where the site allows that, else a page that says
+// so with a button to open it in his own browser. Everywhere else: the stand-in below.
+type Look = { url: string; frames: boolean; why?: string; title: string; text: string };
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+async function realPage(url: string): Promise<Look | null> {
+  if (new URLSearchParams(location.search).get("scenario") !== "disk" || !/^https:/.test(url)) return null;
+  try { const r = await fetch(`${import.meta.env.BASE_URL}__realbox/web?url=${encodeURIComponent(url)}`); return r.ok ? ((await r.json()) as Look) : r.status === 404 ? null : { url, frames: false, why: "it did not answer", title: "", text: "" }; } catch { return null; }
+}
+/** The paragraphs that read as sentences (a page of tiles and counters comes out as one run of joined words). */
+const prose = (t: string) => t.split(/\n+/).map((p) => p.trim()).filter((p) => p.length > 40 && (p.match(/[a-z.\d][A-Z]/g) ?? []).length * 80 < p.length).slice(0, 60);
+const refused = (l: Look) => { const h = new URL(l.url).host.replace(/^www\./, ""); return `<!doctype html><title>${esc(l.title || h)}</title><style>body{font:15px/1.55 system-ui,sans-serif;margin:0;color:#222;background:#fafafa}main{max-width:560px;margin:0 auto;padding:36px 24px}h1{font-size:19px;margin:0 0 6px}p{margin:0 0 14px;color:#555}h2{font-size:14px;margin:30px 0 8px}a{display:inline-block;border:1px solid #bbb;border-radius:6px;padding:6px 14px;color:#222;text-decoration:none}</style><main><h1>${esc(h)} cannot show here in the mockup</h1><p>${esc((l.why ?? "").replace(/^./, (c) => c.toUpperCase()))}. In the Windows app this tile is a real browser, where it opens like any other site.</p><a target="_blank" rel="noopener noreferrer" href="${esc(l.url)}">Open it in your browser</a>${prose(l.text).length ? `<h2>Its words, as the box read them</h2>${prose(l.text).map((p) => `<p>${esc(p.trim())}</p>`).join("")}` : ""}</main>`; };
 const views = new Map<string, View>();
 // A native view is not part of the page's DOM, so the chat's "is something lying over it" probe
 // (document.elementFromPoint) sees through it to the placeholder; the stand-in box must be see-through to that probe too.
@@ -41,6 +52,25 @@ function pageFor(url: string): string {
 function load(id: string, v: View, url: string, push: boolean) {
   if (push) { v.history = v.history.slice(0, v.at + 1); v.history.push(url); v.at = v.history.length - 1; }
   emitFromBackend("web-embed", { id, kind: "load", url, loading: true });
+  void realPage(url).then((l) => (l ? showReal(id, v, url, l) : standIn(id, v, url)));
+}
+function showReal(id: string, v: View, url: string, l: Look) {
+  if (v.history[v.at] !== url) return;
+  v.box.style.outline = "none";
+  (v.box.lastElementChild as HTMLElement).style.display = "none";
+  v.words?.remove();
+  v.words = document.createElement("iframe"); // (another site's frame cannot be read from here)
+  Object.assign(v.words.style, { position: "absolute", width: "800px", height: "600px", left: "-9999px" });
+  v.words.srcdoc = `<!doctype html><title>${esc(l.title)}</title><h1>${esc(l.title)}</h1>${l.text.split(/\n+/).map((p) => `<p>${esc(p.trim())}</p>`).join("")}`;
+  v.box.prepend(v.words);
+  v.frame.onload = () => {
+    emitFromBackend("web-embed", { id, kind: "load", url, loading: false });
+    emitFromBackend("web-embed", { id, kind: "title", title: l.title || new URL(url).host });
+  };
+  if (l.frames) (v.frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups"), v.frame.removeAttribute("srcdoc"), (v.frame.src = `${import.meta.env.BASE_URL}__web?url=${encodeURIComponent(l.url)}`));
+  else (v.frame.setAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox"), v.frame.removeAttribute("src"), (v.frame.srcdoc = refused(l)));
+}
+function standIn(id: string, v: View, url: string) {
   v.frame.srcdoc = pageFor(url);
   v.frame.onload = () => {
     const doc = v.frame.contentDocument;
@@ -112,7 +142,7 @@ export const webEmbedCommands: Record<string, (a: Record<string, any>) => unknow
     webEmbedCalls.push({ cmd: "web_embed_eval", args: { id } });
     const v = views.get(id);
     if (!v) throw "no such inline page";
-    const win = v.frame.contentWindow as (Window & { eval(s: string): unknown }) | null;
+    const win = (v.words ?? v.frame).contentWindow as (Window & { eval(s: string): unknown }) | null;
     try {
       return JSON.stringify(win ? win.eval(String(js)) ?? null : null);
     } catch {

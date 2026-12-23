@@ -40,7 +40,7 @@ export type Who = string; // "carl", "agent", "clock", "app:<name>"
 export type Switches = { on?: boolean; memoryMB?: number; perHour?: number; asksPerDay?: number; uses?: Record<string, boolean>; };
 export type AppRow = {
   id: string; name: string; about: string; icon?: string; height?: number; file: string | null; opens: string[];
-  uses: { name: string; allowed: boolean }[];
+  uses: { name: string; allowed: boolean; /** Carl has not said yes or no yet. */ asks?: boolean }[];
   background: { clock: { every: string; do: string }[]; follow: { app: string; do: string }[] };
   on: boolean; open: number; process: number | null; memoryMB: number; memoryCap: number; perHour: number; ranHour: number; asksPerDay: number;
   last: { at: number; who: Who; action: string; ok: boolean; said?: string } | null;
@@ -51,7 +51,7 @@ export type AppRow = {
 export type State = { v: number; text: string | null; kind: StateKind; missing: boolean };
 /** Something the box knows, as an app's state: read it, hear it change. Never written by an app. */
 export type Source = { about: string; read: () => unknown; watch: (fn: () => void) => () => void; actions?: Record<string, { about: string; args: Record<string, string>; run: (a: any, who: Who) => unknown }> };
-export type Sub = { app: string; file?: string | null; after: number; error?: string; page?: string; draft?: number };
+export type Sub = { app: string; file?: string | null; after: number; error?: string; page?: string; draft?: number; /** Not shown: another app on screen reads it. */ peek?: boolean };
 /** `page`: the page's version now, when it is not the one the window has. */
 export type Change = { app: string; file: string | null; state?: State; error?: string; page?: string; /** Its page as far as it is written (the agent is at it). */ draft?: string; /** app "box:open": show this. */ open?: { app?: string; file?: string } };
 export type Act = { at: number; who: Who; action: string; args: string; ok: boolean; said?: string; id: number; changed: boolean };
@@ -150,7 +150,7 @@ export type HostOptions = {
   sources?: Record<string, Source>;
   /** The loopback ports for apps' programs (server/apps/process.ts), as many as may run at once; absent: any two. */
   ports?: number[];
-  /** Put a question of Carl's, asked from inside an app, to the agent: what it says when it is done. */
+  /** Put a question of Carl's, asked from inside an app (app "": from the menu, for a new one), to the agent: what it says when it is done. */
   ask?: (q: { app: string; file: string | null; text: string; ui: string; state: string }) => Promise<string>;
   now?: () => number;
   /** Carl's time zone until a page of his says it. */
@@ -169,7 +169,7 @@ export class AppHost {
   private ran = new Map<string, number[]>();
   private waiters = new Set<() => void>();
   /** Per window: the apps it shows, and when it last asked (a window that stopped asking is closed). */
-  private opened = new Map<string, { at: number; subs: string[]; files: (string | null)[]; list: boolean }>();
+  private opened = new Map<string, { at: number; subs: string[]; files: (string | null)[]; peeks: string[]; list: boolean }>();
   private seq = 0;
   private timer: NodeJS.Timeout | null = null;
   tz: string;
@@ -438,8 +438,8 @@ export class AppHost {
   async wait(client: string, subs: Sub[], ms: number): Promise<Change[]> {
     this.clients.get(client)?.();
     const t = Date.now();
-    const mine = subs.filter((s) => !s.app.startsWith("box:")), was = this.opened.get(client)?.subs.join(), subsNow = mine.map((s) => s.app);
-    this.opened.set(client, { at: t, subs: subsNow, files: mine.map((s) => s.file ?? null), list: mine.length < subs.length });
+    const peeks = subs.filter((s) => s.peek).map((s) => s.app), mine = subs.filter((s) => !s.app.startsWith("box:") && !s.peek), was = this.opened.get(client)?.subs.join(), subsNow = mine.map((s) => s.app);
+    this.opened.set(client, { at: t, subs: subsNow, files: mine.map((s) => s.file ?? null), peeks, list: mine.length + peeks.length < subs.length });
     if (was !== subsNow.join()) this.listChanged();
     this.watchDirs();
     let over = false;
@@ -452,7 +452,7 @@ export class AppHost {
           const home = s.app.startsWith("box:") ? s.app : this.home(this.find(s.app), s.file);
           const st = home ? this.state(home) : null;
           if (st && st.v !== s.after) out.push({ ...key, state: st });
-        } catch (e) { if (msg(e) !== s.error) out.push({ ...key, error: msg(e) }); }
+        } catch (e) { if (msg(e) !== s.error && !s.peek) out.push({ ...key, error: msg(e) }); }
         const page = s.page === undefined || s.app.startsWith("box:") ? undefined : this.version(s.app);
         if (page !== undefined && page !== s.page) out.push({ ...key, page });
         const d = this.drafts.get(s.app);
@@ -491,9 +491,10 @@ export class AppHost {
     });
   }
   async ask(word: string, file: string | null, text: string, ui: string): Promise<string> {
-    const l = this.find(word), home = this.home(l, file);
     if (!this.o.ask) throw new Error("no agent can be asked here");
     if (!text.trim()) throw new Error("there is nothing asked");
+    if (!word) return this.o.ask({ app: "", file: null, text, ui, state: "" }); // (a new app)
+    const l = this.find(word), home = this.home(l, file);
     return this.o.ask({ app: l.m!.name, file, text, ui, state: home ? clip(this.state(home).text ?? "", 6000) : "" });
   }
   /** A page while it is written: the windows that show the app draw it as far as it goes. Its file is written whole,
@@ -545,7 +546,7 @@ export class AppHost {
   private dirs = new Map<string, FSWatcher>();
   private watchDirs(): void {
     const want = new Set<string>([APPS_DIR]), sources = new Set<string>();
-    const shown = [...this.opened.values()].filter((o) => Date.now() - o.at < 60_000).flatMap((o) => o.subs.map((app, i) => [app, o.files[i] ?? null] as const));
+    const shown = [...this.opened.values()].filter((o) => Date.now() - o.at < 60_000).flatMap((o) => [...o.subs.map((app, i) => [app, o.files[i] ?? null] as const), ...o.peeks.map((app) => [app, null] as const)]);
     for (const [app, file] of [...shown, ...Object.entries(this.switches).filter(([, s]) => s.on).map(([id]) => [id, null] as const)]) {
       want.add(dirname(norm(app)));
       try { const h = this.home(this.find(app), file); if (h?.includes(":")) sources.add(h); else if (h) want.add(dirname(h)); } catch { /* said to the window */ }
@@ -788,7 +789,7 @@ export class AppHost {
       const dues = (m?.background.clock ?? []).map((c) => this.due.get(`${l.id}|${c.do}`)).filter((x): x is number => !!x), a = this.last(l.id);
       return {
         id: l.id, name: m?.name ?? appName(l.id) ?? l.id, about: m?.about ?? "", ...(m?.icon ? { icon: m.icon } : {}), ...(m?.height ? { height: m.height } : {}), file, opens: m?.opens ?? [],
-        uses: (m?.uses ?? []).map((u) => { try { const o = this.find(u); return { name: o.m!.name, allowed: !!s.uses?.[o.id] }; } catch { return { name: u, allowed: false }; } }),
+        uses: (m?.uses ?? []).map((u) => { try { const o = this.find(u); return { name: o.m!.name, allowed: !!s.uses?.[o.id], ...(s.uses && o.id in s.uses ? {} : { asks: true }) }; } catch { return { name: u, allowed: false }; } }),
         background: { clock: (m?.background.clock ?? []).map(({ every, do: d, about }) => ({ every, do: d, ...(about ? { about: clip(String(about), 100) } : {}) })), follow: m?.background.follow ?? [] },
         on: !!s.on, open: [...this.opened.values()].filter((o) => Date.now() - o.at < 40_000).reduce((n, o) => n + o.subs.filter((x) => x === l.id).length, 0),
         process: prog?.pid ?? (w && !w.gone ? w.pid : null), memoryMB: prog?.mb ?? (w && !w.gone ? treeMB(w.pid) : 0), memoryCap: m?.process?.memoryMB ?? this.cap(l.id, "memoryMB"), perHour: this.cap(l.id, "perHour"), ranHour: hour, asksPerDay: s.asksPerDay ?? 0,

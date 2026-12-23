@@ -32,11 +32,11 @@ test("four answerers at once: every ask is taken once and its own answer comes b
   for (const [i, id] of ids.entries()) assert.match((await end(id)).edit!.newText, new RegExp(`re: ask number ${i}\\b`));
 });
 test("a silent answerer loses the ask, the next one gets it, the late answer is refused", async () => {
-  const { run, send, end } = setup({ lease: 700 }), id = send("x");
+  const { run, send, end } = setup({ lease: 3000 }), id = send("x"); // (longer than a busy box takes to start the next command)
   assert.equal(idOf(await run("dead", ["wait", "2"])), id);
-  assert.equal(idOf(await run("next", ["wait", "5"])), id);
+  assert.equal(idOf(await run("next", ["wait", "15"])), id);
   assert.match(await run("dead", ["insert", id, "1"], "late"), /no longer yours/);
-  await run("next", ["insert", id, "1"], "in time");
+  assert.match(await run("next", ["insert", id, "1"], "in time"), /in the note/);
   assert.match((await end(id)).edit!.newText, /in time/);
 });
 test("a bad edit is told and can be put right; Python answers; stop and nobody end an ask", async () => {
@@ -77,7 +77,7 @@ test("trust is the app's: a made-up link or a dropped guess is refused, the reco
   assert.deepEqual([s.done, s.none, s.error, s.edit], [true, true, null, null]);
 });
 test("code that fails does not land; a lookup that answers a guess is asked once to put it in", async () => {
-  const { dir, asks, run } = setup(), text = "Trip.\n\n```python run\ncar = 180  # guess: whole weekend\n```\n";
+  const { dir, asks, run } = setup(), text = "Trip.\n\n```python run\ncar = 180  # guess: small, whole weekend\n```\n";
   const id = asks.start(join(dir, "B.md"), { note: "B.md", prompt: "car price", doc: { text, from: 0, to: 0 } }).id;
   await run("a", ["wait", "2"]);
   assert.match(await run("a", ["insert", id, "1"], "```python run\nboom\n```"), /its code fails.*NameError/);
@@ -85,4 +85,14 @@ test("code that fails does not land; a lookup that answers a guess is asked once
   const price = "A small car is [$43 a day](https://k.com/x), $129 for three.";
   assert.match(await run("a", ["insert", id, "1"], price), /still guesses: car = 180/);
   assert.match(await run("a", ["insert", id, "1"], price), /in the note/);
+});
+test("a line past the end is the last line; a page opened and left out is asked about once", async () => {
+  const { dir, asks, run } = setup(), id = asks.start(join(dir, "C.md"), { note: "C.md", prompt: "x", doc: { text: "one\ntwo\n", from: 8, to: 8 } }).id;
+  assert.match(await run("a", ["wait", "2"]), /CARET: line 2/);
+  await run("a", ["opened", id, "https://k.com/used", "89"]);
+  await run("a", ["opened", id, "https://m.com/other", "55 a day"]);
+  const says = "A car is [$89](https://k.com/used).";
+  assert.match(await run("a", ["insert", id, "3"], says), /you opened https:\/\/m\.com\/other \(it said: 55 a day\)/);
+  await run("a", ["unused", id, "https://m.com/other", "an average over all companies"]);
+  assert.match(await run("a", ["insert", id, "3"], says), /in the note/);
 });

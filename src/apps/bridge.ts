@@ -16,12 +16,12 @@ export type AppBridgeHost = {
   /** Open a vault file as a click in the file list would, never in place of another tile. */
   open(path: string, o: { as?: string } | null, from: HTMLIFrameElement | null): Promise<unknown>;
   /** The web pages in tiles now, for an app that declares "web". */
-  web?: { tabs(): WebTab[]; on(fn: () => void): () => void; open(url: string, from: HTMLIFrameElement): Promise<void>; close(id: string): void };
+  web?: { tabs(): WebTab[]; on(fn: () => void): () => void; open(url: string, from: HTMLIFrameElement): Promise<void>; close(id: string): void; act(id: string, what: "back" | "forward" | "reload" | "read"): Promise<unknown> };
 };
 export type WebTab = { id: string; url: string; title: string };
 /** What the window itself follows (the file list, the dot on a row): the box's own list of apps. */
 type Follow = { v: number; fn: (state: any) => void };
-type Live = { page: string; file: string | null; where: string; v: number; error?: string; off: () => void; home?: string | null; win: Window; source: string | null; at: string; again: () => void; draft: number };
+type Live = { page: string; file: string | null; where: string; v: number; error?: string; off: () => void; home?: string | null; win: Window; source: string | null; at: string; again: () => void; draft: number; /** The other apps it reads on screen, each at the version it last heard of. */ sees: Map<string, number>; may?: string };
 
 const follows = new Set<Follow>();
 let kick = () => {};
@@ -57,6 +57,7 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
       sweep();
       if (!live.size && !follows.size) return void call("leave", { client }).catch(() => {});
       const subs: Record<string, unknown>[] = [...live.values()].map((l) => ({ app: l.page, file: l.file, after: l.v, page: l.at, draft: l.draft, ...(l.error ? { error: l.error } : {}) }));
+      for (const l of live.values()) for (const [app, after] of l.sees) subs.push({ app, file: null, after, peek: true });
       for (const w of follows) subs.push({ app: "box:apps", file: null, after: w.v });
       try {
         const t0 = Date.now(), { changes } = await call("wait", { client, subs, ms: 20_000 });
@@ -67,6 +68,12 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
         if (!changes.length && Date.now() - t0 < 1000) await new Promise((r) => setTimeout(r, 1000));
         for (const c of changes) if (c.open) void host.open(c.open.app ? `app:${c.open.app}` : c.open.file, null, null).catch(() => {});
         for (const c of changes) if (c.app === "box:apps" && c.state) for (const w of follows) if (w.v !== c.state.v) (w.v = c.state.v), w.fn(JSON.parse(c.state.text));
+        // What an app may read of another one changed (Carl's yes), or the other one did: it asks for it again.
+        for (const c of changes) if (c.app === "box:apps" && c.state) for (const a of (JSON.parse(c.state.text).apps ?? []) as { id: string; uses?: unknown }[]) for (const [f, l] of live) {
+          const may = JSON.stringify(a.uses ?? []);
+          if (l.page === a.id && l.may !== may) (l.may !== undefined && send(f, { ev: "used" })), (l.may = may);
+        }
+        for (const c of changes) if (c.state) for (const [f, l] of live) for (const [name, v] of l.sees) if (c.app === name && c.state.v !== v) l.sees.set(name, c.state.v), send(f, { ev: "used", app: name });
         for (const c of changes) for (const [f, l] of live) {
           if (l.page !== c.app || (l.file ?? null) !== (c.file ?? null)) continue;
           if (c.draft !== undefined) {
@@ -92,7 +99,7 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
     const page = f.getAttribute(APP_ATTR) ?? "", given = f.getAttribute(APP_FILE_ATTR), w = f.contentWindow!;
     if (live.get(f)?.win === w) return;
     live.get(f)?.off();
-    const l: Live = { page, file: given, where: f.getAttribute(APP_WHERE_ATTR) ?? "tile", v: -1, win: w, source: null, at: "", again: () => {}, draft: 0, off: () => {} };
+    const l: Live = { page, file: given, where: f.getAttribute(APP_WHERE_ATTR) ?? "tile", v: -1, win: w, source: null, at: "", again: () => {}, draft: 0, sees: new Map(), off: () => {} };
     const src = async () => {
       const t = await text(page);
       if (t !== null && t !== l.source && live.get(f) === l) (l.source = t), send(f, { ev: "source", source: t });
@@ -134,6 +141,12 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
           if (r.state && typeof m.of !== "string") l.v = Math.max(l.v, r.state.v);
           return r;
         }));
+      // It shows something of another app: told whenever that one changes (what it may read is the box's to say, each time).
+      case "sees": {
+        const name = String(m.of), on = l.sees.has(name);
+        if (!on && l.sees.size < 8) (l.sees.set(name, -1), void poll());
+        return;
+      }
       case "undo": return answer(call("undo", { ...at, id: m.undo, who: "carl" }));
       case "ui":
         if (typeof m.ui === "string" && m.ui.length <= 60_000) try { localStorage.setItem(uiKey(l), m.ui); } catch { /* full */ }
@@ -145,6 +158,8 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
       // a key of Carl's.
       case "web":
         if (!host.web || !surfs(l)) return answer(Promise.reject(new Error("this app does not say it opens web pages")));
+        // (these name no address, so they carry nothing out: the agent's own steps come this way, by the app's state)
+        if (/^(back|forward|reload|read)$/.test(String(m.do))) return answer(host.web.act(String(m.tile), m.do));
         if (!win.navigator.userActivation?.isActive) return answer(Promise.reject(new Error("that takes a click of Carl's")));
         if (m.do === "close") return answer(Promise.resolve(host.web.close(String(m.tile))));
         return answer(/^https?:\/\/[^\s]+$/i.test(String(m.url)) ? host.web.open(String(m.url), f) : Promise.reject(new Error("that is not a web address")));

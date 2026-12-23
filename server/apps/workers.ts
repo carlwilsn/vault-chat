@@ -21,9 +21,14 @@ export type VillageWorker = {
 };
 export type WorkersOptions = { configDir: string; threads: string; events: string[]; ships: string; only?: string[]; /** Tests and the made-up set: the sessions that run. */ alive?: string[]; now?: () => number };
 
-const HOURS = 3 * 3_600_000;
+const HOURS = 3 * 3_600_000, CUT = 4 * HOURS; // how long an ended one is told of; one that was cut off, longer: someone has to say what becomes of it
 const span = (ms: number) => { const m = Math.round(ms / 60_000); return m < 1 ? "under a minute" : m < 90 ? `${m} min` : `${Math.round(m / 60)} hours`; };
 const name = (p: unknown) => String(p ?? "").split("/").slice(-2).join("/");
+/** A command nobody described, by what it plainly runs. */
+const SHELL: [RegExp, string][] = [[/\bgit (commit|push|merge|rebase|cherry-pick)\b/, "Saving its work in git"], [/\b(vitest|pytest|jest|node --test|npm (run )?test)\b/, "Running tests"], [/\b(chromium|playwright|bench\/run\.sh|film|look\.ts)\b/, "Trying it in a browser"], [/\btsc\b/, "Checking the types"],
+  [/\b(npm|pnpm|pip|uv) (i|ci|install|add)\b/, "Installing packages"], [/\bffmpeg\b/, "Cutting video"], [/\b(npm run build|vite build|build\.mjs)\b/, "Building"], [/\buntil\b|\bsleep \d|\bwait\b/, "Waiting for something of its own"],
+  [/<<\s*['"]?\w+|\bsed -i|\btee\b/, "Changing files"], [/^\s*(cd [^;&]+[;&]+\s*)?(cat|sed -n|grep|rg|ls|head|tail|find|git (log|diff|show|status))\b/, "Reading files"]];
+const shell = (c: string) => SHELL.find(([re]) => re.test(c))?.[1] ?? "Running a command";
 /** A step in plain words: what the agent wrote about its command, else what the tool does. */
 function step(tool: string, input: any): string {
   const said = typeof input?.description === "string" ? input.description.trim() : "";
@@ -36,7 +41,7 @@ function step(tool: string, input: any): string {
   if (/RecordUI$/.test(tool)) return "Trying the page in a browser";
   if (/Screen$/.test(tool)) return "Looking at the laptop's screen";
   if (/ScheduleWake$/.test(tool)) return "Setting itself a reminder";
-  if (tool === "Bash") return "Running a command";
+  if (tool === "Bash") return shell(String(input?.command ?? ""));
   return `Using ${tool.replace(/^mcp__\w+?__/, "")}`;
 }
 
@@ -149,7 +154,8 @@ export class Workers {
           if (!id) continue;
           const file = join(dir, f);
           try {
-            if (now - statSync(file).mtimeMs > HOURS) continue;
+            const old = now - statSync(file).mtimeMs;
+            if (old > CUT) continue;
             const { facts, doing, asked } = this.transcript(file), chat = this.chat(session), seen = this.notice(join(root, proj, `${session}.jsonl`)).get(id) ?? null, up = alive.has(session);
             let title = id, over = false;
             try { const m = JSON.parse(readFileSync(file.replace(/\.jsonl$/, ".meta.json"), "utf8")); title = String(m.description ?? id); over = m.finished === true; } catch { /* no meta */ }
@@ -169,6 +175,7 @@ export class Workers {
               says = facts.pending ? `Nothing has moved for ${span(quiet)}: one step has not come back` : facts.inferring ? `Nothing has moved for ${span(quiet)}: the model has not answered` : `Nothing has moved for ${span(quiet)}, and it has not reported`;
             } else if (facts.pending && now - facts.pending.at > 60_000) (state = "waiting"), (says = `Waiting ${span(now - facts.pending.at)} for a step to come back`);
             else says = facts.pending || !facts.inferring ? "At work" : "Thinking";
+            if (old > HOURS && state !== "cutoff") continue;
             rows.push({ id, title, place: chat?.place ?? "main", chat: chat?.title ?? "", state, says, doing: state === "working" && facts.inferring && !facts.pending ? `Thinking, after: ${doing.charAt(0).toLowerCase()}${doing.slice(1)}` : doing, said: facts.lastSaid, startedAt: facts.startedAt, lastAt: facts.lastAt, steps: facts.toolCalls, files: facts.files.length, sure, asked, quietAt: facts.lastAt });
           } catch { /* a file that vanished: not there */ }
         }

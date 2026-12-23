@@ -68,33 +68,60 @@ const CLASH = /\]\((https?:\/\/[^\s"]+)\s+"disagrees"\)/g;
 /** Sources marked as disagreeing that the new text leaves out. */
 export const lostClashes = (was: string, now: string): string[] => { const left = new Set(linksIn(now)); return [...was.matchAll(CLASH)].map((m) => urlKey(m[1]!)).filter((u) => !left.has(u)); };
 const words = (s: string) => new Set((s.toLowerCase().match(/[a-z]{3,}/g) ?? []).filter((w) => !/^(?:the|and|for|per|one|with|each|both|from|about|included|whole|total|cost|price|guess|night|nights|day|days|week|month|year)$/.test(w)).map((w) => w.replace(/s$/, "")));
-/** Guesses in the code that a sourced number in the new text may answer, and the text leaves standing. */
+/** Guesses in the code that a sourced number in the new text surely speaks of (its name and one more of its words, on such a
+ *  line), and the text leaves standing. */
 export function answered(now: string, codes: string[]): string[] {
-  const lines = now.replace(FENCED, "").split("\n").filter((l) => /https?:/.test(l) && /\d/.test(l.replace(/\(https?:[^)]*\)/g, ""))), said = words(now.replace(/\(https?:[^)]*\)/g, "").replace(FENCED, ""));
+  const lines = now.replace(FENCED, "").split("\n").filter((l) => /https?:/.test(l) && /\d/.test(l.replace(/\(https?:[^)]*\)/g, ""))), near = words(lines.join(" ").replace(/\(https?:[^)]*\)/g, ""));
   if (!lines.length) return [];
-  return [...setNumbers(codes)].filter(([n, v]) => v.guess && !new RegExp(`^${n}\\s*=`, "m").test(codesOf(now)) && !now.includes(`{{${n}`) && [...words(n.replace(/_/g, " "))].some((w) => said.has(w))).map(([n, v]) => `${n} = ${v.value}${v.why ? ` (${v.why})` : ""}`);
+  return [...setNumbers(codes)].filter(([n, v]) => v.guess && !new RegExp(`^${n}\\s*=`, "m").test(codesOf(now)) && !now.includes(`{{${n}`) && [...words(n.replace(/_/g, " "))].some((w) => near.has(w)) && [...words(`${n.replace(/_/g, " ")} ${v.why}`)].filter((w) => near.has(w)).length >= 2).map(([n, v]) => `${n} = ${v.value}${v.why ? ` (${v.why})` : ""}`);
 }
 
-/** The guesses each block's results stand on: its own, and those of names made above from a guess. Read line by line, so a
- *  name set to something else later still counts: it may name one too many, never one that is not on the page. */
-export function guessesOf(codes: string[]): string[][] {
-  const from = new Map<string, Set<string>>();
-  return codes.map((code) => {
+/** Statements, each on one line: brackets closed, comments kept apart (a guess is said in one). */
+function statements(code: string): { text: string; guess: boolean }[] {
+  const out: { text: string; guess: boolean }[] = [];
+  let text = "", deep = 0, guess = false;
+  for (const l of code.split("\n")) {
+    // (what an f-string works out is code: its words stay, the other strings go)
+    const t = l.replace(/\bf(["'])((?:\\.|(?!\1).)*)\1/g, (_m, _q, b: string) => ` ${[...b.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]!.replace(/:[^:]*$/, "")).join(" ")} `).replace(/(["'])(?:\\.|(?!\1).)*\1/g, " ").replace(/#.*/, "");
+    if (!deep) guess = HASH.test(l);
+    text += (deep ? " " : "") + t;
+    deep = Math.max(0, deep + (t.match(/[([{]/g)?.length ?? 0) - (t.match(/[)\]}]/g)?.length ?? 0));
+    if (!deep) out.push({ text, guess }), (text = "");
+  }
+  if (text) out.push({ text, guess });
+  return out;
+}
+/** The guesses each block's results stand on, and each name's and each shared value's: its own, and those of names made
+ *  above from a guess. Read, not run: a name set to something else later still counts, so it may name one too many. */
+function stand(codes: string[]): { blocks: string[][]; names: Map<string, Set<string>> } {
+  const from = new Map<string, Set<string>>(), shared = new Map<string, Set<string>>();
+  const in_ = (t: string) => { const all = new Set<string>(); for (const w of t.match(/[A-Za-z_]\w*/g) ?? []) for (const g of from.get(w) ?? []) all.add(g); return all; };
+  const blocks = codes.map((code) => {
     const here = new Set<string>();
-    const made = new Map(guessedNames(code).map((g) => [g.line, true]));
-    for (const l of code.split("\n")) {
-      const text = l.replace(/(["'])(?:\\.|(?!\1).)*\1/g, "").replace(/#.*/, ""), all = new Set<string>();
-      for (const w of text.match(/[A-Za-z_]\w*/g) ?? []) for (const g of from.get(w) ?? []) all.add(g);
+    for (const { text, guess } of statements(code)) {
       const left = /^\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*[-+*/]?=(?!=)/.exec(text)?.[1]?.split(",").map((x) => x.trim()) ?? [];
-      if (made.has(l)) for (const n of left) from.set(n, new Set([n])), here.add(n);
+      const loop = /^\s*for\s+(.+?)\s+in\s+(.+)$/.exec(text), all = in_(text);
+      if (guess && left.length) for (const n of left) from.set(n, new Set([n])), here.add(n);
       else {
         for (const g of all) here.add(g);
-        if (all.size) for (const n of left) from.set(n, new Set([...(from.get(n) ?? []), ...all]));
+        const to = loop ? loop[1]!.match(/[A-Za-z_]\w*/g) ?? [] : left;
+        if (all.size) for (const n of to) from.set(n, new Set([...(from.get(n) ?? []), ...all]));
+        const sh = /\bshare\s*\((.*)\)/s.exec(text)?.[1];
+        if (sh) {
+          let deep = 0, part = "";
+          const parts: string[] = [];
+          for (const c of sh) { if (/[([{]/.test(c)) deep++; if (/[)\]}]/.test(c)) deep--; if (c === "," && !deep) parts.push(part), (part = ""); else part += c; }
+          for (const p of [...parts, part]) { const m = /^\s*([A-Za-z_]\w*)\s*=(.*)$/s.exec(p); if (m) shared.set(m[1]!, in_(m[2]!)); }
+        }
       }
     }
     return [...here];
   });
+  return { blocks, names: new Map([...from, ...shared]) };
 }
+export const guessesOf = (codes: string[]): string[][] => stand(codes).blocks;
+/** What the value of this name stands on: none, itself (a guess), or others (an estimate). */
+export const guessesUnder = (name: string, codes: string[]): string[] => [...(stand(codes).names.get(name) ?? [])];
 
 /** The numbers a result says, as it says them. */
 export const numbersIn = (texts: string[]): string[] => [...new Set(texts.flatMap((t) => [...t.matchAll(NUM)].map((m) => bare(m[0]))))];
@@ -121,4 +148,10 @@ export function unheld(said: string, vals: Record<string, unknown> | null): stri
     else if (typeof v === "number" ? v !== Number(want) : String(v) !== want) off.push(`${m[1]} is ${v} now, not ${want}`);
   }
   return off.length ? off.join(", ") : null;
+}
+
+/** Lines new in an edit that say nothing was found, which no search on this note had a word of: nobody looked. */
+export function unsearched(was: string, now: string, searches: string[]): string[] {
+  const words = (s: string) => new Set(s.toLowerCase().match(/[a-z]{4,}/g) ?? []), plain = words("figure number found find nothing could with from data source that this there about line looked have been"), asked = searches.map(words);
+  return now.split("\n").filter((l) => /\b(?:no|nothing|none)\b[^.|\n]{0,40}\bfound\b|\bfound\s+(?:no|nothing|none)\b|\b(?:could\s*n[o']t|can\s*n[o']t|didn't|did not)\s+find\b|\bnot\s+found\b/i.test(l) && !was.includes(l.trim()) && ![...words(l)].some((w) => !plain.has(w) && asked.some((q) => q.has(w)))).map((l) => l.trim().slice(0, 160));
 }

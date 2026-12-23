@@ -32,6 +32,7 @@ view((s, ui) => html`<h1>Today</h1><p class="n">${s.days[day()] ?? 0}</p>
 - `set="${{ tab: "all" }}"` changes `ui`, this view's own memory, read as `ui.tab`; null forgets.
 - `<ul sort="move">` drag to reorder: does `move {id: key, to}`. `<div pop="#anchor" close="${{ edit: null }}">` a small panel beside something.
 - `app.do(name, args)`, `app.undo()`, `app.open("app:Calendar")`, `app.ask("…")` (puts a question to the agent), `app.bytes("file")`, `app.where` ("tile" or "note").
+- `see("Calendar", "list", {from, to})`: what another app's reading action says, right in the view; undefined until it is there or while Carl has not allowed it; drawn again whenever that app changes. Keep the arguments steady (`midnight()`, not `Date.now()`). Needs `uses`. The line that asks Carl for his yes is the app's frame's, not yours.
 - `on("click", ".x", (el, e) => …)`, `drag(".x", {start, move, end, click})`, `keys({ n: () => … })`, `every(ms, fn)`, `frame((dt) => …)` for drawing, `after(fn)` after each render, `say("text")`. An element with `keep` is left alone by rendering (a canvas).
 - `"fill": true` in the declaration: `#app` is the tile's height, for a canvas or panes of its own.
 

@@ -34,6 +34,7 @@ import { changedRev, onFileChanged, useChangedFiles } from "./changedFiles";
 
 const hideDeco = Decoration.replace({});
 
+let values: typeof import("./livenote/values") | null = null;
 /** A rendered fragment of markdown (a table, an HTML block), through the viewer's pipeline. Block quote / list
  *  prefixes on its lines go first. */
 class RenderedBlockWidget extends WidgetType {
@@ -62,7 +63,8 @@ class RenderedBlockWidget extends WidgetType {
     if (this.kind === "table") wrap.querySelectorAll("table").forEach((t) => t.classList.add("cm-table"));
     const fill = (n: number) => { // (a page just opened is drawn before the editor knows whose it is)
       const f = view.state.field(currentFileField, false);
-      if (f) void import("./livenote/values").then((m) => { if (!this.gone) this.end = m.fillMarks(wrap, f); }); // (the store with it: not for a headless read of this file)
+      if (f && values) this.end = values.fillMarks(wrap, f); // at once: its raw {{words}} are never seen
+      else if (f) void import("./livenote/values").then((m) => { values = m; if (!this.gone) this.end = m.fillMarks(wrap, f); }); // (the store with it: not for a headless read of this file)
       else if (n) { const t = setTimeout(() => fill(n - 1), 50); this.end = () => clearTimeout(t); }
     };
     fill(20);
