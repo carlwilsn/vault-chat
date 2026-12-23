@@ -3316,7 +3316,7 @@ export class Engine {
   }
 
   /** Show's dev servers: a loopback port one of this vault's running jobs listens on → its tailnet origin. */
-  private devUrl(port: number): Promise<{ origin: string } | { error: string }> {
+  devUrl(port: number): Promise<{ origin: string } | { error: string; down?: boolean }> {
     const jobs = new Set(readJobs(this.d.jobEnv).filter((j) => j.state === "running").map((j) => j.id));
     return this.devs().url(port, jobs);
   }

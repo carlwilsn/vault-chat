@@ -97,6 +97,8 @@ export type SyncScript = {
   /** Box-mode chat (src/boxChat.ts): the conversations the box serves and a
    *  script of what happens next, one step per boxNext() (a scenario step). */
   boxChat?: BoxChatScript;
+  /** Where the box's dev servers are reached (server/http.ts /api/v2/dev-url); left out: nothing runs there. */
+  devOrigin?: string;
 };
 
 /** A fake box. `keys` is what the laptop pushed to it (fake values; the
@@ -797,6 +799,10 @@ export const hostCommands: Record<string, (a: Record<string, any>) => unknown> =
         if (box.picture(conv)) box.note(conv, changeLineId("auto", sig.plugin, v), { kind: "notice", text: autoUndoText(what, plainWhy(sig.reason ?? "")), level: "error", change: { plugin: sig.plugin, version: v } });
       }
       return { status: 200, body: JSON.stringify({ ok: true, seq: rec.seq }) };
+    }
+    if (path === "/api/v2/dev-url") {
+      const at = new URL(String(b.url)), up = cfg.sync?.devOrigin;
+      return { status: 200, body: JSON.stringify(up ? { url: up + at.pathname + at.search } : { error: `nothing that StartJob started listens on port ${at.port}`, down: true }) };
     }
     if (path === "/api/v2/changes/undo-last") {
       // The shell's Undo (server/changeNotices.ts undoLast): the newest applied change switches back.

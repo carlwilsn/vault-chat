@@ -82,6 +82,7 @@ export const SHORTCUTS = [
     files: [
       "src/fileChip.tsx",
       "src/LinkChoice.tsx",
+      "src/AppsFoot.tsx",
       "src/App.tsx",
       "src/ChatsPanel.tsx",
       "src/plugins/chats/ChatsList.tsx",

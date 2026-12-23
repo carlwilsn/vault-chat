@@ -50,6 +50,7 @@ export const COVERAGE: Record<string, Coverage> = {
   "src/ClaudeCodeSignIn.tsx": { none: "the Claude sign-in flow: it handles a credential, kept out of the agent's reach on purpose (its controls are exempt with that reason)" },
   "src/CodeView.tsx": { state: ["app/viewer"] },
   "src/ComposerPanel.tsx": { state: ["app/composer"] },
+  "src/AppsFoot.tsx": { state: ["app/filetree"] },
   "src/FileTree.tsx": { state: ["app/filetree"] },
   "src/FullscreenChat.tsx": { state: ["app/chat"] },
   "src/HtmlView.tsx": { state: ["app/viewer", "page"] },

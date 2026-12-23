@@ -450,6 +450,7 @@ async function main(): Promise<void> {
           models: () => (engine.engine && engine.models ? engine.models() : []),
           defaultModel: () => engineModel(),
           defaultEffort: () => engineEffort(),
+          devUrl: async (v, port) => (await engineOf(v)).devUrl(port),
           chatModel: async (v, convId, body) => (await engineOf(v)).setChatModel(convId, body),
           message: async (v, b, viewerRoot) => (await engineOf(v)).message(b, viewerRoot),
           answer: async (v, b) => (await engineOf(v)).answerRoute(b),

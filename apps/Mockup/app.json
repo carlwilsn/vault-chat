@@ -1,0 +1,5 @@
+{
+  "about": "vault-chat's own mockup, live from the box, to try changes in.",
+  "url": "http://localhost:18941/after/?scenario=disk&base=disk&tree=1&file=Home.md&mode=edit",
+  "icon": "M3 5h18v14H3zM3 9h18M9 9v10"
+}

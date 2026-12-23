@@ -295,7 +295,7 @@ describe("which ports", () => {
       // The server's own port, even were a job to listen there.
       expect(await d.url(8848, new Set(["sneaky-1"]))).toMatchObject({ error: expect.stringMatching(/server's own/) });
       // The key store, ssh, anything not started by StartJob.
-      for (const p of [9000, 22, 7420]) expect(await d.url(p, new Set(["vite-abc123"]))).toMatchObject({ error: expect.stringMatching(/StartJob/) });
+      for (const p of [9000, 22, 7420]) expect(await d.url(p, new Set(["vite-abc123"]))).toMatchObject({ down: true, error: expect.stringMatching(/StartJob/) });
       // Another vault's job.
       expect(await d.url(5173, new Set(["other-job"]))).toMatchObject({ error: expect.stringMatching(/not this vault's/) });
       expect(await d.url(0, new Set())).toMatchObject({ error: expect.any(String) });

@@ -429,11 +429,11 @@ export class DevProxies {
   }
 
   /** The origin Carl's devices reach `port` on, or why not. `jobs`: the ids of this vault's jobs (another vault's are not its). */
-  async url(port: number, jobs: Set<string>): Promise<{ origin: string; job: string } | { error: string }> {
+  async url(port: number, jobs: Set<string>): Promise<{ origin: string; job: string } | { error: string; /** nothing of a job's runs there */ down?: boolean }> {
     if (!Number.isInteger(port) || port < 1 || port > 65535) return { error: `${port} is not a port` };
     if ((this.d.refuse ?? []).includes(port)) return { error: `port ${port} is this server's own (or the voice pipeline's): never proxied` };
     const owner = this.ports().get(port);
-    if (!owner) return { error: `nothing that StartJob started listens on port ${port} on the box (only a dev server you started with StartJob is proxied — never the server itself, the key store or another service). Start it with StartJob (e.g. "npm run dev"), wait until its log says it is ready, then Show it again.` };
+    if (!owner) return { down: true, error: `nothing that StartJob started listens on port ${port} on the box (only a dev server you started with StartJob is proxied — never the server itself, the key store or another service). Start it with StartJob (e.g. "npm run dev"), wait until its log says it is ready, then Show it again.` };
     if (!jobs.has(owner.job)) return { error: `port ${port} belongs to job ${owner.job}, which is not this vault's` };
     const have = this.open.get(port);
     if (have && have.job === owner.job) return { origin: have.origin, job: owner.job };

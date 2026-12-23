@@ -124,10 +124,10 @@ test("mounted through the host, it draws the tree (folders closed) and declares 
   assert.deepEqual(rowPaths(host), ["Physics", "Real", "draft.md"]);
   const d = listOffers().find((p) => p.id === "app/filetree")!;
   assert.ok(d, "listed while it runs");
-  assert.deepEqual(d.state.map((s) => s.name), ["root", "expanded", "selected", "filter", "hidden", "laptop", "rows"]);
+  assert.deepEqual(d.state.map((s) => s.name), ["root", "expanded", "selected", "filter", "hidden", "apps", "laptop", "rows"]);
   assert.deepEqual(
     d.actions.map((a) => a.name),
-    ["open", "reveal", "expand", "collapse", "select", "create", "rename", "move", "delete", "hide", "unhide", "setFilter", "upload", "laptopList", "laptopRead", "laptopWrite", "copyToLaptop", "refresh"],
+    ["open", "openApp", "reveal", "expand", "collapse", "select", "create", "rename", "move", "delete", "hide", "unhide", "setFilter", "upload", "laptopList", "laptopRead", "laptopWrite", "copyToLaptop", "refresh"],
   );
   assert.deepEqual(d.events.map((e) => e.name), ["opened", "created", "renamed", "moved", "deleted", "hidden", "unhidden", "selected", "uploaded", "laptopRead", "laptopWritten", "copiedToLaptop", "stateChanged"]);
 });

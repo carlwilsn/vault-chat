@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, type FileEntry } from "./store";
+import { loadApps } from "./apps";
 import { prepareVaultProjects } from "./projects";
 import { refreshOpenFiles } from "./liveReload";
 import { afterVaultReady, bootMark } from "./bootTiming";
@@ -16,6 +17,7 @@ let lastFileTreeSig = "";
 async function refreshFileTreeIfChanged(vault: string): Promise<void> {
   // Only touch the tree for the vault that's actually open.
   if (useStore.getState().vaultPath !== vault) return;
+  void loadApps(); // (.apps is not in the list below)
   try {
     const listed = await invoke<FileEntry[]>("list_markdown_files", { vault });
     const sig = listed

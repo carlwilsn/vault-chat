@@ -6,6 +6,8 @@ import { openTerminal } from "./terminal";
 import type { FileEntry } from "./store";
 import "allotment/dist/style.css";
 import { FileTree } from "./FileTree";
+import { AppsFoot } from "./AppsFoot";
+import { followApps } from "./apps";
 import { MarkdownArea } from "./MarkdownArea";
 import { Titlebar } from "./Titlebar";
 import { AutoHideTitlebar } from "./AutoHideTitlebar";
@@ -99,6 +101,7 @@ export default function App() {
 
   // The shared context stream: the file open, the PDF page, selections and captures (src/activity.ts).
   useEffect(() => startActivityWatch(), []);
+  useEffect(() => followApps(), []);
   // The live shared context plugins and the agent read (src/sharedContext.ts): its publisher runs only while one listens.
   useEffect(() => bindContextSource(), []);
   // A start opens with an empty viewer; the layout earlier builds saved is cleared (src/paneLayout.ts).
@@ -745,7 +748,10 @@ export default function App() {
           }}
         >
           <Allotment.Pane preferredSize={Math.min(fitWidth, panelMax)} minSize={narrow ? 120 : 160} maxSize={leftMax} visible={!leftCollapsed}>
-            <FileTree />
+            <div className="flex h-full flex-col">
+              <div className="min-h-0 flex-1"><FileTree /></div>
+              <AppsFoot />
+            </div>
           </Allotment.Pane>
           {/* The tiles: low enough that Files + tiles + Chats fit a narrow window side by side (the strip scrolls). */}
           <Allotment.Pane minSize={tilesGone ? 0 : 200} priority={LayoutPriority.High}>
