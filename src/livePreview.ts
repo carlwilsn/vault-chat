@@ -26,6 +26,7 @@ import { localPathFromUrl, safeUrl } from "./mdPipeline";
 import { markdownHtml } from "./mdHtml";
 import { isHtmlSrc } from "./inlineHtml";
 import { isLiving, noteStyle, placeOf, type Place } from "./livenote/blocks";
+import { canSit, guestOf, heightOf, pageGuest, pageKey, sit, stand, type Drawn } from "./livenote/guests";
 import { applyPlace, beside } from "./livenote/place";
 import { drawFence, fenceOf, languageOf, wrapFence, type Fence } from "./codeBlocks";
 import { changedRev, onFileChanged, useChangedFiles } from "./changedFiles";
@@ -283,9 +284,7 @@ export const embedFacet = Facet.define<(src: string, alt: string, title: string 
 /** A vault .html in image syntax: the live page a chat shows (InlineHtmlFrame's NotePageEmbed, a React root of its own
  *  in the widget). eq() keeps one frame across rebuilds (typing elsewhere, a cursor move), so the page keeps its state;
  *  its own clicks and keys stay its own (ignoreEvent). */
-const pageRoots = new WeakMap<HTMLElement, { unmount(): void; show?(path: string, alt?: string, sizeHint?: string): void }>();
-/** How tall a page last stood, by its address: drawn again (scrolled back to), it takes that room at once. */
-const pageHeights = new Map<string, number>();
+const pageRoots = new WeakMap<HTMLElement, Drawn>();
 class PageWidget extends WidgetType {
   constructor(
     readonly path: string,
@@ -299,39 +298,30 @@ class PageWidget extends WidgetType {
     return other.path === this.path && other.alt === this.alt && other.sizeHint === this.sizeHint && samePlace(other.place, this.place);
   }
   get estimatedHeight() {
-    return beside(this.place) ? 0 : pageHeights.get(this.path) ?? -1;
+    return beside(this.place) ? 0 : heightOf(pageKey(this.path)) ?? -1;
   }
   /** Another size, label or place of the same page: the page itself stays as it is. */
   updateDOM(wrap: HTMLElement, _view: EditorView, from: WidgetType) {
-    const root = pageRoots.get(wrap);
+    const root = pageRoots.get(wrap) ?? guestOf(wrap);
     if (!root?.show || !(from instanceof PageWidget) || from.path !== this.path) return false;
     applyPlace(wrap, this.place);
-    root.show(this.path, this.alt, this.sizeHint);
+    root.show(this.alt, this.sizeHint);
     return true;
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const wrap = document.createElement("span");
     wrap.className = "cm-page-widget";
-    const stood = pageHeights.get(this.path);
-    if (stood) wrap.style.minHeight = `${stood}px`;
-    wrap.style.display = "block";
     applyPlace(wrap, this.place);
-    wrap.style.whiteSpace = "normal";
-    let gone = false;
-    pageRoots.set(wrap, { unmount: () => void (gone = true) });
-    // Loaded when drawn: the headless tests of this file never pull in React and the app.
-    void import("./InlineHtmlFrame").then(({ mountNotePage }) => {
-      if (!gone) pageRoots.set(wrap, mountNotePage(wrap, this.path, this.alt, this.sizeHint));
-      setTimeout(() => (wrap.style.minHeight = ""), 300);
-    });
+    if (canSit()) {
+      wrap.classList.add("cm-ln-seat");
+      sit(view, wrap, pageKey(this.path), 60, pageGuest(this.path, this.alt, this.sizeHint), (d) => d.show?.(this.alt, this.sizeHint));
+    } else pageRoots.set(wrap, pageGuest(this.path, this.alt, this.sizeHint)(wrap));
     return wrap;
   }
   destroy(dom: HTMLElement) {
-    const root = pageRoots.get(dom);
-    if (dom.offsetHeight > 40) pageHeights.set(this.path, dom.offsetHeight);
+    if (dom.classList.contains("cm-ln-seat")) return stand(dom);
+    pageRoots.get(dom)?.end();
     pageRoots.delete(dom);
-    // Not inside CodeMirror's own update (React warns on a synchronous unmount during a render it did not start).
-    queueMicrotask(() => root?.unmount());
   }
   ignoreEvent() {
     return true;

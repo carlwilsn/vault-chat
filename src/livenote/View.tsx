@@ -4,7 +4,8 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ComponentType, type ReactNode } from "react";
 import { shortcutHint } from "../shortcuts";
 import { isNote, isVc, noteStyle, placeOf, pythonBlocks, type Place } from "./blocks";
-import { embedKind, mountEmbed } from "./embeds";
+import { embedGuest, embedKind, guestKey, isAlive, mountEmbed } from "./embeds";
+import { canSit, lodge } from "./guests";
 import { applyPlace } from "./place";
 import { mountControls, mountResult } from "./resultView";
 import { holdSession, type NoteSession } from "./session";
@@ -100,11 +101,18 @@ function Placed({ place, children }: { place: Place | null; children: ReactNode 
 }
 function Embed({ file, src, alt, title }: { file: string; src: string; alt?: string; title?: string }) {
   const ref = useRef<HTMLSpanElement | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!ref.current) return;
+    const o = { src, alt: alt ?? "", title, file };
     const host = document.createElement("span"); // React keeps its own node; the embed owns this one
     ref.current.append(host);
-    const end = mountEmbed(host, { src, alt: alt ?? "", title, file });
+    if (canSit() && isAlive(embedKind(src))) {
+      host.className = "cm-page-widget";
+      applyPlace(host, placeOf(title));
+      const out = lodge(host, guestKey(o), embedGuest(o), (d) => d.show?.(o.alt, title));
+      return () => (out(), host.remove());
+    }
+    const end = mountEmbed(host, o);
     return () => (end(), host.remove());
   }, [src, alt, title, file]);
   return <span ref={ref} className="ln-embed-slot not-prose" />;

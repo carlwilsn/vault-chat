@@ -1,3 +1,4 @@
+import { leave } from "./livenote/guests";
 import { setCaret, registerEditor } from "./editorState";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EditorSelection, EditorState, Transaction, type ChangeDesc } from "@codemirror/state";
@@ -490,6 +491,7 @@ export function LiveEditor({
   }, [extensions]);
   useLayoutEffect(
     () => () => {
+      if (viewRef.current) leave(viewRef.current); // (while it is still in the page)
       const view = viewRef.current;
       if (view && currentFileRef.current) leaveEditor(currentFileRef.current, view, KEEP); // (still on the page here)
     },
