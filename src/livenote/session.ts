@@ -44,6 +44,7 @@ export class NoteSession {
   close(): void {
     for (const f of [...this.offs, ...this.near]) f();
     clearTimeout(this.namesTimer);
+    clearTimeout(this.again);
   }
   private tell(): void {
     for (const f of [...this.subs]) f();
@@ -51,7 +52,8 @@ export class NoteSession {
 
   /** The note's blocks as they are now (typing, an agent's edit). What shows them hears of it just after (`rows` is right
    *  at once): the editor calls this in the middle of its own update, when nothing may be measured. */
-  setCodes(codes: string[]): void {
+  setCodes(codes: string[], live: boolean[] = []): void {
+    this.keep = live;
     if (codes.length === this.codes.length && codes.every((c, i) => c === this.codes[i])) return;
     this.codes = codes;
     this.build(false);
@@ -85,7 +87,8 @@ export class NoteSession {
     if (same) return;
     for (const f of this.near.splice(0)) f();
     const vault = norm(useStore.getState().vaultPath ?? "");
-    for (const n of [...r.uses, ...r.usedBy]) for (const f of ["shared.json", "results.jsonl"]) this.near.push(onFileChanged(`${dataRoot(`${vault}/${n.note}`)}/${f}`, () => void this.askNetwork()));
+    for (const n of r.uses) this.near.push(onFileChanged(`${vault}/${n.note}`, () => void this.askNetwork()));
+    for (const n of [...r.uses, ...r.usedBy].filter((x) => /\.md$/i.test(x.note))) for (const f of ["shared.json", "results.jsonl"]) this.near.push(onFileChanged(`${dataRoot(`${vault}/${n.note}`)}/${f}`, () => void this.askNetwork()));
     this.build();
   }
   /** Run again what stands on this note and is out of date. */
@@ -121,16 +124,27 @@ export class NoteSession {
       if (!n && code.trim()) need.push(code);
       return { code, defs: n?.defs ?? r?.defs ?? [], uses: n?.uses ?? r?.uses ?? [] };
     });
-    const { sigs } = pageSignatures(known);
+    const { sigs, deps } = pageSignatures(known), whys: (string | null)[] = [];
     this.rows = codes.map((code, i) => {
       const id = all[of[i]!]?.id;
       const result = this.results.find((x) => x.id === id) ?? null;
       const live = (id && this.live[id]) || (this.asked.has(i) ? ({ status: "waiting", out: [], code, n: i } as Live) : null);
-      const why = !result ? null : result.code.trim() !== code.trim() ? "edited" : result.sig !== sigs[i] ? "above" : (Object.keys(result.from ?? {}).map((n) => this.under.find((u) => u.note === n && u.stale)).find(Boolean)?.note.replace(/^.*\/|\.md$/g, "") ?? null);
+      const why = !result ? null : result.code.trim() !== code.trim() ? "edited" : result.sig !== sigs[i] ? "above" : (Object.keys(result.from ?? {}).map((n) => this.under.find((u) => u.note === n && u.stale)).find(Boolean)?.note.replace(/^.*\/|\.md$/g, "") ?? deps[i]!.map((k) => whys[k]).find((w) => w && w !== "edited" && w !== "above") ?? null);
+      whys[i] = why;
       return { result, live, why, rev: `${id ?? ""}|${result?.at ?? ""}|${why ?? ""}|${live ? this.v : ""}|${live?.status ?? ""}|${this.error?.index === i ? this.error.text : ""}` };
     });
+    this.freshen();
     if (tell) this.tell();
     if (need.length && this.results.length) this.askNames(need);
+  }
+  private keep: boolean[] = [];
+  private again: ReturnType<typeof setTimeout> | undefined;
+  private lastFresh = 0;
+  /** `run live` blocks whose file or note changed run again by themselves: only code he has run here as it stands. */
+  private freshen(): void {
+    clearTimeout(this.again);
+    const due = this.rows.flatMap((r, i) => (this.keep[i] && r.result && r.why && r.why !== "edited" && r.why !== "above" ? [i] : []));
+    if (due.length && !this.busy) this.again = setTimeout(() => { this.lastFresh = Date.now(); void this.run(due, true); }, Math.max(250, 2000 - (Date.now() - this.lastFresh)));
   }
   /** The names an edited block makes and reads (the box parses it, nothing runs), a moment after the typing. */
   private askNames(codes: string[]): void {

@@ -11,7 +11,7 @@ import { request as httpsRequest } from "node:https";
 import { connect, isIPv4, type Server, type Socket } from "node:net";
 import { lookup } from "node:dns/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { isLink, ownDir, putFile, within } from "./within";
 import { dataRoot, hash, knows, wordsOf, matchResults, pageSignatures, parseResults, pythonBlocks, signature, type Kernel, type Names, type Output, type Result, type RunState } from "../../src/livenote/blocks";
 import { findBwrap } from "../engine/sandbox-build";
@@ -162,6 +162,13 @@ export function without(text: string, value: string | undefined): string {
 
 // ---------------------------------------------------------------- one note's session
 
+/** What a file a block read holds now: its content, or for a big one its size and time. */
+function fileSig(p: string): string {
+  try {
+    const st = statSync(p);
+    return st.size > 20e6 ? `${st.size}:${st.mtimeMs}` : createHash("sha1").update(readFileSync(p)).digest("hex").slice(0, 12);
+  } catch { return "gone"; }
+}
 function savedResults(dir: string): Result[] {
   try {
     if (isLink(dir) || isLink(join(dir, "results.jsonl"))) return [];
@@ -498,6 +505,10 @@ class Session {
     if (m.ev === "missing") return this.settle.missing?.(m.names);
     if (m.ev === "done") return this.settle.done?.({ ok: m.ok, ms: m.ms });
     if (m.ev === "share" && this.job?.id === m.id) return void (this.job!.shared = { ...this.job!.shared, ...m.values });
+    if (m.ev === "read" && this.job?.id === m.id) {
+      for (const p of (m.files as string[]).slice(0, 200)) if (typeof p === "string" && within(this.vault, p)) this.job!.from = { ...this.job!.from, [relative(this.vault, p)]: fileSig(p) };
+      return;
+    }
     if (m.ev === "used" && this.job?.id === m.id) return void (this.job!.from = { ...this.job!.from, [m.note]: hash(m.text) });
     const l = this.live[m.id];
     if (m.ev !== "out" || !l) return;
@@ -709,6 +720,7 @@ export class NoteRunner {
     return out;
   }
   private sharedNow(vault: string, note: string): string {
+    if (!/\.md$/i.test(note) || existsSync(join(vault, note)) && !existsSync(join(dataRoot(join(vault, note)), "shared.json"))) return within(vault, join(vault, note)) ? fileSig(join(vault, note)) : "";
     const f = join(dataRoot(join(vault, note)), "shared.json");
     if (!within(vault, f) || isLink(f)) return "";
     try { return hash(readFileSync(f, "utf8")); } catch { return ""; }

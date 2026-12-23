@@ -87,9 +87,9 @@ export const placeWords = (p: Place | null): string => (p ? `${p.side}${p.width 
 
 const RUN = /^(?:python3?|py)[ \t]+run\b[ \t]*(.*)$/i;
 /** A fence's first line (after its marks): does it run, and where does its output stand. */
-export function runInfo(info: string): { place: Place | null } | null {
+export function runInfo(info: string): { place: Place | null; live: boolean } | null {
   const m = RUN.exec(info.trim());
-  return m ? { place: placeOf(m[1]) } : null;
+  return m ? { place: placeOf(m[1]!.replace(/\blive\b/i, " ")), live: /\blive\b/i.test(m[1]!) } : null;
 }
 export type Block = {
   /** Offsets of the whole block, its fence lines too. */
@@ -98,6 +98,8 @@ export type Block = {
   line: number;
   code: string;
   place: Place | null;
+  /** `run live`: it runs again by itself when a file or note it read changes. */
+  live: boolean;
 };
 const FENCE = /^([ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}|~{3,})(.*)$/;
 
@@ -119,7 +121,7 @@ export function pythonBlocks(text: string): Block[] {
     const line = text.slice(at, text[end - 1] === "\r" ? end - 1 : end), f = FENCE.exec(line);
     if (open) {
       if (f && f[2]![0] === open.mark[0] && f[2]!.length >= open.mark.length && !f[3]!.trim()) {
-        if (open.run) out.push({ from: open.from, to: end, line: open.line, code: open.code.join("\n"), place: open.run.place });
+        if (open.run) out.push({ from: open.from, to: end, line: open.line, code: open.code.join("\n"), place: open.run.place, live: open.run.live });
         open = null;
       } else if (open.run) open.code.push(bare(line, open.pre));
     } else if (f && !(f[2]![0] === "`" && f[3]!.includes("`"))) open = { pre: f[1]!.replace(/[^>\s]/g, " "), mark: f[2]!, from: at, line: n, run: runInfo(f[3]!), code: [] };

@@ -26,7 +26,7 @@ export function NoteCode({ file, content, children }: { file: string; content: s
     setSession(h.session);
     return () => h.release();
   }, [file, runs]);
-  useLayoutEffect(() => session?.setCodes(blocks.map((b) => b.code)), [session, blocks]);
+  useLayoutEffect(() => session?.setCodes(blocks.map((b) => b.code), blocks.map((b) => b.live)), [session, blocks]);
   const ctx = useMemo(() => ({ file, session: session?.file === file ? session : null }), [session, file]);
   return <CodeContext.Provider value={ctx}>{children}</CodeContext.Provider>;
 }

@@ -308,7 +308,7 @@ const placer = ViewPlugin.define((view) => {
       if (!b) return null;
       const l = state.doc.lineAt(b.from), m = /^(.*?(?:`{3,}|~{3,}))(.*)$/.exec(l.text)!;
       const name = /^\s*(\S+)/.exec(m[2]!)![1]!;
-      return { from: l.from + m[1]!.length, to: l.to, now: runInfo(m[2]!)?.place ?? null, write: (p) => `${name} run${p ? ` ${placeWords(p)}` : ""}` };
+      return { from: l.from + m[1]!.length, to: l.to, now: runInfo(m[2]!)?.place ?? null, write: (p) => `${name} run${runInfo(m[2]!)?.live ? " live" : ""}${p ? ` ${placeWords(p)}` : ""}` };
     }
     const l = state.doc.lineAt(view.posAtDOM(el)), src = el.dataset.src ?? el.querySelector<HTMLElement>("[data-src]")?.dataset.src;
     for (const m of l.text.matchAll(/!\[[^\]\n]*\]\((<[^>\n]+>|[^)\n"]+?)(?:\s+"([^"\n]*)")?\)/g)) {
@@ -372,7 +372,7 @@ export function liveNoteEditor(): Extension {
           held = want ? holdSession(want) : null;
         }
         was = v;
-        held?.session.setCodes(v.blocks.map((b) => b.code));
+        held?.session.setCodes(v.blocks.map((b) => b.code), v.blocks.map((b) => b.live));
       };
       sync(view.state.field(noteField));
       return { update: (u: ViewUpdate) => sync(u.state.field(noteField)), destroy: () => (drawnOf(view).forEach(end), results.delete(view), held?.release()) };

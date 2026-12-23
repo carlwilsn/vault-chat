@@ -55,6 +55,17 @@ describe.skipIf(!findBwrap() || !has("python3") || !has("uv"))("notes that stand
     expect((await go("Ask", [3], true))[3].out).toEqual(["60\n"]);
     expect(existsSync(join(V, "side.txt"))).toBe(false);
   });
+  it("a file a block read is something it stands on; what it writes itself is not", async () => {
+    writeFileSync(join(V, "d.csv"), "1\n2\n");
+    put("Reads", "n = sum(map(int, open('d.csv')))\nopen('out.txt', 'w').write(str(n))\nopen('out.txt').read()");
+    await go("Reads");
+    const uses = async () => (await runner.network(V, at("Reads"))).uses;
+    expect(await uses()).toEqual([{ note: "d.csv", stale: false }]);
+    writeFileSync(join(V, "d.csv"), "1\n2\n3\n");
+    expect(await uses()).toEqual([{ note: "d.csv", stale: true }]);
+    await go("Reads");
+    expect(await uses()).toEqual([{ note: "d.csv", stale: false }]);
+  });
   it("code tried beside a note sees its variables, saves nothing and cannot write", async () => {
     put("Try", "k = 6");
     const r = JSON.stringify(await runner.try(V, at("Try"), ["k = 6"], "print(k * 7)\ntry:\n    open('new.txt', 'w'); print('wrote')\nexcept OSError:\n    print('refused')"));

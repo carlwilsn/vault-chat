@@ -437,6 +437,22 @@ def main():
         import proxy  # noqa: the way to the public internet from inside the sandbox (server/livenote/proxy.py)
         proxy.start(os.environ["NOTE_PROXY_SOCK"])
     ns = {"__name__": "__main__", "__builtins__": builtins, "display": lambda *vs: [out.data(render(v)) for v in vs] and None, "api": api}
+    read, wrote, root = {}, set(), os.environ.get("NOTE_VAULT", "/nowhere") + os.sep
+
+    def opened(ev, args):
+        if ev != "open" or not isinstance(args[0], (str, bytes)):
+            return
+        try:
+            p = os.path.abspath(os.fsdecode(args[0]))
+            if p.startswith(root) and "__pycache__" not in p and ".files" + os.sep not in p:
+                if (isinstance(args[1], str) and set(args[1]) & set("wax+")) or (isinstance(args[2], int) and args[2] & (os.O_WRONLY | os.O_RDWR)):
+                    wrote.add(p)
+                elif os.path.isfile(p):
+                    read[p] = True
+        except (ValueError, OSError):
+            pass
+
+    sys.addaudithook(opened)
     ns["share"], ns["use"] = between(out)
     sys.modules["__main__"].__dict__.update(ns)
     ns = sys.modules["__main__"].__dict__
@@ -468,6 +484,8 @@ def main():
             out.send(ev="missing", id=m["id"], names=miss)
             continue
         out.block, out.used, out.dropped, out.buf = m["id"], 0, 0, []
+        read.clear()
+        wrote.clear()
         t0, ok = time.time(), True
         try:  # (the note's folder deleted and made again, as git does: this process still stands in the old one)
             if not os.path.samefile(".", here):
@@ -515,6 +533,10 @@ def main():
         out.flush()
         if out.dropped:
             out.data({"type": "text", "name": "stderr", "text": f"[{out.dropped:,} more characters were printed and left out]\n"})
+        # The files it stands on: read here and not written by itself. When one changes, the page says so.
+        files = [p for p in list(read) if p not in wrote][:200]
+        if files:
+            out.send(ev="read", id=m["id"], files=files)
         out.send(ev="done", id=m["id"], ok=ok, ms=round((time.time() - t0) * 1000))
 
 
