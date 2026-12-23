@@ -134,6 +134,11 @@ export function noteStyle(text: string): { css: string; from: number; to: number
   return { css: text.slice(i + 10, end), from: i, to: end + 3 };
 }
 
+/** Does this note use any of its powers (code that runs, a look of its own, something placed)? Any other note is drawn
+ *  exactly as notes always were. */
+export const isLiving = (text: string): boolean =>
+  /(?:```|~~~)[ \t]*py(?:thon3?)?[ \t]+run\b/i.test(text) || /\]\([^)\n]*"[^"\n]*\b(?:left|right|center)\b[^"\n]*"\)/i.test(text) || noteStyle(text) !== null;
+
 // ---------------------------------------------------------------- results
 
 export type Output =

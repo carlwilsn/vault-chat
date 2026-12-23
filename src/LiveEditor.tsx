@@ -178,6 +178,7 @@ const liveTheme = EditorView.theme({
   ".cm-line[data-out]::after": {
     content: "attr(data-out)",
     position: "absolute",
+    top: "0",
     right: "0",
     font: "11px/18px Inter, system-ui, sans-serif",
     color: "hsl(var(--muted-foreground))",

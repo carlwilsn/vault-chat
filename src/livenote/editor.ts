@@ -18,18 +18,20 @@ import { sectionsIn } from "./style";
 const views = new WeakMap<HTMLElement, ResultView>();
 const samePlace = (a: Place | null, b: Place | null) => a?.side === b?.side && a?.width === b?.width;
 
-/** The nth block's control or result: the same element while he types anywhere, following its block by itself. */
+/** Where a block is now, by its key (Val.keys). */
+const indexOf = (view: EditorView, key: number) => view.state.field(noteField).keys.indexOf(key);
+/** A block's control or result: the same element as long as the block is in the note, whatever comes or goes around it. */
 class RunWidget extends WidgetType {
-  constructor(readonly file: string, readonly n: number) {
+  constructor(readonly file: string, readonly key: number) {
     super();
   }
   eq(o: RunWidget) {
-    return o.file === this.file && o.n === this.n;
+    return o.file === this.file && o.key === this.key;
   }
   toDOM(view: EditorView) {
     // The controls stand in the panel's corner; the element itself has its place in the line, where the cursor is measured.
     const host = document.createElement("span"), s = sessionOf(this.file);
-    if (s) views.set(host, mountControls(host.appendChild(document.createElement("span")), s, () => this.n, () => lookAt(view, () => view.state.field(noteField).blocks[this.n]?.from ?? null)));
+    if (s) views.set(host, mountControls(host.appendChild(document.createElement("span")), s, () => indexOf(view, this.key), () => lookAt(view, () => view.state.field(noteField).blocks[indexOf(view, this.key)]?.from ?? null)));
     return host;
   }
   destroy(dom: HTMLElement) {
@@ -41,10 +43,10 @@ class RunWidget extends WidgetType {
 }
 /** A run started with the keys: its output comes into view when it lands, as far as the block itself can stay in view.
  *  Over once he does anything else. */
-const following = new WeakMap<EditorView, { n: number; top: number; till: number; soon?: boolean }>();
-function follow(view: EditorView, host: HTMLElement, n: number): void {
-  const f = following.get(view);
-  if (!f || f.n !== n || !host.isConnected) return;
+const following = new WeakMap<EditorView, { key: number; top: number; till: number; soon?: boolean }>();
+function follow(view: EditorView, host: HTMLElement, key: number): void {
+  const f = following.get(view), n = indexOf(view, key);
+  if (!f || f.key !== key || !host.isConnected) return;
   if (Date.now() > f.till || Math.abs(view.scrollDOM.scrollTop - f.top) > 2) return void following.delete(view);
   if (!sessionOf(view.state.field(noteField).file)?.rows[n]?.live && f.till === Infinity) f.till = Date.now() + 1200; // (a chart's picture is still to load)
   // Once the editor has measured what just changed: a scroll in the middle of that it would take back.
@@ -52,7 +54,7 @@ function follow(view: EditorView, host: HTMLElement, n: number): void {
   f.soon = true;
   setTimeout(() => {
     f.soon = false;
-    const b = view.state.field(noteField).blocks[n];
+    const b = view.state.field(noteField).blocks[indexOf(view, key)];
     if (following.get(view) !== f || !host.isConnected || !b) return;
     const pane = view.scrollDOM.getBoundingClientRect(), top = view.coordsAtPos(b.from)?.top ?? pane.top;
     const by = Math.min(host.getBoundingClientRect().bottom + 20 - pane.bottom, top - pane.top - 24);
@@ -62,11 +64,12 @@ function follow(view: EditorView, host: HTMLElement, n: number): void {
 }
 
 class ResultWidget extends WidgetType {
-  constructor(readonly file: string, readonly n: number, readonly place: Place | null) {
+  /** `n`: where it was when made (its height is guessed before it is drawn). */
+  constructor(readonly file: string, readonly key: number, readonly place: Place | null, readonly n: number) {
     super();
   }
   eq(o: ResultWidget) {
-    return o.file === this.file && o.n === this.n && samePlace(o.place, this.place);
+    return o.file === this.file && o.key === this.key && samePlace(o.place, this.place);
   }
   get estimatedHeight() {
     return beside(this.place) ? 0 : resultHeight(sessionOf(this.file)?.rows[this.n]?.result ?? null);
@@ -76,10 +79,20 @@ class ResultWidget extends WidgetType {
     host.className = `cm-ln-result${beside(this.place) ? " cm-ln-aside" : ""}`;
     const box = host.appendChild(document.createElement("div"));
     applyPlace(box, this.place);
-    box.dataset.lnBlock = String(this.n);
+    box.dataset.lnBlock = String(this.key);
     const s = sessionOf(this.file);
-    if (s) views.set(host, mountResult(box, s, () => this.n, () => (view.requestMeasure(), follow(view, host, this.n)), (f) => keepPlace(view, f)));
+    if (s) views.set(host, mountResult(box, s, () => indexOf(view, this.key), () => (view.requestMeasure(), follow(view, host, this.key)), (f) => keepPlace(view, f)));
+    // A click in it that selects nothing leaves the cursor where he writes (the browser would put it in here, out of sight).
+    host.addEventListener("mouseup", (e) => !(e.target as HTMLElement).closest("button, summary, a, input") && getSelection()?.isCollapsed && toText(view));
     return host;
+  }
+  /** Only its place changed: the same drawing, moved. */
+  updateDOM(host: HTMLElement, _view: EditorView, from: WidgetType) {
+    const box = host.firstElementChild as HTMLElement | null;
+    if (!box || !(from instanceof ResultWidget) || from.file !== this.file || from.key !== this.key) return false;
+    host.classList.toggle("cm-ln-aside", beside(this.place));
+    applyPlace(box, this.place);
+    return true;
   }
   destroy(dom: HTMLElement) {
     views.get(dom)?.destroy();
@@ -89,6 +102,23 @@ class ResultWidget extends WidgetType {
     return true;
   }
 }
+
+/** The browser's cursor back to where the editor's is. */
+function toText(view: EditorView): void {
+  view.focus();
+  const at = view.domAtPos(view.state.selection.main.head);
+  getSelection()?.collapse(at.node, at.offset);
+}
+/** He selected something in a result, and types: that goes where he writes. */
+const typesOn = ViewPlugin.define((view) => {
+  const key = (e: KeyboardEvent) => {
+    const n = getSelection()?.focusNode, el = n instanceof Element ? n : n?.parentElement;
+    if (e.ctrlKey || e.metaKey || e.altKey || !(e.key.length === 1 || /^(Enter|Backspace|Delete|Arrow)/.test(e.key)) || !el?.closest(".cm-ln-result") || !view.contentDOM.contains(el)) return;
+    toText(view);
+  };
+  view.contentDOM.addEventListener("keydown", key, true);
+  return { destroy: () => view.contentDOM.removeEventListener("keydown", key, true) };
+});
 
 const ends = new WeakMap<HTMLElement, () => void>();
 class EmbedWidget extends WidgetType {
@@ -118,22 +148,31 @@ class EmbedWidget extends WidgetType {
 
 // ---------------------------------------------------------------- what the note has
 
-type Val = { file: string; blocks: Block[]; deco: DecorationSet; wraps: RangeSet<BlockWrapper>; /** it has sections or things at a side: their ends follow the text */ laid: boolean };
-const NONE = { blocks: [] as Block[], deco: Decoration.none, wraps: RangeSet.empty as RangeSet<BlockWrapper>, laid: false };
+type Val = { file: string; blocks: Block[]; /** Each block's own number, kept while it is in the note. */ keys: number[]; deco: DecorationSet; wraps: RangeSet<BlockWrapper>; /** it has sections or things at a side: their ends follow the text */ laid: boolean };
+const NONE = { blocks: [] as Block[], keys: [] as number[], deco: Decoration.none, wraps: RangeSet.empty as RangeSet<BlockWrapper>, laid: false };
 const IMAGE = /^\s*!\[[^\]\n]*\]\((?:<[^>\n]+>|[^)\n]+?)\s+"([^"\n]*)"\)\s*$/;
 const HEAD = /^(?:ATX|Setext)Heading(\d)$/;
 const STOP = /^(?:(?:ATX|Setext)Heading\d|FencedCode|CodeBlock|HorizontalRule|Table)$/;
 
-function look(state: EditorState): Val {
+let lastKey = 0;
+/** The blocks' numbers: a block keeps the one it had where it was (`was`, carried over the change), or of the same code. */
+function keysOf(blocks: Block[], was?: { v: Val; map: (p: number, side: -1 | 1) => number }): number[] {
+  const old = (was?.v.blocks ?? []).map((b, i) => ({ key: was!.v.keys[i]!, code: b.code, from: was!.map(b.from, 1), to: was!.map(b.to, -1), used: false }));
+  const take = (o: (typeof old)[number] | undefined) => (o ? ((o.used = true), o.key) : undefined);
+  const keys = blocks.map((b) => take(old.find((o) => !o.used && o.code === b.code && o.from === b.from && o.to > o.from)));
+  return blocks.map((b, i) => keys[i] ?? take(old.find((o) => !o.used && o.from < b.to && o.to > b.from)) ?? take(old.find((o) => !o.used && o.to <= o.from && o.code === b.code)) ?? ++lastKey);
+}
+function look(state: EditorState, was?: Parameters<typeof keysOf>[1]): Val {
   const file = state.field(currentFileField, false) ?? "", { doc } = state, text = doc.toString();
   const blocks = pythonBlocks(text);
   const placed = /"[^"\n]*\b(?:left|right)\b[^"\n]*"\)/i.test(text);
   const ids = new Set(sectionsIn(noteStyle(text)?.css ?? ""));
   if (!blocks.length && !placed && !ids.size) return { file, ...NONE };
   const at: Range<Decoration>[] = [], wraps: Range<BlockWrapper>[] = [];
+  const keys = keysOf(blocks, was);
   blocks.forEach((b, n) => {
-    at.push(Decoration.widget({ widget: new RunWidget(file, n), side: 1 }).range(doc.lineAt(b.from).to));
-    at.push(Decoration.widget({ widget: new ResultWidget(file, n, b.place), block: true, side: 1 }).range(b.to));
+    at.push(Decoration.widget({ widget: new RunWidget(file, keys[n]!), side: 1 }).range(doc.lineAt(b.from).to));
+    at.push(Decoration.widget({ widget: new ResultWidget(file, keys[n]!, b.place, n), block: true, side: 1 }).range(b.to));
   });
   const asides = blocks.filter((b) => beside(b.place)).map((b) => b.from);
   if (placed)
@@ -141,11 +180,11 @@ function look(state: EditorState): Val {
       const l = doc.line(i), m = l.text.includes("![") ? IMAGE.exec(l.text) : null;
       if (m && beside(placeOf(m[1]))) asides.push(l.from);
     }
-  // Up to the last words before `end` (the empty lines before the next heading are the page's), and one short of a line
-  // that starts there: a wrapper takes that one too.
-  const wrap = (from: number, end: number, attributes: Record<string, string>) => {
+  // Up to what comes next, empty lines too: one he makes at the end stands in it from the start, not first under it.
+  // (`spare`: the one empty line before the next heading is the page's.)
+  const wrap = (from: number, end: number, attributes: Record<string, string>, spare = 0) => {
     let last = end === doc.length ? doc.lines : doc.lineAt(end).number - 1;
-    while (last > 1 && !doc.line(last).length) last--;
+    if (end < doc.length && !doc.line(last).length) last -= spare;
     const to = doc.line(last).to;
     if (to > from) wraps.push(BlockWrapper.create({ tagName: "div", attributes }).range(from, to));
   };
@@ -165,17 +204,18 @@ function look(state: EditorState): Val {
         const id = slugs.slug(doc.lineAt(t.from).text.replace(/^\s*#+\s*|\s*#+\s*$/g, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*`]|(?<!\w)_|_(?!\w)/g, ""));
         if (!ids.has(id)) return;
         const end = tops.slice(i + 1).find((x) => Number(HEAD.exec(x.name)?.[1] ?? 9) <= l)?.from ?? doc.length;
-        wrap(t.from, end, { "data-ln-section": id });
+        wrap(t.from, end, { "data-ln-section": id }, 1);
       });
   }
-  return { file, blocks, deco: Decoration.set(at, true), wraps: wraps.length ? BlockWrapper.set(wraps, true) : RangeSet.empty, laid: wraps.length > 0 };
+  return { file, blocks, keys, deco: Decoration.set(at, true), wraps: wraps.length ? BlockWrapper.set(wraps, true) : RangeSet.empty, laid: wraps.length > 0 };
 }
 
 const noteField = StateField.define<Val>({
   create: look,
   update(v, tr) {
     if (tr.effects.some((e) => e.is(setCurrentFileEffect))) return look(tr.state);
-    if (!tr.docChanged) return v.laid && syntaxTree(tr.state) !== syntaxTree(tr.startState) ? look(tr.state) : v;
+    const was = { v, map: (p: number, side: -1 | 1) => tr.changes.mapPos(p, side) };
+    if (!tr.docChanged) return v.laid && syntaxTree(tr.state) !== syntaxTree(tr.startState) ? look(tr.state, was) : v;
     // Typing in the words (nothing near that could be a fence, an image, a heading or the style) only moves things.
     let plain = true;
     const old = tr.startState.doc;
@@ -185,7 +225,7 @@ const noteField = StateField.define<Val>({
       const l = old.lineAt(from), now = tr.state.doc.lineAt(tr.changes.mapPos(from, -1)).text;
       if (to > l.to || SPECIAL.test(l.text) || SPECIAL.test(now) || (v.laid && (l.from === 0 || !l.length))) plain = false;
     });
-    if (!plain) return look(tr.state);
+    if (!plain) return look(tr.state, was);
     if (!v.blocks.length && !v.laid) return v;
     const m = (p: number) => tr.changes.mapPos(p, 1);
     return { ...v, blocks: v.blocks.map((b) => ({ ...b, from: m(b.from), to: m(b.to) })), deco: v.deco.map(tr.changes), wraps: v.wraps.map(tr.changes) };
@@ -217,7 +257,7 @@ const placer = ViewPlugin.define((view) => {
   const find = (el: HTMLElement): { from: number; to: number; now: Place | null; write: (p: Place | null) => string } | null => {
     const { state } = view, block = el.closest<HTMLElement>("[data-ln-block]");
     if (block) {
-      const b = state.field(noteField).blocks[Number(block.dataset.lnBlock)];
+      const b = state.field(noteField).blocks[indexOf(view, Number(block.dataset.lnBlock))];
       if (!b) return null;
       const l = state.doc.lineAt(b.from), m = /^(.*?(?:`{3,}|~{3,}))(.*)$/.exec(l.text)!;
       const name = /^\s*(\S+)/.exec(m[2]!)![1]!;
@@ -288,6 +328,7 @@ export function liveNoteEditor(): Extension {
       return { update: (u: ViewUpdate) => sync(u.state.field(noteField)), destroy: () => held?.release() };
     }),
     placer,
+    typesOn,
     embedFacet.of((src, alt, title, file) => {
       const k = embedKind(src);
       // (an ordinary note's images and live pages are the editor's own)
@@ -299,7 +340,7 @@ export function liveNoteEditor(): Extension {
           key: "Shift-Enter",
           run: (view) => {
             const i = here(view);
-            if (i >= 0) return following.set(view, { n: i, top: view.scrollDOM.scrollTop, till: Infinity }), void session(view)?.run([i]), true;
+            if (i >= 0) return following.set(view, { key: view.state.field(noteField).keys[i]!, top: view.scrollDOM.scrollTop, till: Infinity }), void session(view)?.run([i]), true;
             // Python that has never been asked to run: this makes it a block that can. The next press runs it.
             const { state } = view, p = state.selection.main.head;
             for (let n = syntaxTree(state).resolveInner(p, -1); ; n = n.parent!) {

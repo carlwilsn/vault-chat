@@ -49,11 +49,13 @@ export class NoteSession {
     for (const f of [...this.subs]) f();
   }
 
-  /** The note's blocks as they are now (typing, an agent's edit). */
+  /** The note's blocks as they are now (typing, an agent's edit). What shows them hears of it just after (`rows` is right
+   *  at once): the editor calls this in the middle of its own update, when nothing may be measured. */
   setCodes(codes: string[]): void {
     if (codes.length === this.codes.length && codes.every((c, i) => c === this.codes[i])) return;
     this.codes = codes;
-    this.build();
+    this.build(false);
+    queueMicrotask(() => this.tell());
     if (this.loaded) this.lookFor();
   }
   /** Nothing saved here knows this code: the note may have been moved, renamed or copied by something other than the app
@@ -76,7 +78,7 @@ export class NoteSession {
     return this.asked.size > 0 || Object.keys(this.live).length > 0;
   }
 
-  private build(): void {
+  private build(tell = true): void {
     const { codes } = this;
     // A block that runs for the first time has no saved result yet: matched by what runs, too.
     const all: { id: string; n: number; code: string }[] = [...this.results];
@@ -98,7 +100,7 @@ export class NoteSession {
       const why = !result ? null : result.code.trim() !== code.trim() ? "edited" : result.sig !== sigs[i] ? "above" : null;
       return { result, live, why, rev: `${id ?? ""}|${result?.at ?? ""}|${why ?? ""}|${live ? this.v : ""}|${live?.status ?? ""}|${this.error?.index === i ? this.error.text : ""}` };
     });
-    this.tell();
+    if (tell) this.tell();
     if (need.length && this.results.length) this.askNames(need);
   }
   /** The names an edited block makes and reads (the box parses it, nothing runs), a moment after the typing. */
