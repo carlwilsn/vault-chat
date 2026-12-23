@@ -115,7 +115,17 @@ const wrote = (paths: string[]) => {
 };
 // --workers '{"configDir":…,"threads":…,"events":[…],"ships":…}': the box's own agents, read only (server/apps/workers.ts).
 const sources = arg("workers") ? { "box:workers": workersSource(JSON.parse(arg("workers")!)) } : {};
-const apps = new AppHost({ vault: VAULT, stateDir: join(resolve(arg("state", join(VAULT, "..", "disk-bridge-state"))!), "apps"), wrote, log: console.error, sources });
+// Ctrl+K inside an app: as the side thread below, a file in --ask <dir>/apps that whoever answers (server/apps/cli.mjs
+// asks) takes; its `listening` file says someone does.
+async function askAgent(q: object): Promise<string> {
+  const dir = join(arg("ask", "/nowhere")!, "apps"), ear = join(dir, "listening");
+  if (!existsSync(ear) || Date.now() - statSync(ear).mtimeMs > 60_000) throw new Error("No agent is listening in this mockup now.");
+  const f = join(dir, `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+  writeFileSync(`${f}.json`, JSON.stringify(q));
+  for (const t = Date.now(); Date.now() - t < 280_000; await new Promise((r) => setTimeout(r, 60))) if (existsSync(`${f}.answer`)) return readFileSync(`${f}.answer`, "utf8");
+  throw new Error("The agent did not answer.");
+}
+const apps = new AppHost({ vault: VAULT, stateDir: join(resolve(arg("state", join(VAULT, "..", "disk-bridge-state"))!), "apps"), wrote, log: console.error, sources, ask: askAgent, ports: JSON.parse(arg("app-ports", "[0,0]")!) });
 apps.start();
 const VAULTS = JSON.parse(arg("vaults", "{}")!) as Record<string, string>;
 for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => (runner.closeAll(), apps.close(), process.exit(0)));

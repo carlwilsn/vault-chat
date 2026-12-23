@@ -71,6 +71,8 @@ th{color:var(--soft);font-size:12.5px;border-top:0}
 #vc-say button:hover{background:none}
 #vc-strip{position:sticky;top:0;z-index:80;padding:7px 14px;font-size:12.5px;background:color-mix(in srgb,var(--red) 11%,var(--bg));border-bottom:1px solid color-mix(in srgb,var(--red) 35%,transparent)}
 #vc-strip.calm{background:var(--tint);border-color:var(--rule);color:var(--soft)}
+#vc-ask{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:60;width:min(520px,calc(100vw - 24px));background:var(--bg);border:1px solid color-mix(in srgb,var(--fg) 24%,transparent);border-radius:9px;box-shadow:0 10px 32px #0003;padding:8px 12px}
+#vc-ask input{width:100%;border:0;padding:3px 0;font-size:15px;outline:0}#vc-ask p{margin:5px 0 2px;color:var(--soft);max-height:40vh;overflow:auto;white-space:pre-wrap}#vc-ask[hidden]{display:none}
 #vc-say[hidden],#vc-strip[hidden]{display:none}
 .vc-stop{max-width:420px;margin:12vh auto;padding:0 24px;text-align:center}
 .vc-stop b{display:block;font-size:15px;font-weight:600;margin-bottom:4px}
@@ -164,7 +166,7 @@ function render(){
   if(busyDrag){wantRender=true;return;}
   try{draw();if(strip.dataset.why==="run")hideStrip();}catch(e){say2("run","This view failed: "+text(e)+". What you see is from before.");report(e);}
 }
-function report(e){try{W.dispatchEvent(new ErrorEvent("error",{message:text(e),error:e}));}catch(x){}}
+function report(e){post({op:"bad",why:text(e)});try{W.dispatchEvent(new ErrorEvent("error",{message:text(e),error:e}));}catch(x){}}
 
 // ---- the app's page: its source taken apart and put to work
 function parts(src){
@@ -199,7 +201,6 @@ function apply(src,o){
   try{p=parts(src);run(p);}
   catch(e){
     var why=text(e);
-    post({op:"broke",error:why});
     if(before){try{run(parts(before));}catch(x){}say2("page","The last change to this app broke it ("+why+"). This is the version before it.");}
     else if(!o.old){ask("good",{}).then(function(r){if(r&&r.text&&r.text!==src&&source===src){good=null;apply(r.text,{old:true,force:true});source=src;say2("page","The last change to this app broke it ("+why+"). This is the version before it.");}else broken(why);},function(){broken(why);});}
     else broken(why);
@@ -262,6 +263,7 @@ W.fmt={
   span:function(ms){var m=Math.round(ms/6e4);return m<1?Math.max(0,Math.round(ms/1e3))+" s":m<60?m+" min":m<1440?Math.floor(m/60)+" h"+(m%60?" "+m%60+" min":""):Math.round(m/1440)+" days";},
   ago:function(ms){var d=Date.now()-ms;return d<45e3?"just now":fmt.span(d)+" ago";},num:function(n){return Number(n).toLocaleString("en-US");}
 };
+var webOn=null;
 W.app={
   get state(){return state;},get file(){return env&&env.file;},get page(){return env&&env.page;},get source(){return source;},get where(){return env&&env.where;},
   do:function(name,args){
@@ -276,10 +278,23 @@ W.app={
   undo:function(id){return ask("undo",{undo:id||null}).then(function(r){take(r.state);recompute();render();say("Undone");return true;},function(e){say(text(e).replace(/^./,function(c){return c.toUpperCase();}));return false;});},
   of:function(name){return {do:function(a,x){return ask("act",{of:name,action:a,args:x||{},tz:tz}).then(function(r){return r.result;});},read:function(a,x){return this.do(a,x);}};},
   open:function(path,o){return ask("open",{path:path,opts:o||null});},
-  ask:function(t){return ask("agent",{text:t});},
+  ask:function(t){return ask("agent",{text:t,ui:JSON.stringify(ui).slice(0,2000)});},
+  // Web pages in tiles (a declaration with "web": true): tabs [{id, url, title, seen}], on(fn) when they change.
+  web:{tabs:[],open:function(u){return ask("web",{do:"open",url:u});},close:function(id){return ask("web",{do:"close",tile:id});},on:function(f){webOn=f;if(app.web.tabs.length)f(app.web.tabs);}},
   bytes:function(name){return ask("bytes",{name:name}).then(function(r){return r.buf;});},
   describe:function(){return K.describe();},last:0
 };
+// Ctrl+K: ask the agent about this app, or tell it what to change here; it uses the same actions, so it can be undone.
+function asking(){
+  var f=D.getElementById("vc-ask");
+  if(f&&!f.dataset.on){f.hidden=!f.hidden;if(!f.hidden)f.elements[0].focus();return;}
+  if(f)return;
+  f=D.createElement("form");f.id="vc-ask";f.innerHTML='<input aria-label="Ask the agent" placeholder="Ask, or say what to change" maxlength="2000" autocomplete="off"><p hidden></p>';D.body.append(f);
+  var i=f.elements[0],p=f.lastChild;i.focus();
+  f.onkeydown=function(e){e.stopPropagation();if(e.key==="Escape"){f.hidden=true;return;}if(e.key!=="Enter"||f.dataset.on||!i.value.trim())return;e.preventDefault();
+    f.dataset.on="1";p.hidden=false;p.textContent="Working on it…";
+    app.ask(i.value).then(function(t){i.value="";p.textContent=t||"Done.";},function(x){p.textContent=text(x);}).then(function(){delete f.dataset.on;});};
+}
 // A click, a submit, a change → an action
 function values(el){
   var a={};try{var w=el.getAttribute("with");if(w)Object.assign(a,JSON.parse(w));}catch(e){}
@@ -307,6 +322,7 @@ W.send=function(f){if(!f.reportValidity())return;if(f.hasAttribute("do")||f.hasA
 D.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest("button");if(b&&b.form&&b.type==="submit"&&!b.hasAttribute("do")&&!b.hasAttribute("set")){e.preventDefault();send(b.form);}});
 D.addEventListener("change",function(e){var el=e.target;if(/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)&&el.hasAttribute("do"))go(el);});
 D.addEventListener("keydown",function(e){
+  if(e.key.toLowerCase()==="k"&&(e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey){e.preventDefault();asking();return;}
   if(e.key==="z"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&!typing()){e.preventDefault();W.app.undo();}
   if(e.key==="Escape")shut();
   if(e.key==="Enter"&&!e.isComposing&&e.target.form&&(e.target.tagName==="TEXTAREA"?e.ctrlKey||e.metaKey:e.target.tagName==="INPUT")){e.preventDefault();send(e.target.form);}
@@ -356,6 +372,7 @@ addEventListener("message",function(e){
   if(m.id&&waits[m.id]){var w=waits[m.id];delete waits[m.id];m.error!==undefined?w[1](new Error(m.error)):w[0](m.value);return;}
   if(m.ev==="env"){var first=!env;env=m;if(first&&m.ui){try{Object.assign(ui,JSON.parse(m.ui));}catch(x){}}if(m.state)take(m.state);if(m.source!=null)apply(m.source);}
   else if(m.ev==="state"){if(m.error!==undefined){say2("state",m.error.charAt(0).toUpperCase()+m.error.slice(1)+".");return;}if(strip.dataset.why==="state")hideStrip();if(take(m.state)){recompute();render();}}
+  else if(m.ev==="web"){var was=app.web.tabs;app.web.tabs=m.tabs.map(function(t){t.seen=was.some(function(x){return x.url===t.url&&x.title===t.title;});return t;});if(webOn)webOn(app.web.tabs);render();}
   else if(m.ev==="source"){if(m.draft)draft(m.source);else{drafting=false;if(strip.dataset.why==="draft")hideStrip();apply(m.source,{force:source!==m.source||spec.draft});}}
 });
 // A page still being written: as soon as its actions are whole it works, with the plain view; then with its own.
@@ -363,7 +380,10 @@ var drafting=false,lastDraft="";
 function draft(src){
   drafting=true;var ends=(src.match(/<\/script>/g)||[]).length,k=ends+"|"+/<\/script>\s*$/.test(src);if(k===lastDraft||!ends)return;lastDraft=k;
   var cut=src.slice(0,src.lastIndexOf("<"+"/script>")+9);
-  try{var p=parts(cut);if(!p.manifest.name)return;run(p);spec.draft=true;say2("draft","Being written…",true);post({op:"drew",draft:ends});}catch(e){}
+  try{var p=parts(cut);if(!p.manifest.name)return;
+    // (a new app has no file yet: it is drawn on the state it would begin with)
+    if(!base&&p.manifest.state&&!/^box:/.test(p.manifest.state)){kind=/\.(geo)?json$/i.test(p.manifest.state)?"json":"text";base={v:-1,text:null,kind:kind,missing:true};}
+    run(p);spec.draft=true;say2("draft","Being written…",true);post({op:"drew",draft:ends});}catch(e){}
 }
 function size(){var b=root.getBoundingClientRect(),h=Math.ceil(b.height+(strip.hidden?0:strip.offsetHeight));if(h)parent.postMessage({type:${JSON.stringify(HTML_SIZE_MSG)},h:h,fill:!!spec.fill,frame:spec.manifest&&spec.manifest.height?"height="+spec.manifest.height:""},"*");}
 D.addEventListener("DOMContentLoaded",function(){

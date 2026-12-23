@@ -13,10 +13,17 @@
 //   POST /api/v2/apps/may      {app, name}                            → {path}        a file its page declares
 //   POST /api/v2/apps/copy     {app, data, as?, vault?}               → {app, name}   its folder, copied; vault: another one's name
 //   POST /api/v2/apps/vaults   {}                                     → {vaults}      where a copy may go
+//   POST /api/v2/apps/run      {app, yes?, version?, again?}          → {state, port, path, …}  an app's program
+//   POST /api/v2/apps/show     {app | file}                           → {shown}       on Carl's screen, beside what is open
+//   POST /api/v2/apps/make     {name, about}                          → {app}         a new app's folder
+//   POST /api/v2/apps/draft    {app, text}                            → {ok}          its page as far as it is written
+//   POST /api/v2/apps/check    {app}                                  → {ok, problems, actions, seen}
+//   POST /api/v2/apps/bad      {app, why}                             → {ok}          a window says its page broke
+//   POST /api/v2/apps/ask      {app, file?, text, ui}                 → {text}        Carl's question from inside it, answered by the agent
 import type { AppHost, Sub } from "./host";
 
 export async function appsRoute(host: AppHost, method: string, path: string, body: () => Promise<any>, vaults: Record<string, string> = {}): Promise<{ status: number; body: unknown } | null> {
-  const m = /^\/api\/v2\/apps\/(list|describe|home|act|wait|leave|undo|acts|set|opener|good|may|copy|vaults|order|page)$/.exec(path);
+  const m = /^\/api\/v2\/apps\/(list|describe|home|act|wait|leave|undo|acts|set|opener|good|may|copy|vaults|order|page|run|show|draft|bad|check|make|ask)$/.exec(path);
   if (!m) return null;
   if (method !== "POST") return { status: 405, body: { error: "POST only" } };
   const b = (await body()) ?? {};
@@ -48,6 +55,15 @@ export async function appsRoute(host: AppHost, method: string, path: string, bod
       }
       case "order": return host.order((Array.isArray(b.apps) ? b.apps : []).map(String)), { status: 200, body: { ok: true } };
       case "page": return { status: 200, body: { text: host.page(String(b.app ?? "")) } };
+      // Its program: started when a window shows it (which asks again every few seconds; it ends when nobody does).
+      case "run": return { status: 200, body: host.run(String(b.app ?? ""), { yes: b.yes === true, again: b.again === true, ...(str(b.version) ? { version: b.version as string } : {}) }) };
+      // Carl asks the agent from inside an app (Ctrl+K there).
+      case "ask": return { status: 200, body: { text: await host.ask(String(b.app ?? ""), str(b.file), String(b.text ?? ""), String(b.ui ?? "")) } };
+      case "show": return { status: 200, body: await host.show({ ...(str(b.app) ? { app: b.app as string } : {}), ...(str(b.file) ? { file: b.file as string } : {}) }) };
+      case "draft": return host.draft(String(b.app ?? ""), String(b.text ?? "")), { status: 200, body: { ok: true } };
+      case "bad": return host.bad(String(b.app ?? ""), String(b.why ?? "")), { status: 200, body: { ok: true } };
+      case "check": return { status: 200, body: await host.check(String(b.app ?? "")) };
+      case "make": return { status: 200, body: host.make(String(b.name ?? ""), String(b.about ?? "")) };
       case "vaults": return { status: 200, body: { vaults: Object.keys(vaults) } };
       case "wait": return { status: 200, body: { changes: await host.wait(String(b.client ?? "?"), (Array.isArray(b.subs) ? b.subs : []).slice(0, 100) as Sub[], Math.min(25_000, Math.max(0, Number(b.ms ?? 0)))) } };
       default: {

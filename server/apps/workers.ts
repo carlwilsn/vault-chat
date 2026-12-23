@@ -202,10 +202,15 @@ export class Workers {
 }
 
 export function workersSource(o: WorkersOptions): Source {
-  let w: Workers | null = null;
+  let w: Workers | null = null, on = false, t: NodeJS.Timeout | null = null;
   return {
     about: "the agents at work on this box: what each does now, where, and how it stands; read from their own transcripts and the ship queue",
-    read: () => (w ??= new Workers(o)).read(),
-    watch: (fn) => { const off = (w ??= new Workers(o)).watch(fn); return () => (off(), (w = null)); },
+    read: () => {
+      // (what it has read is kept while something looks, and 90 s after: the first look reads every transcript whole)
+      if (t) clearTimeout(t);
+      if (!on) (t = setTimeout(() => (w = null), 90_000)).unref();
+      return (w ??= new Workers(o)).read();
+    },
+    watch: (fn) => { on = true; if (t) clearTimeout(t); const off = (w ??= new Workers(o)).watch(fn); return () => (off(), (on = false), (w = null)); },
   };
 }

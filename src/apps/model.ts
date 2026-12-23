@@ -16,8 +16,13 @@
 // This file is the part every side shares. KERNEL is plain script text: the page (src/liveBridge.ts) and the box's
 // sandboxed worker (server/apps/worker.mjs) both run it, so an action means the same in both.
 
-export type Clock = { every: string; do: string; args?: Record<string, unknown> };
-export type Follow = { app: string; do: string };
+export type Clock = { every: string; do: string; about?: string; args?: Record<string, unknown> };
+export type Follow = { app: string; do: string; about?: string };
+/** A program: a shell command, started when a window shows the app and ended when none does. It serves HTTP on
+ *  127.0.0.1:$PORT; `path` is the page to show. It runs with no network but its own, reads the system's programs, the
+ *  app's folder and the folders in `reads`, and writes only the app's `data` folder ($DATA) and a /tmp of its own.
+ *  `versions`: a git repository whose worktrees are the versions Carl can pick from; the one picked is $TREE. */
+export type Program = { command: string; path: string; reads: string[]; versions?: string; memoryMB: number };
 export type AppManifest = {
   name: string;
   about: string;
@@ -30,13 +35,15 @@ export type AppManifest = {
   /** What it does while closed: on a clock, or when another app's state changes. Nothing until Carl switches it on. */
   background: { clock: Clock[]; follow: Follow[] };
   /** A program the box runs for it (server/apps/process.ts). */
-  process?: { kind: "vault-chat"; versions?: string } | { kind: "command"; command: string };
+  process?: Program;
   /** Its icon: the path of a 24 by 24 line drawing. Absent: a plain window. */
   icon?: string;
   /** Its height in a note, px. */
   height?: number;
   /** Files beside the page it may read as bytes (vc.file(name).bytes()). */
   files: string[];
+  /** It shows and opens web pages in tiles (app.web): it sees which are open, and opens one on Carl's click. */
+  web?: boolean;
 };
 
 /** Where a vault's apps are, and one app's page. */
@@ -70,13 +77,14 @@ export function appOf(html: string): AppManifest | null {
     opens: strs(j.opens).map((x) => (x.startsWith(".") ? x : `.${x}`).toLowerCase()),
     uses: strs(j.uses),
     files: strs(j.files),
+    ...(j.web === true ? { web: true } : {}),
     ...(typeof j.icon === "string" && /^[MmLlHhVvCcSsQqTtAaZz0-9 ,.\-]{1,1200}$/.test(j.icon) ? { icon: j.icon } : {}),
     ...(Number(j.height) ? { height: Math.min(1600, Math.max(80, Number(j.height))) } : {}),
     background: {
       clock: (Array.isArray(bg.clock) ? bg.clock : []).filter((c: any) => c && everyMs(c.every) && typeof c.do === "string").slice(0, 5),
       follow: (Array.isArray(bg.follow) ? bg.follow : []).filter((c: any) => c && typeof c.app === "string" && typeof c.do === "string").slice(0, 5),
     },
-    ...(j.process && typeof j.process === "object" && (j.process.kind === "vault-chat" || (j.process.kind === "command" && typeof j.process.command === "string")) ? { process: j.process } : {}),
+    ...(j.process && typeof j.process === "object" && typeof j.process.command === "string" ? { process: { command: j.process.command, path: typeof j.process.path === "string" && j.process.path.startsWith("/") ? j.process.path : "/", reads: strs(j.process.reads), ...(typeof j.process.versions === "string" ? { versions: j.process.versions } : {}), memoryMB: Math.min(3000, Math.max(64, Number(j.process.memoryMB) || 512)) } } : {}),
   };
 }
 export const actionsOf = (html: string): string => tag(html, "actions") ?? "";
@@ -160,7 +168,8 @@ return {
     var act=own(spec.do,name),x=act||own(spec.read,name);
     if(!x||typeof x.run!=="function")throw new Error("there is no action “"+name+"”. It has "+Object.keys(spec.do).concat(Object.keys(spec.read)).join(", "));
     var a=fit(name,x.args,args),s=kind?parse(kind,text):null;
-    var end=function(r){var o={result:r===undefined?null:r};if(act&&kind){var t=print(kind,s);if(t!==text)o.text=t;}return o;};
+    var born=act&&kind&&text==null?print(kind,s):undefined; // (what an undo of the first change goes back to)
+    var end=function(r){var o={result:r===undefined?null:r};if(born!==undefined)o.from=born;if(act&&kind){var t=print(kind,s);if(t!==text)o.text=t;}return o;};
     var r=x.run(s,a,context(c));
     return r&&typeof r.then==="function"?r.then(end):end(r);
   }

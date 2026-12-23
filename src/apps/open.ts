@@ -1,10 +1,10 @@
 // The app window's side of apps: the bridge to the box, opening one in a tile, the viewer of the files they open.
-import { convertFileSrc } from "@tauri-apps/api/core";
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { useStore } from "../store";
 import { appLiveHost } from "../liveBridgeApp";
 import { insideVault, vaultRelative } from "../liveBridge";
-import { openApart } from "../tiles";
+import { closeTile, openApart, useTiles } from "../tiles";
+import { isWebAddress } from "../webPane";
 import { registerViewer } from "../viewerRegistry";
 import { followApps, installAppBridge } from "./bridge";
 import { appByName, appsNow, openerOf, setApps, subscribeApps, type AppInfo } from "./client";
@@ -33,6 +33,15 @@ export async function openAppTile(o: { app?: string; file?: string; text?: boole
   return true;
 }
 
+/** The web pages in tiles now. */
+function webTabs() {
+  const s = useStore.getState();
+  return useTiles.getState().slots.flatMap((t) => {
+    const c = t.content, file = c?.type === "file" ? (c.paneId ? s.panes.find((p) => p.id === c.paneId)?.file : s.currentFile) : null;
+    return isWebAddress(file) ? [{ id: t.id, url: file!, title: s.webTitles[file!] ?? "" }] : [];
+  });
+}
+
 let done = false;
 export function installApps(): void {
   if (done) return;
@@ -43,6 +52,12 @@ export function installApps(): void {
     // The file's own bytes over the window's file address (a game's data is tens of MB: as a command's answer it would
     // come as a list of numbers).
     readFile: async (path) => { const r = await fetch(convertFileSrc(`${vault()}/${path}`)); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; },
+    web: {
+      tabs: webTabs,
+      on: (fn) => { let was = ""; const look = () => { const t = JSON.stringify(webTabs()); if (t !== was) (was = t), fn(); }; const a = useStore.subscribe(look), b = useTiles.subscribe(look); return () => (a(), b()); },
+      async open(url, from) { if (openApart({ file: url, text: "" }, from.closest<HTMLElement>("[data-tile]")?.dataset.tile) === null) throw new Error("four tiles are open, so there is no room; close one first"); },
+      close: (id) => void closeTile(id),
+    },
     async open(path, opts, from) {
       const app = /^app:/i.test(path) || appByName(path) ? path.replace(/^app:/i, "") : undefined;
       if (!(await openAppTile(app ? { app } : { file: path, text: opts?.as === "text" }, from))) throw new Error("four tiles are open, so there is no room; close one first");

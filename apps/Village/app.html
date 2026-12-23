@@ -16,7 +16,7 @@ function counts(s) {
 actions({
   read: {
     glance: { about: "Is anyone stuck, and how many do what", args: {}, run: (s) => `${answer(s)}. ${counts(s)}` },
-    who: { about: "Everyone in one state, with what each is doing", args: { state: "text?: stuck, working, waiting, checks, shipped, done, failed, cutoff, stopped" }, run: (s, a) => s.workers.filter((w) => !a.state || w.state === a.state).map((w) => ({ title: w.title, project: w.place, state: w.state, says: w.says, doing: w.doing })) },
+    who: { about: "Everyone in one state, with what each is doing", args: { state: "text?: stuck, working, waiting, checks, shipped, done, failed, cutoff, stopped" }, run: (s, a) => s.workers.filter((w) => !a.state || w.state === a.state).map((w) => ({ id: w.id, at: when(w.lastAt), title: w.title, project: w.place, state: w.state, says: w.says, doing: w.doing })) },
   },
 });
 </script>

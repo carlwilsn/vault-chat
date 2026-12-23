@@ -37,6 +37,6 @@ for await (const line of createInterface({ input: process.stdin })) {
         p.catch(() => {});
         return p;
       },
-    })).then((o) => say({ id: m.id, ok: true, result: plain(o.result), ...(o.text !== undefined ? { text: o.text } : {}) }), (e) => say({ id: m.id, ok: false, error: String(e?.message ?? e) }));
+    })).then((o) => say({ id: m.id, ok: true, result: plain(o.result), ...(o.text !== undefined ? { text: o.text, from: o.from } : {}) }), (e) => say({ id: m.id, ok: false, error: String(e?.message ?? e) }));
   }
 }
