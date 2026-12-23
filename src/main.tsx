@@ -106,8 +106,6 @@ if (isSecondWindow) {
     if (sessionStorage.getItem("vc.coreSwap")) void import("./coreSwap").then((m) => m.restoreAfterSwap());
     // Web pages playing in the background before the swap (src/webBackground.ts): their views lived on; this run takes them.
     if (sessionStorage.getItem("vc.webBackground")) void import("./webBackground").then((m) => m.restoreBackground());
-    // Native views the swap kept that no pane of this run takes are closed, with or without a web page opened since.
-    if (sessionStorage.getItem("vc.swapViews")) void import("./webView").then((m) => m.ready());
   } catch {
     /* no storage */
   }
@@ -142,6 +140,14 @@ if (isSecondWindow) {
     if ("requestIdleCallback" in window) window.requestIdleCallback(warm, { timeout: 5000 });
     else setTimeout(warm, 1000);
   });
+}
+
+// Native web views outlive the page: the ones the last run of this window left (a core swap, a reload) are closed unless
+// this run takes them, whether or not it opens a web page itself (src/webView.ts). Every window.
+try {
+  if (["vc.webViews", "vc.swapViews", "vc.webBackground"].some((k) => sessionStorage.getItem(k))) void import("./webView").then((m) => m.ready());
+} catch {
+  /* no storage */
 }
 
 const Root = isPopout ? ChatWindow : App;

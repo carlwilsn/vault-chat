@@ -286,7 +286,9 @@ const readIds = (key: string): string[] | null => {
     return null;
   }
 };
-/** A view made (on) or closed (off) in this window. */
+/** The views on that list. */
+export const trackedViews = (): string[] => readIds(VIEWS_KEY) ?? [];
+/** A view about to be made (on), or closed (off), in this window. */
 export function trackView(id: string, on: boolean): void {
   const s = session();
   if (!s) return;
@@ -294,17 +296,26 @@ export function trackView(id: string, on: boolean): void {
   if (on === ids.has(id)) return;
   if (on) ids.add(id);
   else ids.delete(id);
+  const save = () => (ids.size ? s.setItem(VIEWS_KEY, JSON.stringify([...ids])) : s.removeItem(VIEWS_KEY));
   try {
-    s.setItem(VIEWS_KEY, JSON.stringify([...ids]));
+    save();
   } catch {
-    /* full: the next start closes them all */
+    // Full: a core swap's picture (src/coreSwap.ts SWAP_SHOT_KEY, painted by now) is what fills it.
+    try {
+      s.removeItem("vc.coreSwapShot");
+      save();
+    } catch {
+      /* no room: this run still has its own list (src/webView.ts) */
+    }
   }
 }
+/** The earlier run's views a new run does not close: in the background, or kept by a swap. */
+export const keptViews = (): string[] => [...(readIds(BACKGROUND_KEY) ?? []), ...swapViews().map((v) => v.id)];
 /** What a new run closes before its first view: null, every view in the window (nothing in the background or kept by
  *  a swap, or a run from before views were tracked); else the earlier run's views that are neither in the background
  *  nor kept for the new run to adopt (SWAP_VIEWS_KEY). */
 export function viewsToClose(): string[] | null {
-  const keep = [...(readIds(BACKGROUND_KEY) ?? []), ...swapViews().map((v) => v.id)];
+  const keep = keptViews();
   if (!keep.length) return null;
   const tracked = readIds(VIEWS_KEY) ?? [];
   return tracked.filter((id) => !keep.includes(id));
@@ -312,7 +323,8 @@ export function viewsToClose(): string[] | null {
 
 /** A core swap's load (src/coreSwap.ts): the views on screen (a pane's page) are not closed, and the new
  *  run's pane showing the same address takes its view as it is (nothing reloads: a video keeps playing).
- *  Each with the addresses it may be found by (where it was opened, where it is now). */
+ *  Each with the addresses it may be found by (where it was opened, where it is now). A view whose pane just left waits
+ *  here a moment too (src/webView.ts leave). */
 export const SWAP_VIEWS_KEY = "vc.swapViews";
 export type SwapView = { id: string; urls: string[] };
 export function swapViews(): SwapView[] {

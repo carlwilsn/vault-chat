@@ -22,9 +22,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useStore } from "./store";
-import { inOrder, native, newId, ready } from "./webView";
+import { holdView, inOrder, letGo, native, newId, ready, viewGone, viewMade } from "./webView";
 import { answerOf, driveScript, seenOf, type DriveOp } from "./webDrive";
-import { BACKGROUND_KEY, publicWebUrl, trackView, WEB_EMBED_EVENT, type WebEmbedEvent } from "./inlineWeb";
+import { BACKGROUND_KEY, publicWebUrl, WEB_EMBED_EVENT, type WebEmbedEvent } from "./inlineWeb";
 import { isWebAddress, openWebInPane, paneAt, webPaneHandle, type WebPaneHandle } from "./webPane";
 import type { BackgroundPage, PaneSide } from "./layoutTypes";
 
@@ -150,7 +150,7 @@ function start(): void {
     const ev = e.payload;
     if (!ev || !list().some((p) => p.id === ev.id)) return;
     if (ev.kind === "gone") {
-      trackView(ev.id, false);
+      viewGone(ev.id);
       offWindow.delete(ev.id);
       loadingNow.delete(ev.id);
       return drop(ev.id);
@@ -219,6 +219,8 @@ async function openUrl(url: string | undefined, play = true): Promise<Done> {
   if (!native()) return { ok: false, error: "web pages live only in the Windows or macOS app" };
   const id = newId();
   await ready();
+  holdView(id); // until it is on the list below
+  viewMade(id);
   try {
     // Shown (off the window), not hidden: a view never shown loads no media at all.
     await inOrder(id, () => invoke("web_embed_open", { id, url: url.trim(), ...OFF_WINDOW, ...OPEN_SIZE, visible: true }));
@@ -226,7 +228,6 @@ async function openUrl(url: string | undefined, play = true): Promise<Done> {
   } catch (e) {
     return { ok: false, error: `the page could not be opened: ${e instanceof Error ? e.message : String(e)}` };
   }
-  trackView(id, true);
   save([...list(), { id, url: url.trim(), playing: null, since: new Date().toISOString() }]);
   if (!play) {
     // Kept shown off the window: a page to read renders as on screen (lazy lists, timers), and nothing plays from here.
@@ -269,6 +270,7 @@ async function show(p: BackgroundPage, side: PaneSide | undefined): Promise<Done
   if ([s.currentFile, ...s.panes.map((x) => x.file)].includes(cur.url)) return { ok: false, error: `${cur.url} is open in a pane already: close that pane first` };
   adoptions.set(cur.url, cur.id);
   offWindow.delete(cur.id);
+  holdView(cur.id); // until its pane is on screen
   drop(cur.id);
   const landed = openWebInPane(cur.url, side).landed;
   if (cur.title) useStore.getState().setWebTitle(cur.url, cur.title);
@@ -295,10 +297,9 @@ export async function backgroundAct(what: BackgroundDo, a: { url?: string; play?
       wantPlay.delete(p.id);
       offWindow.delete(p.id);
       loadingNow.delete(p.id);
-      trackView(p.id, false);
-      await inOrder(p.id, () => invoke("web_embed_close", { id: p.id })).catch(() => undefined);
       drop(p.id);
     }
+    await letGo(...pages.map((p) => p.id));
     return { ok: true, note: `closed ${pages.map((p) => p.title ?? p.url).join("; ")}` };
   }
   const notes: string[] = [];
@@ -334,7 +335,6 @@ export async function restoreBackground(): Promise<void> {
   for (const p of kept) {
     const at = await invoke<string>("web_embed_url", { id: p.id }).then(() => true, () => false);
     if (at) alive.push(p);
-    else trackView(p.id, false);
   }
   save(alive);
   // One the earlier run still showed off the window is hidden (one not heard yet is shown again by play).

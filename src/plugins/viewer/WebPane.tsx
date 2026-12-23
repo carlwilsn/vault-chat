@@ -12,16 +12,16 @@
 // Carl's own navigation in the page becomes the pane's address (the store), so the workspace noun's state and watch
 // follow it. Where no view can be made (not the desktop app, Linux, an address it refuses, an older shell for a dev
 // server), the pane says why and links to the page.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ArrowLeft, ArrowRight, ExternalLink, Globe, PanelTopClose, PanelTopOpen, RotateCw, SquareMousePointer, X } from "lucide-react";
 import { useStore } from "../../store";
 import { openUrl } from "../../opener";
-import { adoptSwapView, followPlaceholder, inOrder, measure, native, nativeView, newId, useZoom } from "../../webView";
+import { adoptSwapView, followPlaceholder, inOrder, measure, native, nativeView, newId, useZoom, type NativeView } from "../../webView";
 import { downloadNote } from "../../webProfile";
 import { takeAdoption } from "../../webBackground";
-import { displayHost, WEB_EMBED_EVENT, type ViewPlacer, type WebEmbedEvent } from "../../inlineWeb";
+import { displayHost, WEB_EMBED_EVENT, type WebEmbedEvent } from "../../inlineWeb";
 import type { WebPageSeen } from "../../layoutTypes";
 import { pageInputOf } from "../../pageInput";
 import { boxDevUrl, embedKind, frameArrived, frameHistory, frameStep, navigateWebPane, openTyped, paneKey, paneSideOf, registerWebPane, setPickingPane, webPageAct, type WebPageDo } from "../../webPane";
@@ -377,7 +377,7 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
   const idRef = useRef<string | null>(null);
   const adopted = useRef(false);
   if (idRef.current === null) {
-    // From the background, or a view a core swap kept on screen (src/webView.ts adoptSwapView): nothing reloads.
+    // From the background, or a view with no pane (a core swap kept it, or its pane was just redrawn: src/webView.ts adoptSwapView): nothing reloads.
     const took = noViewWhy(url) ? null : (takeAdoption(url) ?? adoptSwapView(url));
     adopted.current = !!took;
     idRef.current = took ?? newId();
@@ -389,7 +389,7 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
   /** Where the view is (its own navigation, or the address it was told to load). */
   const viewUrl = useRef(url);
   /** The native view, kept on this pane's own body (src/inlineWeb.ts viewPlacer). */
-  const view = useRef<ViewPlacer | null>(null);
+  const view = useRef<NativeView | null>(null);
   /** Hidden while the pane is being resized (a sash, the split divider, the window's edge): it shows again at rest. */
   const [moving, setMoving] = useState(false);
   if (!view.current) view.current = nativeView(id, () => viewUrl.current, "web_embed_open", setMoving);
@@ -576,9 +576,14 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
     void inOrder(id, () => invoke("web_embed_go", { id, action: "load", url })).catch(reopen);
   }, [url, id, place]);
 
-  // Leaving (the pane closed, another file in it, the viewer unmounted): the native view goes, after anything asked
-  // of it before (a view still being made is closed once it exists).
-  useEffect(() => () => void (detached.current ? undefined : view.current?.close()), [id]);
+  // The view is this pane's while it is on screen. Leaving (the pane closed, another file in it, the viewer unmounted):
+  // it goes, whether or not this pane ever placed it, unless a pane drawn in this one's place takes it (src/webView.ts
+  // leave). A layout effect: this pane has left before that one is drawn.
+  useLayoutEffect(() => {
+    const v = view.current;
+    if (!detached.current) v?.claim();
+    return () => v?.leave();
+  }, [id]);
   useEffect(() => {
     if (failed) void view.current?.close();
   }, [failed]);
@@ -602,7 +607,7 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
     const v = view.current;
     if (failed || !v?.open || detached.current) return null;
     detached.current = true;
-    v.reset();
+    v.handOver();
     setPicking(false);
     void inOrder(id, () => invoke("web_embed_place", { id, x: 0, y: 0, width: 1, height: 1, visible: false })).catch(() => undefined);
     return { id, url: viewUrl.current };

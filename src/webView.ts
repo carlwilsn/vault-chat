@@ -1,60 +1,117 @@
 // The desktop shell's native browser views (src-tauri/src/web_embed.rs) as the app uses them: made, laid over a
 // placeholder and kept on it as it moves, resizes or is covered (src/inlineWeb.ts has the pure parts), kept across a core
-// swap, closed when no longer wanted. A web page in a tile (src/plugins/viewer/WebPane.tsx) and the pages in the
+// swap, closed when nothing live wants it. A web page in a tile (src/plugins/viewer/WebPane.tsx) and the pages in the
 // background (src/webBackground.ts) are its users.
 import { useCallback, useEffect, useRef } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useStore } from "./store";
 import { startWebProfile } from "./webProfile";
-import { inOrder, nativeBounds, probePoints, setSwapViews, swapViews, takeSwapView, trackView, viewPlacer, viewsToClose, visibleBox, type Bounds, type Box, type ViewPlacer } from "./inlineWeb";
+import { inOrder, keptViews, nativeBounds, probePoints, setSwapViews, swapViews, takeSwapView, trackedViews, trackView, viewPlacer, viewsToClose, visibleBox, type Bounds, type Box, type ViewPlacer } from "./inlineWeb";
 
 export { inOrder, type Bounds };
 
-/** A reloaded window never leaves an earlier run's native views on screen: they are all closed before the first opens,
- *  except the pages playing in the background (src/webBackground.ts), which live on across a core swap. */
-let startOver: Promise<unknown> | null = null;
 export const native = () => { try { return isTauri(); } catch { return false; } };
+
+// No native view outlives its tile. A view lives in the shell, not in the page, so whatever forgets one leaves it drawn
+// over the app. So no path closes views by remembering to: every view made in this window is on one list (`made`, and
+// the window's sessionStorage, which a load keeps: src/inlineWeb.ts VIEWS_KEY) from before the shell is asked for it
+// until the shell has closed it, and each is wanted only while something live says so: a pane (`owned`), a page in the
+// background (the store's list), or a short hold while it passes from one to another (`held`). Any other is closed
+// (closeStrayViews): when a pane leaves, when a run starts, and once a second while there are views; a close that
+// failed is tried again by the next.
+const made = new Set<string>();
+/** The views a pane has now, each with the address it shows (a swap finds it again by it). */
+const owned = new Map<string, () => string>();
+/** Views passing to a pane or the background: until when (performance.now) each is kept without one. */
+const held = new Map<string, number>();
+const allMade = () => [...new Set([...made, ...trackedViews()])];
+const wanted = (id: string) => owned.has(id) || (held.get(id) ?? 0) > performance.now() || useStore.getState().webBackground.some((p) => p.id === id);
+
+/** How long a view kept across a core swap (or shown again from the background) waits for its pane. */
+const CLAIM_MS = 10_000;
+/** How long a view whose pane left waits for another pane showing the same address: one pane drawn in place of another
+ *  (the one viewer becoming tiles, app/viewer starting) takes it as it is, and the page does not load again. */
+const HANDOVER_MS = 500;
+const SWEEP_MS = 1_000;
+
+/** Kept for a while with no pane and not in the background yet. */
+export function holdView(id: string, ms = CLAIM_MS): void {
+  held.set(id, performance.now() + ms);
+}
+/** Nothing holds it any more: closed now, unless a pane or the background has it. */
+export async function letGo(...ids: string[]): Promise<void> {
+  for (const id of ids) held.delete(id);
+  await closeStrayViews();
+}
+/** The shell is about to be asked to make this view. */
+export function viewMade(id: string): void {
+  made.add(id);
+  trackView(id, true);
+  sweep();
+}
+/** The shell has it no more. */
+export function viewGone(id: string): void {
+  made.delete(id);
+  held.delete(id);
+  trackView(id, false);
+}
+/** Close one view (run in its queue: inOrder). It stays on the list until the shell has closed it. */
+const shellClose = async (id: string) => {
+  await invoke("web_embed_close", { id });
+  viewGone(id);
+};
+const closing = new Set<string>();
+/** Close every view of this window that nothing live wants. */
+export async function closeStrayViews(): Promise<void> {
+  await Promise.all(allMade().filter((id) => !wanted(id) && !closing.has(id)).map(async (id) => {
+    closing.add(id);
+    takeKept(id);
+    await inOrder(id, () => shellClose(id)).catch(() => undefined);
+    closing.delete(id);
+  }));
+}
+let sweeping: ReturnType<typeof setInterval> | null = null;
+function sweep(): void {
+  if (sweeping) return;
+  sweeping = setInterval(() => {
+    if (allMade().length) return void closeStrayViews();
+    clearInterval(sweeping!);
+    sweeping = null;
+  }, SWEEP_MS);
+  (sweeping as { unref?: () => void }).unref?.();
+}
+
+/** Once per run, before its first view (src/main.tsx runs it at start when the last run left views): the last run's
+ *  views are closed, but the ones a core swap kept and the pages in the background (src/webBackground.ts), which wait
+ *  for this run to take them. */
+let startOver: Promise<unknown> | null = null;
 async function closeEarlierViews(): Promise<void> {
-  const some = viewsToClose();
-  if (!some) return void (await invoke("web_embed_close", {}).catch(() => undefined));
-  for (const id of some) {
-    await invoke("web_embed_close", { id }).catch(() => undefined);
-    trackView(id, false);
-  }
+  const earlier = allMade();
+  const none = viewsToClose() === null && !earlier.some(wanted);
+  for (const id of keptViews()) holdView(id);
+  // Nothing to keep: every view the shell has in this window goes, on the list or not.
+  if (none) await invoke("web_embed_close", {}).then(() => earlier.forEach(viewGone), () => undefined);
+  await closeStrayViews();
+  sweep();
 }
 export function ready(): Promise<unknown> {
   if (!startOver) {
     startOver = native() ? closeEarlierViews() : Promise.resolve();
-    // Views a swap kept that no pane of this run took within a while: closed.
-    if (native() && swapViews().length) setTimeout(() => void closeUnclaimed(), SWAP_CLAIM_MS);
     // The views' downloads go to the vault open (src/webProfile.ts).
     startWebProfile();
   }
   return startOver;
 }
 
-/** How long a view kept across a core swap waits for this run's pane to take it. */
-const SWAP_CLAIM_MS = 10_000;
-async function closeUnclaimed(): Promise<void> {
-  const left = swapViews();
-  setSwapViews([]);
-  for (const v of left) {
-    await inOrder(v.id, () => invoke("web_embed_close", { id: v.id })).catch(() => undefined);
-    trackView(v.id, false);
-  }
-}
-/** The address each live view was opened at (its pane's own), for a swap to find it again by. */
-const openedAt = new Map<string, () => string>();
-
 /** Just before a core swap's load (src/coreSwap.ts saveSwapState): this window's views on screen are kept for the new
  *  run to adopt (src/inlineWeb.ts SWAP_VIEWS_KEY), by the address they were opened at and the one they show now. */
 export async function keepViewsForSwap(): Promise<number> {
   if (!native()) return 0;
   const kept: { id: string; urls: string[] }[] = [];
+  const there = new Set(allMade());
   // Pages in the background live on by their own list (src/webBackground.ts restoreBackground).
-  const bg = new Set(useStore.getState().webBackground.map((p) => p.id));
-  for (const [id, url] of openedAt) {
-    if (bg.has(id)) continue;
+  for (const [id, url] of owned) {
+    if (!there.has(id)) continue;
     const now = await Promise.race([invoke<string>("web_embed_url", { id }).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 300))]);
     const urls = [...new Set([url(), now].filter((u): u is string => typeof u === "string" && !!u))];
     if (urls.length) kept.push({ id, urls });
@@ -66,21 +123,76 @@ export async function keepViewsForSwap(): Promise<number> {
 export function dropSwapViews(): void {
   setSwapViews([]);
 }
-/** A view kept across a swap showing `url` (src/inlineWeb.ts takeSwapView): its id, taken once; null when none. */
-export const adoptSwapView = (url: string): string | null => (native() ? takeSwapView(url) : null);
+/** A view with no pane showing `url` (kept across a swap, or its pane just left: src/inlineWeb.ts takeSwapView): its id,
+ *  taken once; null when none. The pane that takes it claims it when it is on screen (nativeView). */
+export function adoptSwapView(url: string): string | null {
+  const id = native() ? takeSwapView(url) : null;
+  if (id) holdView(id);
+  return id;
+}
+/** Off the list of views waiting for a pane; whether it was there. */
+function takeKept(id: string): boolean {
+  const list = swapViews();
+  const rest = list.filter((v) => v.id !== id);
+  if (rest.length === list.length) return false;
+  setSwapViews(rest);
+  return true;
+}
 
 let seq = 0;
 export const newId = () => `w${Date.now().toString(36)}${(seq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 /** The native view `id` kept on its placeholder (src/inlineWeb.ts viewPlacer): made with `open` (web_embed_open, or the
  *  dev variant) at the address `url()` holds when the call runs. `onMoving`: hidden for a drag / resize, and back. */
-export function nativeView(id: string, url: () => string, open = "web_embed_open", onMoving?: (moving: boolean) => void): ViewPlacer {
-  return viewPlacer(id, {
-    open: (b) => invoke(open, { id, url: url(), ...b }).then((r) => (trackView(id, true), openedAt.set(id, url), r)),
+export function nativeView(id: string, url: () => string, open = "web_embed_open", onMoving?: (moving: boolean) => void): NativeView {
+  let left = false;
+  const placer = viewPlacer(id, {
+    open: async (b) => {
+      if (left) return; // its pane went before the view was made
+      owned.set(id, url);
+      viewMade(id);
+      return invoke(open, { id, url: url(), ...b });
+    },
     place: (b) => invoke("web_embed_place", { id, ...b }),
-    close: () => (trackView(id, false), openedAt.delete(id), invoke("web_embed_close", { id })),
+    close: () => (owned.delete(id), shellClose(id)), // runs in the view's queue already (viewPlacer)
   }, ready, { onMoving });
+  const release = (): boolean => {
+    if (left) return false;
+    left = true;
+    placer.reset();
+    owned.delete(id);
+    return allMade().includes(id);
+  };
+  return Object.assign(placer, {
+    claim() {
+      left = false;
+      takeKept(id);
+      held.delete(id);
+      owned.set(id, url);
+    },
+    leave() {
+      if (!release()) return;
+      holdView(id, HANDOVER_MS);
+      setSwapViews([...swapViews(), { id, urls: [url()] }]);
+      // Off the screen at once, unless a pane drawn in this one's place has it by now.
+      setTimeout(() => {
+        if (swapViews().some((v) => v.id === id)) void inOrder(id, () => invoke("web_embed_place", { id, x: 0, y: 0, width: 1, height: 1, visible: false })).catch(() => undefined);
+      }, 0);
+      setTimeout(() => void closeStrayViews(), HANDOVER_MS + 10);
+    },
+    handOver() {
+      if (release()) holdView(id);
+    },
+  });
 }
+export type NativeView = ViewPlacer & {
+  /** The pane is on screen: the view is its own until leave or handOver. */
+  claim(): void;
+  /** The pane went, whether or not it ever placed the view: closed, unless another pane takes it within HANDOVER_MS. */
+  leave(): void;
+  /** The view goes to the background as it is (src/webBackground.ts puts it on its list). */
+  handOver(): void;
+};
 
 /** Where the window's logical pixels are, per CSS pixel: the page zoom (devicePixelRatio over the window's scale
  *  factor, read again when the window's scale changes: another monitor). */
