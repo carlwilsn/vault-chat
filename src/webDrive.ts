@@ -313,7 +313,7 @@ function release(say) {
   st.hold = null; st.btn = null;
   if (b && c) { var at = { x: c.x, y: c.y }, to = st.cap || b.hit; if (b.dnd) b.dnd.src.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: b.dnd.data })); else { fire(to, "pointercancel", at); fire(to, "mouseup", at); } }
   st.cap = null;
-  if (st.cursor) { st.cursor.dot.style.opacity = "0"; st.cursor.ring.style.opacity = "0"; }
+  if (st.cursor) { st.cursor.dot.style.opacity = "0"; }
   if (st.app) st.app.released(!!say);
 }
 
@@ -328,7 +328,7 @@ function spot(o) {
     // Something lies over it (or it wraps, so its middle is not its own): the element itself takes the click.
     if (!h || !(el.contains(h) || (el.getRootNode() !== d && el.getRootNode().contains(h)))) h = el;
     if (o.op !== "over" && o.op !== "drag") may(h);
-    return { x: x, y: y, el: el, hit: h, rect: r };
+    return { x: x, y: y, el: el, hit: h };
   }
   if (typeof o.x !== "number" || typeof o.y !== "number") throw new Error("say where: ref, text, or x and y");
   if (o.x < 0 || o.y < 0 || o.x >= innerWidth || o.y >= innerHeight) throw new Error("the point " + Math.round(o.x) + ", " + Math.round(o.y) + " is outside the page's view (" + innerWidth + " x " + innerHeight + ")");
@@ -755,13 +755,13 @@ function frameAt(o) {
   return { frame: ref(f), x: (o.x - r.left) * (f.offsetWidth / r.width) - f.clientLeft, y: (o.y - r.top) * (f.offsetHeight / r.height) - f.clientTop };
 }
 
-// The agent's cursor, so Carl watches it act: a purple arrow (Carl 12-24: no dot, no label) that glides to where it acts and outlines
-// the element, then fades when idle. Outside <body> (not in the page's text), pointer-events none (never in the way of his mouse).
+// The agent's cursor, so Carl watches it act: a purple arrow that glides to where it acts, with a small
+// ripple at each click (Carl 12-24: no dot, no label, no outline), then fades when idle. Outside <body> (not in the page's text), pointer-events none (never in the way of his mouse).
 function cursor() {
   var c = st.cursor;
   if (c && c.dot.isConnected) return c;
-  var dot = d.createElement("div"), ring = d.createElement("div");
-  dot.setAttribute("aria-hidden", "true"); ring.setAttribute("aria-hidden", "true");
+  var dot = d.createElement("div");
+  dot.setAttribute("aria-hidden", "true");
   dot.setAttribute("data-vc-cursor", "");
   // (Its tip is the point. Built by hand: a page may refuse innerHTML.)
   var S = "http://www.w3.org/2000/svg", svg = d.createElementNS(S, "svg"), arrow = svg.appendChild(d.createElementNS(S, "path"));
@@ -771,10 +771,9 @@ function cursor() {
   arrow.style.cssText = "fill:#8f63ff;stroke:#fff;stroke-width:1.5;stroke-linejoin:round";
   dot.appendChild(svg);
   dot.style.cssText = "position:fixed;left:0;top:0;margin:-2px 0 0 -2px;pointer-events:none;z-index:2147483647;opacity:0;transform:translate(" + Math.round(innerWidth / 2) + "px," + Math.round(innerHeight / 2) + "px)";
-  ring.style.cssText = "position:fixed;pointer-events:none;z-index:2147483646;border:1.5px solid #9b7bff;border-radius:4px;box-shadow:0 0 0 3px rgba(124,77,255,.18);opacity:0;transition:opacity .3s";
-  d.documentElement.appendChild(ring); d.documentElement.appendChild(dot);
+  d.documentElement.appendChild(dot);
   void dot.offsetWidth;
-  return st.cursor = { dot: dot, ring: ring, t: 0, x: innerWidth / 2, y: innerHeight / 2 };
+  return st.cursor = { dot: dot, t: 0, x: innerWidth / 2, y: innerHeight / 2 };
 }
 function cursorTo(at, ms) {
   var c = cursor();
@@ -783,17 +782,23 @@ function cursorTo(at, ms) {
   c.dot.style.transform = "translate(" + Math.round(at.x) + "px," + Math.round(at.y) + "px)";
   c.x = at.x; c.y = at.y;
   clearTimeout(c.t);
-  c.t = setTimeout(function fade() { if (st.hold) { c.t = setTimeout(fade, 1500); return; } c.dot.style.opacity = "0"; c.ring.style.opacity = "0"; }, 1500);
+  c.t = setTimeout(function fade() { if (st.hold) { c.t = setTimeout(fade, 1500); return; } c.dot.style.opacity = "0"; }, 1500);
   return c;
 }
-function pulse() { var c = st.cursor; if (c && c.dot.animate) c.dot.firstChild.animate([{ transform: "scale(1)" }, { transform: "scale(.75)" }, { transform: "scale(1)" }], 260); }
+function pulse() {
+  var c = st.cursor;
+  if (!c || !c.dot.animate) return;
+  c.dot.firstChild.animate([{ transform: "scale(1)" }, { transform: "scale(.8)" }, { transform: "scale(1)" }], 220);
+  var e = d.createElement("div");
+  e.setAttribute("aria-hidden", "true"); e.setAttribute("data-vc-ripple", "");
+  e.style.cssText = "position:fixed;left:" + (c.x - 20) + "px;top:" + (c.y - 20) + "px;box-sizing:border-box;width:40px;height:40px;border-radius:50%;border:2px solid #8f63ff;background:rgba(143,99,255,.22);pointer-events:none;z-index:2147483646";
+  d.documentElement.appendChild(e);
+  e.animate([{ transform: "scale(.15)", opacity: 1 }, { transform: "scale(1)", opacity: 0 }], { duration: 480, easing: "ease-out", fill: "forwards" }).onfinish = function () { e.remove(); };
+}
 function point(o) {
-  var at = spot(o), c = cursor(), r = at.rect, far = Math.sqrt(Math.pow(at.x - c.x, 2) + Math.pow(at.y - c.y, 2));
+  var at = spot(o), c = cursor(), far = Math.sqrt(Math.pow(at.x - c.x, 2) + Math.pow(at.y - c.y, 2));
   var ms = Math.round(Math.max(150, Math.min(450, far * 0.6)));
-  c = cursorTo(at, ms);
-  if (r) { c.ring.style.left = (r.left - 3) + "px"; c.ring.style.top = (r.top - 3) + "px"; c.ring.style.width = (r.width + 2) + "px"; c.ring.style.height = (r.height + 2) + "px"; }
-  // No ring around a point, nor around most of the page (an editor).
-  c.ring.style.opacity = r && r.width * r.height < innerWidth * innerHeight / 3 ? "1" : "0";
+  cursorTo(at, ms);
   return { pointed: at.el ? (o.pre || "") + ref(at.el) : "", ms: ms, x: at.x, y: at.y };
 }
 function pickStop() { if (st.stop) st.stop(); st.stop = null; }
