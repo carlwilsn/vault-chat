@@ -285,7 +285,7 @@ function guard() {
 function focusable(el) { return !el.disabled && (el.tabIndex >= 0 || el.hasAttribute("tabindex") || el.isContentEditable && !(el.parentElement && el.parentElement.isContentEditable)); }
 function active() { var a = st.app ? (st.vf && st.vf.isConnected ? st.vf : d.body) : d.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a || d.body; }
 
-// The run (hold): the sign that the agent is here, and Carl's own click or key, which ends it.
+// The run (hold): Carl's own click or key, which ends it.
 function held(id) {
   if (st.took === id) return;
   guard();
@@ -301,22 +301,9 @@ function held(id) {
     }
   }
   // (Also called by the app when he clicks or types in a frame of its window.)
-  st.take = function () { if (st.hold) { st.took = st.hold; if (st.run) endRoutine("Carl took over (his own click or key in the page)"); release("You have it"); } };
-  sign("Claude is using this " + (st.app ? "window" : "page") + " \u00b7 click or type to take over");
+  st.take = function () { if (st.hold) { st.took = st.hold; if (st.run) endRoutine("Carl took over (his own click or key in the page)"); release(true); } };
   clearTimeout(st.idle);
   st.idle = setTimeout(function () { if (!st.run) release(); }, 6000);
-}
-function sign(t) {
-  var s = st.sign;
-  if (!s || !s.isConnected) {
-    s = st.sign = d.createElement("div");
-    s.setAttribute("aria-hidden", "true"); s.setAttribute("data-vc-sign", "");
-    s.style.cssText = "position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;font:12px/1.4 system-ui,sans-serif;background:#d97757;color:#fff;padding:3px 10px;border-radius:999px;box-shadow:0 1px 6px rgba(0,0,0,.25);white-space:nowrap;transition:opacity .25s";
-    d.documentElement.appendChild(s);
-  }
-  clearTimeout(st.signT);
-  if (s.textContent !== t) s.textContent = t;
-  s.style.opacity = "1";
 }
 function release(say) {
   clearTimeout(st.idle);
@@ -326,8 +313,6 @@ function release(say) {
   st.hold = null; st.btn = null;
   if (b && c) { var at = { x: c.x, y: c.y }, to = st.cap || b.hit; if (b.dnd) b.dnd.src.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: b.dnd.data })); else { fire(to, "pointercancel", at); fire(to, "mouseup", at); } }
   st.cap = null;
-  if (say) sign(say);
-  if (st.sign) st.signT = setTimeout(function () { if (st.sign) st.sign.style.opacity = "0"; }, say ? 1200 : 0);
   if (st.cursor) { st.cursor.dot.style.opacity = "0"; st.cursor.ring.style.opacity = "0"; }
   if (st.app) st.app.released(!!say);
 }
@@ -770,16 +755,23 @@ function frameAt(o) {
   return { frame: ref(f), x: (o.x - r.left) * (f.offsetWidth / r.width) - f.clientLeft, y: (o.y - r.top) * (f.offsetHeight / r.height) - f.clientTop };
 }
 
-// The agent's cursor, so Carl watches it act: a dot in the app's accent that glides to where it acts and rings the
-// element, then fades when idle. Outside <body> (not in the page's text), pointer-events none (never in the way of his mouse).
+// The agent's cursor, so Carl watches it act: a purple arrow (Carl 12-24: no dot, no label) that glides to where it acts and outlines
+// the element, then fades when idle. Outside <body> (not in the page's text), pointer-events none (never in the way of his mouse).
 function cursor() {
   var c = st.cursor;
   if (c && c.dot.isConnected) return c;
   var dot = d.createElement("div"), ring = d.createElement("div");
   dot.setAttribute("aria-hidden", "true"); ring.setAttribute("aria-hidden", "true");
   dot.setAttribute("data-vc-cursor", "");
-  dot.style.cssText = "position:fixed;left:0;top:0;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:#d97757;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35);pointer-events:none;z-index:2147483647;opacity:0;transform:translate(" + Math.round(innerWidth / 2) + "px," + Math.round(innerHeight / 2) + "px)";
-  ring.style.cssText = "position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #d97757;border-radius:4px;box-shadow:0 0 0 4px rgba(217,119,87,.25);opacity:0;transition:opacity .3s";
+  // (Its tip is the point. Built by hand: a page may refuse innerHTML.)
+  var S = "http://www.w3.org/2000/svg", svg = d.createElementNS(S, "svg"), arrow = svg.appendChild(d.createElementNS(S, "path"));
+  svg.setAttribute("width", "24"); svg.setAttribute("height", "28"); svg.setAttribute("viewBox", "-2 -2 24 28");
+  svg.style.cssText = "display:block;overflow:visible;transform-origin:2px 2px;filter:drop-shadow(0 0 5px rgba(124,77,255,.6))";
+  arrow.setAttribute("d", "M0 0V19.5L4.9 15L8.1 22.4L11.6 20.9L8.4 13.6H15Z");
+  arrow.style.cssText = "fill:#8f63ff;stroke:#fff;stroke-width:1.5;stroke-linejoin:round";
+  dot.appendChild(svg);
+  dot.style.cssText = "position:fixed;left:0;top:0;margin:-2px 0 0 -2px;pointer-events:none;z-index:2147483647;opacity:0;transform:translate(" + Math.round(innerWidth / 2) + "px," + Math.round(innerHeight / 2) + "px)";
+  ring.style.cssText = "position:fixed;pointer-events:none;z-index:2147483646;border:1.5px solid #9b7bff;border-radius:4px;box-shadow:0 0 0 3px rgba(124,77,255,.18);opacity:0;transition:opacity .3s";
   d.documentElement.appendChild(ring); d.documentElement.appendChild(dot);
   void dot.offsetWidth;
   return st.cursor = { dot: dot, ring: ring, t: 0, x: innerWidth / 2, y: innerHeight / 2 };
@@ -794,7 +786,7 @@ function cursorTo(at, ms) {
   c.t = setTimeout(function fade() { if (st.hold) { c.t = setTimeout(fade, 1500); return; } c.dot.style.opacity = "0"; c.ring.style.opacity = "0"; }, 1500);
   return c;
 }
-function pulse() { var c = st.cursor; if (c && c.dot.animate) c.dot.animate([{ boxShadow: "0 0 0 0 rgba(217,119,87,.6)" }, { boxShadow: "0 0 0 16px rgba(217,119,87,0)" }], 350); }
+function pulse() { var c = st.cursor; if (c && c.dot.animate) c.dot.firstChild.animate([{ transform: "scale(1)" }, { transform: "scale(.75)" }, { transform: "scale(1)" }], 260); }
 function point(o) {
   var at = spot(o), c = cursor(), r = at.rect, far = Math.sqrt(Math.pow(at.x - c.x, 2) + Math.pow(at.y - c.y, 2));
   var ms = Math.round(Math.max(150, Math.min(450, far * 0.6)));
