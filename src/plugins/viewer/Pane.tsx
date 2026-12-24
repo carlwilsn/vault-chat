@@ -35,6 +35,8 @@ import { isWebAddress } from "../../webPane";
 import { WebPane } from "./WebPane";
 import { NotePageEmbed } from "../../InlineHtmlFrame";
 import { isHtmlSrc } from "../../inlineHtml";
+import { appName } from "../../apps/model";
+import { TileBar } from "../../TileBar";
 
 function resolveRelative(baseFile: string, rel: string): string {
   const sep = baseFile.includes("\\") ? "\\" : "/";
@@ -661,7 +663,8 @@ function FilePane({ paneId }: Props) {
     );
   }
 
-  const relPath = (chatFile?.rel ?? file).split("/").slice(-3).join(" › ");
+  const app = appName(file);
+  const relPath = app ?? (chatFile?.rel ?? file).split("/").slice(-3).join(" › ");
   const showActiveOutline = !tile && inSplit && isActive; // a tile shows focus without a box
   const { kind, ext } = keys!;
   // A view / edit toggle where Ctrl+E edits the type (markdown and .tex by default: rendered prose / compiled PDF vs.
@@ -670,7 +673,7 @@ function FilePane({ paneId }: Props) {
   // elsewhere — which broke the inline-edit Accept button: the floating popup outlived the editor, but its dispatch had
   // no view to dispatch into and silently no-op'd. Per-pane mode is the user's intent for what each pane shows;
   // activation is a separate axis.
-  const showToggle = canEdit && !top?.alwaysEdits;
+  const showToggle = canEdit && !top?.alwaysEdits && !(app && mode === "view");
   const toggleHere = () => {
     if (paneId && !isActive) setActivePane(paneId);
     toggleMode();
@@ -701,7 +704,7 @@ function FilePane({ paneId }: Props) {
 
   return (
     <div data-offer="box:workspace.focus"
-      className={`h-full flex flex-col bg-background ${
+      className={`relative h-full flex flex-col bg-background ${
         showActiveOutline ? "ring-1 ring-primary/40 ring-inset" : ""
       }`}
       onClick={onPaneClick}
@@ -714,7 +717,13 @@ function FilePane({ paneId }: Props) {
     >
       {/* A viewer with its own toolbar (PDFs, and .tex in preview mode, which renders a PDF: file path, page count,
           zoom, source toggle) keeps the generic header out, so there's only one bar across the top. */}
-      {!(!editing && top?.ownHeader?.(mode)) && (
+      {/* An app has its whole tile: its row is out of the way, as a web page's. */}
+      {tile && app && !editing ? (
+        <TileBar tile={tile} native={false}>
+          <span className="order-1 min-w-0 flex-1 truncate text-center select-none" data-el="tile-head-name">{app}</span>
+          <TileHeadActions right={8} />
+        </TileBar>
+      ) : !(!editing && top?.ownHeader?.(mode)) && (
       <div
         data-look-skip
         data-el="viewer-header"

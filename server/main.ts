@@ -125,9 +125,10 @@ async function main(): Promise<void> {
     const { startDeviceQueue } = await import("./deviceQueue");
     const { pluginOfferTool } = await import("./pluginOffersTool");
     const { signal } = await import("./convlog/log");
+    const { appsAt } = await import("./apps");
     startDeviceQueue({
       stateDir: cfg.stateDir,
-      run: (q) => pluginOfferTool({ vault: q.vault, emit: (ev) => void signal(q.vault, ev), stateDir: cfg.stateDir }, "PluginAct", { plugin: q.plugin, action: q.action, args: q.args, device: q.device }),
+      run: (q) => pluginOfferTool({ vault: q.vault, emit: (ev) => void signal(q.vault, ev), stateDir: cfg.stateDir, apps: appsAt(q.vault) }, "PluginAct", { plugin: q.plugin, action: q.action, args: q.args, device: q.device }),
       say: async (q, line) => {
         if (q.conv) await (await import("./engine/convs")).writeNotes(q.vault, q.conv, [{ kind: "notice", text: line, level: "info" }]);
       },
@@ -215,6 +216,25 @@ async function main(): Promise<void> {
       changed: (name, rel) => liveEdits.note(name, [rel]),
     }).start();
   }
+
+  // The apps in each vault (server/apps): their actions, background parts and programs.
+  const { Apps, setApps } = await import("./apps");
+  const { agentsSource } = await import("./apps/workers");
+  const { devProxies } = await import("./devProxy");
+  const proxies = () => devProxies([cfg.port, cfg.publicPort, cfg.voicePort, Number(process.env.VC_VOICE_PIPELINE_PORT) || 8857]);
+  const apps = new Apps({
+    stateDir: cfg.stateDir,
+    vaults: vaultRefs,
+    // Its data shows at once and goes to the laptop with the next ordinary sync (a clock could write every 10 s); a page, now.
+    wrote: (v, paths) => (paths.some((p) => p.endsWith("/app.html")) ? liveEdits.note(v.name, paths) : paths.forEach((path) => signal(v.path, { vault: v.name, type: "file_changed", path }))),
+    ask: async (v, q) => (await engineOf(vaultRefs().find((x) => x.path === v.path)!)).askApp(q),
+    sources: { "box:workers": agentsSource([process.execPath, process.argv[1] ?? "", "apps-agents"], () => {
+      const claude = [cfg.stateDir, ...vaultRefs().map((v) => join(cfg.stateDir, "vaults", v.name))].map((d) => join(d, "claude")).filter((d) => existsSync(d));
+      return { configDir: claude.map((d) => join(d, "config")), threads: claude.map((d) => join(d, "threads.json")), events: vaultRefs().map((v) => join(v.path, ".vault-chat", "events")), ships: join(process.env.HOME ?? "", "agent-work", "vault-chat", "ship-results") };
+    }) },
+    programs: { expose: (port, id) => proxies().lend(port, id), unexpose: (port) => proxies().takeBack(port) },
+  });
+  setApps(apps);
 
   // The engine starts in the background (a first start installs pi with npm,
   // which can take minutes): the server answers at once, health says
@@ -450,7 +470,6 @@ async function main(): Promise<void> {
           models: () => (engine.engine && engine.models ? engine.models() : []),
           defaultModel: () => engineModel(),
           defaultEffort: () => engineEffort(),
-          devUrl: async (v, port) => (await engineOf(v)).devUrl(port),
           chatModel: async (v, convId, body) => (await engineOf(v)).setChatModel(convId, body),
           message: async (v, b, viewerRoot) => (await engineOf(v)).message(b, viewerRoot),
           answer: async (v, b) => (await engineOf(v)).answerRoute(b),
@@ -518,6 +537,8 @@ async function main(): Promise<void> {
   // The way in when a later server does not start: written only by one that did.
   installTerminalCommand(cfg.stateDir);
 
+  apps.start();
+
   let stopping = false;
   // `handedOver`: the hand-over already passed the idle sessions to the next server (SIGUSR2 below).
   const shutdown = async (sig: string, handedOver = false) => {
@@ -542,6 +563,8 @@ async function main(): Promise<void> {
     // A write in flight (a message, a note) finishes and gets its answer; long polls are cut (their clients
     // reconnect). Nothing is left half-open: whatever is still running at the grace's end is closed, so its client
     // sees an error and retries.
+    // Apps' actions, programs and waits end here: the next server starts its own.
+    apps.close();
     // Long polls answer first (an empty answer, never a cut connection): their clients simply ask again.
     endLongPolls();
     void new Promise((r) => setTimeout(r, 50)).then(() => drainServer(server, SHUTDOWN_GRACE_MS)).then(async (left) => {
@@ -634,6 +657,8 @@ process.on("unhandledRejection", (e) => {
 
 // `vault-chat-server.mjs record-ui`: the RecordUI tool's recorder, run by the tool inside the agent's sandbox (server/recordUI.ts).
 if (process.argv[2] === "record-ui") void import("./recordUI").then((m) => m.recordCli());
+// `vault-chat-server.mjs apps-agents <json>`: what the agents at work do, for an app that shows it (server/apps/workers.ts).
+else if (process.argv[2] === "apps-agents") void import("./apps/workers").then((m) => m.agentsCli(process.argv[3] ?? "{}"));
 // `vault-chat-server.mjs install-claude-cli <path> [stateDir]`: put the pinned
 // Claude Code CLI where this box reads it from (server/engine/claude/cliInstall.ts).
 // The box updater calls it with the CLI a release carries, so a fresh install has

@@ -50,7 +50,6 @@ export const COVERAGE: Record<string, Coverage> = {
   "src/ClaudeCodeSignIn.tsx": { none: "the Claude sign-in flow: it handles a credential, kept out of the agent's reach on purpose (its controls are exempt with that reason)" },
   "src/CodeView.tsx": { state: ["app/viewer"] },
   "src/ComposerPanel.tsx": { state: ["app/composer"] },
-  "src/AppsFoot.tsx": { state: ["app/filetree"] },
   "src/FileTree.tsx": { state: ["app/filetree"] },
   "src/FullscreenChat.tsx": { state: ["app/chat"] },
   "src/HtmlView.tsx": { state: ["app/viewer", "page"] },
@@ -79,6 +78,7 @@ export const COVERAGE: Record<string, Coverage> = {
   "src/SettingsPane.tsx": { state: ["app/settings", "box:settings"] },
   "src/TexView.tsx": { state: ["app/viewer"] },
   "src/TileArea.tsx": { state: ["box:workspace"] },
+  "src/TileBar.tsx": { state: ["box:workspace"] },
   "src/TileTitle.tsx": { state: ["box:workspace"] },
   "src/Titlebar.tsx": { state: ["app/titlebar"] },
   "src/ui.tsx": { none: "UI primitives" },
@@ -112,7 +112,7 @@ export const COVERAGE: Record<string, Coverage> = {
 };
 
 /** State ids that are not app plugins: the change lines, vault pages' records, the box's own offers. */
-export const OTHER_STATE = ["app/changes", "page", "box:settings", "box:notes", "box:alerts", "box:pages", "box:workspace", "box:jobs", "box:chats", "box:links", "box:logs", "box:perf", "box:history", "box:queue"];
+export const OTHER_STATE = ["app/changes", "page", "box:settings", "box:notes", "box:alerts", "box:pages", "box:workspace", "box:jobs", "box:chats", "box:links", "box:logs", "box:perf", "box:history", "box:queue", "box:apps"];
 
 /** The share of rows whose thing on screen is state (a row with a gap counts half), of the rows that draw something. */
 export function coveragePercent(rows: Record<string, Coverage> = COVERAGE, prefix = ""): number {

@@ -3,8 +3,6 @@
 // inline in the chat reply, through the chat's own image renderer (ChatImage),
 // not ASCII art and not a send to the iPad across the room
 // (server/engine/prompt.ts "Visuals", server/boardGuard.ts).
-import BROWSER_APP from "../../apps/Browser/app.json?raw";
-import MOCKUP_APP from "../../apps/Mockup/app.json?raw";
 import type { BuildCtx, Scenario, Step } from "./types";
 import type * as W from "./world";
 // What the real model (GPT-6.1 Sol, the box's throwaway instance, 2026-10-26) wrote and replied for this ask.
@@ -278,20 +276,6 @@ export const visualScenarios: Scenario[] = [
       { wait: '[data-el="web-pane-select"]' },
       { sleep: 1200 },
     ],
-    surfaces: ["desktop"],
-  },
-  {
-    id: "apps",
-    title: "The vault's apps: the four squares under the file tree, Browser and Mockup",
-    group: "Viewer",
-    notes: "The two apps as they ship (apps/<Name>/app.json, src/apps.ts), in the vault's .apps. Mockup's server is not running: opening it says so (&dev=<origin>: it is, there).",
-    build: (ctx: BuildCtx) => {
-      ctx.write("notes.md", "# Notes\n\nA note, open beside the apps.\n");
-      ctx.write(".apps/Browser/app.json", BROWSER_APP);
-      ctx.write(".apps/Mockup/app.json", MOCKUP_APP);
-    },
-    host: () => ({ sync: { box: { box: "https://thinkbox.tail0a1b2.ts.net", vault: "summer-demo" }, devOrigin: new URLSearchParams(location.search).get("dev") ?? undefined, boxChat: { convs: {} as any, steps: [] } } }),
-    open: [{ file: "notes.md" }, { sleep: 400 }],
     surfaces: ["desktop"],
   },
   {

@@ -4,10 +4,11 @@
 // from a PDF through the agent's PdfExtract tool (pdf.js + its worker are
 // inside the bundle).
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, parse } from "node:path";
 import { BUNDLE, cleanup, makeVault, makeKeyStore, startServer, sh, git, tinyPdf, waitFor, type Running } from "./helpers";
+import { findBwrap } from "../engine/sandbox-build";
 import { fakeAnthropic, type FakeApi } from "./claudeFakeApi";
 
 function ancestorsWithNodeModules(dir: string): string[] {
@@ -59,7 +60,7 @@ describe("bundle alone (no node_modules)", () => {
       }),
     );
     or = await fakeAnthropic("ok");
-    srv = await startServer({ home, vault, bare, secrets, anthropic: or.url, bundle, extra: { NODE_PATH: "" } }); // the engine on the fake pi: PdfRead is a host call, run by the bundle alone
+    srv = await startServer({ home, vault, bare, secrets, anthropic: or.url, bundle, extra: { NODE_PATH: "", VC_BWRAP: findBwrap() ?? "" } }); // the engine on the fake pi: PdfRead is a host call, run by the bundle alone
   });
 
   afterAll(async () => {
@@ -102,6 +103,15 @@ describe("bundle alone (no node_modules)", () => {
     const dst = join(home, "laptop");
     sh(home, "git", ["clone", "-q", `${srv.base}/git/school2.git`, dst]);
     expect(git(dst, "show", "origin/box:README.md")).toBe("# Test vault\n");
+  });
+
+  it.skipIf(!findBwrap())("runs a vault's apps: an action in the sandbox, over its file; Carl's yes is not anything on the box's to give", async () => {
+    mkdirSync(join(vault, ".apps", "Count"), { recursive: true });
+    writeFileSync(join(vault, ".apps", "Count", "app.html"), `<script type="application/json" id="app">{"name":"Count","about":"x","state":"n.json","web":true}</script><script id="actions">actions({fresh:()=>({n:0}),do:{add:{about:"",args:{},run(s,a,c){s.n++;return c.who}}}})</script>`);
+    const ask = async (route: string, body: object) => (await fetch(`${srv.base}/api/v2/apps/${route}`, { method: "POST", body: JSON.stringify({ app: "Count", who: "carl", ...body }) })).json();
+    expect(await ask("act", { action: "add" })).toMatchObject({ result: "agent", state: { text: expect.stringContaining('"n": 1') } });
+    expect(JSON.parse(readFileSync(join(vault, ".apps", "Count", "n.json"), "utf8"))).toEqual({ n: 1 });
+    expect(await ask("set", { uses: { "box:web": true } })).toMatchObject({ error: expect.stringContaining("only Carl") });
   });
 
   it("PdfRead reads a PDF's text inside a real agent turn (the engine's host tool)", async () => {

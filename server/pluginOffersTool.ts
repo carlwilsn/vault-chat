@@ -101,6 +101,8 @@ export type PluginOfferDeps = {
   jobs?: import("./model/jobs").JobsCtl;
   /** Carl's chats and projects (box:chats). */
   chats?: import("./model/chats").ChatsCtl;
+  /** The vault's apps (box:apps). */
+  apps?: BoxOfferDeps["apps"];
   /** The asking conversation (a queued action's line goes there). */
   conv?: string;
   /** A dev server on the box → its origin for the laptop (box:workspace openInPane {url}). */
@@ -226,8 +228,8 @@ function pageRecordsText(vault: string, vaultName: string | null, id: string, r:
 
 export async function pluginOfferTool(d: PluginOfferDeps, name: string, a: Record<string, unknown>): Promise<ActResult> {
   const plugin = typeof a.plugin === "string" ? a.plugin.trim() : "";
-  const boxDeps: BoxOfferDeps = { vault: d.vault, emit: d.emit, ackMs: d.ackMs, stateDir: d.stateDir, jobs: d.jobs, chats: d.chats, vaults: () => (d.vaults?.() ?? []).map((v) => v.path), conv: d.conv, dev: d.dev };
-  // The box's own state (box:settings, box:notes, box:pages, box:workspace, box:history, box:jobs, box:chats, box:links, box:logs): answered here, with or without a device.
+  const boxDeps: BoxOfferDeps = { vault: d.vault, emit: d.emit, ackMs: d.ackMs, stateDir: d.stateDir, jobs: d.jobs, chats: d.chats, apps: d.apps, vaults: () => (d.vaults?.() ?? []).map((v) => v.path), conv: d.conv, dev: d.dev };
+  // The box's own state (box:settings, box:notes, box:pages, box:workspace, box:history, box:jobs, box:chats, box:apps, box:links, box:logs): answered here, with or without a device.
   if (plugin && isBoxWord(plugin)) {
     const only = typeof a.state === "string" && a.state.trim() ? a.state.trim() : undefined;
     if (name === PLUGIN_READ) {

@@ -28,6 +28,7 @@ import { installAutosaveNet } from "./autosave";
 import { initBackgroundMode } from "./background";
 import { installClientEvents } from "./clientEvents";
 import { installAppLiveBridge } from "./liveBridgeApp";
+import { installApps } from "./apps/open";
 import { installAppShip } from "./appShip";
 import { installDiagShortcut } from "./diag";
 import { installLaptopPerf } from "./laptopPerf";
@@ -90,6 +91,7 @@ if (isSecondWindow) {
   // (Ctrl+Shift+D → .vault-chat/diag/). Main window only.
   installClientEvents();
   installAppLiveBridge();
+  installApps();
   // Its errors and box drops on the box too (<state>/logs/app.jsonl).
   installAppShip();
   installDiagShortcut();

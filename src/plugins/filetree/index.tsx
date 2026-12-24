@@ -14,7 +14,6 @@ import { flushSync } from "react-dom";
 import type { PluginApi } from "../../mountHost";
 import type { Offers } from "../../pluginOffers";
 import { useStore } from "../../store";
-import { openApp, useApps } from "../../apps";
 import { Tree } from "./Tree";
 import {
   collapseFolders,
@@ -76,7 +75,7 @@ const PATHS = { type: "array", items: { type: "string" }, description: "Vault-re
 export function fileTreeOffers(): Offers {
   return {
     watch: (fn) => {
-      const offs = [useTree.subscribe(fn), useStore.subscribe(fn), useApps.subscribe(fn), onTreeEvent(() => fn())];
+      const offs = [useTree.subscribe(fn), useStore.subscribe(fn), onTreeEvent(() => fn())];
       return () => offs.forEach((f) => f());
     },
     state: {
@@ -106,10 +105,6 @@ export function fileTreeOffers(): Offers {
           return { paths: lines.filter((l) => !patternOf(l)), patterns: lines.map(patternOf).filter(Boolean) };
         },
       },
-      apps: {
-        description: "The vault's apps, in the menu of the four squares under the tree: name, about, the address each opens, error (its app.json is wrong). An app is a folder .apps/<Name>/ in the vault with app.json {url, about, icon: a 24x24 line path}: written there it is in the menu once synced, deleted it is gone; only when Carl asks. Browser and Mockup come with vault-chat: copy them from apps/ in its repo.",
-        read: () => useApps.getState().apps.map(({ icon: _, ...a }) => a),
-      },
       laptop: {
         description: "This laptop beyond the vault: its user profile (home), where the laptop actions reach, and its OneDrive folders (OneDrive, OneDrive - <Org>, and <Org>: the folder of synced SharePoint libraries); null outside the laptop app.",
         read: () => laptopRoots(),
@@ -138,11 +133,6 @@ export function fileTreeOffers(): Offers {
           await openFile(f);
           return { opened: relOf(f.path) };
         },
-      },
-      openApp: {
-        description: "Open one of the vault's apps in a tile beside what is open, as a click in the apps menu does. Only when Carl asks to see it. Then act in it as in any web tile (box:workspace webPage).",
-        args: { type: "object", properties: { name: { type: "string" } }, required: ["name"], additionalProperties: false },
-        run: (a) => openApp(String(a.name ?? "")),
       },
       reveal: {
         description: "Show an entry: the folders it is in open, it selected and scrolled to.",

@@ -6,8 +6,7 @@ import { openTerminal } from "./terminal";
 import type { FileEntry } from "./store";
 import "allotment/dist/style.css";
 import { FileTree } from "./FileTree";
-import { AppsFoot } from "./AppsFoot";
-import { followApps } from "./apps";
+import { AppsFoot } from "./apps/AppMenu";
 import { MarkdownArea } from "./MarkdownArea";
 import { Titlebar } from "./Titlebar";
 import { AutoHideTitlebar } from "./AutoHideTitlebar";
@@ -101,7 +100,6 @@ export default function App() {
 
   // The shared context stream: the file open, the PDF page, selections and captures (src/activity.ts).
   useEffect(() => startActivityWatch(), []);
-  useEffect(() => followApps(), []);
   // The live shared context plugins and the agent read (src/sharedContext.ts): its publisher runs only while one listens.
   useEffect(() => bindContextSource(), []);
   // A start opens with an empty viewer; the layout earlier builds saved is cleared (src/paneLayout.ts).

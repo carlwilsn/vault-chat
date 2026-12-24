@@ -295,7 +295,7 @@ describe("which ports", () => {
       // The server's own port, even were a job to listen there.
       expect(await d.url(8848, new Set(["sneaky-1"]))).toMatchObject({ error: expect.stringMatching(/server's own/) });
       // The key store, ssh, anything not started by StartJob.
-      for (const p of [9000, 22, 7420]) expect(await d.url(p, new Set(["vite-abc123"]))).toMatchObject({ down: true, error: expect.stringMatching(/StartJob/) });
+      for (const p of [9000, 22, 7420]) expect(await d.url(p, new Set(["vite-abc123"]))).toMatchObject({ error: expect.stringMatching(/StartJob/) });
       // Another vault's job.
       expect(await d.url(5173, new Set(["other-job"]))).toMatchObject({ error: expect.stringMatching(/not this vault's/) });
       expect(await d.url(0, new Set())).toMatchObject({ error: expect.any(String) });
@@ -354,6 +354,23 @@ describe("which ports", () => {
     d.closeAll();
   });
 
+  it("an app's program gets an address while it runs; its pages may reach it alone", async () => {
+    const { DevProxies, PROGRAM_CSP } = await import("../devProxy");
+    const dev = fakeDev(), port = await listen(dev.server), closed: number[] = [];
+    let to = 0;
+    const d = new DevProxies({ ports: () => new Map(), exposer: { open: async (p, at) => ((to = at), { origin: `https://b:${p}` }), close: (p) => void closed.push(p) }, refuse: [], auth: () => true });
+    try {
+      expect(await d.url(port, new Set())).toMatchObject({ error: expect.stringMatching(/nothing that StartJob started/) });
+      expect(await d.lend(port, "a/app.html")).toMatchObject({ origin: `https://b:${port}` });
+      expect(await d.url(port, new Set(["some-job"]))).toMatchObject({ error: expect.stringMatching(/not this vault/) });
+      const r = await fetch(`http://127.0.0.1:${to}/page`);
+      expect(r.headers.get("content-security-policy")).toContain(PROGRAM_CSP);
+      expect(PROGRAM_CSP).toMatch(/default-src 'self'.*connect-src 'self'/);
+      d.takeBack(port);
+      expect(closed).toEqual([port]);
+      expect(await d.url(port, new Set(["app:a/app.html"]))).toHaveProperty("error");
+    } finally { d.takeBack(port); dev.server.close(); }
+  });
   it("closes a proxy once its job no longer listens", async () => {
     const { DevProxies } = await import("../devProxy");
     const closed: number[] = [];

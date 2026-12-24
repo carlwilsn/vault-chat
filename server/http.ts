@@ -17,7 +17,8 @@ import { legacyPushEnabled } from "./pushPreferences";
 import { readSetting, settingsRoute } from "./settings";
 import { trackWrites } from "./drain";
 import { inputSurface, noteInput } from "./presence";
-import { authorize, isDirectLoopback, phoneToken, tailnetIdentity } from "./auth";
+import { authorize, fromCarl, isDirectLoopback, phoneToken, tailnetIdentity } from "./auth";
+import { appsAt } from "./apps";
 import { PAGE_LINK_PREFIX, pageLinkDocument, pageLinkId } from "./pageLink";
 import { appCss } from "./appCss";
 import { liveGateway, liveManifest, liveRevoke, liveToken } from "./liveProxy";
@@ -51,7 +52,6 @@ import PHONE_SW_INLINE from "../src-tauri/assets/phone-sw.js?raw";
 import ICON_PNG_INLINE from "../src-tauri/assets/icon-apple-touch.png";
 import PHONE_APP from "vc:phone-app";
 import { boxLogs } from "./boxLogs";
-import { loopbackUrl } from "./devProxy";
 import { ackShow, feedOpened } from "./show";
 import { chatSeen, linkStates, phoneViewOf, setDeviceView } from "./deviceLink";
 import { hostBuildHistory, lastHostBuild, recordHostBuild } from "./hostBuild";
@@ -93,8 +93,6 @@ export type ServerHooks = {
     defaultModel?: () => string;
     /** The one effort every chat runs at (undefined: the model decides). */
     defaultEffort?: () => string | undefined;
-    /** POST /api/v2/dev-url: a port one of the box's jobs listens on → the origin Carl's devices reach it on. */
-    devUrl?: (v: VaultScope, port: number) => Promise<{ origin: string } | { error: string; down?: boolean }>;
     /** POST /api/v1/conversations/<id>/model {model, effort}: the composer's picker, for one chat. */
     chatModel?: (v: VaultScope, convId: string | null, b: { model?: unknown; effort?: unknown }) => Promise<Record<string, unknown>>;
     message: (v: VaultScope, b: any, viewerRoot?: string) => Promise<Record<string, unknown> | null>;
@@ -721,14 +719,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
     const k = lt.storedLayout(open.name, Number.isInteger(win) ? win : 1);
     return json(res, 200, { layout: k?.layout ?? null, open: k?.open ?? null, at: k?.at ?? null, ...(win > 1 ? {} : { windows: lt.keptWindowNumbers(open.name) }) });
   }
-  // A vault app on a dev server of the box (src/apps.ts), as Show opens one: {url: "http://localhost:<port>/…"} → {url}, or
-  // {error, down: nothing runs there}.
-  if (path === "/api/v2/dev-url" && method === "POST") {
-    const at = loopbackUrl(String((await jsonBody(req)).url ?? ""));
-    if (!at) return json(res, 400, { error: "url must be http://localhost:<port>/…" });
-    if (!hooks.engine?.devUrl) return json(res, 503, { error: "engine not running" });
-    const r = await hooks.engine.devUrl(open, at.port);
-    return json(res, 200, "error" in r ? r : { url: r.origin + at.path });
+  // The vault's apps (server/apps/routes.ts).
+  if (path.startsWith("/api/v2/apps/")) {
+    const host = appsAt(open.path);
+    if (!host) return json(res, 503, { error: "this server runs no apps" });
+    const out = await (await import("./apps/routes")).appsRoute(host, method, path, () => jsonBody(req), Object.fromEntries((hooks.vaultList?.() ?? []).filter((v) => v.path !== open.path).map((v) => [v.name, v.path])), fromCarl(req, url));
+    return out ? json(res, out.status, out.body) : json(res, 404, { error: "no such route" });
   }
   if (path === "/api/v2/offer-events" && method === "POST") {
     const out = (await import("./offerLog")).offerEventsRoute(vault, await jsonBody(req));

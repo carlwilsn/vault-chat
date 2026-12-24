@@ -76,7 +76,7 @@ test("the gateway: a token is minted only for the page as it is, and scopes ever
   assert.equal((await g("nope", "/api/v1/side")).status, 401);
   assert.equal((await g(tok.slice(0, -2) + "xx", "/api/v1/side", "POST")).status, 401);
   // ask covers only the side protocol: nothing else on the box
-  for (const p of ["/api/v2/intent", "/message", "/api/v1/vault/file?path=a", "/api/v1/side/../intent", "/api/v2/lab/x"]) assert.equal((await g(tok, p, "POST")).status, 403, p);
+  for (const p of ["/api/v2/apps/set", "/api/v2/apps/act", "/api/v2/intent", "/message", "/api/v1/vault/file?path=a", "/api/v1/side/../intent", "/api/v2/lab/x"]) assert.equal((await g(tok, p, "POST")).status, 403, p);
   assert.equal((await g(tok, "/api/v1/side/abc")).status, 403, "a session the page did not start");
   assert.equal((await g(tok, "/api/v1/side", "POST", { bodyBase64: Buffer.from(JSON.stringify({ text: "x", persist: true })).toString("base64") })).status, 403, "persist is refused");
   assert.equal((await g(tok, "/api/v1/side", "POST", { bodyBase64: Buffer.from(JSON.stringify({ text: " " })).toString("base64") })).status, 400);

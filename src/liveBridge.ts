@@ -809,6 +809,9 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
     }
     const fail = (id: unknown, error: string) => isId(id) && reply(f, { id, ev: "error", error });
 
+    // An app (src/apps) works on its own data; what Carl and the agent say to each other is not that.
+    if (/^chat-/.test(d.op) && f.hasAttribute("data-vc-app")) return void fail(d.id, "vc.chat: an app does not hear the chat");
+
     switch (d.op) {
       case "hello": {
         if (st.grant) return void st.grant.then((g) => g && reply(f, env(f, g)));

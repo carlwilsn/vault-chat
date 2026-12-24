@@ -224,11 +224,14 @@ export function framableHeaders(h: IncomingMessage["headers"], origins: string[]
   return out;
 }
 
+/** What a page of an app's program may reach: its own program, nothing else (the program itself has no network at all). */
+export const PROGRAM_CSP = "default-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:; connect-src 'self' data: blob:; frame-src 'self' data: blob: about:; worker-src 'self' blob:; form-action 'self'; base-uri 'self'; object-src 'none'";
+
 const DENIED = `<!doctype html><meta charset="utf-8"><title>Not signed in</title><p style="font:15px system-ui;padding:24px">This is a dev server on Carl's box. Open it from the vault-chat app on one of his devices.</p>`;
 
 /** A proxy to the dev server at host:port, on 127.0.0.1:<ephemeral>. `auth`: is this request Carl's? `origins`: who
  *  may frame it (the app's). */
-export function proxyServer(target: { host: string; port: number }, auth: (req: IncomingMessage) => boolean = (req) => authorize(req, new URL(req.url ?? "/", "http://x")).ok, origins: string[] = APP_ORIGINS): Server {
+export function proxyServer(target: { host: string; port: number }, auth: (req: IncomingMessage) => boolean = (req) => authorize(req, new URL(req.url ?? "/", "http://x")).ok, origins: string[] = APP_ORIGINS, program = false): Server {
   const server = createServer((req, res) => {
     if (!auth(req)) {
       res.writeHead(401, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
@@ -241,6 +244,7 @@ export function proxyServer(target: { host: string; port: number }, auth: (req: 
     if (framed) fwd["accept-encoding"] = "identity";
     const up = httpRequest({ host: target.host, port: target.port, method: req.method, path: forwardPath(req.url), headers: fwd }, (r) => {
       const headers = framableHeaders(r.headers, origins);
+      if (program) headers["content-security-policy"] = [headers["content-security-policy"] ?? []].flat().concat(PROGRAM_CSP);
       // A redirect to http://localhost:<port>/x stays on this origin.
       const loc = headers.location;
       if (typeof loc === "string") headers.location = loc.replace(new RegExp(`^https?://(localhost|127\\.0\\.0\\.1|\\[::1\\]):${target.port}(?=/|$)`), "") || "/";
@@ -414,13 +418,27 @@ export type DevDeps = {
 type Open = { port: number; job: string; server: Server; origin: string };
 
 export class DevProxies {
+  /** Ports of apps' programs (server/apps/process.ts): port → "app:<vault>/<app>". */
+  private lent = new Map<number, string>();
   private open = new Map<number, Open>();
   private pending = new Map<number, Promise<{ origin: string } | { error: string }>>();
   private timer: ReturnType<typeof setInterval> | null = null;
   constructor(private d: DevDeps = {}) {}
 
   private ports() {
-    return (this.d.ports ?? (() => jobPorts()))();
+    const all = (this.d.ports ?? (() => jobPorts()))();
+    for (const [port, id] of this.lent) all.set(port, { job: id, host: "127.0.0.1" });
+    return all;
+  }
+  /** An app's program gets its address while it runs. Its pages may talk to it alone (PROGRAM_CSP). */
+  async lend(port: number, id: string): Promise<{ origin: string } | { error: string }> {
+    this.lent.set(port, `app:${id}`);
+    const r = await this.url(port, new Set([`app:${id}`]));
+    if ("error" in r) this.takeBack(port);
+    return r;
+  }
+  takeBack(port: number): void {
+    if (this.lent.delete(port)) this.close(port);
   }
   private exposer(): Exposer | null {
     if (this.d.exposer !== undefined) return this.d.exposer;
@@ -429,11 +447,11 @@ export class DevProxies {
   }
 
   /** The origin Carl's devices reach `port` on, or why not. `jobs`: the ids of this vault's jobs (another vault's are not its). */
-  async url(port: number, jobs: Set<string>): Promise<{ origin: string; job: string } | { error: string; /** nothing of a job's runs there */ down?: boolean }> {
+  async url(port: number, jobs: Set<string>): Promise<{ origin: string; job: string } | { error: string }> {
     if (!Number.isInteger(port) || port < 1 || port > 65535) return { error: `${port} is not a port` };
     if ((this.d.refuse ?? []).includes(port)) return { error: `port ${port} is this server's own (or the voice pipeline's): never proxied` };
     const owner = this.ports().get(port);
-    if (!owner) return { down: true, error: `nothing that StartJob started listens on port ${port} on the box (only a dev server you started with StartJob is proxied — never the server itself, the key store or another service). Start it with StartJob (e.g. "npm run dev"), wait until its log says it is ready, then Show it again.` };
+    if (!owner) return { error: `nothing that StartJob started listens on port ${port} on the box (only a dev server you started with StartJob is proxied — never the server itself, the key store or another service). Start it with StartJob (e.g. "npm run dev"), wait until its log says it is ready, then Show it again.` };
     if (!jobs.has(owner.job)) return { error: `port ${port} belongs to job ${owner.job}, which is not this vault's` };
     const have = this.open.get(port);
     if (have && have.job === owner.job) return { origin: have.origin, job: owner.job };
@@ -450,7 +468,7 @@ export class DevProxies {
   private async start(port: number, owner: { job: string; host: string }): Promise<{ origin: string } | { error: string }> {
     const ex = this.exposer();
     if (!ex) return { error: "tailscale is not on this box, so its dev servers can't reach Carl's devices" };
-    const server = proxyServer({ host: owner.host, port }, this.d.auth);
+    const server = proxyServer({ host: owner.host, port }, this.d.auth, undefined, owner.job.startsWith("app:"));
     await new Promise<void>((res, rej) => {
       server.once("error", rej);
       server.listen(0, "127.0.0.1", () => res());

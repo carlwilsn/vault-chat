@@ -13,6 +13,7 @@
 //  - The actions below change the spots and the store together (the UI and the agent's box:workspace call the same
 //    ones, src/layoutOps.ts); changes the store makes on its own (a click in the file tree, a file deleted) are reconciled into the spots.
 import { create } from "zustand";
+import { appName } from "./apps/model";
 import { useStore, type Pane } from "./store";
 import type { Draft } from "./plugins/composer/draft";
 import { ZOOM_STEP, setZoomOf, zoomOf } from "./plugins/viewer/zoom";
@@ -660,7 +661,7 @@ export function closeTile(id: string): boolean {
   return true;
 }
 
-/** Whether a web tile's title row is hidden: it is, unless Show bar kept it there (Carl 12-23). */
+/** Whether a web tile's (or an app's) title row is hidden: it is, unless Show bar kept it there (Carl 12-23). */
 export const webBarHidden = (s: Pick<Slot, "barHidden"> | null | undefined): boolean => s?.barHidden !== false;
 /** A web tile's title row hidden (the page fills the tile; a small handle in its top-right corner shows the row while
  *  the pointer is on it) or shown again: its right-click menu's Hide bar / Show bar, the agent's box:workspace webBar.
@@ -671,7 +672,7 @@ export function setWebBar(id: string | null, hidden: boolean): string | null {
   const c = s.content;
   const st = useStore.getState();
   const f = c?.type === "file" ? ((c.paneId ? st.panes.find((p) => p.id === c.paneId)?.file : st.currentFile) ?? null) : null;
-  if (!f || !isUrl(f)) return "that tile shows no web page (webBar is a web tile's)";
+  if (!f || !(isUrl(f) || appName(f))) return "that tile shows no web page and no app (webBar is theirs)";
   if (webBarHidden(s) === hidden) return null;
   useTiles.setState((t) => ({ slots: t.slots.map((x) => (x.id === s.id ? { ...x, barHidden: hidden ? undefined : false } : x)) }));
   return null;
@@ -837,7 +838,7 @@ export function tileTitle(c: TileContent): string {
   const s = useStore.getState();
   if (c.type === "chat") return c.chatId === "main" ? "Main" : s.conversations.find((x) => x.id === c.chatId)?.title || "New chat";
   const file = c.paneId ? s.panes.find((p) => p.id === c.paneId)?.file : s.currentFile;
-  return (file ?? "").split(/[\\/]/).pop() || "Empty";
+  return appName(file) ?? ((file ?? "").split(/[\\/]/).pop() || "Empty");
 }
 
 // ------------------------------------------------------------------ reconcile: the store changed by another path
@@ -980,7 +981,7 @@ export function tilesForLayout(rel: (p: string) => string): unknown {
       ...(t.focused === n.id ? { focused: true } : {}),
       ...(c && zoomOfTile(n) !== 1 ? { zoom: zoomOfTile(n) } : {}),
       // This is what the box keeps (restoreTiles): a shown row is said too, or Show bar would be forgotten.
-      ...(c && (isUrl(file) || !webBarHidden(n)) ? { barHidden: webBarHidden(n) } : {}),
+      ...(c && (isUrl(file) || appName(file) || !webBarHidden(n)) ? { barHidden: webBarHidden(n) } : {}),
     };
   });
 }

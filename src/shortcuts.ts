@@ -82,7 +82,6 @@ export const SHORTCUTS = [
     files: [
       "src/fileChip.tsx",
       "src/LinkChoice.tsx",
-      "src/AppsFoot.tsx",
       "src/App.tsx",
       "src/ChatsPanel.tsx",
       "src/plugins/chats/ChatsList.tsx",
@@ -108,6 +107,8 @@ export const SHORTCUTS = [
       "src/TileArea.tsx",
       "src/tileDrag.ts",
       "src/ui.tsx",
+      "src/apps/AppMenu.tsx",
+      "src/apps/base.ts",
     ],
   },
 
@@ -116,6 +117,9 @@ export const SHORTCUTS = [
   { id: "web.select", keys: ["Esc"], label: "Stop selecting", group: "Editing", where: "a web pane while Select is on", files: ["src/plugins/viewer/WebPane.tsx", "src/webDrive.ts"] },
   { id: "edit.inline", keys: ["Mod+K"], label: "Ask or edit", group: "Editing", where: "an editor", files: ["src/LiveEditor.tsx", "src/MonacoEditor.tsx"] },
   { id: "edit.ask", keys: ["Mod+L"], label: "Ask or edit", group: "Editing", where: "a file", files: ["src/LiveEditor.tsx", "src/MonacoEditor.tsx", "src/plugins/viewer/Pane.tsx"] },
+  { id: "app.ask", keys: ["Mod+K"], label: "Ask this app", group: "Editing", where: "inside an app", files: ["src/apps/base.ts"] },
+  { id: "app.undo", keys: ["Mod+Z"], label: "Undo in this app", group: "Editing", where: "inside an app, no field with the cursor", files: ["src/apps/base.ts"] },
+  { id: "app.send", keys: ["Enter", "Mod+Enter"], label: "Send a form", group: "Editing", where: "inside an app: a field, the question box (Mod+Enter in a field of several lines)", files: ["src/apps/base.ts"] },
   { id: "edit.mode", keys: ["Mod+E"], label: "Edit / view", group: "Editing", where: "an open file", files: ["src/App.tsx"] },
   { id: "edit.marquee", keys: ["Mod+M"], label: "Capture a region", group: "Editing", where: "a PDF, HTML page or image", files: ["src/plugins/viewer/Pane.tsx"] },
   { id: "edit.confirm", keys: ["Enter"], label: "Confirm a name", group: "Editing", where: "rename, new project, a key", files: ["src/plugins/filetree/Tree.tsx", "src/plugins/chats/ChatsList.tsx", "src/NewProjectForm.tsx", "src/plugins/vaults/Picker.tsx", "src/ProjectChip.tsx", "src/plugins/settings/Pane.tsx", "src/SearchPicker.tsx", "src/ClaudeCodeSignIn.tsx"] },
