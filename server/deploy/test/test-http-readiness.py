@@ -556,6 +556,8 @@ if a[0] == "start":
     (st / ("standby" if others else "active-backend")).write_text(port)
 if a[0] == "stop":
     was = (act / a[1]).exists()
+    if was:
+        with open(st / "stopped-running", "a") as f: f.write(a[1] + "\\n")
     (act / a[1]).unlink(missing_ok=True)
     sb = st / "standby"
     # The owner stopped: the stand-by takes over. The stand-by itself stopped: it is simply gone.
@@ -586,6 +588,11 @@ if a[0] == "kill":
         calls = [json.loads(l) for l in self.calls.read_text().splitlines()] if self.calls.exists() else []
         return result, calls
 
+    def assert_none_cut(self, calls):
+        cut = self.state / "stopped-running"
+        self.assertEqual(cut.read_text() if cut.exists() else "", "")
+        self.assertFalse([c for c in calls if c[1] == "restart"])
+
     def front_fixture(self, busy):
         f = Fixture("front")
         f.busy = busy
@@ -602,8 +609,9 @@ if a[0] == "kill":
             self.assertEqual(kills[0][-1], "vault-chat-server@8851.service")
             # Asked only after the last poll that saw work running on the old server.
             self.assertGreater(kills[0][0], max(fixture.busy_at))
-            # Never stopped or restarted: the old server ends itself, after its work.
-            self.assertFalse([c for c in calls if c[1] in ("stop", "restart")])
+            # Never stopped or restarted while it runs: the old server ends itself, after its work (its empty slot is
+            # let go afterwards, which cuts nothing).
+            self.assert_none_cut(calls)
             starts = [c for c in calls if c[1] == "start"]
             self.assertEqual([c[-1] for c in starts], ["vault-chat-server@8852.service"])
             self.assertLess(starts[0][0], kills[0][0])
@@ -665,7 +673,7 @@ if a[0] == "kill":
             self.assertNotIn("anyway", out)
             kills = [c for c in calls if c[1] == "kill"]
             self.assertEqual([c[-1] for c in kills], ["vault-chat-server@8851.service"])
-            self.assertFalse([c for c in calls if c[1] in ("stop", "restart")])
+            self.assert_none_cut(calls)
             self.assertEqual((self.state / "active-backend").read_text(), "8852")
             self.assertEqual((self.state / "current").readlink(), Path("versions/1.0.1"))
 
