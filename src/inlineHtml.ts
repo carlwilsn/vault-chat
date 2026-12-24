@@ -215,7 +215,7 @@ export function inlineHtmlDocument(html: string, opts: { css: string; theme?: st
   return doctype ? out : `<!doctype html>${out}`;
 }
 
-/** The layout rule for a page that is also open in the viewer: the inline page collapses to an "Open in viewer" note ONLY
+/** The layout rule for a page that is also open in the viewer: the inline page collapses to an "In the viewer" line ONLY
  *  while the chat and a viewer showing that same file are on screen together (so the page is not shown twice).
  *  Viewer fullscreen (chat hidden) or fullscreen chat / viewer closed (viewer hidden): the page shows inline. */
 export function inlineHtmlCollapses(l: { chatFullscreen: boolean; rightCollapsed: boolean; popoutOpen: boolean }, openInViewer: boolean): boolean {

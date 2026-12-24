@@ -1,7 +1,7 @@
 // A vault .html linked in a chat message, live and interactive in the bubble
 // (src/inlineHtml.ts): a sandboxed srcdoc iframe (scripts, no same-origin, CSP:
-// nothing from the network), sized to its content by its own reports, with an
-// "Open in viewer" control (the page opens in the file viewer like any file). The page's bytes come the way ChatImage's do (box
+// nothing from the network), sized to its content by its own reports; its header drags it into the tiles (Carl 12-24: no
+// "Open in viewer" button). The page's bytes come the way ChatImage's do (box
 // conversation: the box's file route; local: the vault on disk).
 import { createElement, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { inlineChanged, registerInlineFrame } from "./inlineFrames";
@@ -129,21 +129,19 @@ function openInViewer(src: string, html: string, vault: string | null): void {
 
 /** What the inline-html renderer decides (its options, src/plugins/chat-rows/options.ts); absent: as it always was. */
 export type InlineHtmlChoices = {
-  /** "viewer": only the "Open in viewer" button, never the live page here. */
+  /** "viewer": only a line that opens it in the viewer, never the live page here. */
   placement?: "inline" | "viewer";
-  /** Fold to that button while the viewer shows the same page beside the chat. */
+  /** Fold to that line while the viewer shows the same page beside the chat. */
   foldInViewer?: boolean;
   /** The frame's size when the page and the reply ask none ("auto", or "aspect=W/H" / "height=N"). */
   size?: string;
-  /** The "Open in viewer" button in the header. */
-  viewerButton?: boolean;
 };
 
 /** The one-line row that stands for a page in the chat: opens (or brings forward) the page in the viewer. */
 function OpenInViewerRow({ name, onOpen }: { name: string; onOpen: () => void }) {
   return (
     <button data-offer="app/chat-rows.inline" type="button" onClick={onOpen} className="flex items-center gap-1.5 my-2 px-2 py-1 rounded-md border border-border/60 bg-muted/40 text-[11.5px] text-muted-foreground hover:text-foreground max-w-full" data-el="chat-html-in-viewer" title="Bring it to the front in the viewer">
-      <PanelRight className="h-3 w-3 shrink-0" /> <span className="truncate">Open in viewer: {name}</span>
+      <PanelRight className="h-3 w-3 shrink-0" /> <span className="truncate">In the viewer: {name}</span>
     </button>
   );
 }
@@ -167,7 +165,7 @@ function noteIo(vaultPath: string | null) {
   };
 }
 
-function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer = true, size = "auto", viewerButton = true, inNote = false }: { src: string; alt?: string; sizeHint?: string; inNote?: boolean } & InlineHtmlChoices) {
+function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer = true, size = "auto", inNote = false }: { src: string; alt?: string; sizeHint?: string; inNote?: boolean } & InlineHtmlChoices) {
   const [big, setBig] = useState(false);
   const [drag, setDrag] = useState<number | null>(null);
   const wrapRef = useRef<HTMLSpanElement | null>(null);
@@ -343,9 +341,6 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
         {!inProcess && <span className="hidden sm:inline opacity-70 whitespace-nowrap" data-el="chat-html-hint">Click the page, then use the keyboard</span>}
         {!inProcess && <button data-offer="app/chat-rows.inline" type="button" onClick={toggleBig} className="inline-flex items-center gap-1 hover:text-foreground" data-el="chat-html-larger" title={big ? "Back to the chat" : "Show the page large"}>
           {big ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />} {big ? "Smaller" : "Larger"}
-        </button>}
-        {viewerButton && <button data-offer="app/chat-rows.inline" type="button" onClick={() => openInViewer(src, (live.media?.size ? live.raw : live.html) ?? "", vaultPath)} className="inline-flex items-center gap-1 hover:text-foreground" data-el="chat-html-viewer" title="Open in the viewer">
-          <PanelRight className="h-3 w-3" /> Open in viewer
         </button>}
       </span>
       {inProcess ? (

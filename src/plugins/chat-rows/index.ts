@@ -126,7 +126,7 @@ export function chatRowsOffers(doc: Document = document) {
       },
       options: {
         description:
-          "The app's own renderers' options, per kind (plan: placement inline | pinned | hidden, done line | full | hidden; inline-html: placement inline | viewer, foldInViewer, size auto | aspect=W/H | height=N, viewerButton): each with its description, values, default, value now and whether it is set. Set one with setOption.",
+          "The app's own renderers' options, per kind (plan: placement inline | pinned | hidden, done line | full | hidden; inline-html: placement inline | viewer, foldInViewer, size auto | aspect=W/H | height=N): each with its description, values, default, value now and whether it is set. Set one with setOption.",
         read: () => describeRowOptions(),
       },
       kept: {
@@ -265,7 +265,7 @@ export function chatRowsOffers(doc: Document = document) {
         },
       },
       inline: {
-        description: "Use an inline page's buttons (id from inline; left out: the newest): larger {on}, resize {height}, openInViewer.",
+        description: "Act on an inline page (id from inline; left out: the newest): larger {on}, resize {height}, openInViewer.",
         args: { type: "object", properties: { id: { type: "string" }, action: { type: "string", enum: ["resize", "larger", "openInViewer"] }, on: { type: "boolean" }, height: { type: "number", minimum: 80 } }, required: ["action"], additionalProperties: false },
         run: async (a: Record<string, unknown>) => {
           await inlineAct(String(a.id ?? ""), String(a.action), a);

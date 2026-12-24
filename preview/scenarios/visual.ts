@@ -165,7 +165,7 @@ export const visualScenarios: Scenario[] = [
     title: "Inline HTML — a live, interactive page in the reply (a composer mockup in the app's own styles)",
     group: "Chat",
     notes:
-      "The agent links a vault .html in image syntax: the chat shows it live in a sandboxed frame (no network, no same-origin), sized to its content, with Open in viewer. This page links /app-styles.css, so it renders in the app's real CSS and theme; type in it, press +.",
+      "The agent links a vault .html in image syntax: the chat shows it live in a sandboxed frame (no network, no same-origin), sized to its content; its header drags into the tiles. This page links /app-styles.css, so it renders in the app's real CSS and theme; type in it, press +.",
     build: (ctx: BuildCtx) => {
       ctx.write(HTML_PATH, SAMPLE_HTML);
       ctx.conversations([{
@@ -555,7 +555,7 @@ export const visualScenarios: Scenario[] = [
     title: "Page state — a counter page keeps its number in the box's log (vc.state): the chat's copy and the viewer show one counter",
     group: "Chat",
     notes:
-      "The page declares state, log (every page has them: no Allow prompt). +1 in the chat's inline copy sets the count through vc.state.set; Open in viewer mounts a second view that reads the same state; +1 there, close the viewer, and the chat's copy shows the new number (vc.state.subscribe).",
+      "The page declares state, log (every page has them: no Allow prompt). +1 in the chat's inline copy sets the count through vc.state.set; its header dragged into the tiles mounts a second view that reads the same state; +1 there, close the viewer, and the chat's copy shows the new number (vc.state.subscribe).",
     build: (ctx: BuildCtx) => {
       ctx.write(".vault-chat/visuals/counter.html", STATE_HTML);
       ctx.conversations([{

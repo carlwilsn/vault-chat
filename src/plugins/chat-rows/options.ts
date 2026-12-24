@@ -25,12 +25,12 @@ export const planOptionDefs: Record<string, RowOptionDef> = {
 
 export const inlineHtmlOptionDefs: Record<string, RowOptionDef> = {
   placement: {
-    description: 'A vault page shown in a reply: "inline" live in the chat; "viewer" only an "Open in viewer" button (the page runs in the viewer, never in the chat).',
+    description: 'A vault page shown in a reply: "inline" live in the chat; "viewer" only a line that opens it in the viewer (the page runs in the viewer, never in the chat).',
     values: ["inline", "viewer"],
     default: "inline",
   },
   foldInViewer: {
-    description: "While the viewer shows the same page beside the chat, the chat's copy folds to an \"Open in viewer\" button (one live copy, not two).",
+    description: "While the viewer shows the same page beside the chat, the chat's copy folds to one line (one live copy, not two).",
     values: [true, false],
     default: true,
   },
@@ -38,10 +38,5 @@ export const inlineHtmlOptionDefs: Record<string, RowOptionDef> = {
     description: 'The frame\'s size when the page and the reply ask none: "auto" (about 16:10 of the chat\'s width, or the page\'s own height), or "aspect=W/H" / "height=N" (px), as a page\'s <meta name="vc-frame"> says it.',
     check: (v) => (v === "auto" || (typeof v === "string" && parseFrameHint(v) !== null) ? null : '"size" takes "auto", "aspect=W/H" (0.3 to 5) or "height=N"'),
     default: "auto",
-  },
-  viewerButton: {
-    description: 'The "Open in viewer" button in the inline page\'s header.',
-    values: [true, false],
-    default: true,
   },
 };

@@ -1,6 +1,6 @@
 // The app's own plan and inline-page renderers own their choices as options (src/plugins/chat-rows/options.ts): the
 // plan's placement (under its reply, pinned above the composer, nowhere) and what a finished plan shows; the inline
-// page's placement (live in the chat or only "Open in viewer"), folding while the viewer shows it, its frame size, its
+// page's placement (live in the chat or only a line), folding while the viewer shows it, its frame size, its
 // viewer button. Defaults are what the chat did before. app/chat-rows offers them (options state, setOption) and keeps
 // what is set like its other choices. A vault plugin's renderer can take only some rows of a kind (when).
 import { test, after } from "node:test";
@@ -59,14 +59,13 @@ const todos = [
 const finished = todos.map((t) => ({ ...t, status: "completed" }));
 const offers = chatRowsOffers({} as any);
 
-test("defaults are what the chat did before: the plan under its reply, the page live with its viewer button", () => {
+test("defaults are what the chat did before: the plan under its reply, the page live", () => {
   rows._resetRows();
   assert.equal(rows.rowOption("plan", "placement"), "inline");
   assert.equal(rows.rowOption("plan", "done"), "line");
   assert.equal(rows.rowOption("inline-html", "placement"), "inline");
   assert.equal(rows.rowOption("inline-html", "foldInViewer"), true);
   assert.equal(rows.rowOption("inline-html", "size"), "auto");
-  assert.equal(rows.rowOption("inline-html", "viewerButton"), true);
   // The plan card: exactly the list it always was (AgentTodoList) under the reply; nothing pinned.
   assert.equal(md(createElement(R.PlanRow, { todos, index: 3 })), md(createElement(R.AgentTodoList, { todos })));
   assert.equal(md(createElement(R.PinnedPlan, { todos, busy: true })), "");
@@ -112,7 +111,7 @@ test("app/chat-rows offers the options; setOption checks the value, applies it a
   const d = offers.state.options.read();
   const plan = d.find((k: any) => k.kind === "plan")!;
   assert.deepEqual(plan.options.map((o: any) => [o.key, o.value, o.set]), [["placement", "inline", false], ["done", "line", false]]);
-  assert.deepEqual(d.find((k: any) => k.kind === "inline-html")!.options.map((o: any) => o.key), ["placement", "foldInViewer", "size", "viewerButton"]);
+  assert.deepEqual(d.find((k: any) => k.kind === "inline-html")!.options.map((o: any) => o.key), ["placement", "foldInViewer", "size"]);
 
   const r = await offers.actions.setOption.run({ kind: "plan", key: "placement", value: "pinned" });
   assert.equal(r.value, "pinned");
@@ -120,8 +119,6 @@ test("app/chat-rows offers the options; setOption checks the value, applies it a
   assert.equal(kept.appPluginState("app/chat-rows")["opt:plan:placement"], "pinned", "kept as the plugin's state (a record when a box is there)");
   await offers.actions.setOption.run({ kind: "inline-html", key: "size", value: "aspect=4/3" });
   assert.equal(rows.rowOption("inline-html", "size"), "aspect=4/3");
-  await offers.actions.setOption.run({ kind: "inline-html", key: "viewerButton", value: false });
-  assert.equal(rows.rowOption("inline-html", "viewerButton"), false);
   for (const [a, why] of [
     [{ kind: "plan", key: "placement", value: "sideways" }, /"placement" takes "inline", "pinned", "hidden"/],
     [{ kind: "inline-html", key: "size", value: "huge" }, /"size" takes "auto", "aspect=W\/H"/],
@@ -132,7 +129,6 @@ test("app/chat-rows offers the options; setOption checks the value, applies it a
   assert.equal(rows.rowOption("plan", "placement"), "inline", "null: the default again");
   assert.equal("opt:plan:placement" in kept.appPluginState("app/chat-rows"), false);
   await offers.actions.setOption.run({ kind: "inline-html", key: "size", value: null });
-  await offers.actions.setOption.run({ kind: "inline-html", key: "viewerButton", value: null });
 });
 
 test("a vault plugin takes only some rows of a kind (when): hide some notices, restyle every tool call", async () => {

@@ -751,9 +751,9 @@ function InlineHtmlPart(props: { src: string; alt?: string; sizeHint?: string })
   const data: RowData = { kind: "inline-html", src: props.src, alt: props.alt };
   return <Part chain={chainFor(rowChain("inline-html"), data)} props={props} data={data} />;
 }
-/** The app's own inline page. Its options (src/plugins/chat-rows/options.ts) decide: live in the chat or only a button
- *  that opens it in the viewer, whether it folds to that button while the viewer shows it, its frame's size when the
- *  page asks none, and the "Open in viewer" button on the frame. */
+/** The app's own inline page. Its options (src/plugins/chat-rows/options.ts) decide: live in the chat or only a line
+ *  that opens it in the viewer, whether it folds to that line while the viewer shows it, and its frame's size when the
+ *  page asks none. */
 function InlineHtmlRow({ src, alt, sizeHint }: { src: string; alt?: string; sizeHint?: string }) {
   return (
     <InlineHtmlFrame
@@ -763,7 +763,6 @@ function InlineHtmlRow({ src, alt, sizeHint }: { src: string; alt?: string; size
       placement={rowOption<InlinePlacement>("inline-html", "placement")}
       foldInViewer={rowOption<boolean>("inline-html", "foldInViewer")}
       size={rowOption<string>("inline-html", "size")}
-      viewerButton={rowOption<boolean>("inline-html", "viewerButton")}
     />
   );
 }
