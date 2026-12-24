@@ -5,16 +5,32 @@
 import { readdirSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 
+const isFile = (p: string) => {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+};
+
+/** The agent's: VC_BWRAP decides when it is set, and a file that is not there means none. The box sets it so on purpose
+ *  (VC_BWRAP=/run/vc-no-sandbox): Carl's agent runs without one. */
 export function findBwrap(): string | null {
-  const isFile = (p: string) => {
-    try {
-      return statSync(p).isFile();
-    } catch {
-      return false;
-    }
-  };
   const env = process.env.VC_BWRAP;
   if (env) return isFile(env) ? env : null;
+  return bwrapHere();
+}
+
+/** The apps' (server/apps): they always have one, so "none for the agent" does not take theirs away; looked for on the box. */
+let found: string | null = null;
+export function appsBwrap(): string | null {
+  const env = process.env.VC_BWRAP;
+  if (env && isFile(env)) return env;
+  if (found && isFile(found)) return found;
+  return (found = bwrapHere());
+}
+
+function bwrapHere(): string | null {
   if (process.platform !== "linux") return null;
   for (const d of (process.env.PATH ?? "").split(delimiter)) if (d && isFile(join(d, "bwrap"))) return join(d, "bwrap");
   for (const d of ["/run/current-system/sw/bin", "/usr/bin", "/bin"]) if (isFile(join(d, "bwrap"))) return join(d, "bwrap");

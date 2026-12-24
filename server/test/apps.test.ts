@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppHost, type HostOptions } from "../apps/host";
 import { appOf, everyMs, mayHold } from "../../src/apps/model";
-import { findBwrap } from "../engine/sandbox-build";
+import { appsBwrap } from "../engine/sandbox-build";
 
 const page = (m: object, code: string) => `<!doctype html><title>x</title><script type="application/json" id="app">${JSON.stringify(m)}</script><script id="actions">${code}</script>`;
 const COUNT = `actions({fresh:()=>({n:0,log:[]}),check:s=>typeof s.n==="number"?null:"it has no count",do:{
@@ -19,7 +19,7 @@ const COUNT = `actions({fresh:()=>({n:0,log:[]}),check:s=>typeof s.n==="number"?
    out.push(Object.keys(P.env).filter(k=>k!=="PWD"&&k!=="TZ").join());return out.join(" ");}},
  clockIn:{about:"",args:{},run(s,a,c){s.log.push(c.who);}},
  },read:{count:{about:"The count",args:{},run:s=>s.n}}})`;
-const describeBox = findBwrap() ? describe : describe.skip;
+const describeBox = appsBwrap() ? describe : describe.skip;
 
 describe("an app's declaration", () => {
   it("is read from the page; an ordinary page is no app; a broken one says so", () => {
@@ -109,26 +109,17 @@ describeBox("the apps' host", () => {
     host.close(); start();
     expect(host.list()[0]!.on).toBe(false);
   });
-  it("lets an app use another only when it says so and Carl allowed it; one that follows hears the change", async () => {
+  it("lets an app use another when it says so, with nothing asked; one that follows hears the change", async () => {
     mkdirSync(join(vault, ".apps/Watcher")); writeFileSync(join(vault, ".apps/Watcher/app.html"), page({ name: "Watcher", state: "w.json", uses: ["Counter"], background: { follow: [{ app: "Counter", do: "saw" }] } },
       `actions({do:{saw:{about:"",args:{},async run(s,a,c){s.seen=await c.use("Counter").read("count");}},bump:{about:"",args:{},run(s,a,c){s.b=1;c.use("Counter").do("add",{by:5});}}}})`));
-    await expect(host.act("Watcher", "saw", {}, me)).rejects.toThrow(/has not let Watcher use Counter/);
-    host.set("Watcher", { on: true, uses: { Counter: true } }, "carl");
+    expect(host.list().find((a) => a.name === "Watcher")!.uses).toEqual(["Counter"]);
+    host.set("Watcher", { on: true });
     await host.act("Watcher", "bump", {}, me);
     await new Promise((r) => setTimeout(r, 900));
     expect([json(".apps/Counter/count.json").n, json(".apps/Watcher/w.json").seen]).toEqual([5, 5]);
     expect(host.acts("Counter")[0]).toMatchObject({ who: "app:Watcher", action: "add" });
   });
-  it("says whose yes is still open, and tells a window that only reads an app when it changes", async () => {
-    mkdirSync(join(vault, ".apps/Watcher")); writeFileSync(join(vault, ".apps/Watcher/app.html"), page({ name: "Watcher", state: "w.json", uses: ["Counter"] }, "actions({})"));
-    const uses = () => host.list().find((a) => a.name === "Watcher")!.uses;
-    expect(uses()).toEqual([{ name: "Counter", allowed: false, asks: true }]);
-    host.set("Watcher", { uses: { Counter: false } }, "carl");
-    expect(uses()).toEqual([{ name: "Counter", allowed: false }]);
-    host.set("Watcher", { uses: { Counter: true } }, "carl");
-    const was = readFileSync(join(vault, ".apps/Watcher/app.html"), "utf8");
-    rmSync(join(vault, ".apps/Watcher"), { recursive: true }); host.make("Watcher", "another"); writeFileSync(join(vault, ".apps/Watcher/app.html"), was + " ");
-    expect(uses()).toEqual([{ name: "Counter", allowed: false, asks: true }]);
+  it("tells a window that only reads an app when it changes", async () => {
     const [first] = await host.wait("w", [{ app: "Counter", after: -1, peek: true }, { app: "Nothing", after: -1, peek: true }], 0), w = host.wait("w", [{ app: "Counter", after: first!.state!.v, peek: true }], 5000);
     expect(host.list().find((a) => a.name === "Counter")!.open).toBe(0);
     setTimeout(() => void host.act("Counter", "add", {}, me), 50);

@@ -52,7 +52,7 @@ export const spotName = (r: Rect): SpotName => (!r.t && r.w === 2 && r.h === 2 ?
 
 /** A spot: where it is, and what it shows (null: empty). Its id is the tile's id (the agent's `tile`). Spots never
  *  overlap (no stacking): they cover the viewer exactly. */
-export type Slot = { id: string; rect: Rect; content: TileContent | null; /** its content drawn larger or smaller (zoomTile; none: 1) */ zoom?: number; /** a web tile's title row: false, shown for good; true or nothing recorded, hidden (webBarHidden) */ barHidden?: boolean };
+export type Slot = { id: string; rect: Rect; content: TileContent | null; /** its content drawn larger or smaller (zoomTile; none: 1) */ zoom?: number; /** a web tile's title row: false, shown for good; true or nothing recorded, hidden (webBarHidden) */ barHidden?: boolean; /** the address app its web page was opened from (openAddressApp) */ app?: string };
 /** A tile: a spot with something in it. */
 export type TileLeaf = { kind: "leaf"; id: string; content: TileContent };
 
@@ -201,7 +201,7 @@ export function findLeaf(slots: Slot[], id: string | null): TileLeaf | null {
   return (id && leaves(slots).find((l) => l.id === id)) || null;
 }
 export const findSlot = (slots: Slot[], id: string | null) => (id && slots.find((s) => s.id === id)) || null;
-const withContent = (slots: Slot[], id: string, content: TileContent | null) => slots.map((s) => (s.id === id ? { ...s, content } : s));
+const withContent = (slots: Slot[], id: string, content: TileContent | null) => slots.map((s) => (s.id !== id ? s : content ? { ...s, content } : { id: s.id, rect: s.rect, content }));
 
 /** Where a new thing goes (Carl 11-24 "max space, not min space", and no stacking): nothing on screen, the whole
  *  viewer; an empty spot (the focused one first), there; else (or `fill`: a drop in the center box) it fills the
@@ -519,6 +519,22 @@ export function openFree(what: TileWhat): string | null {
   return null;
 }
 
+/** The tile of an address app (src/apps/model.ts `url`): the one opened from it, wherever its page has gone since, or a
+ *  web tile at its address. An app without an address bar is its address: a tile on the same page of the same site is
+ *  it (whatever that page shows now), and one typed away to another site is it no more. */
+export function addressAppTile(a: { id: string; url: string; bar?: boolean }): string | null {
+  const at = (u: string) => { try { const x = new URL(u); return x.origin + x.pathname; } catch { return u; } };
+  const web = [...slots()].sort(byPlace).flatMap((s) => { const f = fileOf(s.content); return f && isUrl(f) ? [{ s, f }] : []; });
+  const own = web.find((x) => x.s.app === a.id && (a.bar || new URL(x.f).origin === new URL(a.url).origin));
+  return (own ?? web.find((x) => !x.s.app && (a.bar ? x.f === a.url : at(x.f) === at(a.url))))?.s.id ?? null;
+}
+/** A web tile is this address app's from now on, with its bar as the app says. */
+export function ownTile(id: string, a: { id: string; bar?: boolean }): void {
+  useTiles.setState((t) => ({ slots: t.slots.map((s) => (s.id === id && s.app !== a.id ? { ...s, app: a.id, barHidden: a.bar ? false : undefined } : s)) }));
+}
+/** The cursor into a web tile's address bar, once it is drawn (src/plugins/viewer/WebPane.tsx AddressBar). */
+export const useAddressAsk = create<{ tile: string | null }>(() => ({ tile: null }));
+
 /** Open something filling the viewer (a file or chat dropped in the center box, as a tile dragged there: fillTile):
  *  every other tile closes. Open already: that tile fills. */
 export function openFilling(what: TileWhat): string {
@@ -682,7 +698,7 @@ export function setWebBar(id: string | null, hidden: boolean): string | null {
 
 /** The arrangement as data (the workspace noun's `tiles` and `tileSplit`, kept on the box and in a core swap): each
  *  spot by name, what it shows (a vault-relative file, a web address, a chat id; nothing: empty), which is focused. */
-export type SavedTile = { spot: SpotName; file?: string; chat?: string; empty?: boolean; focused?: boolean; /** the active file (the context a chat gets) when the focus is on a chat */ active?: boolean; /** a file's edit mode */ mode?: "view" | "edit"; /** its content's zoom (zoomTile; left out: 1) */ zoom?: number; /** a web tile's title row: false, shown for good; else hidden (webBarHidden) */ barHidden?: boolean };
+export type SavedTile = { spot: SpotName; file?: string; chat?: string; empty?: boolean; focused?: boolean; /** the active file (the context a chat gets) when the focus is on a chat */ active?: boolean; /** a file's edit mode */ mode?: "view" | "edit"; /** its content's zoom (zoomTile; left out: 1) */ zoom?: number; /** a web tile's title row: false, shown for good; else hidden (webBarHidden) */ barHidden?: boolean; /** the address app it was opened from */ app?: string };
 export type SavedTiles = { tiles: SavedTile[]; tileSplit?: Split };
 
 const isUrl = (f: string) => /^https?:\/\//i.test(f);
@@ -702,6 +718,7 @@ export function snapshotTiles(rel: (p: string) => string): SavedTiles {
       ...(c?.type === "file" && c.paneId && st.panes.find((p) => p.id === c.paneId)?.mode === "edit" ? { mode: "edit" as const } : {}),
       ...(c && n.zoom ? { zoom: n.zoom } : {}),
       ...(c && !webBarHidden(n) ? { barHidden: false } : {}),
+      ...(c && n.app ? { app: n.app } : {}),
     };
   });
   return { tiles, tileSplit: { ...t.split } };
@@ -774,7 +791,7 @@ export async function restoreTiles(saved: SavedTiles, d: { vault: string; read: 
     const g = got[i];
     const content: TileContent | null = !g ? null : "chat" in g ? { type: "chat", chatId: g.chat } : { type: "file", paneId: panes.length ? panes[fi++]!.id : null };
     const z = Number(rows[i]!.zoom);
-    return { id: newId("t_"), rect: { ...rects[i]! }, content, ...(content && Number.isFinite(z) && z > 0 && z !== 1 ? { zoom: z } : {}), ...(content && !webBarHidden(rows[i]) ? { barHidden: false } : {}) };
+    return { id: newId("t_"), rect: { ...rects[i]! }, content, ...(content && Number.isFinite(z) && z > 0 && z !== 1 ? { zoom: z } : {}), ...(content && !webBarHidden(rows[i]) ? { barHidden: false } : {}), ...(content && typeof rows[i]!.app === "string" ? { app: rows[i]!.app } : {}) };
   });
   const fIdx = rows.findIndex((r, i) => r.focused && next[i]!.content);
   const focused = next[fIdx >= 0 ? fIdx : next.findIndex((n) => n.content)]?.id ?? next[0]!.id;
@@ -982,6 +999,7 @@ export function tilesForLayout(rel: (p: string) => string): unknown {
       ...(c && zoomOfTile(n) !== 1 ? { zoom: zoomOfTile(n) } : {}),
       // This is what the box keeps (restoreTiles): a shown row is said too, or Show bar would be forgotten.
       ...(c && (isUrl(file) || appName(file) || !webBarHidden(n)) ? { barHidden: webBarHidden(n) } : {}),
+      ...(c && n.app ? { app: n.app } : {}),
     };
   });
 }

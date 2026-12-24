@@ -11,11 +11,11 @@ import { ROOT } from "./helpers";
 import { findBrowser, openPage } from "../headless";
 import { AppHost } from "../apps/host";
 import { appsRoute } from "../apps/routes";
-import { findBwrap } from "../engine/sandbox-build";
+import { appsBwrap } from "../engine/sandbox-build";
 
 const ENTRY = `import {appShell} from "./src/apps/base";import {installAppBridge} from "./src/apps/bridge";import {framePolicy} from "./src/apps/framePolicy";import {appPageTheme} from "./src/pageTheme";import {installLiveBridge} from "./src/liveBridge";
 const post=async(p,b)=>{const r=await fetch(p,{method:"POST",body:JSON.stringify(b)});return{status:r.status,json:await r.json()}};window.heard=0;
-installAppBridge({vault:()=>"v",post,readFile:async p=>new Uint8Array(await(await fetch("/file?"+encodeURIComponent(p))).arrayBuffer()),open:async()=>true,web:{allowed:()=>false,tabs:()=>[{id:"1",url:"https://private.example/",title:"Private"}],on:()=>()=>{},open:async()=>{window.opened=1},close(){},act:async()=>null}});
+installAppBridge({vault:()=>"v",post,readFile:async p=>new Uint8Array(await(await fetch("/file?"+encodeURIComponent(p))).arrayBuffer()),open:async()=>true,web:{tabs:()=>[{id:"1",url:"https://private.example/",title:"Private"}],on:()=>()=>{},open:async()=>{window.opened=1},close(){},act:async()=>null}});
 installLiveBridge({post:async()=>({status:200,json:{caps:[],refused:[],hash:"x",token:"x",exp:Date.now()+1e6}}),vaultRoot:()=>"/v",chat:()=>{window.heard++;return()=>{}}});
 if(new URLSearchParams(location.search).has("seal")){const m=document.createElement("meta");m.httpEquiv="Content-Security-Policy";m.content=framePolicy("https://box.tail1.ts.net/vaults/x",location);document.head.append(m)}
 window.show=n=>{const f=document.createElement("iframe");f.sandbox="allow-scripts";f.setAttribute("data-vc-app",n);f.setAttribute("data-vc-live",n);f.style="width:600px;height:400px";f.srcdoc=appShell(appPageTheme());document.body.append(f)};window.up=true;`;
@@ -25,7 +25,7 @@ const tried = (f: string) => `await(async()=>{try{return String(await(${f})())}c
 /** (module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add)) */
 const WASM = Buffer.from("0061736d0100000001070160027f7f017f030201000707010361646400000a09010700200020016a0b", "hex");
 
-describe.skipIf(!findBrowser() || !findBwrap())("an app's page", () => {
+describe.skipIf(!findBrowser() || !appsBwrap())("an app's page", () => {
   let dir = "", host: AppHost, server: Server, outside: Server, page: Awaited<ReturnType<typeof openPage>>, at = "", hits: string[] = [];
   const ev = async (js: string) => (await page.call("Runtime.evaluate", { expression: js, awaitPromise: true, returnByValue: true })).result.value;
   const until = async (f: () => unknown | Promise<unknown>) => { for (let i = 0; i < 100; i++) { const r = await f(); if (r) return r; await new Promise((x) => setTimeout(x, 100)); } throw new Error("it never came"); };
@@ -49,6 +49,7 @@ describe.skipIf(!findBrowser() || !findBwrap())("an app's page", () => {
     put("Leaver", app({ name: "Leaver", about: "x", state: "s.json" }, TOLD, `view(()=>html\`<p>hi</p>\`);app.do("tell",{what:{left:1}}).then(()=>{location.href="${out}/gone?words=private"})`));
     put("Broken", app({ name: "Broken", about: "x", state: "s.json" }, TOLD, `view(()=>{throw new Error("no wheels")})`));
     put("Asker", app({ name: "Asker", about: "x", state: "s.json" }, TOLD, `view(()=>html\`<button id="b" style="position:fixed;inset:0">Ask</button>\`);on("click","#b",()=>app.ask("what is next?").then(t=>app.do("tell",{what:{said:t}}),e=>app.do("tell",{what:{said:e.message}})))`));
+    put("Opener", app({ name: "Opener", about: "x", state: "s.json", web: true }, TOLD, `view(()=>html\`<p>hi</p>\`);const go=()=>app.web.open("https://example.com/").catch(e=>{app.do("tell",{what:{no:e.message}});setTimeout(go,300)});go()`));
     host = new AppHost({ vault: join(dir, "v"), stateDir: join(dir, "s"), ask: async (q) => `${q.app}: ${q.text}` }); host.start();
     const js = (await build({ stdin: { contents: ENTRY, resolveDir: ROOT, loader: "ts" }, bundle: true, write: false, format: "iife", logLevel: "error" })).outputFiles[0]!.text;
     server = createServer(async (q, r) => {
@@ -71,9 +72,9 @@ describe.skipIf(!findBrowser() || !findBwrap())("an app's page", () => {
     await show("Game");
     expect(await until(() => state("Game"))).toEqual({ sum: 42, size: 32 << 20, last: 7, other: "no" });
   }, 30_000);
-  it("reaches no network, no window around it, no box route, no chat, no web pages, and asks the agent nothing by itself", async () => {
+  it("reaches no network, no window around it, no box route, no chat, and opens no web page and asks the agent nothing by itself", async () => {
     await show("Sly");
-    expect(await until(() => state("Sly"))).toEqual({ net: "no", img: "no", up: "no", box: "no", vc: "no", web: "no", ask: "no", tabs: "0", chat: expect.stringMatching(/^error.*does not hear the chat$/) });
+    expect(await until(() => state("Sly"))).toEqual({ net: "no", img: "no", up: "no", box: "no", vc: "no", web: "no", ask: "no", tabs: "1", chat: expect.stringMatching(/^error.*does not hear the chat$/) });
     expect([hits, await ev("heard"), await ev("window.opened")]).toEqual([[], 0, undefined]);
   }, 30_000);
   it("cannot take its words out by going to an address itself: the window around it says where a frame may go", async () => {
@@ -91,6 +92,13 @@ describe.skipIf(!findBrowser() || !findBwrap())("an app's page", () => {
     await until(async () => (await host.check("Asker")).seen);
     await until(async () => { for (const type of ["mousePressed", "mouseReleased"]) await page.call("Input.dispatchMouseEvent", { type, x: 200, y: 200, button: "left", clickCount: 1 }); await new Promise((r) => setTimeout(r, 300)); return state("Asker"); });
     expect(state("Asker")).toEqual({ said: "Asker: what is next?" });
+  }, 30_000);
+  it("opens a web page while the agent acts in it, as on a click; not by itself", async () => {
+    await show("Opener");
+    await until(() => state("Opener")?.no);
+    expect(await ev("window.opened")).toBeUndefined();
+    await ev(`document.querySelector("iframe").setAttribute("data-vc-driven","")`);
+    await until(() => ev("window.opened===1"));
   }, 30_000);
   it("a page that breaks says so to its author", async () => {
     await show("Broken");

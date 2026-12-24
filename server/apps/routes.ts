@@ -6,8 +6,8 @@
 //   POST /api/v2/apps/undo   {app, id?, who}                   → {undone, state}
 //   POST /api/v2/apps/wait   {client, subs: [{app, after}], ms} → {changes}           a long poll
 //   POST /api/v2/apps/leave  {client}                          → {ok}
-//   POST /api/v2/apps/set    {app, on?, uses?, memoryMB?, perHour?} → {apps}          Carl's switches
-//   POST /api/v2/apps/run    {app, yes?, version?, again?}     → {state, port, path, at…}  an app's program
+//   POST /api/v2/apps/set    {app, on?, memoryMB?, perHour?} → {apps}                 its switches
+//   POST /api/v2/apps/run    {app, version?, again?}           → {state, port, path, at…}  an app's program
 //   POST /api/v2/apps/good   {app, text?}                      → {text}               the last version that ran (kept with text)
 //   POST /api/v2/apps/bad    {app, why}                        → {ok}                 a window says its page broke
 //   POST /api/v2/apps/may    {app, name}                       → {path}               a file its page declares
@@ -18,15 +18,14 @@
 import type { AppHost, Sub } from "./host";
 
 export const APPS_ROUTE = /^\/api\/v2\/apps\/(page|home|act|undo|wait|leave|set|run|good|bad|may|ask|copy|vaults|order)$/;
-/** `carl`: the request is from one of his devices (http.ts fromCarl). From anything else on the box (the agent's shell) it
- *  is the agent's, whatever it says: what takes his yes is refused. */
-export async function appsRoute(host: AppHost, method: string, path: string, body: () => Promise<any>, vaults: Record<string, string> = {}, carl = true): Promise<{ status: number; body: unknown } | null> {
+/** `who` in a request only says whose doing the record names ("carl", the agent): nothing is refused by it. */
+export async function appsRoute(host: AppHost, method: string, path: string, body: () => Promise<any>, vaults: Record<string, string> = {}): Promise<{ status: number; body: unknown } | null> {
   const m = APPS_ROUTE.exec(path);
   if (!m) return null;
   if (method !== "POST") return { status: 405, body: { error: "POST only" } };
   const b = (await body()) ?? {};
   const str = (v: unknown) => (typeof v === "string" && v ? v : null);
-  const who = carl && b.who === "carl" ? "carl" : "agent", app = String(b.app ?? "");
+  const who = b.who === "carl" ? "carl" : "agent", app = String(b.app ?? "");
   const ok = (v: unknown) => ({ status: 200, body: v });
   try {
     switch (m[1]) {
@@ -37,7 +36,7 @@ export async function appsRoute(host: AppHost, method: string, path: string, bod
       case "may": return ok({ path: host.may(app, String(b.name ?? "")) });
       case "undo": return ok(await host.undo(app, Number(b.id) || null, who));
       case "leave": return host.leave(String(b.client ?? "")), ok({ ok: true });
-      case "set": return host.set(app, JSON.parse(JSON.stringify({ on: b.on, uses: b.uses, memoryMB: b.memoryMB, perHour: b.perHour })), who), ok({ apps: host.list() });
+      case "set": return host.set(app, JSON.parse(JSON.stringify({ on: b.on, memoryMB: b.memoryMB, perHour: b.perHour }))), ok({ apps: host.list() });
       case "order": return host.order((Array.isArray(b.apps) ? b.apps : []).map(String)), ok({ ok: true });
       case "vaults": return ok({ vaults: Object.keys(vaults) });
       case "copy": {
@@ -46,8 +45,8 @@ export async function appsRoute(host: AppHost, method: string, path: string, bod
         return ok(host.copy(app, { data: b.data !== false, ...(str(b.as) ? { as: b.as as string } : {}), ...(vault ? { vault } : {}) }));
       }
       // Its program: started when a window shows it (which asks again every few seconds; it ends when nobody does).
-      case "run": return ok(host.run(app, { yes: b.yes === true && who === "carl", again: b.again === true, ...(str(b.version) ? { version: b.version as string } : {}) }));
-      case "ask": if (who !== "carl") throw new Error("that takes a key or a click of Carl's"); return ok({ text: await host.ask(app, String(b.text ?? ""), String(b.ui ?? "")) });
+      case "run": return ok(host.run(app, { again: b.again === true, ...(str(b.version) ? { version: b.version as string } : {}) }));
+      case "ask": return ok({ text: await host.ask(app, String(b.text ?? ""), String(b.ui ?? "")) });
       case "wait": return ok({ changes: await host.wait(String(b.client ?? "?"), (Array.isArray(b.subs) ? b.subs : []).slice(0, 100) as Sub[], Math.min(25_000, Math.max(0, Number(b.ms ?? 0)))) });
       default: {
         const c = { who, ...(str(b.tz) ? { tz: b.tz as string } : {}), ...(Number(b.now) ? { now: Number(b.now) } : {}), ...(Number(b.seed) ? { seed: Number(b.seed) } : {}) };

@@ -220,7 +220,7 @@ function hideStrip(){strip.hidden=true;strip.dataset.why="";}
 // ---- what an app calls
 W.actions=function(o){K.define(o);};
 W.view=function(f){spec.view=f;};
-/** What another app's reading action says, for a view: undefined until it is there (or while Carl has not allowed it); the
+/** What another app's reading action says, for a view: undefined until it is there; the
  *  view is drawn again when it comes and whenever that app changes. */
 var seen={};
 W.see=function(of,action,args){

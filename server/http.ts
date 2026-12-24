@@ -17,7 +17,7 @@ import { legacyPushEnabled } from "./pushPreferences";
 import { readSetting, settingsRoute } from "./settings";
 import { trackWrites } from "./drain";
 import { inputSurface, noteInput } from "./presence";
-import { authorize, fromCarl, isDirectLoopback, phoneToken, tailnetIdentity } from "./auth";
+import { authorize, isDirectLoopback, phoneToken, tailnetIdentity } from "./auth";
 import { appsAt } from "./apps";
 import { PAGE_LINK_PREFIX, pageLinkDocument, pageLinkId } from "./pageLink";
 import { appCss } from "./appCss";
@@ -723,7 +723,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
   if (path.startsWith("/api/v2/apps/")) {
     const host = appsAt(open.path);
     if (!host) return json(res, 503, { error: "this server runs no apps" });
-    const out = await (await import("./apps/routes")).appsRoute(host, method, path, () => jsonBody(req), Object.fromEntries((hooks.vaultList?.() ?? []).filter((v) => v.path !== open.path).map((v) => [v.name, v.path])), fromCarl(req, url));
+    const out = await (await import("./apps/routes")).appsRoute(host, method, path, () => jsonBody(req), Object.fromEntries((hooks.vaultList?.() ?? []).filter((v) => v.path !== open.path).map((v) => [v.name, v.path])));
     return out ? json(res, out.status, out.body) : json(res, 404, { error: "no such route" });
   }
   if (path === "/api/v2/offer-events" && method === "POST") {

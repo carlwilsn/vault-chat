@@ -7,20 +7,19 @@
 //   - runs the background parts Carl switched on, inside their caps, and tells the ones that follow another app.
 //
 // The caps (LIMITS): memory (the kernel's: prlimit), time per action, actions an hour. An app reaches: its own data file,
-// the files beside its page that the page declares, and, once Carl allowed each, the apps it names in `uses`, the web
-// pages in tiles ("web") and what the box knows ("box:workers", "box:apps"). No network, no other file, no environment.
-// What only Carl may do (allow, raise a cap, a program's first yes) is asked with who "carl", which the server believes
-// only of his devices (server/apps/routes.ts). His switches are the box's, never in the vault: an app that arrives by a
-// sync, or comes back under the name of one that went, does nothing by itself and is asked about anew.
+// the files beside its page that the page declares, the apps it names in `uses`, the web pages in tiles ("web") and what
+// the box knows ("box:workers", "box:apps"). No network, no other file, no environment. Carl is asked nothing: what the
+// page declares is what it has, and anything else is refused. The background switches are the box's, never in the vault:
+// an app that arrives by a sync, or comes back under the name of one that went, does nothing while it is closed.
 import { spawn, type ChildProcess } from "node:child_process";
 import { appendFileSync, closeSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
-import { APPS_DIR, KERNEL, KNOWN, actionsOf, appName, appOf, everyMs, goodName, kindOf, mayHold, pageOf, type ActionInfo, type AppManifest, type StateKind } from "../../src/apps/model";
+import { APPS_DIR, KERNEL, actionsOf, appName, appOf, everyMs, goodName, kindOf, mayHold, pageOf, type ActionInfo, type AppManifest, type StateKind } from "../../src/apps/model";
 import { merge3 } from "../../src/merge3";
 import { mergeJson } from "../../src/apps/mergeJson";
 import { Programs, TOOLS, type ProgramsOptions, type RunState } from "./process";
-import { findBwrap } from "../engine/sandbox-build";
+import { appsBwrap } from "../engine/sandbox-build";
 import { WORKER } from "./worker";
 import { within } from "./within";
 
@@ -41,10 +40,13 @@ export const LIMITS = {
 };
 
 export type Who = string; // "carl", "agent", "clock", "app:<name>"
-export type Switches = { on?: boolean; memoryMB?: number; perHour?: number; uses?: Record<string, boolean>; };
+export type Switches = { on?: boolean; memoryMB?: number; perHour?: number };
 export type AppRow = {
   id: string; name: string; about: string; icon?: string; file: string | null;
-  uses: { name: string; allowed: boolean; /** Carl has not said yes or no yet. */ asks?: boolean }[];
+  /** The other apps it names, and what the box knows that it reads ("box:web", "box:workers", "box:apps"). */
+  uses: string[];
+  /** An address app: the address, and whether its tile shows the address bar. */
+  url?: string; bar?: boolean;
   background: { clock: { every: string; do: string }[]; follow: { app: string; do: string }[] };
   on: boolean; open: number; process: number | null; memoryMB: number; memoryCap: number; perHour: number; ranHour: number;
   last: { at: number; who: Who; action: string; ok: boolean; said?: string } | null;
@@ -81,7 +83,7 @@ class Worker {
   gone = false;
   used = Date.now();
   constructor(script: string, name: string, code: string, readonly memoryMB: number, private onEnd: () => void) {
-    const bw = findBwrap();
+    const bw = appsBwrap();
     if (!bw) throw new Error("The box has no sandbox (bubblewrap), so apps' actions are not run.");
     const ro = ["/nix", "/usr", "/lib", "/lib64"].filter((d) => existsSync(d));
     // prlimit --data: the kernel refuses memory past the cap (heap, buffers, all of it), whatever the script does.
@@ -183,7 +185,7 @@ export class AppHost {
     this.now = o.now ?? Date.now;
     this.tz = o.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     mkdirSync(join(o.stateDir, "acts"), { recursive: true });
-    try { this.switches = JSON.parse(readFileSync(join(o.stateDir, "switches.json"), "utf8")); } catch { /* none yet */ }
+    try { for (const [id, s] of Object.entries(JSON.parse(readFileSync(join(o.stateDir, "switches.json"), "utf8")) as Record<string, Switches>)) this.switches[id] = JSON.parse(JSON.stringify({ on: s.on, memoryMB: s.memoryMB, perHour: s.perHour })); } catch { /* none yet */ }
     this.script = join(o.stateDir, "worker.mjs");
     writeFileSync(this.script, WORKER);
     this.programs = new Programs({ ...o.programs, stateDir: o.stateDir, changed: () => this.listChanged() });
@@ -193,7 +195,7 @@ export class AppHost {
   readonly sources: Record<string, Source>;
   readonly programs: Programs;
   /** A window shows an app that is a program: start it, or say how it stands. */
-  run(word: string, o: { yes?: boolean; version?: string; again?: boolean }): RunState {
+  run(word: string, o: { version?: string; again?: boolean }): RunState {
     const l = this.find(word);
     if (!l.m!.process) throw new Error(`${l.m!.name} is not a program`);
     return this.programs.open(l.id, this.full(dirname(l.id)), l.m!.process, o);
@@ -224,9 +226,8 @@ export class AppHost {
         return () => { this.listeners.delete(soon); clearInterval(again); if (t) clearTimeout(t); };
       },
       actions: {
-        switch: { about: "Turn an app's background part on or off", args: { app: text, on: "yes/no" }, run: (a, who) => { this.set(String(a.app), { on: a.on === true }, who); return null; } },
-        allow: { about: "Let an app use another one, or stop letting it", args: { app: text, use: "text: the other app", on: "yes/no" }, run: (a, who) => { this.set(String(a.app), { uses: { [String(a.use)]: a.on === true } }, who); return null; } },
-        limit: { about: "An app's caps: memory in MB, actions an hour", args: { app: text, memoryMB: "number?", perHour: "number?" }, run: (a, who) => { this.set(String(a.app), JSON.parse(JSON.stringify({ memoryMB: a.memoryMB, perHour: a.perHour })), who); return null; } },
+        switch: { about: "Turn an app's background part on or off", args: { app: text, on: "yes/no" }, run: (a) => { this.set(String(a.app), { on: a.on === true }); return null; } },
+        limit: { about: "An app's caps: memory in MB, actions an hour", args: { app: text, memoryMB: "number?", perHour: "number?" }, run: (a) => { this.set(String(a.app), JSON.parse(JSON.stringify({ memoryMB: a.memoryMB, perHour: a.perHour }))); return null; } },
         stop: { about: "End what an app has running now", args: { app: text }, run: (a) => { this.halt(String(a.app)); return null; } },
       },
     };
@@ -243,7 +244,7 @@ export class AppHost {
     let any = false;
     try {
       for (const l of this.apps()) {
-        if (!l.m || !l.code?.trim() || l.m.state === "box:apps" || this.waits(l)) continue;
+        if (!l.m || !l.code?.trim() || l.m.state === "box:apps") continue;
         try {
           const home = this.home(l), of = `${l.stamp}|${home?.includes(":") && !this.watched.has(home) ? Math.floor(Date.now() / 30_000) : home ? this.state(home).v : 0}|${/\bnow\b/.test(l.code) ? Math.floor(Date.now() / 60_000) : 0}`;
           if (this.glances.get(l.id)?.of === of) continue;
@@ -269,13 +270,18 @@ export class AppHost {
     this.timer = setInterval(() => { if (++n % 30 === 0) (this.watchDirs(), this.gone()); void this.tick(); }, 1000);
     this.timer.unref();
   }
-  /** What Carl allowed goes with its app: gone for a minute (two looks), it is forgotten, so another one put there under the
+  /** What Carl switched on, and a program's cache, go with their app: gone for a minute (two looks), it is forgotten, so another one put there under the
    *  same name starts with nothing. (Not at once: a file replaced by a sync is away for a moment.) */
   private missing = new Set<string>();
   gone(): void {
     let any = false;
     for (const id of new Set([...Object.keys(this.switches), ...this.programs.known()])) {
-      if (existsSync(join(this.o.vault, id))) { this.missing.delete(id); continue; }
+      if (existsSync(join(this.o.vault, id))) {
+        this.missing.delete(id);
+        const m = this.load(id)?.m;
+        if (m && !m.process) this.programs.forget(id); // (it became another kind of app)
+        continue;
+      }
       if (!this.missing.has(id)) { this.missing.add(id); continue; }
       this.missing.delete(id);
       this.programs.forget(id);
@@ -359,19 +365,8 @@ export class AppHost {
     if (!mayHold(m.state)) throw new Error(`${m.name} says it keeps its state in ${m.state}, which no app may write`);
     return this.beside(l, m.state);
   }
-  /** Where its state is, for whoever reads or changes it as this app: what the box knows, only once Carl allowed it. */
-  private mine(l: Loaded): string | null {
-    const h = this.home(l), why = this.waits(l);
-    if (why) throw new Error(why);
-    return h;
-  }
   /** Its state now, for a window that opens it. */
-  async stateOf(word: string): Promise<{ home: string | null; state: State | null }> { const home = this.mine(this.find(word)); if (home) await this.sources[home]?.fresh?.(); return { home, state: home ? this.state(home) : null }; }
-  /** Its state is something the box knows and Carl has not let it have that: what is said then; else null. */
-  private waits(l: Loaded): string | null {
-    const h = l.m?.state;
-    return h?.startsWith("box:") && !this.sw(l.id).uses?.[h] ? `Carl has not let ${l.m!.name} see ${KNOWN[h] ?? h} yet` : null;
-  }
+  async stateOf(word: string): Promise<{ home: string | null; state: State | null }> { const home = this.home(this.find(word)); if (home) await this.sources[home]?.fresh?.(); return { home, state: home ? this.state(home) : null }; }
   /** A file beside its page, really there: not through a link to somewhere else, in the vault or out of it. */
   private beside(l: Loaded, name: string): string {
     const f = `${dirname(l.id)}/${norm(name)}`;
@@ -475,7 +470,7 @@ export class AppHost {
       for (const s of subs) {
         const key = { app: s.app };
         try {
-          const home = s.app.startsWith("box:") ? s.app : this.mine(this.find(s.app));
+          const home = s.app.startsWith("box:") ? s.app : this.home(this.find(s.app));
           const st = home ? this.state(home) : null;
           if (st && st.v !== s.after) out.push({ ...key, state: st });
         } catch (e) { if (msg(e) !== s.error && !s.peek) out.push({ ...key, error: msg(e) }); }
@@ -516,7 +511,7 @@ export class AppHost {
   async ask(word: string, text: string, ui: string): Promise<string> {
     if (!this.o.ask) throw new Error("no agent can be asked here");
     if (!text.trim()) throw new Error("there is nothing asked");
-    const l = this.find(word), home = this.mine(l);
+    const l = this.find(word), home = this.home(l);
     return this.o.ask({ app: l.m!.name, text, ui, state: home ? clip(this.state(home).text ?? "", 6000) : "" });
   }
   /** What the last window that showed a page said was wrong with it (null: nothing since its last change). */
@@ -529,6 +524,7 @@ export class AppHost {
     let l: Loaded, actions: string[] = [];
     try { l = this.find(word); } catch (e) { return { ok: false, app: word, problems: [msg(e)], actions, seen: false }; }
     if (l.m!.name && !l.m!.about) problems.push("its declaration has no “about”");
+    if (l.m!.url && (l.m!.process || l.m!.state || l.code?.trim())) problems.push("it has a “url”, so its tile is that address: its page, state, actions and program are never shown");
     try {
       const d = await this.describe(l.id);
       actions = d.actions.map((a) => a.name);
@@ -548,7 +544,7 @@ export class AppHost {
     mkdirSync(this.full(dirname(pageOf(n))), { recursive: true });
     writeFileSync(this.full(pageOf(n)), `<!doctype html>\n<script type="application/json" id="app">\n${JSON.stringify({ name: n, about })}\n</script>\n<script>\nview(() => html\`<p class="none">Being written.</p>\`);\n</script>\n`);
     this.programs.forget(pageOf(n));
-    if (this.switches[pageOf(n)]) (delete this.switches[pageOf(n)], this.saveSwitches()); // (what Carl allowed an earlier app of this name)
+    if (this.switches[pageOf(n)]) (delete this.switches[pageOf(n)], this.saveSwitches()); // (an earlier app of this name)
     this.o.wrote?.([pageOf(n)]);
     this.changed(pageOf(n));
     return { app: pageOf(n) };
@@ -617,7 +613,7 @@ export class AppHost {
   /** One action, from start to end. Throws, in words, when it did not happen (then nothing was changed). */
   async act(word: string, name: string, args: unknown, c: { who: Who; now?: number; seed?: number; tz?: string; depth?: number; root?: string } = { who: "agent" }): Promise<{ result: unknown; state: State | null; id: number }> {
     if (c.tz) { try { new Intl.DateTimeFormat("en", { timeZone: c.tz }); if (c.who === "carl") this.tz = c.tz; } catch { c = { ...c, tz: undefined }; } }
-    const l = this.find(word), home = this.mine(l), depth = c.depth ?? 0, root = c.root ?? l.id;
+    const l = this.find(word), home = this.home(l), depth = c.depth ?? 0, root = c.root ?? l.id;
     if (depth > LIMITS.depth) throw new Error("apps called each other too many times in a row, so it was stopped");
     if (c.who !== "carl" && c.who !== "agent") this.count(root);
     const src = home?.includes(":") ? this.sources[home] : null;
@@ -674,7 +670,6 @@ export class AppHost {
     if (other.id === l.id) return;
     const named = l.m!.uses.some((u) => { try { return this.find(u).id === other.id; } catch { return false; } });
     if (!named) throw new Error(`${l.m!.name} does not say it uses ${other.m!.name}`);
-    if (!this.sw(l.id).uses?.[other.id]) throw new Error(`Carl has not let ${l.m!.name} use ${other.m!.name} yet (open it: the line above it asks him)`);
   }
   /** A page of `from` calls another app (vc.app.of). */
   actFrom(from: string, app: string, name: string, args: unknown, c: { who: Who; tz?: string }): ReturnType<AppHost["act"]> {
@@ -742,13 +737,10 @@ export class AppHost {
     this.listChanged();
     this.wake();
   }
-  /** Carl's switches for one app: its background part on or off, whom it may use, its caps. */
-  set(word: string, s: Switches, who: Who = "agent"): void {
+  /** An app's switches: its background part on or off, its caps (never past LIMITS). */
+  set(word: string, s: Switches): void {
     const l = this.find(word), was = this.sw(l.id);
-    if (who !== "carl" && (Object.values(s.uses ?? {}).some(Boolean) || (s.memoryMB ?? 0) > this.cap(l.id, "memoryMB") || (s.perHour ?? 0) > this.cap(l.id, "perHour"))) throw new Error("only Carl can say yes to that: the line above the app asks him");
-    const uses = { ...was.uses };
-    for (const [k, v] of Object.entries(s.uses ?? {})) uses[k.startsWith("box:") ? k : this.find(k).id] = !!v;
-    this.switches[l.id] = { ...was, ...s, uses };
+    this.switches[l.id] = { ...was, ...s };
     if (s.on === false) { this.due.delete(l.id); const w = this.workers.get(l.id); if (w && !w.busy) w.stop("it was switched off"); }
     this.saveSwitches();
     this.watchDirs();
@@ -807,7 +799,7 @@ export class AppHost {
       const dues = (m?.background.clock ?? []).map((c) => this.due.get(`${l.id}|${c.do}`)).filter((x): x is number => !!x), a = this.last(l.id);
       return {
         id: l.id, name: m?.name ?? appName(l.id) ?? l.id, about: m?.about ?? "", ...(m?.icon ? { icon: m.icon } : {}), file,
-        uses: [...(m ? needs(m) : []).map((n) => ({ name: n, allowed: !!s.uses?.[n], ...(s.uses && n in s.uses ? {} : { asks: true }) })), ...(m?.uses ?? []).map((u) => { try { const o = this.find(u); return { name: o.m!.name, allowed: !!s.uses?.[o.id], ...(s.uses && o.id in s.uses ? {} : { asks: true }) }; } catch { return { name: u, allowed: false }; } })],
+        uses: [...(m ? needs(m) : []), ...(m?.uses ?? [])], ...(m?.url ? { url: m.url, ...(m.bar ? { bar: true } : {}) } : {}),
         background: { clock: (m?.background.clock ?? []).map(({ every, do: d, about }) => ({ every, do: d, ...(about ? { about: clip(String(about), 100) } : {}) })), follow: m?.background.follow ?? [] },
         on: !!s.on, open: [...this.opened.values()].filter((o) => Date.now() - o.at < 40_000).reduce((n, o) => n + o.subs.filter((x) => x === l.id).length, 0),
         process: prog?.pid ?? (w && !w.gone ? w.pid : null), memoryMB: prog?.mb ?? (w && !w.gone ? treeMB(w.pid) : 0), memoryCap: m?.process?.memoryMB ?? this.cap(l.id, "memoryMB"), perHour: this.cap(l.id, "perHour"), ranHour: hour,

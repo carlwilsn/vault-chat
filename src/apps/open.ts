@@ -3,7 +3,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { useStore } from "../store";
 import { appLiveHost } from "../liveBridgeApp";
 import { insideVault, vaultRelative } from "../liveBridge";
-import { closeTile, openFree, useTiles } from "../tiles";
+import { addressAppTile, closeTile, focusTile, openAt, openFilling, openFree, ownTile, useAddressAsk, useTiles, webBarHidden, type Rect } from "../tiles";
 import { isWebAddress, paneKey, webPaneHandle } from "../webPane";
 import { followApps, installAppBridge } from "./bridge";
 import { appByName, setApps, type AppInfo } from "./client";
@@ -18,10 +18,24 @@ export async function boxApps<T = any>(route: string, body: Record<string, unkno
   return r.json as T;
 }
 
+/** An address app in its one web tile: on screen already, that tile is focused; else it opens where `at` says (a drop),
+ *  or beside what is there. Its bar shown: the cursor goes into the address. Null: no room. */
+export function openAddressApp(a: { id: string; url: string; bar?: boolean }, at?: Rect | "fill"): string | null {
+  const have = addressAppTile(a), what = { file: a.url, text: "" };
+  let id = have;
+  if (!have) id = at === "fill" ? openFilling(what) : at ? openAt(what, at) : openFree(what);
+  else focusTile(have, true);
+  if (id === null) return null;
+  ownTile(id, a);
+  if (a.bar && !webBarHidden(useTiles.getState().slots.find((s) => s.id === id))) useAddressAsk.setState({ tile: id });
+  return id;
+}
+
 /** Open an app (by its page or name), or a file, in a tile of its own: never in place of what
  *  is on screen. `text`: the file itself, in the editor. False: four tiles are open, there is no room. */
 export async function openAppTile(o: { app?: string; file?: string; text?: boolean }): Promise<boolean> {
   const a = o.app ? appByName(o.app) : null;
+  if (a?.url) return openAddressApp({ ...a, url: a.url }) !== null;
   const path = abs(o.file ?? a?.id ?? o.app ?? "");
   const text = await invoke<string>("read_text_file", { path }).catch(() => "");
   const id = openFree({ file: path, text });
@@ -52,7 +66,6 @@ export function installApps(): void {
     // come as a list of numbers).
     readFile: async (path) => { const r = await fetch(convertFileSrc(`${vault()}/${path}`)); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; },
     web: {
-      allowed: (page) => !!appByName(page)?.uses?.some((u) => u.name === "box:web" && u.allowed),
       tabs: webTabs,
       on: (fn) => { let was = ""; const look = () => { const t = JSON.stringify(webTabs()); if (t !== was) (was = t), fn(); }; const a = useStore.subscribe(look), b = useTiles.subscribe(look); return () => (a(), b()); },
       async open(url) { if (openFree({ file: url, text: "" }) === null) throw new Error("four tiles are open, so there is no room; close one first"); },

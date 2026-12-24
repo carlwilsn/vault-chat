@@ -53,7 +53,7 @@ function Entries({ opened, left }: { opened?: () => void; left?: () => void }) {
   const mark = (i: number, n: number) => gap === i ? "before:absolute before:-left-px before:inset-y-1.5 before:w-0.5 before:bg-foreground" : gap === n && i === n - 1 ? "after:absolute after:-right-px after:inset-y-1.5 after:w-0.5 after:bg-foreground" : "";
   return (
     <div data-app-menu className="text-[12.5px] text-foreground">
-      <div ref={box} className="grid grid-cols-3 gap-0.5">
+      <div ref={box} className="grid gap-[2px]" style={{ gridTemplateColumns: `repeat(${Math.min(3, Math.max(1, apps.length))}, 74px)` }}>
         {apps.map((a, i) => (
           <button type="button" key={a.id} data-app-row={a.name} data-offer="box:apps.open" title={a.error ?? a.about}
             onClick={() => open(a)}
@@ -65,7 +65,7 @@ function Entries({ opened, left }: { opened?: () => void; left?: () => void }) {
           </button>
         ))}
       </div>
-      {note && <p role="status" className="pt-1.5 px-1 text-[11.5px] text-muted-foreground">{note}</p>}
+      {note && <p role="status" className="w-0 min-w-full pt-1.5 px-1 text-[11.5px] text-muted-foreground">{note}</p>}
       {menu && <Menu a={appsNow().find((x) => x.id === menu.a.id) ?? menu.a} x={menu.x} y={menu.y} close={() => setMenu(null)} say={setNote} />}
     </div>
   );
@@ -93,8 +93,9 @@ export function AppsFoot() {
   useEffect(() => { if (shutPanel) setAt(null); }, [shutPanel]);
   if (shutPanel || !any) return null;
   const toggle = (e: React.MouseEvent) => {
+    // As wide as its apps, three across at most: two are 166 px, which leaves 7 px on each side of a 180 px panel.
     const r = e.currentTarget.getBoundingClientRect();
-    setAt(at ? null : { left: r.left, bottom: window.innerHeight - r.top + 6 });
+    setAt(at ? null : { left: wrap.current!.getBoundingClientRect().left + 7, bottom: window.innerHeight - r.top + 6 });
   };
   return (
     <div ref={wrap} data-el="apps-foot" className="shrink-0 border-r border-border bg-card px-2 py-1">
@@ -103,7 +104,7 @@ export function AppsFoot() {
         <LayoutGrid className="h-4 w-4" />
       </button>
       {at && (
-        <div data-el="app-grid" style={at} className={cn("fixed z-[70] w-[252px] rounded-lg border border-border bg-card p-2 shadow-lg", away && "invisible")}>
+        <div data-el="app-grid" style={at} className={cn("fixed z-[70] w-max rounded-lg border border-border bg-card p-[7px] shadow-lg", away && "invisible")}>
           <Entries opened={() => setAt(null)} left={() => setAway(true)} />
         </div>
       )}

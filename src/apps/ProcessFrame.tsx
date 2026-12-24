@@ -5,7 +5,7 @@ import type { AppInfo } from "./client";
 import { appLiveHost } from "../liveBridgeApp";
 import { usePageDrive } from "../pageDrive";
 
-type Run = { state: "ask" | "starting" | "up" | "ended"; port?: number; path?: string; at?: string; log?: string; why?: string; command?: string; reads?: string[]; version?: { id: string } | null };
+type Run = { state: "starting" | "up" | "ended"; port?: number; path?: string; at?: string; log?: string; why?: string; version?: { id: string } | null };
 
 const button = "rounded-md border border-border px-3 py-1 text-[13px] text-foreground hover:bg-accent/50";
 const MIN_WIDTH = 500;
@@ -53,15 +53,7 @@ export function ProcessFrame({ app, file }: { app: AppInfo; file: string }) {
           <div data-el="program-starting" className="absolute inset-0 flex items-center justify-center bg-background text-muted-foreground">{`Starting ${app.name}…`}</div>
         ) : (
           <div className="mx-auto max-w-[460px] px-6 pt-[14vh] text-muted-foreground">
-            {error ? <p>{error}</p> : r?.state === "ask" ? (
-              <>
-                <p className="mb-2 text-[15px] font-medium text-foreground">{app.name} is a program. Let the box run it?</p>
-                <p className="mb-2">It gets no network and none of your notes. It can write only in its own folder, and it ends when you close it.</p>
-                {r.reads?.length ? <p className="mb-2">It reads {r.reads.join(", ")}.</p> : null}
-                <pre className="mb-3 overflow-x-auto rounded border border-border/60 px-2.5 py-1.5 text-[12px]">{r.command}</pre>
-                <button type="button" data-carl-only data-offer="box:apps.run" className={button} onClick={() => say.current({ yes: true })}>Run it</button>
-              </>
-            ) : r?.state === "ended" ? (
+            {error ? <p>{error}</p> : r?.state === "ended" ? (
               <>
                 <p className="mb-2 text-[15px] font-medium text-foreground">{app.name} is not running</p>
                 <p className="mb-2">{r.why}</p>

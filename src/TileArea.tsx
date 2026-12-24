@@ -21,7 +21,9 @@ import { HEAD_CONTROLS } from "./TileTitle";
 import { pressToDrag, tileDrag, type TileDragWhat } from "./tileDrag";
 import { newChatIn } from "./chat-controller";
 import { boxDevUrl } from "./webPane";
-import { SPOTS, HALF_SPLIT, inThirds, onScreen, snapTo, twoHalves, acrossBoth, boxOf, collapseSpots, focusTile, moveTile, openAt, fillTile, newChatAt, openFilling, setSplit, spotName, tileTitle, useTiles, normSplit, type Rect, type Slot, type Split, type TileLeaf } from "./tiles";
+import { appByName } from "./apps/client";
+import { openAddressApp } from "./apps/open";
+import { addressAppTile, SPOTS, HALF_SPLIT, inThirds, onScreen, snapTo, twoHalves, acrossBoth, boxOf, collapseSpots, focusTile, moveTile, openAt, fillTile, newChatAt, openFilling, setSplit, spotName, tileTitle, useTiles, normSplit, type Rect, type Slot, type Split, type TileLeaf } from "./tiles";
 
 type Target = { spot: Rect; fill?: boolean; box: { left: number; top: number; width: number; height: number } } | null;
 
@@ -113,7 +115,9 @@ function targetAt(area: HTMLElement, x: number, y: number, dragged: string | nul
 }
 
 /** A drag of something not on screen yet: a chat with no tile, "+ New chat" or a project row (a tile: no). */
-const freshDrag = (w: TileDragWhat) => w.kind === "newChat" || (w.kind === "chat" && !onScreen({ chat: w.chatId })) || (w.kind === "page" && !onScreen({ file: w.path })) || (w.kind === "web" && !onScreen({ file: w.url })) || (w.kind === "app" && !onScreen({ file: appPath(w.app) }));
+const freshDrag = (w: TileDragWhat) => w.kind === "newChat" || (w.kind === "chat" && !onScreen({ chat: w.chatId })) || (w.kind === "page" && !onScreen({ file: w.path })) || (w.kind === "web" && !onScreen({ file: w.url })) || (w.kind === "app" && !(addressApp(w.app) ? addressAppTile(addressApp(w.app)!) : onScreen({ file: appPath(w.app) })));
+/** The app, when it is an address (src/apps/model.ts `url`). */
+const addressApp = (id: string) => { const a = appByName(id); return a?.url ? { ...a, url: a.url } : null; };
 
 const appPath = (id: string) => `${(useStore.getState().vaultPath ?? "").replace(/[\\/]+$/, "")}/${id}`;
 
@@ -197,6 +201,14 @@ export function TileArea() {
       setTarget(null);
       if (!t) return false;
       if (d.what.kind === "app") {
+        const web = addressApp(d.what.app);
+        if (web) {
+          // On screen already: its tile moves there, as a file's does.
+          const have = addressAppTile(web);
+          if (have) t.fill ? fillTile(have) : moveTile(have, t.spot);
+          openAddressApp(web, t.fill ? "fill" : t.spot);
+          return true;
+        }
         const path = appPath(d.what.app);
         void readForPane(path).then((text) => (t.fill ? openFilling({ file: path, text }) : openAt({ file: path, text }, t.spot)), (err) => console.error("[tiles] app drop failed:", err));
         return true;

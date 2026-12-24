@@ -6,11 +6,13 @@
 //   <script id="actions">actions({ fresh(){…}, check(s){…}, do:{add:{about,args,run(s,a,ctx){…}}}, read:{list:{…}} })</script>
 //
 //   STATE    what lasts: a data file of Carl's (`state`: its name, beside the page), or something the box knows
-//            ("box:workers", "box:apps", with Carl's yes), or a process the box runs (`process`). It outlives the page.
+//            ("box:workers", "box:apps"), or a process the box runs (`process`). It outlives the page.
 //   ACTIONS  the named things that can be done to it (`do`) and asked of it (`read`). `run(s, a, ctx)` changes `s`
 //            and returns what to tell the caller. The same code runs in the page (at once, to show it) and on the box
 //            (server/apps/host.ts, in a sandbox: that run is the one that counts).
 //   VIEWS    any number: the page in a tile, or in two. They show the state and call actions, nothing else.
+//
+// The simplest app is an address (`url`): a web tile and nothing else, no page of its own.
 //
 // Whoever acts goes the same way: Carl's click (vc.app.do), the agent, another app (ctx.use / vc.app.of), the clock.
 // This file is the part every side shares. KERNEL is plain script text: the page (src/apps/base.ts) and the box's
@@ -30,7 +32,12 @@ export type AppManifest = {
   about: string;
   /** A file name beside the page, or "box:<source>". Absent: the app keeps nothing (its page is all there is). */
   state?: string;
-  /** Other apps it may call or read, by name; each needs Carl's yes. */
+  /** An address app: opening it opens this http(s) address in a web tile, once (again: that tile is focused, wherever it
+   *  has gone since). The rest of the page is not used. */
+  url?: string;
+  /** With `url`: the tile's address bar is shown, the cursor in it. Absent: hidden, as every web tile's. */
+  bar?: boolean;
+  /** Other apps it may call or read, by name; no others. */
   uses: string[];
   /** What it does while closed: on a clock, or when another app's state changes. Nothing until Carl switches it on. */
   background: { clock: Clock[]; follow: Follow[] };
@@ -40,8 +47,7 @@ export type AppManifest = {
   icon?: string;
   /** Files beside the page it may read as bytes (vc.file(name).bytes()). */
   files: string[];
-  /** It shows and opens web pages in tiles (app.web): it sees which are open and their words, and opens one on Carl's click;
-   *  needs his yes ("box:web"). */
+  /** It shows and opens web pages in tiles (app.web): it sees which are open and their words, and opens one on a click. */
   web?: boolean;
 };
 
@@ -68,11 +74,13 @@ export function appOf(html: string): AppManifest | null {
     throw new Error(`its declaration (<script id="app">) is not valid JSON: ${(e as Error).message}`);
   }
   const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x).slice(0, 20) : []);
+  if (j.url !== undefined && !isAddress(j.url)) throw new Error("its “url” is not a web address (http or https, with no name or password in it)");
   const bg = j.background && typeof j.background === "object" ? j.background : {};
   return {
     name: String(j.name ?? "").trim().slice(0, 60),
     about: String(j.about ?? "").trim().slice(0, 300),
     ...(typeof j.state === "string" && j.state ? { state: j.state } : {}),
+    ...(j.url ? { url: String(j.url).trim(), ...(j.bar === true ? { bar: true } : {}) } : {}),
     uses: strs(j.uses),
     files: strs(j.files),
     ...(j.web === true ? { web: true } : {}),
@@ -84,6 +92,9 @@ export function appOf(html: string): AppManifest | null {
     ...(j.process && typeof j.process === "object" && typeof j.process.command === "string" ? { process: { command: j.process.command, path: typeof j.process.path === "string" && j.process.path.startsWith("/") ? j.process.path : "/", reads: strs(j.process.reads), ...(typeof j.process.versions === "string" ? { versions: j.process.versions } : {}), ...(typeof j.process.version === "string" ? { version: j.process.version } : {}), memoryMB: Math.min(3000, Math.max(64, Number(j.process.memoryMB) || 512)) } } : {}),
   };
 }
+function isAddress(v: unknown): boolean {
+  try { const u = new URL(String(v).trim()); return typeof v === "string" && /^https?:$/.test(u.protocol) && !!u.hostname && !u.username && !u.password; } catch { return false; }
+}
 export const actionsOf = (html: string): string => tag(html, "actions") ?? "";
 
 /** "30s", "5m", "1h", "1d" → ms; at least 10 s; 0: not a time. */
@@ -91,9 +102,6 @@ export function everyMs(s: unknown): number {
   const m = /^\s*(\d+)\s*(s|m|h|d)\s*$/.exec(String(s ?? ""));
   return m ? Math.max(10_000, Number(m[1]) * { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2] as "s"]) : 0;
 }
-
-/** What an app may ask to have beyond its own folder and other apps ("web", a `state` of the box's), in words for Carl's yes. */
-export const KNOWN: Record<string, string> = { "box:web": "the web pages in your tiles, their addresses and words", "box:workers": "what the agents at work do", "box:apps": "your other apps and their switches" };
 
 export type StateKind = "json" | "text" | "bytes";
 const TEXT = /\.(csv|tsv|txt|svg|xml|yaml|yml|toml|vcf|srt|bib|tex|log|geojsonl|jsonl)$/i;

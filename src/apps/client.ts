@@ -2,7 +2,7 @@
 // so the shelf is there at once. No React and nothing of the app here.
 
 export type AppInfo = {
-  id: string; name: string; about: string; icon?: string; file: string | null; uses?: { name: string; allowed: boolean; asks?: boolean }[];
+  id: string; name: string; about: string; icon?: string; file: string | null; uses?: string[]; /** An address app (src/apps/model.ts). */ url?: string; bar?: boolean;
   on: boolean; open: number; process: number | null; kind?: string; error?: string;
   background: { clock: { every: string; do: string }[]; follow: { app: string; do: string }[] };
   last: { at: number; who: string; action: string; ok: boolean; said?: string } | null;

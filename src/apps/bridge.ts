@@ -14,12 +14,12 @@ export type AppBridgeHost = {
   /** Open a vault file as a click in the file list would, never in place of another tile. */
   open(path: string, o: { as?: string } | null, from: HTMLIFrameElement | null): Promise<unknown>;
   /** The web pages in tiles now, for an app that declares "web". */
-  web?: { /** Carl let this app have them. */ allowed(page: string): boolean; tabs(): WebTab[]; on(fn: () => void): () => void; open(url: string, from: HTMLIFrameElement): Promise<void>; close(id: string): void; act(id: string, what: "back" | "forward" | "reload" | "read"): Promise<unknown> };
+  web?: { tabs(): WebTab[]; on(fn: () => void): () => void; open(url: string, from: HTMLIFrameElement): Promise<void>; close(id: string): void; act(id: string, what: "back" | "forward" | "reload" | "read"): Promise<unknown> };
 };
 export type WebTab = { id: string; url: string; title: string };
 /** What the window itself follows (the file list, the menu): the box's own list of apps. */
 type Follow = { v: number; fn: (state: any) => void };
-type Live = { page: string; v: number; error?: string; off: () => void; home?: string | null; win: Window; source: string | null; at: string; again: () => void; /** The other apps it reads on screen, each at the version it last heard of. */ sees: Map<string, number>; may?: string };
+type Live = { page: string; v: number; error?: string; off: () => void; home?: string | null; win: Window; source: string | null; at: string; again: () => void; /** The other apps it reads on screen, each at the version it last heard of. */ sees: Map<string, number> };
 
 const follows = new Set<Follow>();
 let kick = () => {};
@@ -66,11 +66,7 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
         if (!changes.length && Date.now() - t0 < 1000) await new Promise((r) => setTimeout(r, 1000));
         for (const c of changes) if (c.open) void host.open(`app:${c.open}`, null, null).catch(() => {});
         for (const c of changes) if (c.app === "box:apps" && c.state) for (const w of follows) if (w.v !== c.state.v) (w.v = c.state.v), w.fn(JSON.parse(c.state.text));
-        // What an app may read of another one changed (Carl's yes), or the other one did: it asks for it again.
-        for (const c of changes) if (c.app === "box:apps" && c.state) for (const a of (JSON.parse(c.state.text).apps ?? []) as { id: string; uses?: unknown }[]) for (const [f, l] of live) {
-          const may = JSON.stringify(a.uses ?? []);
-          if (l.page === a.id && l.may !== may) (l.may !== undefined && (send(f, { ev: "used" }), void refresh(f, l))), (l.may = may), web(f, l);
-        }
+        // An app it reads on screen changed: it asks for it again.
         for (const c of changes) if (c.state) for (const [f, l] of live) for (const [name, v] of l.sees) if (c.app === name && c.state.v !== v) l.sees.set(name, c.state.v), send(f, { ev: "used", app: name });
         for (const c of changes) for (const [f, l] of live) {
           if (l.page !== c.app) continue;
@@ -96,7 +92,7 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
     const l: Live = { page, v: -1, win: w, source: null, at: "", again: () => {}, sees: new Map(), off: () => {} };
     const src = async () => {
       const t = await text(page);
-      if (t !== null && t !== l.source && live.get(f) === l) (l.source = t), send(f, { ev: "source", source: t });
+      if (t !== null && t !== l.source && live.get(f) === l) (l.source = t), send(f, { ev: "source", source: t }), web(f, l);
     };
     l.again = () => void setTimeout(() => void src(), 20); // (a write in progress ends first)
     live.set(f, l);
@@ -114,15 +110,9 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
     void poll();
   };
 
-  /** It says it shows web pages, and Carl let it: else it does not hear which are open. */
-  const surfs = (l: Live) => { try { return !!l.source && appOf(l.source)?.web === true && !!host.web?.allowed(l.page); } catch { return false; } };
+  /** Its page says it shows web pages: else it does not hear which are open. */
+  const surfs = (l: Live) => { try { return !!l.source && appOf(l.source)?.web === true && !!host.web; } catch { return false; } };
   const web = (f: HTMLIFrameElement, l: Live) => { if (surfs(l)) send(f, { ev: "web", tabs: host.web!.tabs() }); };
-  /** Carl said yes to what it keeps its state in: that state comes now. */
-  const refresh = async (f: HTMLIFrameElement, l: Live) => {
-    if (l.v >= 0) return;
-    const d = await call("home", { app: l.page }).catch(() => null);
-    if (d?.state && live.get(f) === l) (l.home = d.home), (l.v = d.state.v), (l.error = undefined), send(f, { ev: "state", state: d.state });
-  };
   const offWeb = host.web?.on(() => { for (const [f, l] of live) web(f, l); });
   const onMessage = (e: MessageEvent) => {
     const m = e.data as Record<string, any> | null;
@@ -133,15 +123,15 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
     const l = live.get(f);
     if (!l) return;
     const at = { app: l.page };
-    // While the agent acts in the page (src/webDrive.ts), what the page does is the agent's, and what takes a click of
-    // Carl's waits for one.
-    const driven = f.hasAttribute("data-vc-driven"), who = driven ? "agent" : "carl", his = !driven && !!win.navigator.userActivation?.isActive;
+    // While the agent acts in the page (src/webDrive.ts), what the page does is the agent's. What reaches past the app
+    // (a web address, the agent, other apps' switches) follows a click or a key in it, Carl's or the agent's: a page does
+    // none of it by itself. Nobody is asked.
+    const driven = f.hasAttribute("data-vc-driven"), who = driven ? "agent" : "carl", hand = driven || !!win.navigator.userActivation?.isActive;
     const answer = (p: Promise<unknown>) => void p.then((value) => send(f, { id: m.id, value }), (err) => send(f, { id: m.id, error: String(err?.message ?? err) }));
     switch (m.op) {
       case "act":
-        // The switches of other apps are Carl's: a page that shows them can turn one only on a click or key of his in it
-        // (a click in a frame counts for the window it is in), never by itself.
-        if (typeof m.of !== "string" && l.home?.startsWith("box:") && /^(switch|allow|limit|stop)$/.test(String(m.action)) && !his) return answer(Promise.reject(new Error("that takes a click of Carl's")));
+        // (a click in a frame counts for the window it is in)
+        if (typeof m.of !== "string" && l.home?.startsWith("box:") && /^(switch|limit|stop)$/.test(String(m.action)) && !hand) return answer(Promise.reject(new Error("a page does that on a click, not by itself")));
         return answer(call("act", typeof m.of === "string" ? { app: m.of, from: l.page, action: m.action, args: m.args, tz: m.tz, who } : { ...at, action: m.action, args: m.args, now: m.now, seed: m.seed, tz: m.tz, who }).then((r) => {
           if (r.state && typeof m.of !== "string") l.v = Math.max(l.v, r.state.v);
           return r;
@@ -160,19 +150,19 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
       case "good": return answer(call("good", { app: l.page }));
       case "isgood": return void (m.text === l.source && call("good", { app: l.page, text: m.text }).catch(() => {}));
       // A web address can carry a page's data out: only an app that says it is one for the web opens them, on a click or
-      // a key of Carl's.
+      // a key in it.
       case "web":
-        if (!host.web || !surfs(l)) return answer(Promise.reject(new Error("Carl has not let this app use the web pages in his tiles yet")));
+        if (!host.web || !surfs(l)) return answer(Promise.reject(new Error('this app does not say “web”: true')));
         // (these name no address, so they carry nothing out: the agent's own steps come this way, by the app's state)
         if (/^(back|forward|reload|read)$/.test(String(m.do))) return answer(host.web.act(String(m.tile), m.do));
-        if (!his) return answer(Promise.reject(new Error("that takes a click of Carl's")));
+        if (!hand) return answer(Promise.reject(new Error("a page does that on a click, not by itself")));
         if (m.do === "close") return answer(Promise.resolve(host.web.close(String(m.tile))));
         return answer(/^https?:\/\/[^\s]+$/i.test(String(m.url)) ? host.web.open(String(m.url), f) : Promise.reject(new Error("that is not a web address")));
       case "open":
         if (/^[a-z][a-z0-9+.-]*:/i.test(String(m.path)) && !/^app:/i.test(String(m.path))) return answer(Promise.reject(new Error("an app opens the vault's own files here")));
         return answer(host.open(String(m.path ?? ""), m.opts ?? null, f));
-      // Only on a key or click of Carl's in it: a page does not ask the agent by itself.
-      case "agent": return answer(his ? call("ask", { app: l.page, who, text: String(m.text ?? "").slice(0, 8000), ui: String(m.ui ?? "").slice(0, 2000) }).then((r) => r.text) : Promise.reject(new Error("that takes a key or a click of Carl's")));
+      // Only on a key or a click in it: a page does not ask the agent by itself.
+      case "agent": return answer(hand ? call("ask", { app: l.page, who, text: String(m.text ?? "").slice(0, 8000), ui: String(m.ui ?? "").slice(0, 2000) }).then((r) => r.text) : Promise.reject(new Error("a page does that on a click, not by itself")));
       case "bytes":
         return void call("may", { app: l.page, name: m.name }).then(async ({ path }) => {
           const b = await host.readFile(path);

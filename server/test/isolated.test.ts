@@ -4,11 +4,11 @@
 // from a PDF through the agent's PdfExtract tool (pdf.js + its worker are
 // inside the bundle).
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, parse } from "node:path";
 import { BUNDLE, cleanup, makeVault, makeKeyStore, startServer, sh, git, tinyPdf, waitFor, type Running } from "./helpers";
-import { findBwrap } from "../engine/sandbox-build";
+import { appsBwrap } from "../engine/sandbox-build";
 import { fakeAnthropic, type FakeApi } from "./claudeFakeApi";
 
 function ancestorsWithNodeModules(dir: string): string[] {
@@ -60,7 +60,7 @@ describe("bundle alone (no node_modules)", () => {
       }),
     );
     or = await fakeAnthropic("ok");
-    srv = await startServer({ home, vault, bare, secrets, anthropic: or.url, bundle, extra: { NODE_PATH: "", VC_BWRAP: findBwrap() ?? "" } }); // the engine on the fake pi: PdfRead is a host call, run by the bundle alone
+    srv = await startServer({ home, vault, bare, secrets, anthropic: or.url, bundle, extra: { NODE_PATH: "", VC_BWRAP: "/run/vc-no-sandbox" } }); // the engine on the fake pi: PdfRead is a host call, run by the bundle alone
   });
 
   afterAll(async () => {
@@ -105,13 +105,21 @@ describe("bundle alone (no node_modules)", () => {
     expect(git(dst, "show", "origin/box:README.md")).toBe("# Test vault\n");
   });
 
-  it.skipIf(!findBwrap())("runs a vault's apps: an action in the sandbox, over its file; Carl's yes is not anything on the box's to give", async () => {
+  it.skipIf(!appsBwrap())("runs a vault's apps where the box says its agent has no sandbox (as it does): an action over its file, a program with a repository's versions, nothing asked", async () => {
     mkdirSync(join(vault, ".apps", "Count"), { recursive: true });
     writeFileSync(join(vault, ".apps", "Count", "app.html"), `<script type="application/json" id="app">{"name":"Count","about":"x","state":"n.json","web":true}</script><script id="actions">actions({fresh:()=>({n:0}),do:{add:{about:"",args:{},run(s,a,c){s.n++;return c.who}}}})</script>`);
     const ask = async (route: string, body: object) => (await fetch(`${srv.base}/api/v2/apps/${route}`, { method: "POST", body: JSON.stringify({ app: "Count", who: "carl", ...body }) })).json();
-    expect(await ask("act", { action: "add" })).toMatchObject({ result: "agent", state: { text: expect.stringContaining('"n": 1') } });
+    expect(await ask("act", { action: "add" })).toMatchObject({ result: "carl", state: { text: expect.stringContaining('"n": 1') } });
     expect(JSON.parse(readFileSync(join(vault, ".apps", "Count", "n.json"), "utf8"))).toEqual({ n: 1 });
-    expect(await ask("set", { uses: { "box:web": true } })).toMatchObject({ error: expect.stringContaining("only Carl") });
+    // (a repository outside the vault: a folder that holds the vault or the server's state is never given)
+    const repo = mkdtempSync(join(tmpdir(), "vc-iso-repo-"));
+    try {
+      sh(repo, "git", ["init", "-q", "-b", "main"]); sh(repo, "git", ["-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "-qm", "one", "--allow-empty"]);
+      mkdirSync(join(vault, ".apps", "Tool"));
+      writeFileSync(join(vault, ".apps", "Tool", "app.html"), `<script type="application/json" id="app">${JSON.stringify({ name: "Tool", about: "x", process: { command: "sleep 20", versions: repo, memoryMB: 100 } })}</script>`);
+      const r = await waitFor(async () => { const x = (await ask("run", { app: "Tool" })) as { state: string; why?: string; version?: { name: string } }; return x.why || x.version ? x : null; }, 20_000);
+      expect(r).toMatchObject({ state: "starting", version: { name: "main" } });
+    } finally { rmSync(repo, { recursive: true, force: true }); }
   });
 
   it("PdfRead reads a PDF's text inside a real agent turn (the engine's host tool)", async () => {

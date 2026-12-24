@@ -1,14 +1,13 @@
 // What an app may not do, and what happens to a broken one, one that came by a sync, a vault with none (server/apps).
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import type { IncomingMessage } from "node:http";
-import { networkInterfaces, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Apps } from "../apps";
 import { AppHost } from "../apps/host";
 import { appsRoute } from "../apps/routes";
 import { agentsSource } from "../apps/workers";
-import { findBwrap } from "../engine/sandbox-build";
+import { appsBwrap } from "../engine/sandbox-build";
 import { madeUp } from "./workersFixture";
 
 const page = (m: object, code = "", rest = "") => `<!doctype html><script type="application/json" id="app">${JSON.stringify(m)}</script><script id="actions">${code}</script>${rest}`;
@@ -20,7 +19,7 @@ const n = (v = vault) => { try { return JSON.parse(readFileSync(join(v, ".apps/C
 const until = async (f: () => unknown) => { for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 100)); expect(f()).toBeTruthy(); };
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "vc-appl-")); vault = join(root, "One"); mkdirSync(vault); host = new AppHost({ vault, stateDir: join(root, "state") }); });
 afterEach(() => { host.close(); rmSync(root, { recursive: true, force: true }); });
-const box = findBwrap() ? describe : describe.skip;
+const box = appsBwrap() ? describe : describe.skip;
 
 box("limits", () => {
   it("a vault with no apps has an empty list, and says so to whoever names one", async () => {
@@ -68,49 +67,57 @@ box("limits", () => {
     const c = host.copy("Counter", { data: true });
     expect(existsSync(join(vault, ".apps", c.name, "n.json"))).toBe(false);
   });
-  it("an app that comes by a sync does nothing by itself; one that takes a gone app's name does not get its yes", async () => {
+  it("an app that comes by a sync does nothing by itself; one that takes a gone app's name does not get its switch", async () => {
     put("Counter", COUNTER);
     await host.tick();
     expect([n(), host.list()[0]!.on]).toEqual([0, false]);
-    host.set("Counter", { on: true, uses: { "box:web": true } }, "carl");
+    host.set("Counter", { on: true });
     await host.tick();
     expect(n()).toBe(1);
     rmSync(join(vault, ".apps/Counter"), { recursive: true });
     host.gone(); host.gone();
-    put("Counter", COUNTER.replace('"about"', '"web":true,"about"'));
+    put("Counter", COUNTER);
     await host.tick();
-    expect([n(), host.list()[0]!.on, host.list()[0]!.uses]).toEqual([0, false, [{ name: "box:web", allowed: false, asks: true }]]);
+    expect([n(), host.list()[0]!.on]).toEqual([0, false]);
     host.set("Counter", { on: true });
     rmSync(join(vault, ".apps/Counter/app.html")); host.gone(); put("Counter", COUNTER); host.gone(); // (replaced: away for a moment)
     expect(host.list()[0]!.on).toBe(true);
   });
-  it("what only Carl may do is refused to anything else on the box, whatever it says", async () => {
+  it("nothing is asked and nobody is refused for who they are; what a page does not declare is refused, and the caps hold", async () => {
     put("Counter", COUNTER.replace('"about"', '"web":true,"about"'));
-    put("Tool", page({ name: "Tool", about: "x", process: { command: "true", path: "/", memoryMB: 200 } }));
-    const ask = (route: string, body: object, carl: boolean, method = "POST") => appsRoute(host, method, `/api/v2/apps/${route}`, async () => ({ who: "carl", ...body }), {}, carl);
-    expect(await ask("set", { app: "Counter", uses: { "box:web": true } }, false)).toMatchObject({ status: 422, body: { error: expect.stringMatching(/only Carl/) } });
-    expect(await ask("set", { app: "Counter", memoryMB: 512 }, false)).toMatchObject({ status: 422 });
-    expect(await ask("ask", { app: "Counter", text: "hi" }, false)).toMatchObject({ status: 422 });
-    expect(await ask("run", { app: "Tool", yes: true }, false)).toMatchObject({ status: 200, body: { state: "ask", command: "true" } });
-    expect(host.list().find((a) => a.name === "Counter")!.uses[0]).toMatchObject({ allowed: false });
-    await ask("act", { app: "Counter", action: "add" }, false);
+    put("Tool", page({ name: "Tool", about: "x", process: { command: "sleep 9", path: "/", memoryMB: 200 } }));
+    put("Agents", page({ name: "Agents", about: "x", state: "box:apps" }, "actions({read:{names:{about:'',args:{},run:s=>s.apps.map(a=>a.name).join()}}})"));
+    put("Nosy", page({ name: "Nosy", about: "x", state: "s.json" }, "actions({read:{look:{about:'',args:{},run:(s,a,c)=>c.use('Counter').read('glance')}}})"));
+    const ask = (route: string, body: object, method = "POST") => appsRoute(host, method, `/api/v2/apps/${route}`, async () => body);
+    expect(await ask("run", { app: "Tool" })).toMatchObject({ status: 200, body: { state: "starting" } });
+    expect(await ask("act", { app: "Agents", action: "names" })).toMatchObject({ status: 200, body: { result: "Agents,Counter,Nosy,Tool" } });
+    expect(await ask("act", { app: "Nosy", action: "look" })).toMatchObject({ status: 422, body: { error: expect.stringMatching(/does not say it uses Counter/) } });
+    expect(await ask("set", { app: "Counter", memoryMB: 9999, perHour: 1e9 })).toMatchObject({ status: 200 });
+    expect(host.list().find((a) => a.name === "Counter")).toMatchObject({ memoryCap: 512, perHour: 2000, uses: ["box:web"] });
+    expect(JSON.stringify(host.list())).not.toMatch(/asks|allowed/);
+    await ask("act", { app: "Counter", action: "add" });
     expect(host.acts("Counter").at(-1)!.who).toBe("agent");
-    expect(await ask("set", { app: "Counter", uses: { "box:web": true } }, true)).toMatchObject({ status: 200 });
-    expect(host.list().find((a) => a.name === "Counter")!.uses[0]).toMatchObject({ allowed: true });
-    expect(await ask("copy", { app: "Counter", vault: "constructor" }, true)).toMatchObject({ status: 422 });
-    expect(await ask("home", { app: "Counter" }, true, "GET")).toMatchObject({ status: 405 });
-    expect(await ask("nothing", {}, true)).toBeNull();
+    expect(await ask("copy", { app: "Counter", vault: "constructor" })).toMatchObject({ status: 422 });
+    expect(await ask("home", { app: "Counter" }, "GET")).toMatchObject({ status: 405 });
+    expect(await ask("nothing", {})).toBeNull();
   });
-  it("who is Carl: his token, or his login from another machine; not the box itself", async () => {
-    process.env.VC_ALLOWED_LOGINS ??= "carl@example.com"; process.env.VC_TOKEN_FILE ??= join(root, "none"); process.env.VC_VAULT ??= vault;
-    const { fromCarl } = await import("../auth"), { loadConfig } = await import("../config");
-    const login = loadConfig().allowedLogins[0] ?? "", own = Object.values(networkInterfaces()).flat().find((a) => a && !a.internal)?.address;
-    const from = (headers: Record<string, string>) => fromCarl({ headers, socket: { remoteAddress: "127.0.0.1" } } as unknown as IncomingMessage, new URL("http://x/"));
-    expect(from({})).toBe(false);
-    expect(from({ "tailscale-user-login": login })).toBe(false);
-    if (login) expect(from({ "tailscale-user-login": login, "x-forwarded-for": "203.0.113.9" })).toBe(true);
-    if (own) expect(from({ "tailscale-user-login": login, "x-forwarded-for": own })).toBe(false);
-    expect(from({ "tailscale-user-login": "someone@example.org", "x-forwarded-for": "203.0.113.9" })).toBe(false);
+  it("an address app is its address: only http or https, with no name in it; what it had as a program goes", async () => {
+    put("Site", page({ name: "Site", about: "x", url: "https://example.com/a", bar: true }));
+    expect(host.list()[0]).toMatchObject({ name: "Site", url: "https://example.com/a", bar: true, file: null });
+    expect(await host.check("Site")).toMatchObject({ ok: true });
+    expect(() => host.run("Site", {})).toThrow(/not a program/);
+    for (const url of ["javascript:alert(1)", "file:///etc/passwd", "//x", "https://me:pw@example.com/", "", 7]) {
+      put("Site", page({ name: "Site", about: "x", url }));
+      expect([url, host.list()[0]!.url, host.list()[0]!.error]).toEqual([url, undefined, expect.stringMatching(/not a web address/)]);
+    }
+    put("Site", page({ name: "Site", about: "x", url: "https://example.com/", process: { command: "true" } }));
+    expect((await host.check("Site")).problems.join()).toMatch(/never shown/);
+    put("Tool", page({ name: "Tool", about: "x", process: { command: "sleep 9", path: "/", memoryMB: 200 } }));
+    host.run("Tool", {});
+    expect(host.programs.known()).toEqual([".apps/Tool/app.html"]);
+    put("Tool", page({ name: "Tool", about: "x", url: "https://example.com/" }));
+    host.gone();
+    expect([host.programs.known(), host.programs.running(".apps/Tool/app.html")]).toEqual([[], null]);
   });
 });
 

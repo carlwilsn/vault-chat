@@ -28,7 +28,7 @@ import { lookAt } from "../../pageSnap";
 import { boxDevUrl, embedKind, frameArrived, frameHistory, frameStep, navigateWebPane, openTyped, paneKey, paneSideOf, registerWebPane, setPickingPane, webPageAct, type WebPageDo } from "../../webPane";
 import { answerOf, answerText, driveScript, inputInstallScript, inputPollScript, pickOf, seenOf, type DriveOp } from "../../webDrive";
 import { TileHeadActions, useFileTile } from "../../TileTitle";
-import { useTiles } from "../../tiles";
+import { useAddressAsk, useTiles, webBarHidden } from "../../tiles";
 import { TileBar } from "../../TileBar";
 
 const iconBtn = "inline-flex items-center gap-1 hover:text-foreground disabled:opacity-40";
@@ -574,14 +574,26 @@ function AddressBar({ paneId, url }: { paneId?: string; url: string }) {
   const [text, setText] = useState(url);
   const [editing, setEditing] = useState(false);
   const fresh = useRef(false);
+  const box = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     if (!editing) setText(url);
   }, [url, editing]);
+  // Asked for the cursor (the Browser app opened, or clicked again): this tile's address takes it, once it is on screen.
+  const tile = useFileTile(paneId), asked = useAddressAsk((a) => !!tile && a.tile === tile);
+  // An app's own tile with its bar shown (Browser): the address is what the row is for.
+  const wide = useTiles((t) => { const s = t.slots.find((x) => x.id === tile); return !!s?.app && !webBarHidden(s); });
+  useEffect(() => {
+    if (!asked) return;
+    useAddressAsk.setState({ tile: null });
+    box.current?.focus();
+    box.current?.select();
+  }, [asked]);
   const go = () => {
     openTyped(text, paneId);
   };
   return (
     <input
+      ref={box}
       data-offer="box:workspace.openInPane"
       data-el="web-pane-address"
       value={editing ? text : url}
@@ -599,7 +611,7 @@ function AddressBar({ paneId, url }: { paneId?: string; url: string }) {
         if (e.key === "Enter") (go(), e.currentTarget.blur());
         else if (e.key === "Escape") (e.stopPropagation(), setText(url), e.currentTarget.blur());
       }}
-      className="w-[clamp(72px,40%,320px)] min-w-0 rounded-md bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-foreground/80 outline-none focus:bg-muted focus:ring-1 focus:ring-primary/40"
+      className={`${wide ? "flex-1 max-w-[720px] mr-9" : "w-[clamp(72px,40%,320px)]"} min-w-0 rounded-md bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-foreground/80 outline-none focus:bg-muted focus:ring-1 focus:ring-primary/40`}
     />
   );
 }

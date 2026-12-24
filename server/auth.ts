@@ -12,7 +12,6 @@
 //     ?token= (voice_server.rs:285 token_ok).
 import type { IncomingMessage } from "node:http";
 import { readFileSync } from "node:fs";
-import { networkInterfaces } from "node:os";
 import { loadConfig } from "./config";
 
 let token: string | null | undefined;
@@ -75,14 +74,4 @@ export function authorize(req: IncomingMessage, url: URL): AuthResult {
   if (tailnetLoginOk(req)) return { ok: true, via: "tailscale" };
   if (tokenOk(req, url)) return { ok: true, via: "token" };
   return { ok: false, via: null };
-}
-
-/** One of Carl's devices, not something on this box: his token, or his tailnet login from another machine. The agent's
- *  shell reaches this server too (loopback, or round by the box's own tailnet address), and it is not Carl: what takes his
- *  own click is refused there. */
-export function fromCarl(req: IncomingMessage, url: URL): boolean {
-  if (tokenOk(req, url)) return true;
-  if (!tailnetLoginOk(req)) return false;
-  const from = (header(req, "x-forwarded-for") ?? "").split(",")[0]!.trim().replace(/^::ffff:/, "");
-  return !!from && !isLoopbackAddr(from) && !Object.values(networkInterfaces()).some((l) => l?.some((a) => a.address === from));
 }

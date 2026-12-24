@@ -31,7 +31,9 @@ import { hit, shortcutHint } from "../../shortcuts";
 import { NotePre, useNoteSource } from "../../NoteWidget";
 import { registerPane, emitPaneEvent } from "./panes";
 import { TileHeadActions, useFileTile } from "../../TileTitle";
-import { isWebAddress } from "../../webPane";
+import { isWebAddress, navigateWebPane } from "../../webPane";
+import { ownTile, tileOfPane } from "../../tiles";
+import { useApps } from "../../apps/AppFrame";
 import { WebPane } from "./WebPane";
 import { NotePageEmbed } from "../../InlineHtmlFrame";
 import { isHtmlSrc } from "../../inlineHtml";
@@ -245,6 +247,11 @@ export function Pane({ paneId }: Props) {
   const last = useRef<string | null>(null);
   if (now !== undefined) last.current = now;
   const file = now !== undefined ? now : (last.current ?? current);
+  // An address app's page (an old layout's tile, Show): its address takes the tile. In the editor it is its text.
+  const apps = useApps(), name = appName(file), app = name ? apps.find((a) => a.name === name && a.url) : undefined;
+  const editing = useStore((s) => (paneId ? s.panes.find((p) => p.id === paneId)?.mode : s.mode) === "edit");
+  const address = !editing && app?.url ? app.url : null;
+  useEffect(() => { if (address && app) (navigateWebPane(paneId, address), queueMicrotask(() => { const t = tileOfPane(paneId ?? null); if (t) ownTile(t.id, app); })); }, [address, paneId]);
   return isWebAddress(file) ? <WebPane paneId={paneId} url={file} /> : <FilePane paneId={paneId} />;
 }
 

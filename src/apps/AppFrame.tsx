@@ -8,8 +8,7 @@ import { useAppMode } from "../useAppMode";
 import { appShell } from "./base";
 import { APP_ATTR } from "./bridge";
 import { appsNow, subscribeApps } from "./client";
-import { KNOWN } from "./model";
-import { boxApps, relOf } from "./open";
+import { relOf } from "./open";
 import { ProcessFrame } from "./ProcessFrame";
 import { sealFrames } from "./seal";
 
@@ -37,21 +36,6 @@ function Frame({ page, file }: { page: string; file: string }) {
   );
 }
 
-/** An app that wants more than its own folder waits for Carl's yes, asked here and not in its own page (which could dress it up). */
-function MayUse({ page }: { page: string }) {
-  const a = useApps().find((x) => x.id === page), ask = a?.uses?.filter((u) => u.asks) ?? [];
-  const [why, setWhy] = useState("");
-  if (!a || !ask.length) return null;
-  const names = ask.map((u) => KNOWN[u.name] ?? u.name).join("; and "), say = (yes: boolean) => void boxApps("set", { app: page, uses: Object.fromEntries(ask.map((u) => [u.name, yes])) }).then(() => setWhy(""), (e) => setWhy(String((e as Error).message ?? e)));
-  return (
-    <span data-carl-only className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-1.5 text-[12.5px] text-foreground" data-el="app-may">
-      <span className="flex-1">{why || `${a.name} wants to use ${names}.`}</span>
-      <button type="button" data-offer="box:apps.allow" onClick={() => say(true)} className="rounded bg-foreground px-2.5 py-0.5 text-background">Allow</button>
-      <button type="button" data-offer="box:apps.allow" onClick={() => say(false)} className="px-1 py-0.5 text-muted-foreground hover:text-foreground">No</button>
-    </span>
-  );
-}
-
 /** An app filling its tile. */
 export function AppView({ page }: { page: string }) {
   const rel = relOf(page), a = useApps().find((x) => x.id === rel), vault = useStore((s) => s.vaultPath);
@@ -64,7 +48,6 @@ export function AppView({ page }: { page: string }) {
   }, [vault]);
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-background">
-      <MayUse page={rel} />
       <div className="flex-1 relative overflow-hidden">
         {ready !== true ? (ready && <p className="px-5 pt-[14vh] text-center text-[13px] text-muted-foreground">Apps run with the box, and {ready}.</p>) : a?.kind === "process" ? <ProcessFrame app={a} file={page} /> : <Frame key={rel} page={rel} file={page} />}
       </div>
