@@ -412,7 +412,7 @@ export function addressFor(typed: string): string | null {
   if (!t) return null;
   if (/^https?:\/\//i.test(t)) return t;
   if (!/\s/.test(t) && /^(localhost|[^/?#.]+(\.[^/?#.]+)*\.[a-z]{2,})(:\d+)?([/?#]|$)/i.test(t)) return `https://${t}`;
-  return `https://duckduckgo.com/?q=${encodeURIComponent(t)}`;
+  return `https://www.google.com/search?q=${encodeURIComponent(t)}`;
 }
 
 /** A pane's address bar: Enter goes to what was typed IN THAT TILE (navigateWebPane, as the agent's openInPane {tile,

@@ -486,8 +486,8 @@ test("a web pane's address bar: what was typed opens in that pane's own tile", a
   assert.equal(addressFor("  en.wikipedia.org/wiki/Dog "), "https://en.wikipedia.org/wiki/Dog");
   assert.equal(addressFor("example.com:8080/x?y=1"), "https://example.com:8080/x?y=1");
   assert.equal(addressFor("localhost:5173"), "https://localhost:5173");
-  assert.equal(addressFor("cauchy sequence"), "https://duckduckgo.com/?q=cauchy%20sequence");
-  assert.equal(addressFor("wikipedia"), "https://duckduckgo.com/?q=wikipedia");
+  assert.equal(addressFor("cauchy sequence"), "https://www.google.com/search?q=cauchy%20sequence");
+  assert.equal(addressFor("wikipedia"), "https://www.google.com/search?q=wikipedia");
   assert.equal(addressFor("   "), null);
   assert.equal(openTyped("  "), null);
 
@@ -502,10 +502,10 @@ test("a web pane's address bar: what was typed opens in that pane's own tile", a
   const right = S().panes[1]!.id;
   assert.match(openTyped("green tree frog", right)!, /in its tile/);
   assert.equal(S().panes[0]!.file, `${vault}/a.md`);
-  assert.equal(S().panes[1]!.file, "https://duckduckgo.com/?q=green%20tree%20frog");
+  assert.equal(S().panes[1]!.file, "https://www.google.com/search?q=green%20tree%20frog");
   // The agent reads the new address back.
   const l = layoutOf((await Layout({ action: "get" })).text);
-  assert.deepEqual(l.panes.map((p: any) => p.file ?? p.url), ["a.md", "https://duckduckgo.com/?q=green%20tree%20frog"]);
+  assert.deepEqual(l.panes.map((p: any) => p.file ?? p.url), ["a.md", "https://www.google.com/search?q=green%20tree%20frog"]);
 });
 
 test("a web tile's address bar in a three-tile layout navigates in place (Carl 12-09: it rebuilt the layout)", async () => {
@@ -528,7 +528,7 @@ test("a web tile's address bar in a three-tile layout navigates in place (Carl 1
   // Typed in its bar: the same tile goes there; every tile keeps its id and spot.
   openTyped("youtube", web.id);
   const after = tilesOf(layoutOf((await Layout({ action: "get" })).text));
-  assert.deepEqual(after, before.map((x: string) => x.replace("https://example.com/start", "https://duckduckgo.com/?q=youtube")));
+  assert.deepEqual(after, before.map((x: string) => x.replace("https://example.com/start", "https://www.google.com/search?q=youtube")));
   // Again, as a host, with the web tile not the active one.
   await Layout({ action: "focus", target: "left" });
   openTyped("en.wikipedia.org/wiki/Cat", web.id);
@@ -550,7 +550,7 @@ test("a web tile beside a chat (its only file tile): Enter in its bar keeps both
   assert.equal(S().panes.length, 0, "one file tile: the store's single viewer");
   openTyped("youtube");
   const after = tilesOf(layoutOf((await Layout({ action: "get" })).text));
-  assert.deepEqual(after, before.map((x: string) => x.replace("https://example.com/start", "https://duckduckgo.com/?q=youtube")));
+  assert.deepEqual(after, before.map((x: string) => x.replace("https://example.com/start", "https://www.google.com/search?q=youtube")));
 });
 
 test("openInPane beside (Carl 12-03, a link clicked in a note): the note stays; alone it splits, else the tile looked at least recently goes", async () => {
