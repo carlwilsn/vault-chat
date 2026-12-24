@@ -79,12 +79,12 @@ export function keyFiles(dir: string, depth = 3, out: string[] = []): string[] {
   }
   return out;
 }
-/** The programs installed for the user on NixOS (python, uv, …): links into /nix, no settings. */
-const MINE = `/etc/profiles/per-user/${userInfo().username}/bin`;
-const SYSTEM = () => ["/nix", "/usr", "/bin", "/lib", "/lib64", "/run/current-system/sw", MINE].filter(existsSync);
+/** The programs installed for the user on NixOS (python, uv, …): links into /nix, no settings. None where the user has no record (a bare sandbox). */
+const MINE = (() => { try { return [`/etc/profiles/per-user/${userInfo().username}/bin`]; } catch { return []; } })();
+const SYSTEM = () => ["/nix", "/usr", "/bin", "/lib", "/lib64", "/run/current-system/sw", ...MINE].filter(existsSync);
 /** For the tools that start a sandbox (prlimit, nice): a service's own PATH may name neither. Nothing else of the server's is passed on. */
 export const TOOLS = { PATH: `${process.env.PATH ?? ""}:/run/current-system/sw/bin:/usr/bin:/bin` };
-const PATH = `${dirname(process.execPath)}:/run/current-system/sw/bin:${MINE}:/usr/bin:/bin`;
+const PATH = [dirname(process.execPath), "/run/current-system/sw/bin", ...MINE, "/usr/bin", "/bin"].join(":");
 
 export class Programs {
   private runs = new Map<string, Run>();
