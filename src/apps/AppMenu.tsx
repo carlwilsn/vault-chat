@@ -104,7 +104,7 @@ export function AppsFoot() {
         <LayoutGrid className="h-4 w-4" />
       </button>
       {at && (
-        <div data-el="app-grid" style={at} className={cn("fixed z-[70] w-max rounded-lg border border-border bg-card p-[7px] shadow-lg", away && "invisible")}>
+        <div data-el="app-grid" role="menu" style={at} className={cn("fixed z-[70] w-max rounded-lg border border-border bg-card p-[7px] shadow-lg", away && "invisible")}>
           <Entries opened={() => setAt(null)} left={() => setAway(true)} />
         </div>
       )}

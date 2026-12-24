@@ -789,7 +789,7 @@ export function Tree() {
       </div>
       {menu && (
         <div data-offer-exempt="a menu's container: it only keeps a click from reaching the tree (its items name their offers)"
-          className="fixed z-50 rounded-md border border-border bg-card shadow-lg py-1 text-[12.5px]"
+          role="menu" className="fixed z-50 rounded-md border border-border bg-card shadow-lg py-1 text-[12.5px]"
           style={{ left: menu.x, top: menu.y }}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}

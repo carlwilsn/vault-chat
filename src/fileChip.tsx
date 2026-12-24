@@ -161,6 +161,7 @@ export function FileChip({ path, isDir = false, label, className, onOpen }: { pa
         createPortal(
           <div
             className="fixed z-[80] rounded-md border border-border bg-card shadow-lg py-1 text-[12.5px]"
+            role="menu"
             data-el="file-chip-menu"
             style={{ left: Math.min(menu.x, window.innerWidth - 180), top: Math.min(menu.y, window.innerHeight - 130) }}
             onMouseDown={(e) => e.stopPropagation()}
