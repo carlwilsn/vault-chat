@@ -8,6 +8,28 @@
 
 import { SECRET_FIELD_JS } from "./pageInput";
 
+/** A scrolled box in a copy: the copy scrolls too, from its own first layout (scroll-initial-target on a mark put where the
+ *  view begins), so what is sticky, fixed, absolute or anchored to something in it is placed by the browser, as in the
+ *  page. (Its content was moved up by a transform before: that moved such an element twice, or with content it does not
+ *  move with.) An expression: (the element, its copy, a number of its own, x, y) => the css the copy needs, "" when it is
+ *  not scrolled. The mark is a pseudo-element the page does not use, since one more child would change what its own
+ *  :last-child and the like mean. */
+export const KEEP_SCROLL_JS = String.raw`function(n, o, id, x, y){
+  if (!x && !y) return '';
+  function free(p){ var c = getComputedStyle(n, p).content; return c === 'none' || c === 'normal'; }
+  var s = getComputedStyle(n), at = free('::before') ? '::before' : free('::after') ? '::after' : '', css = 'all:initial!important;scroll-initial-target:nearest!important;width:1px!important;height:1px!important;';
+  if (s.position === 'static' && at === '::before' && /^(block|flow-root|list-item|inline-block|table-cell)$/.test(s.display)) {
+    // Positioned in its flow (it takes no room): the box stays no containing block, as it is.
+    css += 'content:""!important;float:left!important;position:relative!important;margin:0 -1px -1px 0!important;left:' + (x - parseFloat(s.paddingLeft)) + 'px!important;top:' + (y - parseFloat(s.paddingTop)) + 'px!important';
+  } else {
+    if (s.position === 'static') o.style.position = 'relative';
+    css += 'content:""!important;position:absolute!important;left:' + x + 'px!important;top:' + y + 'px!important';
+  }
+  if (!at) { var i = document.createElement('i'); i.setAttribute('style', css); o.appendChild(i); return ''; }
+  o.setAttribute('data-vc-scrolled', id);
+  return '[data-vc-scrolled="' + id + '"]' + at + '{' + css + '}';
+}`;
+
 /** The page's side, injected into a viewer page's head (src/pageHead.ts injectHeadScripts). Plain ES5. A password, key
  *  or token field (SECRET_FIELD_JS) is drawn as dots. The page's loaded fonts go in as data (an SVG image loads nothing
  *  from outside): those it may fetch, within a second. */
@@ -16,7 +38,8 @@ export const PAGE_SNAP_BRIDGE = String.raw`<script>(function(){
   function dots(v){ return new Array(Math.min(String(v || '').length, 12) + 1).join('\u2022'); }
   function done(id, r){ r.id = id; try { parent.postMessage({ __vc_snap_result: r }, '*'); } catch(_) {} }
   // A frame in the page draws itself too, when it has this bridge; else it stays a grey box.
-  var frames = [], small = 0;
+  var frames = [], small = 0, scrolls = '', nth = 0;
+  var keepScroll = ${KEEP_SCROLL_JS};
   function frame(n){
     var b = document.createElement('div'), s = getComputedStyle(n), r = n.getBoundingClientRect(), to = n.contentWindow;
     if (n.getAttribute('class')) b.setAttribute('class', n.getAttribute('class'));
@@ -63,10 +86,8 @@ export const PAGE_SNAP_BRIDGE = String.raw`<script>(function(){
     if (n.isContentEditable && secret(n)) { o.textContent = dots(n.textContent); return o; }
     for (var k = n.firstChild; k; k = k.nextSibling) { var x = clone(k); if (x) o.appendChild(x); }
     if (t === 'SELECT') for (var q = 0; q < o.children.length; q++) { if (o.children[q].value === n.value) o.children[q].setAttribute('selected', ''); }
-    if (n !== document.body && (n.scrollTop || n.scrollLeft)) {
-      for (var m = 0; m < o.children.length; m++) o.children[m].style.transform = 'translate(' + (-n.scrollLeft) + 'px,' + (-n.scrollTop) + 'px)';
-      o.style.overflow = 'hidden';
-    }
+    // (The window's own scroll is the copy's <html>'s: draw.)
+    if (n !== document.scrollingElement) scrolls += keepScroll(n, o, ++nth, n.scrollLeft, n.scrollTop);
     return o;
   }
   var files = {};
@@ -102,17 +123,21 @@ export const PAGE_SNAP_BRIDGE = String.raw`<script>(function(){
   function draw(id, css, width){
     var W = innerWidth, H = innerHeight, s = Math.min(2, Math.max(1, devicePixelRatio || 1));
     frames = [];
+    scrolls = '';
     small = width > 0 && width < W * s ? s = width / W : 0;
     try {
       var html = document.documentElement.cloneNode(false);
       var st = document.createElement('style');
-      st.textContent = css;
       html.appendChild(st);
       var body = document.body ? clone(document.body) : null;
       if (body) {
-        if (scrollX || scrollY) body.style.transform = 'translate(' + (-scrollX) + 'px,' + (-scrollY) + 'px)';
+        // <html> stands for the window here: it scrolls, and what is absolute in the page is so in it.
+        if (getComputedStyle(document.documentElement).overflow === 'visible') body.style.overflow = 'visible';
+        html.style.position = 'relative';
+        scrolls += keepScroll(document.documentElement, html, 0, scrollX, scrollY);
         html.appendChild(body);
       }
+      st.textContent = css + scrolls;
       Promise.all(frames).then(function(){ paint(id, html, W, H, s); });
     } catch (err) { done(id, { error: String(err && err.message || err) }); }
   }

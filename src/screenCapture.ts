@@ -11,7 +11,7 @@
 // its frame is; any other frame (or a page that does not answer) is drawn as a labelled box. Nothing runs until something asks.
 
 import { SECRET_FIELD_JS } from "./pageInput";
-import { SNAP_FRAME_SELECTOR, snapFrame } from "./pageSnap";
+import { KEEP_SCROLL_JS, SNAP_FRAME_SELECTOR, snapFrame } from "./pageSnap";
 
 /** left / right: that pane of the viewer (as webPage's pane; the one viewer when nothing is split), at the screen's own
  *  pixels. */
@@ -208,7 +208,7 @@ export async function warmCapture(): Promise<void> {
   await collectCss();
 }
 
-type Ctx = { /** the part drawn: only a frame in it draws itself, or counts as not drawn */ within?: Rect; vw: number; vh: number; jobs: Promise<void>[]; frames: number; blankFrames?: boolean };
+type Ctx = { /** the part drawn: only a frame in it draws itself, or counts as not drawn */ within?: Rect; vw: number; vh: number; jobs: Promise<void>[]; frames: number; blankFrames?: boolean; /** what the copies of scrolled boxes need (KEEP_SCROLL_JS) */ css: string[] };
 
 /** A labelled box standing in for something that can't be drawn (a sandboxed live page). */
 function placeholder(el: Element, label: string, blank = false): HTMLElement {
@@ -233,6 +233,9 @@ function placeholder(el: Element, label: string, blank = false): HTMLElement {
 /** A password, key or token field: its value is drawn as dots (the one rule: src/pageInput.ts). */
 let secretRule: ((el: Element) => boolean) | null = null;
 const secretField = (el: Element): boolean => (secretRule ??= new Function(`return ${SECRET_FIELD_JS}`)() as (el: Element) => boolean)(el);
+type KeepScroll = (el: Element, copy: Element, id: number, x: number, y: number) => string;
+let scrollRule: KeepScroll | null = null;
+const keepScroll: KeepScroll = (...a) => (scrollRule ??= new Function(`return ${KEEP_SCROLL_JS}`)() as KeepScroll)(...a);
 const dots = (v: string) => "•".repeat(Math.min(v.length, 12));
 
 function cloneTree(src: Node, ctx: Ctx): Node | null {
@@ -315,88 +318,9 @@ function cloneTree(src: Node, ctx: Ctx): Node | null {
     const c = cloneTree(child, ctx);
     if (c) out.appendChild(c);
   }
-  // A scrolled box loses its scroll offset in a clone: shift its children by it instead.
-  if (el.scrollTop || el.scrollLeft) {
-    const dx = -el.scrollLeft;
-    const dy = -el.scrollTop;
-    const kids = [...out.children] as HTMLElement[];
-    const srcKids = [...el.children];
-    kids.forEach((k, i) => {
-      const s = srcKids[i];
-      const t = s ? getComputedStyle(s).transform : "none";
-      k.style.transform = `translate(${dx}px, ${dy}px)${t && t !== "none" ? ` ${t}` : ""}`;
-    });
-    (out as HTMLElement).style.overflow = "hidden";
-    keepScrollbar(el, out as HTMLElement);
-  }
+  // A scrolled box's copy scrolls to the same place by itself.
+  ctx.css.push(keepScroll(el, out, ctx.css.length + 1, el.scrollLeft, el.scrollTop));
   return out;
-}
-
-/** A scrolled box drawn without its scrolling keeps its scrollbar: the gutter (else its content is laid out a
- *  scrollbar wider: a centred chat moved 2.5 px in OK's picture on Carl's laptop, 12-10) and the thumb where it was. */
-function keepScrollbar(el: Element, out: HTMLElement): void {
-  try {
-    const cs = getComputedStyle(el);
-    const bar = (el as HTMLElement).offsetWidth - el.clientWidth - (parseFloat(cs.borderLeftWidth) || 0) - (parseFloat(cs.borderRightWidth) || 0);
-    if (!(bar > 0)) return;
-    out.style.setProperty("scrollbar-gutter", "stable");
-    const track = el.clientHeight;
-    const range = el.scrollHeight - el.clientHeight;
-    if (track <= 0 || range <= 0) return;
-    const len = Math.max(Math.min(track, bar * 2), (track * el.clientHeight) / el.scrollHeight);
-    const top = ((track - len) * el.scrollTop) / range;
-    const color = scrollbarThumbColor();
-    if (!color) return;
-    const thumb = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${bar}" height="${len}"><rect width="${bar}" height="${len}" rx="${bar / 2}" fill="${color}"/></svg>`)}")`;
-    const right = parseFloat(cs.borderRightWidth) || 0;
-    const topB = parseFloat(cs.borderTopWidth) || 0;
-    const layers = (v: string) => (v && v !== "none" ? `, ${v}` : "");
-    out.style.backgroundImage = `${thumb}${layers(cs.backgroundImage)}`;
-    out.style.backgroundRepeat = `no-repeat${cs.backgroundImage && cs.backgroundImage !== "none" ? `, ${cs.backgroundRepeat}` : ""}`;
-    out.style.backgroundPosition = `right ${right}px top ${top + topB}px${cs.backgroundImage && cs.backgroundImage !== "none" ? `, ${cs.backgroundPosition}` : ""}`;
-    out.style.backgroundSize = `${bar}px ${len}px${cs.backgroundImage && cs.backgroundImage !== "none" ? `, ${cs.backgroundSize}` : ""}`;
-    out.style.backgroundOrigin = "border-box";
-    out.style.backgroundClip = "border-box";
-  } catch {
-    /* drawn without its scrollbar */
-  }
-}
-
-/** The colour the app's stylesheet gives a scrollbar thumb (::-webkit-scrollbar-thumb, not hovered), resolved in the
- *  theme shown (one lookup per theme). */
-const thumbColors = new Map<string, string | null>();
-function scrollbarThumbColor(): string | null {
-  const theme = document.documentElement.getAttribute("data-theme") ?? "";
-  if (thumbColors.has(theme)) return thumbColors.get(theme)!;
-  let found: string | null = null;
-  const walk = (rules: CSSRuleList | undefined) => {
-    for (const r of rules ? [...rules] : []) {
-      const sr = r as CSSStyleRule & { cssRules?: CSSRuleList };
-      if (sr.cssRules?.length && !sr.selectorText) walk(sr.cssRules);
-      if (!sr.selectorText || !/::-webkit-scrollbar-thumb(?![:\w-])/.test(sr.selectorText) || /:hover|:active/.test(sr.selectorText)) continue;
-      const v = sr.style.getPropertyValue("background-color") || sr.style.getPropertyValue("background");
-      if (v) found = v;
-    }
-  };
-  for (const sheet of [...document.styleSheets]) {
-    try {
-      walk(sheet.cssRules);
-    } catch {
-      /* a cross-origin sheet */
-    }
-  }
-  let color: string | null = null;
-  if (found && document.body) {
-    // Resolved as the page resolves it (a var() of the theme).
-    const probe = document.createElement("span");
-    probe.style.setProperty("background-color", found);
-    document.body.appendChild(probe);
-    const c = getComputedStyle(probe).backgroundColor;
-    probe.remove();
-    if (c && c !== "rgba(0, 0, 0, 0)") color = c;
-  }
-  thumbColors.set(theme, color);
-  return color;
 }
 
 function loadImage(url: string, ms: number): Promise<HTMLImageElement> {
@@ -413,7 +337,7 @@ function loadImage(url: string, ms: number): Promise<HTMLImageElement> {
 /** The SVG document that draws the window: the cloned <html> inside a foreignObject, with the app's styles. */
 export async function windowSvg(o: { blankFrames?: boolean; within?: Rect; /** device pixels per CSS pixel the SVG is sized in */ scale?: number } = {}): Promise<{ svg: string; width: number; height: number; frames: number }> {
   const { width, height } = viewportSize();
-  const ctx: Ctx = { vw: width, vh: height, jobs: [], frames: 0, blankFrames: o.blankFrames, within: o.within };
+  const ctx: Ctx = { vw: width, vh: height, jobs: [], frames: 0, blankFrames: o.blankFrames, within: o.within, css: [] };
   const root = document.documentElement;
   const html = root.cloneNode(false) as HTMLElement;
   if (document.body) {
@@ -422,7 +346,7 @@ export async function windowSvg(o: { blankFrames?: boolean; within?: Rect; /** d
   }
   const [css] = await Promise.all([collectCss(), Promise.all(ctx.jobs)]);
   const style = document.createElement("style");
-  style.textContent = css;
+  style.textContent = css + ctx.css.join("");
   html.insertBefore(style, html.firstChild);
   html.style.width = `${width}px`;
   html.style.height = `${height}px`;

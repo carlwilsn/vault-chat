@@ -93,23 +93,3 @@ test("only the faces on screen go into the picture, each with its first source (
     G.fetch = realFetch;
   }
 });
-
-test("a scrolled box keeps its scrollbar in the picture: the gutter (its content is not laid out wider) and the thumb", async () => {
-  const box = document.createElement("div");
-  box.setAttribute("data-el", "chat-scroll");
-  box.appendChild(document.createElement("p")).textContent = "a long chat";
-  document.body.appendChild(box);
-  for (const [k, v] of Object.entries({ offsetWidth: 500, clientWidth: 495, clientHeight: 400, scrollHeight: 2000, scrollTop: 800, scrollLeft: 0 })) Object.defineProperty(box, k, { value: v, configurable: true });
-  const thumbRule = { selectorText: "::-webkit-scrollbar-thumb", style: { getPropertyValue: (n: string) => (n === "background-color" ? "hsl(var(--border))" : "") }, cssText: "::-webkit-scrollbar-thumb { background-color: hsl(var(--border)); }" };
-  Object.defineProperty(document, "styleSheets", { value: [{ href: "http://app/x.css", cssRules: [{ cssRules: [thumbRule], cssText: "@layer base { }" }] }], configurable: true });
-  Object.defineProperty(document, "fonts", { value: [], configurable: true });
-  try {
-    const { svg } = await C.windowSvg({ scale: 1.5 });
-    assert.match(svg, /scrollbar-gutter: ?stable/, "the gutter stays: the content keeps its width");
-    // The thumb: 5 px wide, 80 px long (400 of 2000), halfway down the 320 px it travels at 800 of 1600.
-    assert.match(svg, /background-position: ?right 0px top 160px/);
-    assert.match(svg, /width%3D%225%22%20height%3D%2280%22|width=\\?"5\\?" height=\\?"80\\?"/);
-  } finally {
-    box.remove();
-  }
-});
