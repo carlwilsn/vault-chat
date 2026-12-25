@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { cleanDictation, listenUrl } from "../dictation";
+import { type CleanLine, cleanDictation, listenUrl } from "../dictation";
 import { lostWords } from "../dictationGuard";
 
 const answers = (text: string, seen: { body?: string } = {}) =>
@@ -50,4 +50,42 @@ test("a cleaning may lose fillers, stumbles and what a correction replaced, neve
     ["Bring the slides and the budget.", "Bring the slides."],
   ];
   for (const [said, cleaned] of lost) expect(lostWords(said, cleaned), said).not.toEqual([]);
+});
+
+const HANGS = (() => new Promise(() => {})) as unknown as typeof fetch;
+/** Each call in turn gets the next of `ways` (the last one from then on). */
+const inTurn = (...ways: (typeof fetch)[]) => {
+  let n = 0;
+  return Object.assign(((u: string, o: RequestInit) => ways[Math.min(n++, ways.length - 1)]!(u, o)) as typeof fetch, { calls: () => n });
+};
+const status = (s: number) => (async () => new Response("no", { status: s })) as typeof fetch;
+const down = (async () => Promise.reject(new TypeError("fetch failed"))) as typeof fetch;
+
+test("a cleaner that never answers, even past its abort or mid-answer, ends at the limit", async () => {
+  const stalls = (async () => ({ ok: true, status: 200, json: () => new Promise(() => {}) })) as unknown as typeof fetch;
+  for (const post of [HANGS, stalls, inTurn(down, HANGS)]) {
+    const log: CleanLine[] = [];
+    const t = performance.now();
+    await expect(cleanDictation("", "um hi", "k", post, (l) => log.push(l), 1000)).rejects.toThrow("in time");
+    expect(performance.now() - t).toBeLessThan(1400);
+    expect(log).toHaveLength(1);
+    expect(log[0]).toMatchObject({ outcome: "timeout" });
+  }
+});
+
+test("a quick failure is tried once more; a late one, a wrong key and the guard's are not", async () => {
+  const run = async (post: ReturnType<typeof inTurn>) => {
+    const log: CleanLine[] = [];
+    const text = await cleanDictation("", "um hi secretword", "k", post, (l) => log.push(l)).catch(() => null);
+    expect(log).toHaveLength(1);
+    expect(JSON.stringify(log)).not.toContain("secretword");
+    return { text, calls: post.calls(), ...log[0]! };
+  };
+  expect(await run(inTurn(status(503), answers("Hi secretword.")))).toMatchObject({ text: "Hi secretword.", calls: 2, outcome: "ok", tries: 2, why: "refused" });
+  expect(await run(inTurn(down, answers("Hi secretword.")))).toMatchObject({ text: "Hi secretword.", calls: 2, outcome: "ok", why: "network" });
+  expect(await run(inTurn(down))).toMatchObject({ text: null, calls: 2, outcome: "network", tries: 2 });
+  expect(await run(inTurn(status(401)))).toMatchObject({ text: null, calls: 1, outcome: "refused", status: 401 });
+  expect(await run(inTurn(answers("Hi.")))).toMatchObject({ text: null, calls: 1, outcome: "guard" });
+  const late = (async () => (await new Promise((r) => setTimeout(r, 1200)), new Response("no", { status: 503 }))) as unknown as typeof fetch;
+  expect(await run(inTurn(late))).toMatchObject({ calls: 1, outcome: "refused", tries: 1 });
 });

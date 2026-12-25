@@ -2,6 +2,7 @@
 // heard; at a pause the sentence is cleaned (server/dictation.ts cleanDictation) and put in the text. One at a time, and
 // never during a voice call: the call has the mic.
 import { useStore } from "../store";
+import { answerWithin, noteDictation } from "./diary";
 import { Hearing } from "./hearing";
 import { correction, placeWithCursor, turnOnly, type Place, type Target } from "./target";
 
@@ -44,7 +45,7 @@ async function box(path: string, body: Record<string, unknown>): Promise<Record<
   const link = await boxLinkFor(useStore.getState().vaultPath);
   if (!link) throw new Error("connect your box to dictate");
   const r = await boxPost(link, `/api/v1/dictation/${path}`, body);
-  if (!r.ok) throw new Error(r.error ?? "the box did not answer");
+  if (!r.ok) throw Object.assign(new Error(r.error ?? "the box did not answer"), { unreachable: r.network });
   return r.data ?? {};
 }
 
@@ -62,7 +63,7 @@ function address(): Promise<string> {
 }
 
 const clean = (before: string, heard: string): Promise<string> =>
-  Promise.race([box("clean", { before, heard }).then((r) => String(r.text ?? "")), new Promise<never>((_, no) => setTimeout(() => no(new Error("too slow")), CLEAN_MS))]);
+  answerWithin(() => box("clean", { before, heard }).then((r) => String(r.text ?? "")), CLEAN_MS);
 
 class Session {
   stopped = false;
@@ -77,6 +78,11 @@ class Session {
   private cleaning: Promise<void> = Promise.resolve();
   private quiet: ReturnType<typeof setTimeout> | undefined;
   private ended: Promise<void> | null = null;
+  /** For the log: when it began, when its first word showed, how many sentences came, how it ended. */
+  private began = performance.now();
+  private firstWordMs: number | null = null;
+  private sentences = 0;
+  private how: "stopped" | "cancelled" | "failed" = "stopped";
 
   constructor(
     readonly place: Place,
@@ -93,6 +99,7 @@ class Session {
         this.take(t);
       },
       failed: (why) => {
+        this.how = "failed";
         this.keepSaying();
         fail(why, place);
         void this.stop();
@@ -120,7 +127,9 @@ class Session {
   }
 
   private draw(): void {
-    this.target?.grey([...this.heard, this.saying].filter(Boolean).join(" "));
+    const words = [...this.heard, this.saying].filter(Boolean).join(" ");
+    this.target?.grey(words);
+    if (words && this.target) this.firstWordMs ??= Math.round(performance.now() - this.began);
   }
 
   /** What was being said when the stream ended without its last word on it. */
@@ -131,6 +140,7 @@ class Session {
   }
 
   private take(sentence: string): void {
+    this.sentences++;
     if (this.turning) sentence = `${this.heard.pop()} ${sentence}`;
     this.heard.push(sentence);
     this.draw();
@@ -184,6 +194,7 @@ class Session {
 
   /** Not a dictation after all: nothing more goes in. */
   cancel(): void {
+    this.how = "cancelled";
     this.stopped = true;
     clearTimeout(this.quiet);
     this.hearing.close();
@@ -195,6 +206,7 @@ class Session {
     if (this.dead) return;
     this.dead = true;
     this.target?.close();
+    noteDictation({ kind: this.place.kind, firstWordMs: this.firstWordMs, ms: Math.round(performance.now() - this.began), sentences: this.sentences, ended: this.how });
     if (current === this) current = null;
     changed();
     listeners.forEach((f) => f({ type: "ended", kind: this.place.kind, where: this.place.where }));

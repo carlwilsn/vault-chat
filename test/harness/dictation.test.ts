@@ -9,6 +9,7 @@ import { correction, onlyPlace, registerPlace, turnOnly } from "../../src/dictat
 (globalThis as { localStorage?: unknown }).localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
 const { after, dictationBlocked } = await import("../../src/dictation/session.ts");
 const { useStore } = await import("../../src/store.ts");
+const { answerWithin } = await import("../../src/dictation/diary.ts");
 
 /** "W+ A+ 600 A- W-": keys down and up, a number waits. */
 function run(seq: string, c = new Chord(), can = true): string[] {
@@ -116,4 +117,17 @@ test("a correction of a sentence he edited: the replaced words alone, and only w
   assert.equal(onlyPlace("Fridays", "Friday"), -1);
   for (const t of ["No, wait.", "No.", "Uh, sorry,", "I mean", "Scratch that."]) assert.ok(turnOnly(t), t);
   for (const t of ["No, Thursday.", "Um.", "Wait for me.", "Now"]) assert.ok(!turnOnly(t), t);
+});
+
+test("a box that never answers a cleaning is given up on at the limit, and said so once", async () => {
+  const said: { outcome: string; ms: number }[] = [];
+  const t = performance.now();
+  await assert.rejects(answerWithin(() => new Promise(() => {}), 100, (l) => said.push(l)));
+  assert.ok(performance.now() - t < 400);
+  assert.deepEqual(said.map((l) => l.outcome), ["never answered"]);
+  await assert.rejects(answerWithin(() => Promise.reject(Object.assign(new Error("x"), { unreachable: true })), 100, (l) => said.push(l)));
+  // The box answered, with a failure: its own log has it.
+  await assert.rejects(answerWithin(() => Promise.reject(new Error("HTTP 502")), 100, (l) => said.push(l)));
+  assert.equal(await answerWithin(async () => "Hi.", 100, (l) => said.push(l)), "Hi.");
+  assert.deepEqual(said.map((l) => l.outcome), ["never answered", "unreachable"]);
 });

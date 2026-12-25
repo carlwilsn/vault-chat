@@ -518,7 +518,10 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
     try {
       if (path.endsWith("/listen")) return json(res, 200, { url: await listenUrl() });
       const b = await jsonBody(req);
-      if (path.endsWith("/clean")) return json(res, 200, { text: await cleanDictation(String(b.before ?? "").slice(-4000), String(b.heard ?? "").slice(0, 8000)) });
+      if (path.endsWith("/clean")) {
+        const log = (l: object) => boxLogs(cfg.stateDir).voice.append({ at: new Date().toISOString(), ev: "dictation clean", ...l });
+        return json(res, 200, { text: await cleanDictation(String(b.before ?? "").slice(-4000), String(b.heard ?? "").slice(0, 8000), undefined, undefined, log) });
+      }
     } catch (e) {
       return json(res, 502, { error: String((e as Error)?.message ?? e).slice(0, 200) });
     }
