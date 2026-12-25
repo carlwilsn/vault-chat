@@ -12,8 +12,12 @@ export type HearingOn = {
 const RATE = 16000;
 /** What the mic still takes in after a stop: the end of the last word. */
 const TAIL_MS = 150;
-/** How long the last words may take to come back. */
-const LAST_MS = 1500;
+/** After a stop the transcriber is waited for while it still answers: this long with no answer, and never longer than
+ *  LAST_MAX_MS. */
+const LAST_MS = 2500;
+const LAST_MAX_MS = 10_000;
+/** The silence each end is sent with (0.4 s): Scribe hangs up, its last words unsent, on an end with under 0.3 s of sound. */
+const END_BYTES = RATE * 0.4 * 2;
 const OPEN_MS = 8000;
 
 const WORKLET = `registerProcessor("vc-dictation", class extends AudioWorkletProcessor {
@@ -40,7 +44,8 @@ export class Hearing {
   private ws: WebSocket | null = null;
   private waiting: ArrayBuffer[] = [];
   private dead = false;
-  private finishing: (() => void) | null = null;
+  /** Told of each answer after a stop; `sentence`: it ends one. */
+  private finishing: ((sentence: boolean) => void) | null = null;
   private opened: Promise<void>;
 
   constructor(
@@ -95,12 +100,13 @@ export class Hearing {
     const text = (m.text ?? "").trim();
     if (m.message_type === "partial_transcript") {
       if (text) this.on.partial(text);
+      this.finishing?.(false);
     } else if (m.message_type === "committed_transcript") {
       if (text) this.on.sentence(text);
-      this.finishing?.();
+      this.finishing?.(true);
     } else if (m.error || /error|exceeded|throttled|limit/.test(m.message_type ?? "")) {
       // Asked to finish with nothing left to hear: that is the end, not a failure.
-      if (this.finishing) this.finishing();
+      if (this.finishing) this.finishing(true);
       else this.fail(new Error(`the transcriber stopped (${m.message_type})`));
     }
   }
@@ -119,12 +125,23 @@ export class Hearing {
     if (this.dead) return;
     await this.opened.catch(() => {});
     if (this.dead) return;
-    await new Promise<void>((ok) => {
-      const t = setTimeout(ok, LAST_MS);
-      this.finishing = () => (clearTimeout(t), ok());
-      this.send(new ArrayBuffer(2), true);
+    // Two ends are asked for. A sentence a pause had just ended may answer first, so the last words are sure to be in
+    // only with the second answer.
+    const answered = await new Promise<boolean>((ok) => {
+      let ends = 0;
+      let quiet = setTimeout(() => ok(false), LAST_MS);
+      const most = setTimeout(() => ok(false), LAST_MAX_MS);
+      const done = (all: boolean) => (clearTimeout(quiet), clearTimeout(most), ok(all));
+      this.finishing = (sentence) => {
+        if (this.dead || (sentence && ++ends === 2)) return done(true);
+        clearTimeout(quiet);
+        quiet = setTimeout(() => done(false), LAST_MS);
+      };
+      this.send(new ArrayBuffer(END_BYTES), true);
+      this.send(new ArrayBuffer(END_BYTES), true);
     });
-    this.close();
+    if (answered) this.close();
+    else this.fail(new Error("the transcriber did not send the last words"));
   }
 
   private micOff(): void {
@@ -139,7 +156,7 @@ export class Hearing {
 
   close(): void {
     this.dead = true;
-    this.finishing?.();
+    this.finishing?.(true);
     this.micOff();
     this.waiting = [];
     this.ws?.close();

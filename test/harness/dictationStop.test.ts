@@ -1,0 +1,71 @@
+// The end of a dictation (src/dictation/hearing.ts): everything said before the stop comes back, however the
+// transcriber's answers fall.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Hearing } from "../../src/dictation/hearing.ts";
+
+type Msg = { message_type: string; text?: string };
+/** A stand-in stream: `answer` gets each commit asked for (1, 2, …) and what sends a message back. */
+function stream(answer: (n: number, say: (m: Msg) => void) => void) {
+  let n = 0;
+  return class {
+    static OPEN = 1;
+    readyState = 0;
+    onopen?: () => void;
+    onmessage?: (e: { data: string }) => void;
+    constructor() {
+      setTimeout(() => ((this.readyState = 1), this.onopen?.()), 1);
+    }
+    send(m: string) {
+      const x = JSON.parse(m) as { commit?: boolean; audio_base_64: string };
+      // As Scribe does: an end with under 0.3 s of new sound closes the session.
+      if (x.commit) assert.ok(atob(x.audio_base_64).length >= 9600);
+      if (x.commit) answer(++n, (x) => this.readyState === 1 && this.onmessage?.({ data: JSON.stringify(x) }));
+    }
+    close() {
+      this.readyState = 3;
+    }
+  };
+}
+async function hear(answer: Parameters<typeof stream>[0]): Promise<{ heard: string[]; failed: string[]; ms: number }> {
+  const g = globalThis as Record<string, unknown>;
+  const was = g.WebSocket;
+  g.WebSocket = stream(answer);
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: () => new Promise(() => {}) } });
+  try {
+    const heard: string[] = [];
+    const failed: string[] = [];
+    const h = new Hearing(async () => "ws://x", { partial: () => {}, sentence: (t) => heard.push(t), failed: (w) => failed.push(w) });
+    await new Promise((r) => setTimeout(r, 20));
+    const t = Date.now();
+    await h.finish();
+    return { heard, failed, ms: Date.now() - t };
+  } finally {
+    g.WebSocket = was;
+  }
+}
+const said = (text: string): Msg => ({ message_type: "committed_transcript", text });
+
+test("stopped just after a pause: the sentence before the pause comes back first, the last words still count", async () => {
+  const r = await hear((n, say) => {
+    if (n === 1) setTimeout(() => say(said("And then send")), 10), setTimeout(() => say(said("it to the group.")), 60);
+    if (n === 2) setTimeout(() => say(said("")), 80);
+  });
+  assert.deepEqual(r.heard, ["And then send", "it to the group."]);
+  assert.deepEqual(r.failed, []);
+});
+
+test("a transcriber that is behind is waited for while it still answers", async () => {
+  const r = await hear((n, say) => {
+    if (n !== 1) return;
+    for (const at of [600, 1200, 1800]) setTimeout(() => say({ message_type: "partial_transcript", text: "it to" }), at);
+    setTimeout(() => (say(said("it to the group.")), say(said(""))), 2200);
+  });
+  assert.deepEqual(r.heard, ["it to the group."]);
+});
+
+test("one that never answers is a failure he sees, not silence", async () => {
+  const r = await hear(() => {});
+  assert.equal(r.failed.length, 1);
+  assert.ok(r.ms < 4000);
+});
