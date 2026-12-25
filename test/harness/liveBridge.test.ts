@@ -199,66 +199,6 @@ test("vc.tool names only the voice lab and becomes a fetch to its route", () => 
   return win.vc.tool("other.thing").then(() => assert.fail("should reject"), (e: Error) => assert.match(e.message, /unknown tool/));
 });
 
-test("one grant prompt per page path + hash, however many frames handshake at once; a decline is remembered", async () => {
-  const { installLiveBridge } = await import("../../src/liveBridge.ts");
-  const prompts: any[] = [];
-  const listeners: Record<string, (e: any) => void> = {};
-  const mkFrame = () => {
-    const posted: any[] = [];
-    const cw = { postMessage: (m: any) => posted.push(m) };
-    return { posted, cw, getAttribute: () => "pages/lab.html", contentWindow: cw, rect: { left: 0, top: 0, width: 400, height: 300 }, getBoundingClientRect() { return this.rect; } } as any;
-  };
-  const frames = [mkFrame(), mkFrame()];
-  const mkEl = (): any => {
-    const el: any = { style: {}, children: [] as any[], attrs: {} as any, setAttribute(k: string, v: string) { el.attrs[k] = v; }, append(...c: any[]) { el.children.push(...c); }, remove() { el.removed = true; } };
-    return el;
-  };
-  const doc: any = {
-    defaultView: {
-      getComputedStyle: () => ({ getPropertyValue: () => "" }),
-      MutationObserver: class { observe() {} disconnect() {} },
-      addEventListener: (k: string, fn: any) => { listeners[k] = fn; },
-      removeEventListener() {},
-      innerHeight: 800,
-    },
-    documentElement: { dataset: {} },
-    createElement: () => mkEl(),
-    body: { append: (b: any) => { if (b.attrs["data-el"] === "live-grant") prompts.push(b); } },
-    querySelectorAll: () => frames,
-  };
-  const host = { post: async (p: string) => (p.endsWith("manifest") ? { status: 200, json: { caps: ["ask"], hash: "h1" } } : { status: 200, json: { token: "t", exp: Date.now() + 600_000 } }) };
-  const store: Record<string, string> = {};
-  (globalThis as any).localStorage = { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } };
-  (globalThis as any).window = { innerHeight: 800 };
-  const stop = installLiveBridge(host as any, doc);
-  const hello = (f: any) => listeners.message({ data: { "vc-live": 1, op: "hello" }, origin: "null", source: f.cw });
-  const tick = () => new Promise((r) => setTimeout(r, 10));
-  hello(frames[0]);
-  hello(frames[1]);
-  hello(frames[0]);
-  await tick();
-  assert.equal(prompts.length, 1, "two frames, one prompt");
-  // Page hidden (another file in the viewer): the prompt hides; it returns with the page.
-  frames[0].rect = { left: 0, top: 0, width: 0, height: 0 };
-  frames[1].rect = { left: 0, top: 0, width: 0, height: 0 };
-  await new Promise((r) => setTimeout(r, 450));
-  assert.equal(prompts[0].style.display, "none", "page hidden, prompt hidden");
-  frames[1].rect = { left: 5, top: 5, width: 400, height: 300 };
-  await new Promise((r) => setTimeout(r, 450));
-  assert.equal(prompts[0].style.display, "", "one copy back on screen, prompt back");
-  // Not now: nobody asks again, even a fresh handshake from a remounted frame.
-  const deny = prompts[0].children[2].children[0];
-  deny.onclick();
-  await tick();
-  const third = mkFrame();
-  frames.push(third);
-  hello(third);
-  hello(frames[1]);
-  await tick();
-  assert.equal(prompts.length, 1, "no second prompt after Not now");
-  stop();
-});
-
 // ---- the service registry (src/liveServices.ts) ----
 
 test("Carl's real pages (html-lab, voice-chat) declare the same grant as before the registry", async () => {
@@ -356,61 +296,62 @@ test("vc.service(name) returns the same functions as vc.ask/vc.tool/vc.mic; vc.s
   assert.equal(vc.services.map((s: any) => s.name).join(), "ask,voice-lab,theme");
 });
 
-test("the host: the prompt lists the registry's lines, the grant is remembered per path + hash, a page of unknown services is told without a prompt and gets only every page's services", async () => {
+test("the host: a page gets what it declares and nobody is asked, a changed page too; the agent and the microphone follow Carl's click; a page of unknown services gets only every page's services", async () => {
   const { installLiveBridge } = await import("../../src/liveBridge.ts");
   const listeners: Record<string, (e: any) => void> = {};
-  const prompts: any[] = [];
+  const drawn: any[] = [], hand = { isActive: false };
   const mkFrame = (page: string) => {
     const posted: any[] = [];
     const cw = { postMessage: (m: any) => posted.push(m) };
     return { posted, cw, getAttribute: () => page, contentWindow: cw, getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }) } as any;
   };
   const frames: any[] = [];
-  const mkEl = (): any => {
-    const el: any = { style: {}, children: [] as any[], attrs: {} as any, textContent: "", setAttribute(k: string, v: string) { el.attrs[k] = v; }, append(...c: any[]) { el.children.push(...c); }, remove() { el.removed = true; } };
-    return el;
-  };
   const doc: any = {
-    defaultView: { getComputedStyle: () => ({ getPropertyValue: () => "" }), MutationObserver: class { observe() {} disconnect() {} }, addEventListener: (k: string, fn: any) => { listeners[k] = fn; }, removeEventListener() {}, innerHeight: 800 },
+    defaultView: { getComputedStyle: () => ({ getPropertyValue: () => "" }), MutationObserver: class { observe() {} disconnect() {} }, addEventListener: (k: string, fn: any) => { listeners[k] = fn; }, removeEventListener() {}, innerHeight: 800, navigator: { userActivation: hand } },
     documentElement: { dataset: {} },
-    createElement: () => mkEl(),
-    body: { append: (b: any) => { if (b.attrs["data-el"] === "live-grant") prompts.push(b); } },
+    createElement: () => { drawn.push(1); return {}; },
     querySelectorAll: () => frames,
   };
+  const sent: string[] = [];
   const manifests: Record<string, any> = { "lab.html": { caps: ["ask", "mic", "tool:voice-lab.*"], hash: "h1" }, "u.html": { caps: [], refused: ["calendar"], hash: "h2" } };
-  const host = { post: async (p: string, b: any) => (p.endsWith("manifest") ? { status: 200, json: manifests[b.path] } : { status: 200, json: { token: "t", exp: Date.now() + 600_000 } }) };
-  const store: Record<string, string> = {};
-  (globalThis as any).localStorage = { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } };
-  (globalThis as any).window = { innerHeight: 800 };
+  const host = {
+    post: async (p: string, b: any) => {
+      if (p.endsWith("fetch")) return sent.push(b.path), { status: 200, json: { ok: true, status: 200, headers: {}, bodyBase64: "" } };
+      return p.endsWith("manifest") ? { status: 200, json: manifests[b.path] } : { status: 200, json: { token: "t", exp: Date.now() + 600_000 } };
+    },
+  };
   const hello = (f: any) => listeners.message({ data: { "vc-live": 1, op: "hello" }, origin: "null", source: f.cw });
   const tick = () => new Promise((r) => setTimeout(r, 10));
-  let stop = installLiveBridge(host as any, doc);
+  const stop = installLiveBridge(host as any, doc);
   const lab = mkFrame("lab.html");
   frames.push(lab);
   hello(lab);
-  await tick();
-  assert.equal(prompts.length, 1);
-  assert.deepEqual(prompts[0].children[1].children.map((li: any) => li.textContent), [
-    "Ask the AI questions (read-only; nothing in your vault or chats changes)",
-    "Use your microphone while you press its record button",
-    "Use the box's voice lab: text-to-speech and speech-to-text engines running on the box (sends it the text or audio you give the page)",
-  ]);
-  prompts[0].children[2].children[1].onclick(); // Allow
   await tick();
   const env = lab.posted.find((m: any) => m.ev === "env");
   assert.deepEqual(env.caps, ["ask", "mic", "tool:voice-lab.*"]);
   assert.deepEqual(env.services.map((s: any) => s.name), ["ask", "mic", "voice-lab", "theme", "state", "log", "speak", "chat", "media"]);
   assert.deepEqual(env.refused, []);
-  assert.deepEqual(JSON.parse(store["vc-live-grants"]!), { "lab.html|h1": ["ask", "mic", "tool:voice-lab.*"] }, "remembered as before");
-  stop();
-  // A fresh window: the remembered grant holds, no prompt.
-  stop = installLiveBridge(host as any, doc);
+  // The page edited: the same, at once.
+  manifests["lab.html"].hash = "h1b";
   const again = mkFrame("lab.html");
   frames.splice(0, frames.length, again);
   hello(again);
   await tick();
-  assert.equal(prompts.length, 1, "no second prompt for the same page and hash");
   assert.ok(again.posted.some((m: any) => m.ev === "env"));
+  // A message to a chat and the microphone follow a click or a key of his; a question to the model does not need one.
+  again.hasAttribute = () => false;
+  const call = async (m: any) => {
+    listeners.message({ data: { "vc-live": 1, id: 6, ...m }, origin: "null", source: again.cw });
+    await tick();
+    return again.posted.at(-1);
+  };
+  assert.match((await call({ op: "fetch", path: "/api/v2/intent", method: "POST" })).error ?? "", /on a click/);
+  assert.match((await call({ op: "mic-start" })).error ?? "", /at a click/);
+  assert.deepEqual(sent, []);
+  await call({ op: "fetch", path: "/api/v1/side", method: "POST" });
+  hand.isActive = true;
+  await call({ op: "fetch", path: "/api/v2/intent", method: "POST" });
+  assert.deepEqual(sent, ["/api/v1/side", "/api/v2/intent"]);
   // While the agent acts in it, and from its first routine there on, the page neither writes to a chat nor listens for Carl.
   for (const mark of ["data-vc-driven", "data-vc-ran"]) {
     again.hasAttribute = (n: string) => n === mark;
@@ -420,12 +361,12 @@ test("the host: the prompt lists the registry's lines, the grant is remembered p
       assert.match(again.posted.at(-1).error ?? "", /is Carl's to/, `${mark} ${m.op}`);
     }
   }
-  // Only unknown services: told so, no prompt; its token reaches only every page's services (state, log), not ask.
+  // Only unknown services: told so; its token reaches only every page's services (state, log), not ask.
   const u = mkFrame("u.html");
   frames.push(u);
   hello(u);
   await tick();
-  assert.equal(prompts.length, 1, "nothing to allow");
+  assert.equal(drawn.length, 0, "nothing drawn over a page, ever");
   const uenv = u.posted.find((m: any) => m.ev === "env");
   assert.deepEqual([uenv.caps, uenv.refused, uenv.services.map((s: any) => s.name)], [[], ["calendar"], ["theme", "state", "log", "speak", "chat", "media"]]);
   stop();

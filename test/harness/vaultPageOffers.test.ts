@@ -74,8 +74,6 @@ test("the host: a page's vc.offer is reachable through the agent's read / act / 
     body: { append() {} },
     querySelectorAll: () => [frame],
   };
-  const store: Record<string, string> = { "vc-live-grants": JSON.stringify({ "video/style-quiz.html|h1": ["log", "state"] }) };
-  (globalThis as any).localStorage = { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } };
   (globalThis as any).window = { innerHeight: 800 };
   const host = { post: async (p: string) => (p.endsWith("manifest") ? { status: 200, json: { caps: ["log", "state"], hash: "h1" } } : { status: 200, json: { token: "t", exp: Date.now() + 600_000 } }) };
   const stop = installLiveBridge(host as any, doc);
@@ -83,7 +81,7 @@ test("the host: a page's vc.offer is reachable through the agent's read / act / 
   const ask = async (sig: any) => JSON.parse((await answerPluginSignal({ type: "plugin", id: "x", ...sig })).data!.answer);
   send({ op: "hello" });
   await tick();
-  assert.ok(posted.some((m) => m.ev === "env"), "granted, no prompt");
+  assert.ok(posted.some((m) => m.ev === "env"), "nobody is asked");
   let list = await ask({ op: "list" });
   assert.deepEqual(list.pages, ["video/style-quiz.html"], "open here, offers or not");
   assert.equal(list.plugins.length, 0);

@@ -33,7 +33,7 @@ import { onZoomMoved, setZoomOf, zoomOf } from "./zoom";
 import { onVideoChanged, videoNamed, videosNow } from "../../videoState";
 import { onTexChanged, recompileTex, texOf } from "../../texState";
 import { captureNow, startCapture, type CaptureFor } from "../../capture";
-import { answerPrompt, livePagesNow, onLivePagesChanged, stopPageMic, stopPageSpeaking } from "../../livePagesState";
+import { livePagesNow, onLivePagesChanged, stopPageMic, stopPageSpeaking } from "../../livePagesState";
 import { textOfFrame } from "../../pageSnap";
 import { closeTracked } from "../../trackedOpen";
 import { onOutsideOpened, openOutside, outsideOpened, type OutsideHow } from "../../opener";
@@ -217,7 +217,7 @@ export function viewerOffers(): Offers {
         read: () => ({ for: captureNow() }),
       },
       pages: {
-        description: "The live vault pages doing something beyond their own state: a capability prompt waiting for Carl (asking: what it wants), recording from the mic, requests in flight to the box (vc.ask, vc.fetch), the last sound it played, what it is saying aloud now (speaking: vc.speak) and the chats it follows (following: vc.chat; \"active\" = the chat open now). Answer a prompt with grant; stop a recording with stopMic; stop its speech with stopSpeaking. A page's own state: PluginRead {plugin: <its path>}; its text: pageText.",
+        description: "The live vault pages doing something beyond their own state: recording from the mic, requests in flight to the box (vc.ask, vc.fetch), the last sound it played, what it is saying aloud now (speaking: vc.speak) and the chats it follows (following: vc.chat; \"active\" = the chat open now). Stop a recording with stopMic; stop its speech with stopSpeaking. A page's own state: PluginRead {plugin: <its path>}; its text: pageText.",
         read: () => livePagesNow(),
       },
       outside: {
@@ -414,15 +414,6 @@ export function viewerOffers(): Offers {
         run: (a) => {
           startCapture(a.for as CaptureFor);
           return { capturing: a.for };
-        },
-      },
-      grant: {
-        description: "Answer a live page's capability prompt, as its Allow (allow true) or Not now (false). Only when Carl asks.",
-        args: { type: "object", properties: { page: { type: "string" }, allow: { type: "boolean" } }, required: ["page", "allow"], additionalProperties: false },
-        run: (a) => {
-          const page = String(a.page ?? "");
-          if (!answerPrompt(page, a.allow === true)) throw new Error(`no prompt waiting for ${page} (pages lists them)`);
-          return { page, allowed: a.allow === true };
         },
       },
       stopMic: {

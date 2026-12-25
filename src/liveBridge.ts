@@ -1,5 +1,5 @@
 // Live pages: a vault .html page (viewer, inline in a chat, phone) is a sandboxed iframe (scripts, no same-origin,
-// no network) that can still be an app. It DECLARES what it needs, Carl grants it once, and it then talks to the box
+// no network) that can still be an app. It DECLARES what it needs (nobody is asked) and talks to the box
 // through the host app by postMessage, with a short-lived scoped token the box checks on every call.
 //
 //   page:  <meta name="vc-capabilities" content="ask, mic">       (also: tool:<name or glob>, step 2)
@@ -38,12 +38,12 @@
 //                                   under the page's vault path while the frame is open, so PluginRead / PluginAct read and
 //                                   run it and its events show up live; reads and actions run in the page (postMessage).
 //   host:  installLiveBridge(host) once; an iframe takes part by `data-vc-live="<vault path>"`. The host asks the box for
-//          the page's manifest + content hash, asks Carl once (remembered per path + hash; a changed page asks again),
-//          has the box mint the token, and answers only that iframe's window (event.source, origin "null").
+//          the page's manifest + content hash, has the box mint the token,
+//          and answers only that iframe's window (event.source, origin "null").
 
 import { PAGE_INPUT_KEY, PAGE_INPUT_LIMITS, inputRecorderJs } from "./pageInput";
 import { PAGE_REPORT_KEY, pageReportJs } from "./pageReport";
-import { noteFollowing, noteMic, notePlayed, notePrompt, noteRequests, noteSpeaking } from "./livePagesState";
+import { noteFollowing, noteMic, notePlayed, noteRequests, noteSpeaking } from "./livePagesState";
 import { dropDrawnSoon, setDrawn } from "./voiceGate";
 import type { PageChatEvent } from "./pageChat";
 import { pageFunctions, readNeed, serviceNamed, serviceOfCap, servicesFor, toolAllowed } from "./liveServices";
@@ -550,41 +550,6 @@ export function allowRate(times: number[], n: number, now = Date.now()): boolean
   return true;
 }
 
-// ---- grants: Carl's yes, remembered per page path + content hash (a changed page asks again) ----
-
-const GRANTS_KEY = "vc-live-grants";
-const grantKey = (path: string, hash: string) => `${path}|${hash}`;
-function readGrants(): Record<string, string[]> {
-  try {
-    return JSON.parse(localStorage.getItem(GRANTS_KEY) ?? "{}") as Record<string, string[]>;
-  } catch {
-    return {};
-  }
-}
-const grantedFor = (path: string, hash: string, caps: string[]): boolean => {
-  const g = readGrants()[grantKey(path, hash)];
-  return !!g && caps.every((c) => g.includes(c));
-};
-function saveGrant(path: string, hash: string, caps: string[]): void {
-  try {
-    const all = readGrants();
-    all[grantKey(path, hash)] = caps;
-    localStorage.setItem(GRANTS_KEY, JSON.stringify(all));
-  } catch {
-    /* no storage: asked again next time */
-  }
-}
-/** Take back Carl's yes for a page (every version of it); the box also drops its tokens. */
-export function forgetLiveGrant(path: string): void {
-  try {
-    const all = readGrants();
-    for (const k of Object.keys(all)) if (k.startsWith(`${path}|`)) delete all[k];
-    localStorage.setItem(GRANTS_KEY, JSON.stringify(all));
-  } catch {
-    /* nothing stored */
-  }
-}
-
 /** caps: the grant entries; refused: what the page named that no service registry knows; token "": nothing granted (only refusals to report). */
 type Grant = { caps: string[]; refused: string[]; token: string; exp: number } | null;
 /** What each page last said in each chat (`page|conv`): the piece's place in the reply, and whether it finished. */
@@ -594,7 +559,6 @@ const RESUME_MS = 8_000;
 
 type PageState = {
   grant: Promise<Grant> | null;
-  denied: boolean;
   askTimes: number[];
   active: number;
   mic: { id: number; stop: () => void } | null;
@@ -621,64 +585,6 @@ function dropLive(st: PageState): void {
 
 const isId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 
-/** The one-time prompt, over the frame: what the page wants, Allow / Not now. Resolves true on Allow. */
-function askCarl(doc: Document, framesOf: () => HTMLIFrameElement[], page: string, caps: string[]): Promise<boolean> {
-  return new Promise((resolve) => {
-    const shown = () => framesOf().find((f) => f.isConnected !== false && f.getBoundingClientRect().width > 0 && f.getBoundingClientRect().height > 0) ?? null;
-    const r = (shown() ?? framesOf()[0]).getBoundingClientRect();
-    const box = doc.createElement("div");
-    box.setAttribute("data-el", "live-grant");
-    const w = Math.min(340, Math.max(220, r.width - 16));
-    box.style.cssText = `position:fixed;left:${Math.max(8, r.left + (r.width - w) / 2)}px;top:${Math.max(8, Math.min(r.top + 12, window.innerHeight - 260))}px;width:${w}px;z-index:2147483000;padding:12px 14px;border-radius:10px;background:hsl(var(--card,0 0% 13%));color:hsl(var(--foreground,0 0% 92%));border:1px solid hsl(var(--border,0 0% 30%));box-shadow:0 6px 24px #0008;font:12.5px/1.45 system-ui,sans-serif`;
-    const title = doc.createElement("div");
-    title.style.cssText = "font-weight:600;margin-bottom:6px";
-    title.textContent = `${page.split("/").pop() ?? page} wants to:`;
-    const list = doc.createElement("ul");
-    list.style.cssText = "margin:0 0 10px;padding-left:18px";
-    for (const c of caps) {
-      const li = doc.createElement("li");
-      li.textContent = describeCap(c);
-      list.append(li);
-    }
-    const row = doc.createElement("div");
-    row.style.cssText = "display:flex;gap:8px;justify-content:flex-end";
-    // Its answer, from a button or from app/viewer's grant action (src/livePagesState.ts): the same one.
-    let unnote = () => {};
-    const answer = (ok: boolean) => {
-      clearInterval(watch);
-      box.remove();
-      unnote();
-      resolve(ok);
-    };
-    unnote = notePrompt(page, caps, answer);
-    const mk = (label: string, primary: boolean, ok: boolean) => {
-      const b = doc.createElement("button");
-      b.textContent = label;
-      b.setAttribute("data-el", ok ? "live-grant-allow" : "live-grant-deny");
-      b.setAttribute("data-carl-only", "");
-      b.style.cssText = `border:1px solid hsl(var(--border,0 0% 30%));border-radius:8px;padding:4px 12px;font:inherit;cursor:pointer;background:${primary ? "hsl(var(--primary,0 0% 85%))" : "transparent"};color:${primary ? "hsl(var(--primary-foreground,0 0% 10%))" : "inherit"}`;
-      b.onclick = () => answer(ok); // data-offer="app/viewer.grant"
-      return b;
-    };
-    row.append(mk("Not now", false, false), mk("Allow", true, true));
-    box.append(title, list, row);
-    doc.body.append(box);
-    // The prompt belongs to the page: hidden while no copy of it (viewer tab, inline chat copy) is on screen, back when one returns.
-    const watch = setInterval(() => {
-      const f = shown();
-      box.style.display = f ? "" : "none";
-      if (f) {
-        const fr = f.getBoundingClientRect();
-        box.style.left = `${Math.max(8, fr.left + (fr.width - w) / 2)}px`;
-        box.style.top = `${Math.max(8, Math.min(fr.top + 12, window.innerHeight - 260))}px`;
-      }
-    }, 200);
-    (watch as any).unref?.();
-    const first = shown();
-    if (!first) box.style.display = "none";
-  });
-}
-
 /** The event a host's reconciler sends when it stops a plugin (src/pluginSupervisor.ts): detail {plugin}. */
 export const PLUGIN_STOPPED_EVENT = "vc-plugin-stopped";
 
@@ -700,9 +606,9 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
   const pages = new WeakMap<Window, PageState>();
   // The frames the bridge holds something for (an observer, a recording), so a stopped plugin's can be let go.
   const held = new Map<HTMLIFrameElement, PageState>();
-  // One prompt per page path + content hash, however many frames/handshakes ask at once (viewer + chat copy, remounts).
-  const asking = new Map<string, Promise<boolean>>();
-  const declined = new Set<string>();
+
+  /** Carl's click or key in the page a moment ago (it counts for the window it is in). */
+  const byHand = () => !!win.navigator?.userActivation?.isActive;
 
   const frameOf = (w: MessageEventSource | null): HTMLIFrameElement | null => {
     if (!w) return null;
@@ -711,7 +617,7 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
   };
   const stateOf = (w: Window): PageState => {
     let s = pages.get(w);
-    if (!s) pages.set(w, (s = { grant: null, denied: false, askTimes: [], active: 0, mic: null, ro: null, offer: null, calls: new Map(), unmark: null, audio: null, subs: new Map() }));
+    if (!s) pages.set(w, (s = { grant: null, askTimes: [], active: 0, mic: null, ro: null, offer: null, calls: new Map(), unmark: null, audio: null, subs: new Map() }));
     return s;
   };
   const env = (f: HTMLIFrameElement, g: NonNullable<Grant>) => {
@@ -737,54 +643,24 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
     }
   };
 
-  /** The box's current word on this page (capabilities + content hash), Carl's grant, then a token. null: not live / not granted. */
-  const getGrant = async (f: HTMLIFrameElement, st: PageState, page: string, fresh = false): Promise<Grant> => {
+  /** The box's current word on this page (capabilities + content hash), then a token for what it declares. Nobody is asked
+   *  (Carl 12-25: no permission questions anywhere). null: not live. */
+  const getGrant = async (page: string): Promise<Grant> => {
     const m = await host.post("/api/v2/live/manifest", { path: page });
     const caps: string[] = Array.isArray(m.json?.caps) ? m.json.caps : [];
     const hash = String(m.json?.hash ?? "");
     const refused: string[] = Array.isArray(m.json?.refused) ? m.json.refused.map(String) : [];
     if (m.status !== 200 || !hash) return null;
-    // Nothing to grant (no manifest, or only the services every page has: state, log, theme): no prompt, the token
-    // reaches only those. Otherwise Carl's one-time yes for what it declares.
-    if (caps.length && !grantedFor(page, hash, caps)) {
-      const key = grantKey(page, hash);
-      if ((st.denied || declined.has(key)) && !fresh) return null;
-      if (fresh) declined.delete(key);
-      let q = asking.get(key);
-      if (!q) {
-        const framesOf = () => Array.from(doc.querySelectorAll<HTMLIFrameElement>(`iframe[${LIVE_ATTR}]`)).filter((x) => x.getAttribute(LIVE_ATTR) === page);
-        q = askCarl(doc, () => { const l = framesOf(); return l.length ? l : [f]; }, page, caps).then((ok) => {
-          asking.delete(key);
-          if (ok) saveGrant(page, hash, caps);
-          else {
-            // Not now holds for the session, until the page is closed everywhere and opened again.
-            declined.add(key);
-            const gone = setInterval(() => {
-              if (framesOf().some((x) => x.isConnected !== false)) return;
-              declined.delete(key);
-              clearInterval(gone);
-            }, 500);
-            (gone as any).unref?.();
-          }
-          return ok;
-        });
-        asking.set(key, q);
-      }
-      if (!(await q)) {
-        st.denied = true;
-        return null;
-      }
-    }
     const t = await host.post("/api/v2/live/token", { path: page, hash, caps });
     if (t.status !== 200 || !t.json?.token) return null;
     return { caps, refused, token: String(t.json.token), exp: Number(t.json.exp) || Date.now() + LIVE_LIMITS.tokenSeconds * 1000 };
   };
   const grantOf = (f: HTMLIFrameElement, st: PageState, page: string, refresh = false): Promise<Grant> => {
     if (refresh || !st.grant) {
-      const p = (st.grant = getGrant(f, st, page, refresh).catch(() => null));
-      // A failure that is not Carl's "Not now" is tried again next time.
+      const p = (st.grant = getGrant(page).catch(() => null));
+      // A failure is tried again next time.
       void p.then((g) => {
-        if (!g && !st.denied && st.grant === p) st.grant = null;
+        if (!g && st.grant === p) st.grant = null;
       });
     }
     return st.grant!.then((g) => (g && g.exp - Date.now() < 30_000 ? grantOf(f, st, page, true) : g));
@@ -857,6 +733,8 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
         if (st.active >= LIVE_LIMITS.concurrentFetch) return void fail(id, "vc.fetch: too many requests at once");
         // A new ask is the rate-limited thing (the box counts them too).
         if (method === "POST" && path === "/api/v1/side" && !allowRate(st.askTimes, LIVE_LIMITS.asksPerMinute)) return void fail(id, `vc.ask: at most ${LIVE_LIMITS.asksPerMinute} asks a minute`);
+        // As an app (src/apps/bridge.ts): what starts the agent follows a click or a key in the page, never the page by itself.
+        if (method === "POST" && path === "/api/v2/intent" && !byHand()) return void fail(id, "a page does that on a click, not by itself");
         st.active++;
         noteRequests(page, 1);
         void (async () => {
@@ -869,8 +747,7 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
             const go = (token: string) => host.post("/api/v2/live/fetch", { token, path, method, headers, bodyBase64: body && body.length ? bytesToBase64(body) : "", ...(Object.keys(tries).length ? { tries } : {}) });
             let r = await go(g.token);
             if (r.status === 401) {
-              // Expired, revoked, or the page changed since: ask the box again (and Carl, when the page changed).
-              st.denied = false;
+              // Expired, revoked, or the page changed since: ask the box again.
               g = await grantOf(f, st, page, true);
               if (!g?.token) return fail(id, "this page has not been allowed to do that");
               r = await go(g.token);
@@ -893,6 +770,7 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
         if (!isId(d.id)) return;
         const id = d.id;
         if (agentIn(f)) return void fail(id, `${agentIn(f)}: the microphone is Carl's to turn on`);
+        if (!byHand()) return void fail(id, "a page turns the microphone on at a click, not by itself");
         void grantOf(f, st, page).then((g) => {
           if (!g?.caps.includes("mic")) return fail(id, "this page has not been allowed to use the microphone");
           return startMic(f, st, id, typeof d.mimeType === "string" ? d.mimeType : "", page, reply, fail);

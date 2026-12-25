@@ -25,7 +25,7 @@ export const CARLS_OFFERS: readonly string[] = [
   "app/composer.send", "app/composer.sendQueuedNow", "app/composer.editQueued", "app/composer.cancelQueued", "app/composer.attach", "app/composer.detach",
   "app/ask.type", "app/ask.submit", "app/ask.accept", "app/ask.sendToChat",
   "app/notes.discuss", "app/chat.steerTask", "app/chat.retry",
-  "app/voice.start", "app/voice.move", "app/voice.say", "app/viewer.grant",
+  "app/voice.start", "app/voice.move", "app/voice.say",
 ];
 /** Shortcuts that lead there. */
 const CARLS_KEYS: readonly ShortcutId[] = ["voice.toggle"];

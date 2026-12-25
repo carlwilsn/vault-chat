@@ -1,6 +1,6 @@
 // Live pages' services (src/liveBridge.ts, server/liveProxy.ts): the one place a service a page can name is declared.
 // A page's manifest (<meta name="vc-capabilities" content="ask, mic, voice-lab">) names services; the parser keeps the
-// registered ones (in their grant spelling), the grant prompt describes them from here, the page's `vc.service(name)`
+// registered ones (in their grant spelling), the catalog describes them from here, the page's `vc.service(name)`
 // finds their function from here, and the box's gateway opens only the routes a granted service declares here.
 // Shared by the app, the phone and the box: no imports.
 
@@ -14,7 +14,7 @@ export type LiveRoute = {
 export type LiveService = {
   /** The service's name, as a manifest may write it and `vc.service(name)` looks it up. */
   name: string;
-  /** One line for Carl's grant prompt. */
+  /** One line on what it lets a page do. */
   description: string;
   /** "box": its calls go through the box's gateway, only to `routes`. "host": the app or phone supplies it (no box route). */
   supplier: "box" | "host";
