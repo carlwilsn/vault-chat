@@ -74,8 +74,11 @@ export async function startVoiceCall(convId?: string): Promise<void> {
   const state = useStore.getState();
   const chat = convId ?? MAIN_ID;
   useStore.setState({ voiceChatId: chat });
+  // Ended (or ended and started again) while it started: this attempt touches nothing any more.
+  const cancelled = () => myCall !== liveCall || !useStore.getState().voiceMode;
   const { boxLinkFor, boxPost, boxGet } = await import("./boxChat");
   const link = await boxLinkFor(state.vaultPath);
+  if (cancelled()) return;
   if (!link) {
     reportVoiceError("Connect your box to talk — voice runs on the box (Settings → Box).");
     return;
@@ -84,18 +87,20 @@ export async function startVoiceCall(convId?: string): Promise<void> {
   // does. Not a red error: the mic has no room for a prompt, so the cockpit
   // draws the sentence and the button where the waves would have been
   // (src/claudeAuthLive.ts askVoiceSignIn, src/plugins/voice/Controls.tsx).
-  if (!claudeSignedIn(state.serviceKeys.claudeCode, await readClaudeHealth())) {
+  const health = await readClaudeHealth();
+  if (cancelled()) return;
+  if (!claudeSignedIn(state.serviceKeys.claudeCode, health)) {
     useStore.setState({ voiceMode: false, voiceError: null });
     useStore.getState().setVoiceConnecting(false);
     askVoiceSignIn(true);
     return;
   }
   const readiness = await boxGet(link, "/api/v1/brain/engine", 4000).catch(() => null);
+  if (cancelled()) return;
   if (!readiness?.pipeline || readiness.error) {
     reportVoiceError(readiness?.error || "The box’s voice is not ready yet; ask the agent why (voice-pipeline.log on the box).");
     return; // Refuse BEFORE microphone access, including enumeration.
   }
-  if (myCall !== liveCall || !useStore.getState().voiceMode) return;
   ship.post = async (body) => {
     const r = await boxPost(link, "/api/v1/board/log", body);
     if (!r.ok) throw new Error(r.error ?? "not sent");
@@ -105,6 +110,8 @@ export async function startVoiceCall(convId?: string): Promise<void> {
   useStore.setState({ voiceNotice: null });
   // The voice is a setting on the box (src/settingsRecords.ts): the call speaks with it; nothing to send from here.
   const post: BrainPost = async (path, body) => {
+    // No call opens on the box for a cancelled start (it would replace the one started after it).
+    if (path === "/api/v1/brain/call" && cancelled()) throw new Error("cancelled");
     const r = await boxPost(link, path, body);
     if (!r.ok) throw new Error(r.error ?? "the box did not answer");
     return r.data;
@@ -122,6 +129,7 @@ export async function startVoiceCall(convId?: string): Promise<void> {
       ...(outId ? { outputDeviceId: outId } : {}),
       log: (ev, data) => vlog(ev, data),
       onConnect: () => {
+        if (cancelled()) return;
         vlog("voice connected", { transport: "brain", connectMs: Date.now() - startedAt });
         useStore.setState({ voiceError: null });
         useStore.getState().setVoiceConnecting(false);
@@ -131,6 +139,7 @@ export async function startVoiceCall(convId?: string): Promise<void> {
         goWanted();
       },
       onMode: (mode) => {
+        if (cancelled()) return;
         useStore.getState().setVoiceListening(mode === "listening");
         useStore.getState().setVoiceSpeaking(mode === "speaking");
         useStore.getState().setVoiceThinking(mode === "thinking");
@@ -141,7 +150,7 @@ export async function startVoiceCall(convId?: string): Promise<void> {
         void endVoiceCall("connection lost").finally(() => reportVoiceError(`Voice dropped: ${d.message ?? d.reason}.`));
       },
     });
-    if (myCall !== liveCall || !useStore.getState().voiceMode) {
+    if (cancelled()) {
       // Ended while it connected.
       await conv.endSession().catch(() => {});
       return;
@@ -151,6 +160,7 @@ export async function startVoiceCall(convId?: string): Promise<void> {
     if (useStore.getState().voiceMicMuted) setVoiceMicMuted(true);
     goWanted();
   } catch (e) {
+    if (cancelled()) return;
     console.error("[voice] the voice did not start:", e);
     active = null;
     const msg = (e as Error)?.message ?? String(e);
@@ -189,12 +199,15 @@ export async function endVoiceCall(by = "app"): Promise<void> {
   }
 }
 
-/** The mic button and Ctrl+D: start a call, or end the live one. A press while the call is still connecting does
- *  nothing (it connects, or fails and says so; then the mic toggles as always). */
+/** The second press of a double press is not an end. */
+const DOUBLE_PRESS_MS = 300;
+let startedAt = -Infinity;
+
+/** Ctrl+D (and a press where voice is): start a call, or end it, live or still connecting. */
 export function toggleVoice(by: string = "toggle", convId?: string): void {
   const who = typeof by === "string" ? by : "toggle";
-  if (useStore.getState().voiceConnecting && !active) {
-    vlog("voice toggle ignored", { why: "connecting", by: who });
+  if (isVoiceCallPending() && performance.now() - startedAt < DOUBLE_PRESS_MS) {
+    vlog("voice toggle ignored", { why: "double press", by: who });
     return;
   }
   if (!useStore.getState().voiceMode) {
@@ -207,6 +220,7 @@ export function toggleVoice(by: string = "toggle", convId?: string): void {
     }
     askVoiceSignIn(false);
     vlog("voice start", { by: who });
+    startedAt = performance.now();
     useStore.setState({ voiceMode: true, voiceError: null, voiceMicMuted: false });
     void startVoiceCall(convId);
   } else {
@@ -282,11 +296,11 @@ export async function moveVoiceTo(convId: string, by = "move voice here"): Promi
   toggleVoice(by, convId);
 }
 
-/** A press on a place's glyph (the title bar's is Main's, each chat's its own): where voice is, the call ends; anywhere
- *  else voice comes there (moveVoiceTo). While it connects, a press back on its place only drops a kept move. */
+/** A press on a place's glyph (the title bar's is Main's, each chat's its own): where voice is, the call ends, connecting
+ *  or live; anywhere else voice comes there (moveVoiceTo). */
 export function pressVoice(convId: string, by: string): void {
   const s = useStore.getState();
-  if (s.voiceMode && s.voiceChatId === convId && !wanted) return toggleVoice(by);
+  if (s.voiceMode && s.voiceChatId === convId) return toggleVoice(by);
   void moveVoiceTo(convId, by);
 }
 

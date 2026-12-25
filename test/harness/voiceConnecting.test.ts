@@ -241,9 +241,12 @@ test("voice moves between places: the one it leaves settles, the one it enters m
   voice.pressVoice("c-b", "test");
   await waitFor("live in chat B only", () => only("c-b"));
   p.draw(["c-a"], "again2");
-  await waitFor("its tile closed", () => !p.el("c-b"));
-  assert.equal(useStore.getState().voiceChatId, "c-b");
-  assert.ok(only(null));
+  await waitFor("its tile closed: the title bar shows the live mic", () => !p.el("c-b") && only("bar"));
+  assert.equal(useStore.getState().voiceChatId, "c-b", "voice stayed");
+  assert.match(p.el("bar").getAttribute("title"), /^Move voice here/);
+  await offerMute(true);
+  await waitFor("muted, shown there too", () => p.el("bar").getAttribute("data-muted") === "1");
+  await offerMute(false);
   p.draw(["c-a", "c-b"], "again2");
   await waitFor("its tile open again: live there", () => !!p.el("c-b") && only("c-b"));
   voice.pressVoice("c-b", "test");

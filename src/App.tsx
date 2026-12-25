@@ -674,7 +674,7 @@ export default function App() {
       if (isSecondWindow) return;
       if (hit(e, "voice.toggle")) {
         e.preventDefault();
-        toggleVoice("ctrl+d");
+        if (!e.repeat) toggleVoice("ctrl+d"); // held down is one press
       }
       // Ctrl+Shift+M: mute / unmute a live call (the composer's Mute button). No call: the key is left alone.
       if (hit(e, "voice.mute") && !e.repeat && toggleVoiceMute()) e.preventDefault();

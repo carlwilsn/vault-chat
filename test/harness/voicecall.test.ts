@@ -204,25 +204,52 @@ test("one press rule: where voice is ends the call, anywhere else moves it; open
   assert.equal(at(), "c-b");
   await voice.endVoiceCall();
 
-  // Pressed elsewhere, then back on its own place: stays, and the call goes on.
+  // Pressed where it is while it connects: cancelled, and the attempt never goes live or speaks up afterwards, even
+  // with another call started since. The second press of a double press is not an end.
   moves.length = 0;
-  voice.pressVoice("main", "test");
-  await connecting(4);
-  voice.pressVoice("c-a", "test");
-  voice.pressVoice("main", "test");
-  await live();
-  assert.deepEqual(moves, []);
-  assert.equal(at(), "main");
-  await voice.endVoiceCall();
+  for (const place of ["main", "c-a"]) {
+    const n = starts.length;
+    voice.pressVoice(place, "test");
+    voice.pressVoice(place, "test");
+    assert.equal(useStore.getState().voiceMode, true, "a double press starts one call");
+    await connecting(n + 1);
+    await tick(320);
+    const first = connect;
+    voice.pressVoice(place, "test");
+    assert.equal(useStore.getState().voiceMode, false);
+    assert.equal(useStore.getState().voiceConnecting, false);
+    first();
+    await tick(60);
+    assert.equal(voice.isVoiceSessionActive(), false, "never live afterwards");
+    assert.equal(useStore.getState().voiceListening, false);
+    // Again, this time with a new call connecting when the old one answers or fails.
+    voice.pressVoice(place, "test");
+    await connecting(n + 2);
+    await tick(320);
+    const [old, oldFails] = [connect, fail];
+    voice.toggleVoice("ctrl+d");
+    voice.toggleVoice("ctrl+d");
+    await connecting(n + 3);
+    if (place === "main") old();
+    else oldFails(new Error("late"));
+    await tick(60);
+    assert.equal(useStore.getState().voiceConnecting, true, "the new call still connects");
+    assert.equal(useStore.getState().voiceError, null);
+    await assert.rejects(starts[n + 1].post("/api/v1/brain/call", {}), /cancelled/);
+    await live();
+    assert.equal(at(), "main");
+    await voice.endVoiceCall();
+  }
 
   // A failed call forgets it.
+  const n = starts.length;
   voice.pressVoice("main", "test");
-  await connecting(5);
+  await connecting(n + 1);
   voice.pressVoice("c-a", "test");
   fail(new Error("no answer"));
   await until(() => !!useStore.getState().voiceError);
   voice.pressVoice("main", "test");
-  await connecting(6);
+  await connecting(n + 2);
   await live();
   assert.deepEqual(moves, []);
   // Ctrl+D ends it from anywhere.

@@ -255,19 +255,68 @@ const useCallPending = () => useSyncExternalStore(watchPending, callPending, cal
 /** The title bar's own conversation. Each glyph is one conversation's place; voice is in one at a time, and only that
  *  one's bars move (Carl 12-25). */
 const TITLE_BAR = MAIN_ID;
-/** The voice as one place shows it. A popout knows only that a call is on, not where. */
-function useVoiceAt(place: string | null): { here: boolean; connecting: boolean; muted: boolean; bars: BarsState } {
+/** The chats whose glyph is on screen now (ChatVoice), by how many. */
+const onScreen = new Map<string, number>();
+const onScreenChanged = new Set<() => void>();
+function countOnScreen(chat: string, by: 1 | -1): void {
+  const n = (onScreen.get(chat) ?? 0) + by;
+  if (n > 0) onScreen.set(chat, n);
+  else onScreen.delete(chat);
+  for (const f of [...onScreenChanged]) f();
+}
+/** This glyph counts as `chat` on screen while it can be seen: not in a closed tile, a hidden tab or a folded panel. */
+function useOnScreen(ref: { current: HTMLElement | null }, chat: string | null): void {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!chat || !el) return;
+    let seen = false;
+    const set = (now: boolean) => {
+      if (now === seen) return;
+      seen = now;
+      countOnScreen(chat, now ? 1 : -1);
+    };
+    // Counted at once, so voice's own tile drawn again does not flash the title bar; then as it is really seen.
+    set(true);
+    const io = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((es) => set(es[es.length - 1]!.isIntersecting));
+    io?.observe(el);
+    return () => {
+      io?.disconnect();
+      set(false);
+    };
+  }, [chat]);
+}
+const voiceUnseen = () => {
+  const s = useStore.getState();
+  return s.voiceMode && !!s.voiceChatId && !onScreen.has(s.voiceChatId);
+};
+const watchUnseen = (f: () => void) => {
+  onScreenChanged.add(f);
+  const off = useStore.subscribe(f);
+  return () => {
+    onScreenChanged.delete(f);
+    off();
+  };
+};
+
+type PlaceVoice = { here: boolean; shown: boolean; connecting: boolean; muted: boolean; bars: BarsState };
+/** The voice as one place shows it. `here`: voice is in it (a press ends the call). `shown`: its bars show the call:
+ *  voice is here, or this is the title bar and voice is in a chat nothing on screen shows (a live mic is never
+ *  invisible). A popout knows only that a call is on, not where. */
+function useVoiceAt(place: string | null): PlaceVoice {
   const here = useStore((s) => s.voiceMode && (isPopout || (!!place && s.voiceChatId === place)));
-  const connecting = useCallPending() && here;
-  const muted = useStore((s) => s.voiceMicMuted) && here;
-  return { here, connecting, muted, bars: connecting ? "dots" : here && !muted ? "live" : "still" };
+  const unseen = useSyncExternalStore(watchUnseen, voiceUnseen, voiceUnseen);
+  const shown = here || (place === TITLE_BAR && unseen);
+  const connecting = useCallPending() && shown;
+  const muted = useStore((s) => s.voiceMicMuted) && shown;
+  return { here, shown, connecting, muted, bars: connecting ? "dots" : shown && !muted ? "live" : "still" };
 }
 /** What a press on a place does (src/voiceCall.ts pressVoice), as its tooltip. */
-function placeTip(v: ReturnType<typeof useVoiceAt>, on: boolean, off: string): string {
+function placeTip(v: PlaceVoice, on: boolean, off: string): string {
+  if (on && !v.here) return "Move voice here";
   const mutedTip = v.muted ? `, muted (${shortcutHint("voice.mute")} to talk)` : "";
   if (v.connecting) return `Voice connecting${mutedTip}`;
   if (v.here) return `Voice on${mutedTip} — ${shortcutHint("voice.toggle")} to turn off`;
-  return on ? "Move voice here" : off;
+  return off;
 }
 
 // The centre of the title bar while voice is on: only the waiting line (src/voiceWaitLine.ts). The moving bars are the
@@ -381,7 +430,7 @@ export function VoiceMicGroup() {
         disabled={!vaultPath}
         data-el="voice-mic"
         className={`h-7 w-7 flex items-center justify-center rounded bg-titlebar hover:bg-titlebar-hover relative z-10 disabled:opacity-40 ${
-          at.here ? "text-titlebar-foreground" : "text-titlebar-muted"
+          at.shown ? "text-titlebar-foreground" : "text-titlebar-muted"
         }`}
         {...placeData(at)}
         title={placeTip(at, voiceMode, `Voice off — ${shortcutHint("voice.toggle")} to turn on`)}
@@ -410,7 +459,7 @@ export function VoiceMicGroup() {
   );
 }
 
-const placeData = (v: ReturnType<typeof useVoiceAt>) => ({
+const placeData = (v: PlaceVoice) => ({
   "data-live": v.bars === "live" ? "1" : undefined,
   "data-connecting": v.connecting ? "1" : undefined,
   "data-muted": v.muted ? "1" : undefined,
@@ -418,7 +467,7 @@ const placeData = (v: ReturnType<typeof useVoiceAt>) => ({
 });
 
 /** One place's bars: dots while its call connects, moving while it is live, else still; muted, dimmed with a slash. */
-function PlaceBars({ at, colorClass }: { at: ReturnType<typeof useVoiceAt>; colorClass: string }) {
+function PlaceBars({ at, colorClass }: { at: PlaceVoice; colorClass: string }) {
   return (
     <span className={`relative flex items-center ${at.muted ? "opacity-40" : at.connecting ? "motion-reduce:opacity-45" : ""}`}>
       <VoiceBars colorClass={colorClass} state={at.bars} />
@@ -518,10 +567,13 @@ export function ChatVoice({ convId }: { convId: string | null }) {
   const voiceMode = useStore((s) => s.voiceMode);
   const at = useVoiceAt(convId);
   const vaultPath = useStore((s) => s.vaultPath);
+  const ref = useRef<HTMLButtonElement | null>(null);
+  useOnScreen(ref, convId);
   if (isPopout || !convId) return null;
   const tip = placeTip(at, voiceMode, "Start voice here");
   return (
     <button
+      ref={ref}
       data-offer="app/voice.move"
       data-el="chat-voice"
       data-here={at.here ? "1" : undefined}
