@@ -1,24 +1,36 @@
 // The chat's live tail as rows (src/chatRows.ts): what shows under the transcript while the agent works, moved here
 // unchanged from ChatPane.tsx and registered as the built-in renderers of four kinds:
-//   live-tool           the one-line ticker of the turn's tool calls (the running one, else the newest; its output)
+//   live-tool           the turn's running tool call in plain words (in a run of steps, the run's own row says it)
 //   reasoning           the reasoning as it streams (until the reply's text starts)
 //   stream              the reply as it streams
-//   thinking-indicator  the working pulse (with "Thinking" while nothing shows yet)
+//   thinking-indicator  "Thinking" where nothing else says it works: before the first step or text, and under a reply
+//                       whose text has stopped coming
 // An in-process page draws any of them its own way (api.host.chat.row("stream", …)); app/chat-rows offers them (renderers,
 // and the tail on screen now as its `live` state).
-import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Wrench } from "lucide-react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { StreamingMarkdown } from "../../Markdown";
 import type { LiveTool } from "../../store";
 import { cn } from "../../lib/utils";
 import { registerBuiltin } from "../../chatRows";
-import { Row, chatComponents, toolSummary } from "./rows";
+import { RowChat } from "../../rowOpen";
+import { WordFade } from "../../wordFade";
+import { Row, chatComponents } from "./rows";
+import { workingWords } from "./phrase";
+import { LINE, Words } from "./words";
 
-type Live = { silent: boolean; activeTool?: string; streaming: boolean; reasoning: boolean; liveChars: number };
+type Live = { silent: boolean; activeTool?: string; streaming: boolean; reasoning: boolean; liveChars: number; place: Place };
+/** Where the turn stands now: on a run of steps (its row says it), under a reply's text, or on a row of its own. */
+export type Place = "steps" | "text" | "row";
 
 /** What streams now: the tail's rows (each drawn by its kind's renderer). `inRun`: the tool calls and the reasoning are
  *  drawn in the run of steps above (./rows.tsx StepsRun), not here. */
-export function LiveTail({ text, reasoning, tools, busy, inRun }: { text: string; reasoning: string; tools: LiveTool[]; busy: boolean; inRun?: { tools: boolean; reasoning: boolean } }) {
+export function LiveTail({ text, reasoning, tools, busy, inRun, place }: { text: string; reasoning: string; tools: LiveTool[]; busy: boolean; inRun?: { tools: boolean; reasoning: boolean }; place?: Place }) {
+  // Text already there when this chat came on screen was not just written: it does not fade in.
+  const chat = useContext(RowChat);
+  const seen = useRef({ chat, before: !!text });
+  if (seen.current.chat !== chat) seen.current = { chat, before: !!text };
+  else if (!text) seen.current.before = false;
   const live: Live | null = busy
     ? {
         silent: !text && !reasoning && tools.length === 0,
@@ -38,6 +50,7 @@ export function LiveTail({ text, reasoning, tools, busy, inRun }: { text: string
               (t.result ? t.result.length : 0),
             0,
           ),
+        place: text ? "text" : tools.length > 0 || reasoning ? "steps" : (place ?? "row"),
       }
     : null;
   return (
@@ -46,7 +59,7 @@ export function LiveTail({ text, reasoning, tools, busy, inRun }: { text: string
         <div className="space-y-2">
           {tools.length > 0 && !inRun?.tools && <Row kind="live-tool" props={{ tools }} data={{ kind: "live-tool", tools }} />}
           {reasoning && !text && !inRun?.reasoning && <Row kind="reasoning" props={{ text: reasoning }} data={{ kind: "reasoning", text: reasoning }} />}
-          {text && <Row kind="stream" props={{ text }} data={{ kind: "stream", text }} />}
+          {text && <Row kind="stream" props={{ text, before: seen.current.before }} data={{ kind: "stream", text }} />}
         </div>
       )}
       {live && <Row kind="thinking-indicator" props={live} data={{ kind: "thinking-indicator", live }} />}
@@ -56,67 +69,26 @@ export function LiveTail({ text, reasoning, tools, busy, inRun }: { text: string
 
 /** The reply as it streams. Finished blocks render once each with the full pipeline; only the open tail re-renders per
  *  flush (re-rendering the whole growing reply every flush was O(N²) and locked the main thread). */
-function StreamRow({ text }: { text: string }) {
+function StreamRow({ text, before = false }: { text: string; /** It was there when the chat came on screen. */ before?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const fade = useRef<WordFade | null>(null);
+  useLayoutEffect(() => {
+    fade.current = new WordFade(ref.current!, before);
+    return () => fade.current?.end();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => fade.current?.see(), [text]);
   return (
-    <div className="prose-chat text-foreground/95" data-el="stream">
+    <div ref={ref} className="prose-chat text-foreground/95" data-el="stream">
       <StreamingMarkdown text={text} components={chatComponents} />
     </div>
   );
 }
 
-// Single-line ticker for live tool calls. Instead of stacking every
-// tool invocation, it shows only the most recent one, cross-fading
-// between entries as they arrive. A small count in the corner makes it
-// clear more than one tool has run in this turn.
-function LiveToolTicker({ tools, inline }: { tools: LiveTool[]; /** On a run's own row, after its count. */ inline?: boolean }) {
-  // Prefer showing a still-running tool over the most-recently-added one.
-  // Otherwise a fast-completing tool added late (e.g. a Read) hides a
-  // slow tool that started first (e.g. a Bash subprocess).
-  const latest = tools.find((t) => !t.result) ?? tools[tools.length - 1];
-  if (!latest) return null;
-  const running = !latest.result;
-  // A subagent call waiting on its children: the background-tasks chip shows them moving, not a bare timer.
-  if (running && latest.name === "subagent") return null;
-  if (inline)
-    return (
-      <span data-el="live-tool" className="flex min-w-0 items-center gap-1.5 opacity-70">
-        <span key={latest.id} className="live-tool-flip min-w-0 truncate" title={toolSummary(latest.input)}>
-          · {latest.name} {toolSummary(latest.input)}
-        </span>
-        {running && latest.startedAt && <ToolElapsed startedAt={latest.startedAt} />}
-      </span>
-    );
-  return (
-    <div className="space-y-1">
-    <div data-el="live-tool" className="flex items-center gap-2 text-[11px] font-mono text-muted-foreground overflow-hidden">
-      <Wrench className={cn("h-3 w-3 shrink-0", running && "animate-pulse")} />
-      <span key={latest.id} className="live-tool-flip flex min-w-0 flex-1 items-center gap-2">
-        <span className="text-foreground/80 shrink-0">{latest.name}</span>
-        <span className="opacity-70 truncate" title={toolSummary(latest.input)}>
-          {toolSummary(latest.input)}
-        </span>
-      </span>
-      {running && latest.startedAt && <ToolElapsed startedAt={latest.startedAt} />}
-      {running && latest.etaSeconds && latest.etaSeconds >= 15 && (
-        <span className="shrink-0 tabular-nums opacity-50" title="Estimated by Haiku">
-          ~{formatEta(latest.etaSeconds)} expected
-        </span>
-      )}
-      {running ? <span className="opacity-40 shrink-0">…</span> : <span className="text-emerald-500 shrink-0">✓</span>}
-    </div>
-    </div>
-  );
-}
-
-function ToolElapsed({ startedAt }: { startedAt: number }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(id);
-  }, []);
-  const s = Math.floor((now - startedAt) / 1000);
-  if (s < 1) return null;
-  return <span className="shrink-0 tabular-nums opacity-50">{s}s</span>;
+/** The turn's tool calls as one line of plain words: the running one, else Thinking. In a run of steps its own row says
+ *  it (./rows.tsx StepsRun); this one is for a chat whose runs are drawn some other way. */
+function LiveToolTicker({ tools }: { tools: LiveTool[] }) {
+  if (!tools.length) return null;
+  return <div className="flex overflow-hidden"><Words text={workingWords(tools)} live el="live-tool" className={LINE} /></div>;
 }
 
 function ReasoningStream({ text }: { text: string }) {
@@ -142,34 +114,40 @@ function ReasoningStream({ text }: { text: string }) {
   );
 }
 
-export function ThinkingIndicator({ liveChars, silent }: { silent?: boolean; activeTool?: string; streaming?: boolean; reasoning?: boolean; liveChars?: number }) {
-  // No raw token count: it said nothing about the work (Carl). The pulse alone says it runs.
-  void liveChars;
-  return (
-    // As tall with the word as without it: the rows above do not move each time a call starts or ends.
-    <div className="flex items-center gap-2 py-1 min-h-[1.9rem] text-foreground/80">
-      <span className="relative inline-flex h-3 w-3 vc-pulse-drift">
-        <span className="absolute inset-0 rounded-full bg-current vc-pulse-ring-a" />
-        <span className="absolute inset-0 rounded-full bg-current vc-pulse-ring-b" />
-        <span className="relative inline-flex h-3 w-3 rounded-full bg-current vc-pulse-core" />
-      </span>
-      {/* Thinking with nothing to show yet: one quiet shimmering word beside the pulse. */}
-      {silent && (
-        <span data-el="live-thinking" data-silent="" className="vc-shimmer text-[13px]">
-          Thinking
-        </span>
-      )}
-    </div>
-  );
+/** How long the reply stands still before the words come back under it. */
+const STILL = 1200;
+
+/** Whether nothing new came for a while (`grown`: how much there is); once it says so, until more comes. */
+function useStill(grown: number, on: boolean): boolean {
+  const [still, setStill] = useState(false);
+  const most = useRef(grown);
+  useEffect(() => {
+    if (!on) {
+      most.current = 0;
+      setStill(false);
+      return;
+    }
+    const more = grown > most.current;
+    most.current = grown;
+    if (more) setStill(false);
+    else if (still) return;
+    const t = setTimeout(() => setStill(true), STILL);
+    return () => clearTimeout(t);
+  }, [grown, on]); // eslint-disable-line react-hooks/exhaustive-deps
+  return still;
 }
 
-function formatEta(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`;
-  const m = Math.round(seconds / 60);
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  const rem = m % 60;
-  return rem === 0 ? `${h}h` : `${h}h${rem}m`;
+/** Thinking, where nothing else says the agent is working. In a place of its own it is a row, as tall as the run of
+ *  steps that takes its place. Under a reply it shows only once the text has stood still, in the
+ *  room the thread keeps at its end, over the fade above the composer: it comes and goes without moving anything. */
+export function ThinkingIndicator({ liveChars = 0, streaming, place = streaming ? "text" : "row" }: Partial<Live>) {
+  const still = useStill(liveChars, place === "text");
+  if (place === "steps" || (place === "text" && !still)) return null;
+  return (
+    <div className={cn("flex w-full overflow-hidden", place === "text" && "absolute z-[1] !mt-2.5")} data-el="live-thinking" {...(streaming ? {} : { "data-silent": "" })}>
+      <Words text="Thinking" live className={LINE} />
+    </div>
+  );
 }
 
 registerBuiltin("live-tool", LiveToolTicker);

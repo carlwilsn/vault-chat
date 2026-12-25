@@ -1,5 +1,5 @@
 import { setCaret, registerEditor } from "./editorState";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import Editor from "@monaco-editor/react";
 import type * as monaco from "monaco-editor";
 import { useStore } from "./store";
@@ -7,16 +7,8 @@ import { reportScroll } from "./scrollTarget";
 import { monacoKeys } from "./shortcuts";
 import { decodeTarget, landLines } from "./viewTarget";
 import { extToMonacoLang } from "./monaco-setup";
-import {
-  InlineEditPrompt,
-  type InlineEditRequest,
-} from "./InlineEditPrompt";
-import type { EditProposal } from "./complete";
-import { proposalRange } from "./plugins/ask/view";
-
-type MonacoInlineEdit = InlineEditRequest & {
-  range: monaco.IRange;
-};
+import { openAsks } from "./openAsks";
+import { CodeSurface } from "./codeReview";
 
 export function MonacoEditor({
   value,
@@ -35,7 +27,9 @@ export function MonacoEditor({
 
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const openInlineRef = useRef<() => void>(() => {});
-  const [inlineEdit, setInlineEdit] = useState<MonacoInlineEdit | null>(null);
+  // Its Ctrl+K box is the file's (src/openAsks.ts); this is what it draws in here.
+  const surfaceRef = useRef<CodeSurface | null>(null);
+  const sitRef = useRef<() => void>(() => {});
 
   // Scroll-to-anchor on "Open anchor" from the Notes panel. Matches
   // "L42" or "L42-L58"; scrolls to the first line and reveals it in
@@ -73,6 +67,7 @@ export function MonacoEditor({
   const valuePathRef = useRef(path);
   const caretPathRef = useRef(path);
   caretPathRef.current = path;
+  useEffect(() => () => void (editorRef.current = null), []);
   useLayoutEffect(() => {
     const samePath = valuePathRef.current === path;
     valuePathRef.current = path;
@@ -117,6 +112,12 @@ export function MonacoEditor({
       const model = editor.getModel();
       setCaret(caretPathRef.current, s.positionLineNumber, s.positionColumn, model ? model.getValueLengthInRange(s) : 0);
     });
+    const surfaceOn = () => {
+      const asked = caretPathRef.current;
+      return (surfaceRef.current = new CodeSurface(monacoNs, editor, () => editorRef.current === editor && caretPathRef.current === asked));
+    };
+    sitRef.current = () => openAsks.sit(caretPathRef.current, surfaceOn);
+    sitRef.current();
     const openInline = () => {
       const model = editor.getModel();
       if (!model) return;
@@ -127,16 +128,9 @@ export function MonacoEditor({
         endLineNumber: 1,
         endColumn: 1,
       };
-      const selectionText = model.getValueInRange(range);
-      const full = model.getValue();
-      const startOffset = model.getOffsetAt({
-        lineNumber: range.startLineNumber,
-        column: range.startColumn,
-      });
-      const endOffset = model.getOffsetAt({
-        lineNumber: range.endLineNumber,
-        column: range.endColumn,
-      });
+      const surface = surfaceOn();
+      const full = surface.text()!;
+      const { from: startOffset, to: endOffset } = surface.selection();
       const before = full.slice(Math.max(0, startOffset - 6000), startOffset);
       const after = full.slice(endOffset, Math.min(full.length, endOffset + 6000));
 
@@ -154,15 +148,7 @@ export function MonacoEditor({
           }
         : { left: rect.left + 40, top: rect.top + 40, bottom: rect.top + 60 };
 
-      setInlineEdit({
-        range,
-        selection: selectionText,
-        before,
-        after,
-        language: ext,
-        doc: { text: full, from: startOffset, to: endOffset },
-        anchor,
-      });
+      openAsks.open(caretPathRef.current, { selection: full.slice(startOffset, endOffset), before, after, language: ext, doc: { text: full, from: startOffset, to: endOffset }, anchor }, surface);
     };
 
     openInlineRef.current = openInline;
@@ -199,32 +185,11 @@ export function MonacoEditor({
     });
   };
 
-  const acceptInlineEdit = (result: string, proposal?: EditProposal) => {
-    const editor = editorRef.current;
-    const model = editor?.getModel();
-    if (!editor || !model || !inlineEdit) return;
-    let range = inlineEdit.range;
-    if (proposal?.from !== undefined && proposal.to !== undefined) {
-      // The box resolved it to a range of the file as the popover opened it: that range, where the text still is.
-      const at = proposalRange(model.getValue(), proposal, { from: 0, to: 0 });
-      if (!at) {
-        setInlineEdit(null);
-        editor.focus();
-        return;
-      }
-      const a = model.getPositionAt(at.from);
-      const b = model.getPositionAt(at.to);
-      range = { startLineNumber: a.lineNumber, startColumn: a.column, endLineNumber: b.lineNumber, endColumn: b.column };
-    }
-    editor.executeEdits("inline-edit", [{ range, text: result, forceMoveMarkers: true }]);
-    setInlineEdit(null);
-    editor.focus();
-  };
-
-  const cancelInlineEdit = () => {
-    setInlineEdit(null);
-    editorRef.current?.focus();
-  };
+  // (After the file's text is in: the editor's own effects run first.)
+  useEffect(() => {
+    if (editorRef.current) sitRef.current();
+    return () => openAsks.leave(surfaceRef.current);
+  }, [path]);
 
   return (
     <>
@@ -259,14 +224,6 @@ export function MonacoEditor({
           automaticLayout: true,
         }}
       />
-      {inlineEdit && (
-        <InlineEditPrompt
-          request={inlineEdit}
-          editable
-          onAccept={acceptInlineEdit}
-          onCancel={cancelInlineEdit}
-        />
-      )}
     </>
   );
 }

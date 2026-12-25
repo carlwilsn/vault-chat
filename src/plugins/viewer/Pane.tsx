@@ -19,7 +19,10 @@ import { EDITOR_CHAIN, ViewerBody, type ViewerProps } from "./builtins";
 import { editable, subscribeViewers, viewerById, viewerChain, viewersVersion } from "../../viewerRegistry";
 import { VAULT_PANE_MIME } from "../../dnd";
 import { InlineEditPrompt, type InlineEditRequest } from "../../InlineEditPrompt";
+import { openAsks } from "../../openAsks";
 import { fileKind } from "../../fileKind";
+import { placeInView, showInView } from "../../modePlace";
+import type { EditorPlace } from "../../LiveEditor";
 import { landMarkdown, reportScroll } from "../../scrollTarget";
 import { decodeTarget } from "../../viewTarget";
 import { findVaultFileByTail, tryOpenLink } from "../../linkNav";
@@ -305,6 +308,17 @@ function FilePane({ paneId }: Props) {
   const lastUserValue = useRef<string>(content);
   const scrollRatioRef = useRef(0);
   const viewScrollRef = useRef<HTMLDivElement | null>(null);
+  // The line on screen when the mode switches (src/modePlace.ts), taken before the old mode's text goes, whoever switches it.
+  const modePlace = useRef<EditorPlace>({ take: null, place: null });
+  const latest = useRef(content);
+  latest.current = content;
+  useEffect(() => {
+    const modeOf = (s: ReturnType<typeof useStore.getState>) => (paneId ? s.panes.find((p) => p.id === paneId)?.mode : s.mode);
+    return useStore.subscribe((s, prev) => {
+      if (modeOf(s) === modeOf(prev)) return;
+      modePlace.current.place = modePlace.current.take ? modePlace.current.take() : placeInView(viewScrollRef.current, latest.current);
+    });
+  }, [paneId]);
   const [inlineAsk, setInlineAsk] = useState<InlineEditRequest | null>(null);
 
   useEffect(() => {
@@ -356,6 +370,12 @@ function FilePane({ paneId }: Props) {
   useLayoutEffect(() => {
     const el = viewScrollRef.current;
     if (!el) return;
+    const place = modePlace.current.place;
+    if (place) {
+      modePlace.current.place = null;
+      showInView(el, content, place);
+      return;
+    }
     const ratio = scrollRatioRef.current;
     if (ratio <= 0) return;
     const max = el.scrollHeight - el.clientHeight;
@@ -703,6 +723,7 @@ function FilePane({ paneId }: Props) {
       components: markdownComponents,
       noteSource,
       scrollRatioRef,
+      modePlace,
       onEditorScrollRatio: (r) => {
         scrollRatioRef.current = r;
         publishTextViewport(file, content, r);
@@ -805,6 +826,7 @@ function FilePane({ paneId }: Props) {
             <button data-offer="app/viewer.closePane"
               onClick={(e) => {
                 e.stopPropagation();
+                openAsks.drop(file);
                 closePane(paneId);
               }}
               className="text-muted-foreground hover:text-foreground transition-colors"
@@ -822,7 +844,6 @@ function FilePane({ paneId }: Props) {
       {inlineAsk && (
         <InlineEditPrompt
           request={inlineAsk}
-          onAccept={() => setInlineAsk(null)}
           onCancel={() => setInlineAsk(null)}
         />
       )}

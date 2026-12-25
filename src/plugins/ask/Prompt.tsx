@@ -1,52 +1,56 @@
 // The Ctrl+K / Ctrl+L box (part `prompt` of app/ask, src/plugins/ask): one input to the agent with Carl's selection, the
-// open file and his cursor as context; it answers, or proposes an edit (ProposeEdit) Accept puts in. Moved here from
-// src/InlineEditPrompt.tsx unchanged; src/InlineEditPrompt.tsx mounts it through the plugin host (its props: the request,
-// editable, onAccept, onCancel), and draws this same component in the app's tree while the records are unknown or the
-// plugin is off. While it is open it registers with ./view.ts (what it shows, what its controls do) for the offers.
+// open file and his cursor as context. A question is answered in the box and changes nothing. An edit (ProposeEdit) shows
+// in the text itself, in place (./surface.ts, drawn by the editor that opened the box); the box, under it, steps through
+// the changes, turns each between Before and After, and accepts what shows. src/InlineEditPrompt.tsx mounts it through
+// the plugin host (its props: the request, the editor's surface, onCancel), and draws this same component in the app's
+// tree while the records are unknown or the plugin is off. While it is open it registers with ./view.ts for the offers.
 // Speed: its text is its own state, so a keystroke redraws only this box (Ctrl+K keystroke-to-paint is timed).
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createPortal } from "react-dom";
-import { Markdown, StreamingMarkdown } from "../../Markdown";
-import { Check, X, Loader2, CornerDownLeft, MessageSquare, StickyNote, Camera } from "lucide-react";
+import { StreamingMarkdown } from "../../Markdown";
+import { Camera, ChevronDown, ChevronUp, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "../../store";
 import { isUnreadableAsText } from "../../fileKind";
-import { fileKind } from "../../fileKind";
 import { cn } from "../../lib/utils";
-import type { NoteAnchor } from "../../notes";
 import { runInline, stripCodeFence, type InlineTurn } from "./request";
 import { askImages } from "./images";
 import type { EditProposal } from "../../complete";
 import { loadVaultNorthStar } from "../../meta";
 import { contextImageFor, fitCapture, flushActivity, recordActivity } from "../../activity";
 import { editSummary } from "../../activityCore";
+import { changesOf, docNow, fitScope, rebase, runEnd, SELECT_FIRST, type Change } from "./review";
+import type { AskSurface } from "./surface";
+import { askChanged, emitAskEvent, nextAskId, registerAskBox, type InlineEditAnchor, type InlineEditRequest } from "./view";
 
-import { askChanged, emitAskEvent, nextAskId, registerAskBox, shownProposal, type InlineEditAnchor, type InlineEditRequest } from "./view";
-
-const POPOVER_WIDTH = 416;
+const POPOVER_WIDTH = 380;
 const MARGIN = 8;
 const MIN_VERTICAL_SPACE = 160;
+/** An answer shows this much before it scrolls. */
+const ANSWER_HEIGHT = 210;
+/** More changes than this: the box docks at the bottom of the note. */
+const DOCK_OVER = 4;
+const ICON = "grid shrink-0 place-items-center rounded hover:bg-accent hover:text-foreground";
 
-/** What the proposal puts in (a range of the file is already fixed when the box resolved it; code fences only wrap an unresolved one). */
-const proposalText = (p: EditProposal): string => (p.from === undefined ? stripCodeFence(p.newText) : p.newText);
-/** The card shows what the proposal adds as it will look: a markdown file's text rendered, code highlighted in a fence. */
-const isMarkdownLang = (lang?: string): boolean => !lang || /^(md|markdown|mdx)$/i.test(lang);
-const renderedProposal = (text: string, lang?: string): string => {
-  if (isMarkdownLang(lang)) return text;
-  const fence = "`".repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map((m) => m.length + 1)));
-  return `${fence}${lang ?? ""}\n${text}\n${fence}`;
-};
+type Placed = { left: number; top?: number; bottom?: number; maxHeight?: number };
 
 export type AskPromptProps = {
   request: InlineEditRequest;
-  /** The open file takes an edit here (an editor): the agent may ProposeEdit, and Accept applies it. */
-  editable?: boolean;
-  onAccept: (result: string, proposal?: EditProposal) => void;
+  /** The editor it was opened in, where an edit shows (none: a PDF, an image, a page, a rendered note: it only answers).
+   *  Gone later: its file is off screen, and the box waits out of sight until it has one again (src/openAsks.ts). */
+  surface?: AskSurface;
   onCancel: () => void;
 };
 
-export function AskPrompt({ request, editable = false, onAccept, onCancel }: AskPromptProps) {
+/** What the arrows, Before and Accept act on: the changes in the text, and the one he is on. */
+type Review = { changes: Change[]; i: number; /** Not drawn now: he is typing in the text, or it is not on screen. */ held?: boolean };
+/** He types in the text: no edit is drawn over it until he has paused this long (ms). */
+const PAUSE = 900;
+/** Where the box is during a review: under change `end`, off by `by` after a Before / After that changed its height. */
+type Spot = { dock: boolean; end: number; by: number };
+
+export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   // The popover belongs to the file and conversation that opened it, not a
   // later viewer/project selection. File context and conversation owner differ.
   const [origin] = useState(() => {
@@ -54,16 +58,23 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
     return { vaultPath: s.vaultPath, currentFile: s.currentFile, convId: s.activeConversationId };
   });
   const { vaultPath, currentFile } = origin;
+  const [{ editable, prose }] = useState({ editable: !!surface, prose: !!surface?.prose });
+  // The editor now: an ask outlives the one it was sent from.
+  const surf = useRef(surface);
+  surf.current = surface;
+  const away = editable && !surface;
   useEffect(() => {
     // The containing editor must survive a viewer-vault switch until this
     // popover closes; unmount cleanup would otherwise stop its native side.
+    if (away) return;
     useStore.setState((s) => ({ inlinePromptCount: s.inlinePromptCount + 1 }));
     return () => { useStore.setState((s) => ({ inlinePromptCount: s.inlinePromptCount - 1 })); };
-  }, []);
+  }, [away]);
+  // Gone (another box opened, its tile closed): nothing it asked for draws in the text any more.
+  useEffect(() => () => abortRef.current?.abort(), []);
   const files = useStore((s) => s.files);
-  const openNoteComposer = useStore((s) => s.openNoteComposer);
-  // The edit the agent proposed (ProposeEdit), waiting for Carl to accept or reject it.
-  const [proposal, setProposal] = useState<EditProposal | null>(null);
+  // The edit the agent proposed, showing in the text until Carl accepts or closes.
+  const [review, setReview] = useState<Review | null>(null);
   const northStarRef = useRef<string>("");
   useEffect(() => {
     let cancelled = false;
@@ -77,6 +88,8 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
   const [prompt, setPrompt] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [result, setResult] = useState("");
+  // Something he must know and cannot see in the edit, said over its buttons.
+  const [tell, setTell] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [priorTurns, setPriorTurns] = useState<InlineTurn[]>([]);
   const [lastPrompt, setLastPrompt] = useState<string | null>(null);
@@ -101,7 +114,7 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
   const editPromptLastCapture = useStore((s) => s.editPromptLastCapture);
   const setEditPromptLastCapture = useStore((s) => s.setEditPromptLastCapture);
   useEffect(() => {
-    if (!editPromptLastCapture) return;
+    if (!editPromptLastCapture || away) return;
     setExtraImages((prev) => [
       ...prev,
       {
@@ -112,7 +125,7 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
     ]);
     setEditPromptLastCapture(null);
     setCapturing(false);
-  }, [editPromptLastCapture, setEditPromptLastCapture]);
+  }, [editPromptLastCapture, setEditPromptLastCapture, away]);
 
   const captureRegion = () => {
     setCapturing(true);
@@ -133,24 +146,16 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
   // The popover's side thread on the box (its first request's id): a
   // refinement or follow-up continues it there, so it carries only what is new.
   const sideRef = useRef<string | null>(null);
+  // The file and what he asked about in it, as the thread was given them.
+  const docRef = useRef(request.doc);
   // Captures this popover already sent with a request (never twice).
   const imagesGivenRef = useRef<string[]>([]);
   // The pictures on screen it already sent, by content (./images.ts).
   const picturesGivenRef = useRef(new Set<string>());
-  // Refs + state for the bottom-edge resize-to-expand handle. The
-  // result area defaults to a ~20-line cap; dragging the handle at the
-  // popup's bottom unfurls it (scroll-style) until either the user
-  // releases or there is no more content to reveal.
   const popupRef = useRef<HTMLDivElement | null>(null);
   const resultRef = useRef<HTMLDivElement | null>(null);
-  const [resultMaxHeight, setResultMaxHeight] = useState<number | null>(null);
-  // When the user starts resizing while the popover is bottom-anchored,
-  // we snapshot its current visual top and switch to top-anchored
-  // positioning. Vertical growth is then unambiguous (popup grows
-  // downward) and the handle tracks the cursor naturally — without
-  // this, a bottom-anchored popup's bottom edge can't move and the
-  // handle would stay glued to the viewport while the cursor drifts.
-  const [pinnedTop, setPinnedTop] = useState<number | null>(null);
+  // Set by the bottom edge: the answer's height.
+  const [answerHeight, setAnswerHeight] = useState<number | null>(null);
 
   useEffect(() => {
     const t = setTimeout(() => inputRef.current?.focus(), 0);
@@ -160,13 +165,9 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
-    el.style.height = "auto";
-    const cs = getComputedStyle(el);
-    const lineHeight = parseFloat(cs.lineHeight) || 20;
-    const padTop = parseFloat(cs.paddingTop) || 0;
-    const padBot = parseFloat(cs.paddingBottom) || 0;
-    const maxH = lineHeight * 6 + padTop + padBot;
-    el.style.height = Math.min(el.scrollHeight, maxH) + "px";
+    // One line to six.
+    el.style.height = "26px";
+    el.style.height = `${Math.min(124, el.scrollHeight)}px`;
   }, [prompt]);
 
   useEffect(() => {
@@ -299,10 +300,11 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
     emitAskEvent("asked", { id: boxId, prompt: currentPrompt });
     setPriorTurns(nextPrior);
     setLastPrompt(currentPrompt);
-    setPrompt("");
     setError(null);
     setResult("");
-    setProposal(null);
+    setTell("");
+    setAnswerHeight(null);
+    undo();
     setStreaming(true);
     const ac = new AbortController();
     abortRef.current = ac;
@@ -312,12 +314,24 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
     const convId = origin.convId;
     // What Carl just did (a capture, a focus) reaches the box before it reads the stream.
     await flushActivity().catch(() => undefined);
-    const sideId = nextPrior.length > 0 ? sideRef.current : null;
-    // The answer streams in where it shows now.
+    // The file changed since he opened the box: asked afresh, on the text as it is (the thread's line numbers are the old ones).
+    const text = surf.current?.text();
+    if (docRef.current && text != null && text !== docRef.current.text) {
+      docRef.current = docNow(docRef.current, text);
+      sideRef.current = null;
+    }
+    const doc = docRef.current;
+    const selection = doc ? doc.text.slice(doc.from, doc.to) : request.selection;
+    const sideId = sideRef.current;
+    // The answer streams in; an edit shows in the text as soon as it is proposed.
+    let shown = 0;
     const onText = (t: string, proposals?: EditProposal[]) => {
       if (ac.signal.aborted) return;
       setResult(t);
-      if (proposals?.length) setProposal(proposals[proposals.length - 1]!);
+      if (proposals && proposals.length !== shown) {
+        shown = proposals.length;
+        land(proposals, currentPrompt);
+      }
     };
     // "This figure", "what I circled": the latest capture itself, when the
     // request is about it and carries no image of its own (one, capped, once
@@ -334,7 +348,7 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
       const attachedFiles = await resolveAttachedFiles(currentPrompt);
       // What he is looking at, unless he pointed at a region himself (a marquee or a capture is the subject).
       if (extraImages.length === 0 && !request.imageDataUrl) {
-        const seen = await askImages({ vault: vaultPath, file: currentFile, doc: request.doc, mentioned: attachedFiles.map((f) => f.path), given: picturesGivenRef.current }).catch(() => []);
+        const seen = await askImages({ vault: vaultPath, file: currentFile, doc, mentioned: attachedFiles.map((f) => f.path), given: picturesGivenRef.current }).catch(() => []);
         if (seen.length) {
           turnImages = [
             ...seen,
@@ -345,9 +359,9 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
       const out = await runInline(
         {
           prompt: currentPrompt,
-          selection: request.selection,
-          before: request.before,
-          after: request.after,
+          selection,
+          before: doc ? doc.text.slice(Math.max(0, doc.from - 6000), doc.from) : request.before,
+          after: doc ? doc.text.slice(doc.to, doc.to + 6000) : request.after,
           language: request.language,
           imageDataUrl: request.imageDataUrl && (await fitCapture(request.imageDataUrl)),
           pdfContext: request.pdfContext,
@@ -357,30 +371,37 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
           extraImages: turnImages,
           northStar: northStarRef.current,
           editable,
-          doc: request.doc,
+          doc,
         },
         { onText, signal: ac.signal, vaultPath },
       );
       if (ac.signal.aborted) return;
       sideRef.current = out.side;
-      setResult(out.text);
-      const prop = out.proposals?.length ? out.proposals[out.proposals.length - 1]! : null;
-      if (prop) setProposal(prop);
-      emitAskEvent("answered", { id: boxId, proposal: !!prop });
-      if (out.text.trim() || prop) {
+      const edits = out.proposals ?? [];
+      const landed = !edits.length || land(edits, currentPrompt);
+      setResult(landed ? out.text : SELECT_FIRST);
+      const prop = landed ? edits : [];
+      setTell(prop.find((p) => p.tell)?.tell ?? "");
+      emitAskEvent("answered", { id: boxId, proposal: !!prop.length });
+      if (out.text.trim() || prop.length) {
         recordActivity(vaultPath, {
           kind: "ask",
           modality: "ctrl-l",
           text: `asked "${currentPrompt}"${request.selection ? ` about "${request.selection.slice(0, 120)}"` : ""}`,
-          detail: `answer: ${out.text}${prop ? `\nproposed edit: ${editSummary(prop.removed ?? request.selection, prop.newText)}` : ""}`,
+          detail: `answer: ${out.text}${prop.map((e) => `\nproposed edit: ${editSummary(e.removed ?? request.selection, e.newText)}`).join("")}`,
           ...activityWhere(),
         });
       }
     } catch (e: any) {
       if (!ac.signal.aborted) setError(e?.message ?? String(e));
     } finally {
-      setStreaming(false);
-      abortRef.current = null;
+      if (abortRef.current === ac) {
+        setStreaming(false);
+        abortRef.current = null;
+      }
+      // What he types next replaces the ask he sees; Enter with it unchanged accepts.
+      const q = inputRef.current;
+      if (q && document.activeElement === q && q.value.trim() === currentPrompt) q.select();
       // extraImages were consumed by this turn; clear so the next
       // turn doesn't double-include them.
       setExtraImages([]);
@@ -397,28 +418,130 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
     return { ...(path ? { path } : {}), ...(where ? { where } : {}), ...(project ? { project } : {}) };
   };
 
+  // The proposals as changes in the text, kept to what he selected. False: nothing left to show.
+  const land = (proposals: EditProposal[], ask: string): boolean => {
+    const doc = docRef.current && { ...docRef.current, ask };
+    if (!editable || !doc) return false;
+    const edits = proposals.flatMap((p) => {
+      const whole = p.from === undefined || p.to === undefined;
+      const fit = fitScope(doc, whole ? { from: doc.from, to: doc.to, newText: stripCodeFence(p.newText) } : { from: p.from!, to: p.to!, newText: p.newText, wider: p.wider });
+      return fit ? [fit] : [];
+    });
+    // Another file is on screen: kept as proposed, drawn when this one is back.
+    const now = surf.current?.text() ?? null;
+    const proposed = changesOf(doc.text, edits, prose);
+    const changes = now === null ? proposed : rebase(proposed, doc.text, now);
+    if (!changes) {
+      setError(MOVED);
+      return true;
+    }
+    if (!changes.length) return false;
+    const was = live.current.review;
+    const kept = changes.map((c) => (was?.changes.some((o) => o.off && o.from === c.from && o.neu === c.neu) ? { ...c, off: true } : c));
+    const fresh = kept.flatMap((c, k) => (was?.changes.some((o) => o.from === c.from && o.neu === c.neu) ? [] : [k]));
+    const r = { changes: kept, i: was?.i ?? 0 };
+    if (now === null || typing()) hold(r, now ?? doc.text);
+    else draw(r, { fresh: drawn.current ? fresh : kept.map((_, k) => k), reveal: !was });
+    return true;
+  };
+
+  const typing = () => (surf.current?.idle() ?? PAUSE) < PAUSE;
+  // Has he seen the changes?
+  const drawn = useRef(false);
+  const again = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(again.current), []);
+  /** The review as it stands on the text `base`, not drawn: his letters go into the text and he sees them. */
+  const hold = (r: Review, base: string) => {
+    baseRef.current = base;
+    surf.current?.clear();
+    flushSync(() => setReview({ ...r, held: true }));
+    clearTimeout(again.current);
+    if (surf.current) again.current = setTimeout(() => live.current.review?.held && follow(), 150);
+  };
+  /** The review on the text as it is now (it changed, he paused, its file is back). */
+  const follow = (reveal = false) => {
+    const { review: r, streaming } = live.current;
+    const now = surf.current?.text() ?? null;
+    if (!r || now === null) return;
+    const changes = rebase(r.changes, baseRef.current, now);
+    if (!changes) {
+      undo();
+      setResult("");
+      if (!streaming) setError(MOVED);
+      return;
+    }
+    if (typing()) return hold({ ...r, changes }, now);
+    // With the keyboard in the text, what he is at stays on screen.
+    draw({ changes, i: r.i }, { fresh: drawn.current ? [] : changes.map((_, k) => k), reveal: reveal || (!drawn.current && surf.current!.idle() === null) });
+  };
+
+  /** Show the review as it now is: in the text, then the box under the change he is on (`stay`: it does not move). */
+  const draw = (r: Review, o: { fresh?: number[]; reveal?: boolean; smooth?: boolean; stay?: boolean } = {}) => {
+    const surface = surf.current!;
+    drawn.current = true;
+    baseRef.current = surface.text() ?? "";
+    const was = o.stay ? surface.at(spot.current.end) : null;
+    surface.show(r.changes, r.i, o.fresh ?? []);
+    flushSync(() => setReview({ ...r, held: false }));
+    if (o.stay) {
+      const now = surface.at(spot.current.end);
+      if (was && now) spot.current.by += was.bottom - now.bottom;
+      return place({ hold: true });
+    }
+    // Under a run of touching changes, as far as they are on screen together, so stepping through them it stays.
+    const h = surface.bounds();
+    const at = r.changes.length > DOCK_OVER ? [] : r.changes.map((_, k) => surface.at(k));
+    const dock = !at.length || at.some((a) => !!a && a.bottom - a.top > h.bottom - h.top - 140);
+    let end = r.i;
+    for (const last = dock ? r.i : runEnd(r.changes, baseRef.current, r.i); end < last && at[end + 1]!.bottom - at[r.i]!.top < 200; ) end++;
+    const same = o.smooth && !dock && !spot.current.dock && end === spot.current.end;
+    if (!same) spot.current = { dock, end, by: 0 };
+    if (o.reveal && !same) surface.reveal(r.i, end, !!o.smooth);
+    place({ slide: o.smooth, hold: same });
+  };
+  const goTo = (i: number) => {
+    const r = live.current.review;
+    if (r) draw({ ...r, i: (i + r.changes.length) % r.changes.length }, { reveal: true, smooth: true });
+  };
+  const flip = () => {
+    const r = live.current.review;
+    if (r) draw({ ...r, changes: r.changes.map((c, k) => (k === r.i ? { ...c, off: !c.off } : c)) }, { fresh: [r.i], stay: true });
+  };
+  const spot = useRef<Spot>({ dock: false, end: 0, by: 0 });
+  /** Take the edit off the text. */
+  const undo = () => {
+    if (!live.current.review) return;
+    clearTimeout(again.current);
+    drawn.current = false;
+    surf.current?.clear();
+    setReview(null);
+  };
+  // The text the changes on screen are on.
+  const baseRef = useRef("");
+
   // A Ctrl+K edit into the shared stream: what was asked, what changed, kept or not.
-  const recordEdit = (outcome: "accepted" | "rejected", text: string) => {
+  const recordEdit = (outcome: "accepted" | "rejected", changes: Change[]) => {
     recordActivity(vaultPath, {
       kind: "edit",
       modality: "ctrl-k",
       text: `"${lastPrompt ?? ""}"`,
-      detail: editSummary(proposal?.removed ?? request.selection, text),
+      detail: changes.map((c) => editSummary(c.old, c.neu)).join("\n"),
       outcome,
       ...activityWhere(),
     });
   };
 
   const accept = () => {
-    if (!proposal || streaming) return;
-    const out = proposalText(proposal);
-    recordEdit("accepted", out);
+    if (!review || review.held || streaming) return;
+    const kept = review.changes.filter((c) => !c.off);
+    recordEdit(kept.length ? "accepted" : "rejected", kept.length ? kept : review.changes);
     emitAskEvent("accepted", { id: boxId });
-    onAccept(out, proposal);
+    surface?.accept();
+    onCancel();
   };
 
   const sendToChat = async () => {
-    if (!result || streaming) return;
+    if (!result || streaming || review) return;
     const store = useStore.getState();
     const turns: { prompt: string; result: string }[] = [
       ...priorTurns,
@@ -501,14 +624,17 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
     }
     if (store.rightCollapsed) store.toggleRight();
     emitAskEvent("sentToChat", { id: boxId });
-    onCancel();
+    // Off towards the chat.
+    popupRef.current?.setAttribute("data-gone", "");
+    setTimeout(onCancel, 280);
   };
 
   const cancel = () => {
     abortRef.current?.abort();
-    if (proposal && !streaming) {
-      recordEdit("rejected", proposalText(proposal));
+    if (review) {
+      recordEdit("rejected", review.changes);
       emitAskEvent("rejected", { id: boxId });
+      surface?.clear();
     }
     onCancel();
   };
@@ -547,174 +673,138 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       e.stopPropagation();
-      if (streaming) return;
-      if (prompt.trim()) submit();
-      else if (proposal) accept();
+      if (streaming || review?.held) return;
+      const same = !prompt.trim() || prompt.trim() === lastPrompt;
+      if (review && same) accept();
+      else if (!result || error || !same) submit(); // data-offer="app/ask.submit"
+      return;
+    }
+    if (review && review.changes.length > 1 && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      goTo(review.i + (e.key === "ArrowUp" ? -1 : 1));
     }
   };
 
-  // Snapshot the current popover state into a note. Carries the
-  // user's ask conversation (if any), their current draft, the
-  // selection as the primary anchor's selection field, and any
-  // marquee image. Agent clarity is preserved in the thread.
-  const saveAsNote = () => {
-    if (!currentFile && !request.selection && !request.imageDataUrl) return;
-    const fk = currentFile ? fileKind(currentFile).kind : "code";
-    const primaryAnchor: NoteAnchor = {
-      source_path: currentFile ?? "",
-      source_kind: (fk === "markdown" || fk === "pdf" || fk === "html" || fk === "image" || fk === "notebook"
-        ? fk
-        : "code") as NoteAnchor["source_kind"],
-      source_anchor: request.sourceAnchor ?? null,
-      source_before: request.before || null,
-      source_after: request.after || null,
-      source_selection: request.selection || null,
-      image_data_url: request.imageDataUrl || null,
-      primary: true,
-    };
-    const anchors: NoteAnchor[] = currentFile ? [primaryAnchor] : [];
-    // Also add every attached @mention as a secondary anchor.
-    for (const m of attachedMentions) {
-      if (m.path === currentFile) continue;
-      anchors.push({
-        source_path: m.path,
-        source_kind: (fileKind(m.path).kind === "markdown" || fileKind(m.path).kind === "pdf" || fileKind(m.path).kind === "html" || fileKind(m.path).kind === "image" || fileKind(m.path).kind === "notebook"
-          ? fileKind(m.path).kind
-          : "code") as NoteAnchor["source_kind"],
-        source_anchor: null,
-        primary: false,
-      });
+  // Where the box is: under what he asked about or the change he is on, following it as the text scrolls, until he drags
+  // it (its place wins until it closes). Set on the element, so following is not a redraw.
+  const placed = useRef<Placed>(computePlacement(request.anchor));
+  const dragged = useRef(false);
+  const put = (p: Placed) => {
+    placed.current = p;
+    const s = popupRef.current?.style;
+    if (!s) return;
+    s.left = `${p.left}px`;
+    s.top = p.top === undefined ? "auto" : `${p.top}px`;
+    s.bottom = p.bottom === undefined ? "auto" : `${p.bottom}px`;
+    s.maxHeight = p.maxHeight === undefined ? "none" : `${p.maxHeight}px`;
+  };
+  const place = (o: { slide?: boolean; hold?: boolean } = {}) => {
+    const el = popupRef.current;
+    const surface = surf.current;
+    if (!el || (editable && !surface) || dragged.current) return;
+    el.toggleAttribute("data-slide", !!o.slide);
+    const r = live.current.review;
+    if (!surface) return put(computePlacement(request.anchor));
+    const b = surface.bounds();
+    if (r?.held) return;
+    if (!r) {
+      const a = surface.anchor();
+      return put(a ? besideText(a, b) : computePlacement(request.anchor));
     }
-    // Reconstruct turns from priorTurns (pairs of prompt/result) plus
-    // the current exchange if present.
-    const turns: { role: "user" | "assistant"; content: string }[] = [];
-    for (const t of priorTurns) {
-      turns.push({ role: "user", content: t.prompt });
-      turns.push({ role: "assistant", content: t.result });
-    }
-    if (lastPrompt !== null && result) {
-      turns.push({ role: "user", content: lastPrompt });
-      turns.push({ role: "assistant", content: result });
-    }
-    emitAskEvent("savedAsNote", { id: boxId });
-    openNoteComposer({
-      initialDraft: prompt,
-      initialAnchors: anchors,
-      initialTurns: turns,
+    if (spot.current.dock) return put({ left: (b.left + b.right - el.offsetWidth) / 2, bottom: window.innerHeight - b.bottom + 16 });
+    const at = surface.at(spot.current.end);
+    if (!at) return;
+    // Scrolled away: it waits at the note's edge.
+    put({
+      left: o.hold ? placed.current.left : Math.max(b.left + 10, Math.min(at.left - 14, b.right - el.offsetWidth - 10)),
+      top: Math.max(b.top + 8, Math.min(at.bottom + spot.current.by + 8, b.bottom - el.offsetHeight - 8)),
     });
   };
 
-  // Pick side (below vs above) based on where there's more room, and cap
-  // max-height to the viewport so very long streamed output stays scrollable
-  // inside the popover instead of overflowing the screen.
-  const [placement, setPlacement] = useState<{
-    left: number;
-    top?: number;
-    bottom?: number;
-    maxHeight: number;
-  }>(() => computePlacement(request.anchor));
-  // Drag offset applied on top of the computed placement. Once the user
-  // has dragged, stop re-applying placement from anchor changes or
-  // window resize — the user's manual position wins.
-  const [drag, setDrag] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const dragged = useRef(false);
-
+  const left = useRef(false);
   useLayoutEffect(() => {
-    if (dragged.current) return;
-    setPlacement(computePlacement(request.anchor));
-    // A new anchor invalidates any user-driven resize — the popover is
-    // about to be repositioned, and a leftover pinnedTop would freeze
-    // it at the previous location.
-    setResultMaxHeight(null);
-    setPinnedTop(null);
-  }, [request.anchor.left, request.anchor.top, request.anchor.bottom, request.anchor.right, request.anchor.dirX, request.anchor.dirY]);
+    if (away) {
+      left.current = true;
+      const l = live.current;
+      clearTimeout(again.current);
+      if (l.review) setReview({ ...l.review, held: true });
+      // Nothing in it: nothing to keep.
+      else if (!l.streaming && !l.prompt.trim() && !l.result) cancelRef.current();
+      return;
+    }
+    if (!surface) {
+      place();
+      const again = () => place();
+      window.addEventListener("resize", again);
+      return () => window.removeEventListener("resize", again);
+    }
+    const off = surface.open({
+      moved: () => place({ hold: true }),
+      pick: (i) => goTo(i),
+      // A click back into the text puts the box away, but never takes an ask on its way or words he has not sent.
+      press: () => {
+        const { streaming, prompt, lastPrompt } = live.current;
+        if (!streaming && (!prompt.trim() || prompt.trim() === lastPrompt)) cancelRef.current();
+      },
+      changed: () => follow(),
+    }, docRef.current ? docNow(docRef.current, surface.text() ?? docRef.current.text) : { from: 0, to: 0 });
+    place();
+    if (!left.current) return off;
+    // Its file is back: the edit as he left it, and the keyboard in the box, unless it is somewhere he types.
+    left.current = false;
+    queueMicrotask(() => {
+      if (surf.current !== surface) return;
+      follow(true);
+      if (!(document.activeElement as HTMLElement | null)?.matches("input, textarea, [contenteditable=true]")) inputRef.current?.focus({ preventScroll: true });
+    });
+    return off;
+  }, [surface, request.anchor.left, request.anchor.top, request.anchor.bottom, request.anchor.right, request.anchor.dirX, request.anchor.dirY]);
 
-  useEffect(() => {
-    const onResize = () => {
-      if (dragged.current) return;
-      setPlacement(computePlacement(request.anchor));
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [request.anchor.left, request.anchor.top, request.anchor.bottom, request.anchor.right, request.anchor.dirX, request.anchor.dirY]);
+  // Its last row came in (the changes' controls after the dots): room for it.
+  useLayoutEffect(() => {
+    if (!review || review.held || streaming) return;
+    if (surface?.idle() === null) surface.reveal(review.i, spot.current.end, true);
+    place({ hold: true });
+  }, [streaming, review?.held]);
 
-  const [dragging, setDragging] = useState(false);
-
-  // Begin a drag from anywhere on the popup that isn't an interactive
-  // control. A 6px threshold lets short clicks pass through as normal
-  // text selection / link clicks inside the rendered result; once the
-  // pointer has moved past that, we take over, clear any selection that
-  // started, and move the popup.
-  const onDragPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  // Drag it from anywhere but its buttons: a 6px threshold lets clicks and double-clicks through; from the text field
+  // only a pull up or down, so selecting what he typed still works. Its bottom edge pulls a long answer open.
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const t = e.target as HTMLElement;
-    if (t.closest("textarea, input, button, a")) return;
-    if (e.button !== 0) return;
-    const originX = e.clientX;
-    const originY = e.clientY;
-    const startX = e.clientX - drag.x;
-    const startY = e.clientY - drag.y;
-    let active = false;
+    const el = popupRef.current;
+    if (e.button !== 0 || !el || t.closest("button, a")) return;
+    const typing = t === inputRef.current;
+    const out = resultRef.current;
+    const grip = !!t.closest("[data-el=ask-grip]") && !!out;
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    const b = el.getBoundingClientRect();
+    const h0 = out?.clientHeight ?? 0;
+    let on = false;
     const onMove = (ev: PointerEvent) => {
-      if (!active) {
-        const dx = ev.clientX - originX;
-        const dy = ev.clientY - originY;
-        if (dx * dx + dy * dy < 36) return; // 6px threshold
-        active = true;
-        setDragging(true);
-        // Cancel any in-progress text selection that the initial
-        // mousedown may have started.
-        window.getSelection()?.removeAllRanges();
+      const X = ev.clientX - x0;
+      const Y = ev.clientY - y0;
+      if (!on) {
+        if (grip ? Math.abs(Y) < 2 : typing ? Math.abs(Y) < 16 || inputRef.current!.offsetHeight > 30 : X * X + Y * Y < 36) return;
+        on = true;
+        el.removeAttribute("data-slide");
+        if (!grip) el.setAttribute("data-drag", "");
+        // From its top left from here on; pulled open above the text, it stays where it is.
+        if (!grip || placed.current.top === undefined) dragged.current = true;
+        put({ left: b.left, top: b.top });
       }
       ev.preventDefault();
-      setDrag({ x: ev.clientX - startX, y: ev.clientY - startY });
-      dragged.current = true;
+      window.getSelection()?.removeAllRanges();
+      if (grip) setAnswerHeight(Math.max(60, Math.min(h0 + Y, out!.scrollHeight, h0 + (surface?.bounds().bottom ?? window.innerHeight) - b.bottom - 8)));
+      else put({ left: Math.max(64 - b.width, Math.min(b.left + X, window.innerWidth - 60)), top: Math.max(4, Math.min(b.top + Y, window.innerHeight - 40)) });
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
-      setDragging(false);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  };
-
-  // Bottom-edge resize. Stop propagation so the popup-level move drag
-  // doesn't also fire, then capture pointer move/up on window for fast
-  // drags that fling the cursor outside the handle. Two caps on growth:
-  // the result area's natural scrollHeight (so dragging into empty
-  // space does nothing — the "no more text to show" stop), and the
-  // viewport's remaining vertical room (so the popup never slides off
-  // the bottom of the screen).
-  const onResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const popup = popupRef.current;
-    const result = resultRef.current;
-    if (!popup || !result) return;
-    const popupRect = popup.getBoundingClientRect();
-    setPinnedTop(popupRect.top - drag.y);
-    dragged.current = true;
-    const startY = e.clientY;
-    const startHeight = result.getBoundingClientRect().height;
-
-    const onMove = (ev: PointerEvent) => {
-      const r = resultRef.current;
-      const p = popupRef.current;
-      if (!r || !p) return;
-      ev.preventDefault();
-      const delta = ev.clientY - startY;
-      const desired = startHeight + delta;
-      const contentCap = r.scrollHeight;
-      const pRect = p.getBoundingClientRect();
-      const otherHeight = pRect.height - r.getBoundingClientRect().height;
-      const viewportCap = window.innerHeight - pRect.top - otherHeight - 8;
-      const cap = Math.min(contentCap, viewportCap);
-      setResultMaxHeight(Math.max(60, Math.min(desired, cap)));
-    };
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
+      el.removeAttribute("data-drag");
+      if (on) askChanged();
+      // The keyboard stays in the box, unless he selected words of the answer.
+      if (window.getSelection()?.isCollapsed !== false) inputRef.current?.focus({ preventScroll: true });
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -722,12 +812,14 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
 
   // The box on screen, for app/ask's offers (./view.ts): what it shows and its controls, the newest of each.
   const [boxId] = useState(nextAskId);
-  const live = useRef({ prompt, streaming, result, error, proposal, priorTurns, lastPrompt, extraImages, submit, accept, cancel, sendToChat, saveAsNote, setPrompt, attachedMentions, capturing, drag, placement, pinnedTop, resultMaxHeight, captureRegion, removeExtraImage });
-  live.current = { prompt, streaming, result, error, proposal, priorTurns, lastPrompt, extraImages, submit, accept, cancel, sendToChat, saveAsNote, setPrompt, attachedMentions, capturing, drag, placement, pinnedTop, resultMaxHeight, captureRegion, removeExtraImage };
+  const live = useRef({ prompt, streaming, result, tell, error, review, priorTurns, lastPrompt, extraImages, submit, accept, cancel, sendToChat, setPrompt, attachedMentions, capturing, answerHeight, captureRegion, removeExtraImage });
+  live.current = { prompt, streaming, result, tell, error, review, priorTurns, lastPrompt, extraImages, submit, accept, cancel, sendToChat, setPrompt, attachedMentions, capturing, answerHeight, captureRegion, removeExtraImage };
+  const cancelRef = useRef(cancel);
+  cancelRef.current = cancel;
   useEffect(() => askChanged());
   useEffect(
     () =>
-      registerAskBox(boxId, {
+      away ? undefined : registerAskBox(boxId, {
         read: () => {
           const l = live.current;
           const f = origin.currentFile;
@@ -742,14 +834,16 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
             asked: l.lastPrompt,
             answer: l.result,
             streaming: l.streaming,
+            tell: l.review ? l.tell : "",
             error: l.error,
-            proposal: shownProposal(l.proposal, request.selection),
+            changes: (l.review?.changes ?? []).map((c) => ({ before: c.old, after: c.neu, showing: c.off ? ("before" as const) : ("after" as const) })),
+            change: l.review?.i ?? null,
             turns: l.priorTurns.length + (l.lastPrompt !== null ? 1 : 0),
             images: l.extraImages.length + (request.imageDataUrl ? 1 : 0),
             references: l.attachedMentions.map((m) => ({ name: m.name, path: m.rel })),
             captured: l.extraImages.map((i) => ({ source: i.sourcePath ?? null, anchor: i.sourceAnchor ?? null })),
             capturing: l.capturing,
-            position: { moved: dragged.current, left: Math.round(l.placement.left + l.drag.x), top: l.pinnedTop !== null ? Math.round(l.pinnedTop + l.drag.y) : l.placement.top !== undefined ? Math.round(l.placement.top + l.drag.y) : null, answerHeight: l.resultMaxHeight },
+            position: { moved: dragged.current, left: Math.round(placed.current.left), top: Math.round(popupRef.current?.getBoundingClientRect().top ?? 0), answerHeight: l.answerHeight },
           };
         },
         more: {
@@ -769,16 +863,14 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
           capture: () => live.current.captureRegion(),
           removeImage: (a) => live.current.removeExtraImage(Number(a.index)),
           move: (a) => {
+            const b = popupRef.current!.getBoundingClientRect();
             dragged.current = true;
-            setDrag((d) => ({ x: d.x + Number(a.dx ?? 0), y: d.y + Number(a.dy ?? 0) }));
+            put({ left: b.left + Number(a.dx ?? 0), top: b.top + Number(a.dy ?? 0) });
+            askChanged();
           },
           resize: (a) => {
             const r = resultRef.current;
-            const p = popupRef.current;
-            if (p) setPinnedTop((t) => t ?? p.getBoundingClientRect().top - live.current.drag.y);
-            dragged.current = true;
-            const cap = r ? Math.min(r.scrollHeight, window.innerHeight - 80) : 600;
-            setResultMaxHeight(Math.max(60, Math.min(Number(a.height), cap)));
+            setAnswerHeight(Math.max(60, Math.min(Number(a.height), r ? Math.min(r.scrollHeight, window.innerHeight - 80) : 600)));
           },
         },
         type: (text) => flushSync(() => live.current.setPrompt(text)),
@@ -789,55 +881,53 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
           return live.current.submit();
         },
         accept: () => {
-          if (!live.current.proposal) return false;
+          if (!live.current.review || live.current.review.held || live.current.streaming) return false;
           live.current.accept();
           return true;
         },
+        goTo: (i) => {
+          if (!live.current.review?.changes[i]) throw new Error(`no change ${i} (open: changes)`);
+          goTo(i);
+        },
+        flip: () => {
+          if (!live.current.review) throw new Error("no edit is showing");
+          flip();
+        },
         close: () => live.current.cancel(),
         sendToChat: () => {
-          if (!live.current.result || live.current.streaming) throw new Error("no finished answer to send to the chat");
+          if (!live.current.result || live.current.streaming || live.current.review) throw new Error("no finished answer to send to the chat");
           return live.current.sendToChat();
         },
-        saveAsNote: () => live.current.saveAsNote(),
         focus: () => inputRef.current?.focus(),
       }),
-    [boxId],
+    [boxId, away],
   );
 
+  const asked = prompt.trim() === lastPrompt;
+  const answered = !!result && !streaming && !review && !error && result !== SELECT_FIRST;
+  const first = placed.current;
   return createPortal(
     <div
       ref={popupRef}
       data-over-web
-      className="fixed z-50 w-[416px] max-w-[90vw] rounded-md border border-border bg-card shadow-xl flex flex-col"
+      data-el="ask-box"
+      className="vc-ask fixed z-50 flex w-[380px] max-w-[calc(100vw-20px)] flex-col rounded-[11px] bg-popover text-[13px] leading-[1.45] text-foreground"
       style={{
-        left: placement.left + drag.x,
-        top:
-          pinnedTop != null
-            ? pinnedTop + drag.y
-            : placement.top != null
-              ? placement.top + drag.y
-              : undefined,
-        bottom:
-          pinnedTop != null
-            ? undefined
-            : placement.bottom != null
-              ? placement.bottom - drag.y
-              : undefined,
-        maxHeight:
-          pinnedTop != null
-            ? `calc(100vh - ${pinnedTop + drag.y + 8}px)`
-            : placement.maxHeight,
-        userSelect: dragging ? "none" : undefined,
-        WebkitUserSelect: dragging ? "none" : undefined,
-        cursor: dragging ? "grabbing" : undefined,
-        // Hide while the user is drawing a marquee; state stays
-        // mounted so prompt / prior turns / result survive.
-        visibility: capturing ? "hidden" : undefined,
-        pointerEvents: capturing ? "none" : undefined,
+        left: first.left,
+        top: first.top ?? "auto",
+        bottom: first.bottom ?? "auto",
+        maxHeight: first.maxHeight ?? "none",
+        // Hidden while he draws a marquee, or while its file is not on screen; what is in it stays.
+        visibility: capturing || away ? "hidden" : undefined,
+        pointerEvents: capturing || away ? "none" : undefined,
       }}
       onKeyDown={onKeyDown}
-      onMouseDown={(e) => e.stopPropagation()}
-      onPointerDown={onDragPointerDown}
+      onMouseDown={(e) => {
+        e.stopPropagation();
+        // A press on the box's own buttons and edges leaves the keyboard in its text field.
+        if (!(e.target as HTMLElement).closest("textarea, [data-el=ask-answer]")) e.preventDefault();
+      }}
+      onPointerDown={onPointerDown}
     >
       {fileMention && matchedFiles.length > 0 && (
         <div className="max-h-[180px] overflow-auto border-b border-border/60">
@@ -864,84 +954,34 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
           ))}
         </div>
       )}
-      <div className="flex items-start gap-1 p-2 shrink-0">
+      <div className="flex shrink-0 items-start gap-1 p-2 pl-3">
         <textarea data-offer="app/ask.type"
           data-perf-target="ctrl-k"
+          data-asked={!streaming && (review || result || error) && asked ? (review ? "edit" : "answer") : undefined}
           ref={inputRef}
           rows={1}
+          spellCheck={false}
           value={prompt}
           onChange={(e) => onPromptChange(e.target.value)}
-          placeholder={
-            proposal
-              ? "Refine, or Enter to accept…"
-              : result
-                ? "Follow-up…"
-                : request.selection
-                  ? "Ask or tell it what to do with the selection…"
-                  : "Ask, or tell it what to do here…"
-          }
-          disabled={streaming}
-          className="flex-1 min-w-0 resize-none overflow-y-auto bg-transparent p-1 text-[13px] text-foreground outline-none placeholder:text-muted-foreground/60"
+          placeholder="Ask or change…"
+          className="block h-[26px] max-h-[124px] min-w-0 flex-1 resize-none bg-transparent px-0 py-1 text-[13px] leading-[1.5] text-foreground outline-none placeholder:text-muted-foreground/60"
         />
-        {!streaming && prompt.trim() && (
-          <button data-offer="app/ask.submit"
-            onClick={submit}
-            className="h-6 w-6 flex items-center justify-center rounded text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-            title={result ? "Send refinement (Enter)" : "Submit (Enter)"}
-          >
-            <CornerDownLeft className="h-3 w-3" />
+        {!streaming && (request.language === "pdf" || request.language === "html" || request.language === "image") && (
+          <button data-offer="app/ask.capture" onClick={captureRegion} className={cn(ICON, "mt-[3px] h-6 w-6 text-muted-foreground/70")} aria-label="Capture region">
+            <Camera className="h-3 w-3" />
           </button>
         )}
-        {!streaming && !prompt.trim() && proposal && (
-          <button data-offer="app/ask.accept"
-            onClick={accept}
-            className="h-6 px-2 flex items-center gap-1 rounded bg-primary/90 text-[11px] text-primary-foreground hover:bg-primary"
-            title="Accept (Enter)"
-          >
-            <Check className="h-3 w-3" />
-            accept
+        {answered && asked && (
+          <button data-offer="app/ask.sendToChat" onClick={() => void sendToChat()} className="mt-[3px] h-6 shrink-0 rounded-[5px] px-2 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground">
+            Continue in chat
           </button>
         )}
-        {!streaming && result && (
-          <button data-offer="app/ask.sendToChat"
-            onClick={sendToChat}
-            className="h-6 w-6 flex items-center justify-center rounded text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-            title="Send conversation to chat panel"
-          >
-            <MessageSquare className="h-3 w-3" />
-          </button>
-        )}
-        {!streaming && (
-          <button data-offer="app/ask.saveAsNote"
-            onClick={saveAsNote}
-            className="h-6 w-6 flex items-center justify-center rounded text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-            title="Save as note — keeps selection, conversation, and source anchor"
-          >
-            <StickyNote className="h-3 w-3" />
-          </button>
-        )}
-        {!streaming &&
-          (request.language === "pdf" ||
-            request.language === "html" ||
-            request.language === "image") && (
-            <button data-offer="app/ask.capture"
-              onClick={captureRegion}
-              className="h-6 w-6 flex items-center justify-center rounded text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-              title="Capture region — hides this popup, draw a marquee, then resume with the image attached"
-            >
-              <Camera className="h-3 w-3" />
-            </button>
-          )}
-        <button data-offer="app/ask.close"
-          onClick={cancel}
-          className="h-6 w-6 flex items-center justify-center rounded text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-          title={streaming ? "Stop (Esc)" : "Close (Esc)"}
-        >
+        <button data-offer="app/ask.close" onClick={cancel} className={cn(ICON, "mt-[3px] h-6 w-6 text-muted-foreground/70")} aria-label="Close">
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
       {extraImages.length > 0 && (
-        <div className="flex flex-wrap gap-2 px-3 pb-2 border-t border-border/40 pt-2">
+        <div className="flex shrink-0 flex-wrap gap-2 px-3 pb-2">
           {extraImages.map((img, i) => {
             const name = img.sourcePath?.split("/").pop();
             return (
@@ -969,80 +1009,36 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
           })}
         </div>
       )}
-      {(streaming || result || proposal || error) && (
-        <div
-          ref={resultRef}
-          data-el="ask-answer"
-          data-state={error ? "error" : streaming ? "streaming" : "done"}
-          className="prose-chat min-h-0 overflow-auto border-t border-border/60 px-3 py-2 text-foreground/90"
-          style={{
-            maxHeight:
-              resultMaxHeight != null
-                ? `${resultMaxHeight}px`
-                : "calc(20 * 1lh + 1rem)",
-          }}
-        >
-          {error ? (
-            <span className="text-destructive">{error}</span>
-          ) : (
-            <>
-              {streaming && !result && (
-                <div className="flex items-center gap-2 text-muted-foreground">
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  <span>Thinking…</span>
-                </div>
-              )}
-              {result && (
-                <StreamingMarkdown text={result} />
-              )}
-              {proposal && (
-                <div className="mt-2 rounded border border-border/60" data-testid="proposed-edit">
-                  <div className="border-b border-border/60 px-2 py-0.5 text-[10.5px] text-muted-foreground">
-                    {proposal.kind === "insert" ? "Proposed insert" : proposal.kind === "delete" ? "Proposed delete" : "Proposed edit"}{proposal.note ? ` · ${proposal.note}` : ""} · Enter accepts, Esc rejects
-                  </div>
-                  {proposal.newText === "" ? (
-                    (proposal.removed ?? request.selection) && (
-                      <pre data-testid="proposed-removed" className="m-0 max-h-[160px] overflow-auto whitespace-pre-wrap bg-destructive/10 px-2 py-1 text-[12px] text-foreground/70 line-through">{proposal.removed ?? request.selection}</pre>
-                    )
-                  ) : (
-                    <div data-testid="proposed-added" className="max-h-[240px] overflow-auto px-2 py-1">
-                      <Markdown source={renderedProposal(proposalText(proposal), request.language)} profile={isMarkdownLang(request.language) ? "note" : "chat"} />
-                    </div>
-                  )}
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      )}
-      <div className="flex items-center justify-between border-t border-border/60 px-3 py-1 text-[10.5px] text-muted-foreground shrink-0">
-        <div className="flex items-center gap-1">
-          <span className="opacity-50">
-            {request.selection
-              ? `${request.selection.length} char selection`
-              : editable
-                ? "cursor"
-                : "no selection"}
-          </span>
-          {priorTurns.length > 0 && (
-            <span className="ml-1 opacity-50">
-              · {priorTurns.length} prior {priorTurns.length === 1 ? "turn" : "turns"}
-            </span>
-          )}
-        </div>
-        <span className="opacity-70">
-          On the box · Enter · Esc
-        </span>
-      </div>
-      {(streaming || result || error) && (
-        <div
-          className="h-1.5 cursor-ns-resize flex items-center justify-center group shrink-0"
-          onPointerDown={onResizePointerDown}
-          title="Drag to expand"
-        >
-          <div className="h-px w-12 bg-border/40 group-hover:bg-primary/60 transition-colors" />
-        </div>
-      )}
+      {error ? (
+        <div data-el="ask-answer" data-state="error" className="px-3 pb-2 text-destructive">{error}</div>
+      ) : (streaming && (review || !result)) || review?.held ? (
+        <div className="vc-think flex shrink-0 gap-1 px-3 pb-3" data-el="ask-thinking"><i /><i /><i /></div>
+      ) : review ? (
+        <>
+          {tell && <div data-el="ask-tell" className="vc-tell mx-3 mb-1.5 shrink-0 rounded px-1.5 py-0.5 text-[11px]">{tell}</div>}
+          <div className="flex shrink-0 items-center gap-1 pb-2 pl-2 pr-2 text-[11px] text-muted-foreground" data-el="ask-review">
+            {review.changes.length > 1 && (
+              <div className="flex items-center gap-px tabular-nums">
+                <button data-offer="app/ask.goTo" onClick={() => goTo(review.i - 1)} className={cn(ICON, "h-6 w-5")} aria-label="Previous">
+                  <ChevronUp className="h-3.5 w-3.5" />
+                </button>
+                <button data-offer="app/ask.goTo" onClick={() => goTo(review.i + 1)} className={cn(ICON, "h-6 w-5")} aria-label="Next">
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
+                <span className="pl-1">{review.i + 1} of {review.changes.length}</span>
+              </div>
+            )}
+            <button data-offer="app/ask.flip" onClick={flip} className="ml-auto h-6 w-[48px] rounded-[5px] hover:bg-accent hover:text-foreground">
+              {review.changes[review.i]!.off ? "After" : "Before"}
+            </button>
+            <button data-offer="app/ask.accept" onClick={accept} className="h-6 rounded-[5px] bg-foreground px-2 text-background hover:opacity-90">
+              Accept
+            </button>
+          </div>
+        </>
+      ) : result ? (
+        <Answer text={result} streaming={streaming} height={answerHeight} boxRef={resultRef} />
+      ) : null}
     </div>,
     document.body,
   );
@@ -1086,7 +1082,62 @@ function buildHiddenFilePreamble(
   return parts.join("\n\n");
 }
 
-function computePlacement(anchor: InlineEditAnchor) {
+const MOVED = "The text changed while this was open. Ask again.";
+
+/** The answer: it scrolls past ANSWER_HEIGHT, with a thin bar while it does and a fade where there is more below; its
+ *  bottom edge pulls it open. */
+const Answer = memo(function Answer({ text, streaming, height, boxRef }: { text: string; streaming: boolean; height: number | null; boxRef: React.RefObject<HTMLDivElement | null> }) {
+  const thumb = useRef<HTMLElement | null>(null);
+  const [long, setLong] = useState(false);
+  const idle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const bar = () => {
+    const o = boxRef.current;
+    if (!o) return;
+    const more = o.scrollHeight - o.clientHeight;
+    o.toggleAttribute("data-more", more - o.scrollTop > 2);
+    if (more > 2 && thumb.current) thumb.current.style.top = `${(o.scrollTop / more) * (o.clientHeight - 26)}px`;
+    setLong(o.scrollHeight > ANSWER_HEIGHT);
+  };
+  useLayoutEffect(bar, [text, height]);
+  useEffect(() => () => clearTimeout(idle.current), []);
+  return (
+    <>
+      <div className="relative flex min-h-0 flex-col">
+        <div
+          ref={boxRef}
+          data-el="ask-answer"
+          data-state={streaming ? "streaming" : "done"}
+          onScroll={() => {
+            bar();
+            const t = thumb.current;
+            if (!t) return;
+            t.style.opacity = "1";
+            clearTimeout(idle.current);
+            idle.current = setTimeout(() => (t.style.opacity = "0"), 700);
+          }}
+          className="vc-answer prose-chat mx-3 mb-2 min-h-0 overflow-auto"
+          style={height === null ? { maxHeight: ANSWER_HEIGHT } : { height }}
+        >
+          <StreamingMarkdown text={text} />
+        </div>
+        <i ref={thumb} className="vc-thumb" />
+      </div>
+      {long && <div data-el="ask-grip" className="vc-grip" />}
+    </>
+  );
+});
+
+/** Under his selection (its left edge, over the words), above it when there is no room, else at the bottom of the note. */
+function besideText(a: InlineEditAnchor, b: { left: number; top: number; right: number; bottom: number }): Placed {
+  const left = Math.max(b.left + 10, Math.min(a.left - 14, b.right - POPOVER_WIDTH - 10));
+  const under = Math.max(a.bottom, b.top);
+  const over = Math.min(a.top, b.bottom);
+  if (b.bottom - under >= MIN_VERTICAL_SPACE) return { left, top: under + 8, maxHeight: Math.max(MIN_VERTICAL_SPACE, b.bottom - under - 16) };
+  if (over - b.top >= MIN_VERTICAL_SPACE) return { left, bottom: window.innerHeight - over + 8, maxHeight: over - b.top - 16 };
+  return { left, bottom: window.innerHeight - b.bottom + 16, maxHeight: b.bottom - b.top - 32 };
+}
+
+function computePlacement(anchor: InlineEditAnchor): Placed {
   const vw = typeof window !== "undefined" ? window.innerWidth : 1400;
   const vh = typeof window !== "undefined" ? window.innerHeight : 900;
   const gap = 6;

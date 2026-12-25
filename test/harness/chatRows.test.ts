@@ -70,7 +70,7 @@ test("every message has a kind, and each kind is drawn by the app's own renderer
   assert.match(out, /data-message-id="a1"/);
   assert.match(out, /data-row="4"/);
   assert.match(out, /data-el="tool-calls"/);
-  assert.match(out, /2 tool calls/);
+  assert.match(out, />2 steps</);
   assert.match(out, /text-primary">Bash</);
 });
 

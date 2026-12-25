@@ -432,7 +432,6 @@ export function ImageView({ path, rev = 0 }: { path: string; rev?: number }) {
       {inlineAsk && (
         <InlineEditPrompt
           request={inlineAsk}
-          onAccept={() => setInlineAsk(null)}
           onCancel={() => setInlineAsk(null)}
         />
       )}

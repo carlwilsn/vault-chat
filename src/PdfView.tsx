@@ -1199,7 +1199,6 @@ export function PdfView({
       {inlineAsk && (
         <InlineEditPrompt
           request={inlineAsk}
-          onAccept={() => setInlineAsk(null)}
           onCancel={() => setInlineAsk(null)}
         />
       )}

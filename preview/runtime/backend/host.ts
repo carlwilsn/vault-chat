@@ -3,6 +3,8 @@
 // the key store (fake values only), the shell (scripted outputs) and the
 // Tauri plugins (updater, dialog, opener, window, app).
 import { report } from "../overlay";
+import { resolveProposal, type EditDoc } from "../../../server/engine/proposeEdit";
+import type { EditProposal } from "../../../src/complete";
 import * as fs from "../shims/memfs";
 import { gitDirty } from "./memgit";
 import { MemoryBox } from "../../../src/convlog/memoryBox";
@@ -31,7 +33,7 @@ async function realBox(url: string, method: string, body?: string): Promise<{ st
 }
 
 /** The box's side threads (server/engine/pi/side.ts): Ctrl+K / Ctrl+L and the one-shots, answered by the scenario's scripts. */
-type PreviewSide = { sys: string; text: string; v: number; done: boolean; error: string | null; wait: Promise<void> };
+type PreviewSide = { proposals?: EditProposal[]; sys: string; text: string; v: number; done: boolean; error: string | null; wait: Promise<void> };
 const sides = new Map<string, PreviewSide>();
 
 /** The fake box's plugin records (server/pluginState.ts): one log of plugin.* signals, folded the box's way. */
@@ -587,8 +589,9 @@ export const hostCommands: Record<string, (a: Record<string, any>) => unknown> =
     if (sideM) {
       const st = sides.get(decodeURIComponent(sideM[1]!));
       if (!st) return { status: 404, body: JSON.stringify({ error: "no such side thread" }) };
-      await st.wait;
-      return { status: 200, body: JSON.stringify({ id: sideM[1], text: st.text, v: st.v, done: st.done, error: st.error }) };
+      const after = Number(u.searchParams.get("after") ?? 0);
+      while (!st.done && st.v <= after) await sleep(20);
+      return { status: 200, body: JSON.stringify({ id: sideM[1], text: st.text, v: st.v, done: st.done, error: st.error, proposals: st.proposals }) };
     }
     const disk = boxDiskGet(u);
     if (disk) return disk;
@@ -899,9 +902,27 @@ export const hostCommands: Record<string, (a: Record<string, any>) => unknown> =
       const id = prev ? String(b.side) : `side-${sides.size + 1}`;
       const sys = prev?.sys ?? String(b.system ?? b.text ?? "");
       const st: PreviewSide = { sys, text: "", v: (prev?.v ?? 0) + 1, done: false, error: null, wait: Promise.resolve() };
-      st.wait = answerComplete({ instructions: sys, text: String(b.text ?? ""), images: b.images })
+      // Its ProposeEdit calls, by the box's own code; one it refuses is answered with why (a real agent would try again).
+      let refused = "";
+      const onTools = (calls: { name: string; args: Record<string, unknown> }[]) => {
+        for (const c of calls) {
+          const r = resolveProposal((b.doc as EditDoc) ?? null, c.args);
+          if (r.ok) st.proposals = [...(st.proposals ?? []), r.proposal];
+          else refused = /Select the text you want changed\./.exec(r.error)?.[0] ?? r.error;
+        }
+        st.v++;
+      };
+      st.wait = answerComplete({ instructions: sys, text: String(b.text ?? ""), images: b.images, onTools })
         .then(
-          (t) => void (st.text = t),
+          async (t) => {
+            // A few words at a time, as the model writes.
+            const words = refused ? [refused] : (t.match(/\s*\S+/g) ?? []);
+            for (let i = 0; i < words.length; i += 4) {
+              st.text += words.slice(i, i + 4).join("");
+              st.v++;
+              await sleep(30);
+            }
+          },
           (e) => void (st.error = String((e as Error)?.message ?? e)),
         )
         .finally(() => {

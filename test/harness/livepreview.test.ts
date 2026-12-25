@@ -8,11 +8,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { EditorSelection, EditorState } from "@codemirror/state";
-import { markdown } from "@codemirror/lang-markdown";
-import { Table } from "@lezer/markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { buildDecorations, currentFileField } from "../../src/livePreview.ts";
-import { DisplayMath } from "../../src/mdMathBlock.ts";
+import { noteMarkdown } from "../../src/noteMarkdown.ts";
 import { scanMath } from "../../src/mdMath.ts";
 import { markdownHtml } from "../../src/mdHtml.ts";
 import { shape } from "./mdShape.ts";
@@ -26,7 +24,7 @@ function decorate(doc: string, cursor = 0): Deco[] {
   const state = EditorState.create({
     doc,
     selection: EditorSelection.cursor(cursor),
-    extensions: [markdown({ extensions: [Table, DisplayMath] }), currentFileField],
+    extensions: [noteMarkdown(), currentFileField],
   });
   // The editor parses a long doc in the background; here, all of it at once.
   const tree = ensureSyntaxTree(state, state.doc.length, 10_000)!;
@@ -45,7 +43,8 @@ const blocks = decos.filter((d) => d.widget === "RenderedBlockWidget");
 test("live editor: every formula the viewer renders is a math widget (outside tables / HTML blocks)", () => {
   const spans = scanMath(CORPUS).spans.filter((s) => !blocks.some((b) => s.from >= b.from && s.to <= b.to));
   assert.deepEqual(
-    math.filter((d) => !d.text.startsWith("```")).map((d) => [d.from, d.to]),
+    // (a block starts at its line's start: a quote's or a list's prefix is drawn by the block)
+    math.filter((d) => !/^[ \t>]*```/.test(d.text)).map((d) => [d.from + /^[ \t>]*/.exec(d.text)![0].length, d.to]),
     spans.map((s) => [s.from, s.to]),
   );
   assert.ok(math.some((d) => d.text.startsWith("```math")), "a ```math fence renders as math, as in the viewer");
@@ -113,7 +112,7 @@ test("a vault page in image syntax is the live page widget, its src resolved aga
   const state = EditorState.create({
     doc,
     selection: EditorSelection.cursor(0),
-    extensions: [markdown({ extensions: [Table, DisplayMath] }), currentFileField.init(() => "/v/Studying/notes.md")],
+    extensions: [noteMarkdown(), currentFileField.init(() => "/v/Studying/notes.md")],
   });
   const tree = ensureSyntaxTree(state, state.doc.length, 10_000)!;
   const widgets: { name: string; w: Record<string, unknown> }[] = [];
@@ -136,29 +135,24 @@ test("a vault page in image syntax is the live page widget, its src resolved aga
   assert.ok(same);
 });
 
-test("live editor: a fenced code block renders as the viewer and the chat show it, its source when the cursor is in it", () => {
-  const long = "mean(ratio <= obs)                             # 0.26: 26% of fake datasets look like ours";
-  const doc = "Before\n\n```r\nf <- function(l) {\n  z <- rpois(5, l)\n}\n" + long + "\n```\n\n- item\n\n  ```r\n  g <- function() {\n    TRUE\n  }\n  ```\n\nAfter\n";
-  const widgets = (cursor: number) => {
-    const state = EditorState.create({ doc, selection: EditorSelection.cursor(cursor), extensions: [markdown({ extensions: [Table, DisplayMath] }), currentFileField] });
-    const tree = ensureSyntaxTree(state, state.doc.length, 10_000)!;
-    const out: Array<{ text: string; src: string }> = [];
-    buildDecorations(state, tree).between(0, doc.length, (from, to, value) => {
-      const w = (value.spec as { widget?: { kind?: string; src?: string } }).widget;
-      if (w?.kind === "code") out.push({ text: doc.slice(from, to), src: w.src! });
-    });
-    return out;
-  };
-  const both = widgets(0);
-  assert.equal(both.length, 2, "both blocks render");
-  assert.ok(both[0].text.startsWith("```r") && both[0].text.endsWith("```"), "the whole block, fences included");
-  assert.ok(both[1].src.includes("\ng <- function() {\n  TRUE\n}\n"), "a list item's indent goes, the code's own stays");
-  const html = markdownHtml(both[0].src, "note");
-  assert.match(html, /<pre><code class="hljs language-r">/, "highlighted as the viewer's and the chat's");
-  assert.match(html, /hljs-comment/);
-  assert.ok(html.includes("look like ours"), "the long line is one line");
-  // The cursor inside the first block: its source, the other stays rendered.
-  const inside = widgets(doc.indexOf("rpois"));
-  assert.equal(inside.length, 1);
-  assert.ok(inside[0].text.includes("g <- function()"));
+test("live editor: a code block is a panel whose ``` lines are never drawn, wherever the cursor is", () => {
+  const doc = "Before\n\n```r\nf <- 1\n```\n\n- item\n\n  ```r\n  g <- 2\n  ```\n\n    x = 1\n\nAfter\n";
+  for (const cursor of [0, doc.indexOf("f <-"), doc.indexOf("g <-")]) {
+    const d = decorate(doc, cursor);
+    const drawn = d.filter((x) => x.cls === null && x.text.includes("```")).map((x) => x.text.trim());
+    assert.deepEqual(drawn, ["```r", "```", "```r", "```"], `the fences are hidden, cursor at ${cursor}`);
+    assert.equal(d.filter((x) => x.cls === "cm-cb").length >= 2, true);
+  }
+});
+
+test("live editor: marks are hidden as the viewer hides them, and show while the cursor touches them", () => {
+  const hidden = (doc: string, cursor = doc.length) => decorate(doc + "\n\nend", cursor === doc.length ? doc.length + 5 : cursor).filter((d) => d.cls === null && !d.widget && d.to > d.from).map((d) => d.text);
+  assert.deepEqual(hidden("a ~~b~~ c"), ["~~", "~~"]);
+  assert.deepEqual(hidden("a \\* b\\\nc"), ["\\", "\\"]);
+  assert.deepEqual(hidden("[a](b.md \"t\") and [x] and [y][z]\n\n[z]: http://q.org"), ["[", "](b.md \"t\")", "[", "][z]"]);
+  assert.deepEqual(hidden("[a](Week 3/my notes.md) b"), ["[", "](Week 3/my notes.md)"]);
+  assert.deepEqual(hidden("#   Title ##"), ["#   ", " ##"]);
+  assert.deepEqual(hidden("a **b** c", 4), []);
+  assert.deepEqual(decorate("see [[A note#Part|this]] ok\n\nend", 31).filter((d) => d.widget).map((d) => [d.widget, d.text]), [["WordsWidget", "[[A note#Part|this]]"]]);
+  assert.equal(decorate("---\ntitle: x\n---\n\n# A", 18).filter((d) => d.cls === "cm-front").length, 3);
 });

@@ -57,6 +57,21 @@
     --tex-sub: 20 90% 68%;
     --tex-num: 45 90% 70%;
     --tex-esc: 280 70% 78%;
+
+    /* A Ctrl+K edit in the text (.vc-w below): the change he is on, the others, the words as they were. */
+    --edit-now: #523d8c;
+    --edit: #332a4d;
+    --edit-ink: #cfc0ff;
+    --edit-edge: transparent;
+    --edit-old-edge: transparent;
+    --edit-old: #434343;
+
+    /* Lists in notes (the viewer and the editor): an empty box's edge, a bullet, done text and numbers, a ticked box, its tick. */
+    --list-edge: #636363;
+    --list-dot: #c4c4c4;
+    --list-quiet: #7d7d7d;
+    --list-fill: #dedede;
+    --list-tick: #1a1a1a;
   }
 
   [data-theme="light"] {
@@ -106,6 +121,18 @@
     --tex-sub: 20 90% 40%;
     --tex-num: 30 90% 38%;
     --tex-esc: 275 70% 40%;
+
+    --edit-now: #dcd0ff;
+    --edit: #eee8ff;
+    --edit-ink: #4a2d9e;
+    --edit-old: #e6e6e6;
+
+    /* Lists in notes (the viewer and the editor): an empty box's edge, a bullet, done text and numbers, a ticked box, its tick. */
+    --list-edge: #b9b9b9;
+    --list-dot: #3a3a3a;
+    --list-quiet: #828282;
+    --list-fill: #2b2b2b;
+    --list-tick: #fff;
   }
 
   /* High contrast (Carl, 11-23: "just greyscale and white"): pure black, white text and 1px white borders, white
@@ -156,6 +183,20 @@
     --tex-sub: 25 100% 70%;
     --tex-num: 50 100% 70%;
     --tex-esc: 280 90% 84%;
+
+    --edit-now: #5a3bab;
+    --edit: #1f1538;
+    --edit-ink: #fff;
+    --edit-edge: #a98bff;
+    --edit-old-edge: #fff;
+    --edit-old: #4a4a4a;
+
+    /* Lists in notes (the viewer and the editor): an empty box's edge, a bullet, done text and numbers, a ticked box, its tick. */
+    --list-edge: #c8c8c8;
+    --list-dot: #fff;
+    --list-quiet: #a8a8a8;
+    --list-fill: #fff;
+    --list-tick: #000;
   }
 
   * { @apply border-border; }
@@ -258,12 +299,11 @@
   .prose-md code {
     @apply bg-muted px-1.5 py-0.5 rounded text-[0.9em] font-mono;
   }
-  /* A note's code block, in the viewer and as the live editor's widget (src/livePreview.ts): the chat's panel. */
-  .prose-md pre, .cm-code-block pre {
+  /* A note's code block, in the viewer; the live editor draws the same panel (LiveEditor.tsx `.cm-cb-panel`): the chat's. */
+  .prose-md pre {
     @apply bg-muted/60 border border-border/60 rounded-lg p-4 my-3 overflow-auto text-[13px] font-mono;
   }
-  .prose-md pre code, .cm-code-block pre code { @apply bg-transparent p-0; }
-  .cm-code-block pre { @apply my-0; }
+  .prose-md pre code { @apply bg-transparent p-0; }
   .prose-md ul { @apply my-3 pl-6 list-disc; }
   .prose-md ol { @apply my-3 pl-6 list-decimal; }
   .prose-md li { @apply my-1; }
@@ -314,20 +354,20 @@
      We remove the default bullet on those <li>s but keep a real
      indent on nested lists so the tree still reads as a hierarchy.
      Nested task <ul> / <ol> get a tab-sized left padding. */
-  .prose-md ul li.task-list-item,
-  .prose-md ol li.task-list-item {
+  .prose-md:not(.note-flow) ul li.task-list-item,
+  .prose-md:not(.note-flow) ol li.task-list-item {
     list-style: none;
     margin-left: -1.25rem;
     padding-left: 0;
   }
-  .prose-md li.task-list-item ul,
-  .prose-md li.task-list-item ol {
+  .prose-md:not(.note-flow) li.task-list-item ul,
+  .prose-md:not(.note-flow) li.task-list-item ol {
     padding-left: 1.5rem;
     margin-top: 0.25rem;
     margin-bottom: 0.25rem;
   }
-  .prose-md li.task-list-item > input[type="checkbox"],
-  .prose-md input[type="checkbox"],
+  .prose-md:not(.note-flow) li.task-list-item > input[type="checkbox"],
+  .prose-md:not(.note-flow) input[type="checkbox"],
   .vc-checkbox {
     appearance: none;
     -webkit-appearance: none;
@@ -345,19 +385,19 @@
     box-sizing: border-box;
     transition: background-color 120ms, border-color 120ms;
   }
-  .prose-md li.task-list-item > input[type="checkbox"]:hover,
-  .prose-md input[type="checkbox"]:hover,
+  .prose-md:not(.note-flow) li.task-list-item > input[type="checkbox"]:hover,
+  .prose-md:not(.note-flow) input[type="checkbox"]:hover,
   .vc-checkbox:hover {
     border-color: hsl(var(--muted-foreground) / 0.6);
   }
-  .prose-md li.task-list-item > input[type="checkbox"]:checked,
-  .prose-md input[type="checkbox"]:checked,
+  .prose-md:not(.note-flow) li.task-list-item > input[type="checkbox"]:checked,
+  .prose-md:not(.note-flow) input[type="checkbox"]:checked,
   .vc-checkbox:checked {
     background: hsl(var(--primary));
     border-color: hsl(var(--primary));
   }
-  .prose-md li.task-list-item > input[type="checkbox"]::after,
-  .prose-md input[type="checkbox"]::after,
+  .prose-md:not(.note-flow) li.task-list-item > input[type="checkbox"]::after,
+  .prose-md:not(.note-flow) input[type="checkbox"]::after,
   .vc-checkbox::after {
     content: "";
     position: absolute;
@@ -371,17 +411,107 @@
     opacity: 0;
     transition: opacity 120ms;
   }
-  .prose-md li.task-list-item > input[type="checkbox"]:checked::after,
-  .prose-md input[type="checkbox"]:checked::after,
+  .prose-md:not(.note-flow) li.task-list-item > input[type="checkbox"]:checked::after,
+  .prose-md:not(.note-flow) input[type="checkbox"]:checked::after,
   .vc-checkbox:checked::after {
     opacity: 1;
   }
-  .prose-md li.task-list-item > input[type="checkbox"]:focus-visible,
-  .prose-md input[type="checkbox"]:focus-visible,
+  .prose-md:not(.note-flow) li.task-list-item > input[type="checkbox"]:focus-visible,
+  .prose-md:not(.note-flow) input[type="checkbox"]:focus-visible,
   .vc-checkbox:focus-visible {
     outline: 2px solid hsl(var(--ring) / 0.6);
     outline-offset: 2px;
   }
+
+  /* A note, read and written: every block looks the same in the viewer (`.note-flow`) and the live editor
+     (`.live-editor`), in the same columns; only a blank line takes less room when reading. The numbers are shared: a 14px /
+     23.8px line, headings 19.5 / 16.25 / 14.625px, a list's marker in a 22px column, 14px boxes, 3.25px between items.
+     Change one side with the other. */
+  :root {
+    --list-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8.4 6.9 11.2 12.2 5.2'/%3E%3C/svg%3E");
+  }
+  /* The editor keeps room for the space a line breaks at; so does the viewer, and their lines break at the same words. */
+  .prose-md.note-flow { max-width: 728px; padding-right: 0.282em; }
+  .prose-md.note-flow > :first-child { margin-top: 0; }
+  .prose-md.note-flow :is(h1, h2, h3, h4, h5, h6) { font-size: 13px; font-weight: 600; line-height: 19.5px; letter-spacing: 0; }
+  .prose-md.note-flow h1 { font-size: 19.5px; line-height: 26px; }
+  .prose-md.note-flow h2 { font-size: 16.25px; line-height: 22.75px; }
+  .prose-md.note-flow h3 { font-size: 14.625px; line-height: 22.75px; }
+  .prose-md.note-flow :is(h1, h2, h3, h4, h5, h6) strong { font-weight: inherit; }
+  .prose-md.note-flow :is(ul, ol) { list-style: none; padding: 0; }
+  .prose-md.note-flow > :is(ul, ol) { margin: 8.125px 0; padding: 1.625px 0; }
+  .prose-md.note-flow li :is(ul, ol) { margin: 0; }
+  .prose-md.note-flow li { position: relative; margin: 3.25px 0 0; padding-inline-start: 22px; color: hsl(var(--foreground)); transition: color 0.25s; }
+  .prose-md.note-flow blockquote > * > li:first-child, .prose-md.note-flow > * > li:first-child { margin-top: 0; }
+  .prose-md.note-flow li:is(:has(> input:checked), :has(> p:first-child > input:checked)) { color: var(--list-quiet); }
+  .prose-md.note-flow li::before {
+    content: ""; position: absolute; inset-inline-start: 5px; top: 9.5px;
+    width: 5px; height: 5px; border-radius: 50%; background: var(--list-dot);
+  }
+  .prose-md.note-flow li li::before { background: none; box-shadow: inset 0 0 0 1.2px var(--list-dot); }
+  .prose-md.note-flow li li li::before { width: 4px; height: 4px; top: 10px; border-radius: 1px; background: var(--list-dot); box-shadow: none; }
+  .prose-md.note-flow li li li li::before { width: 5px; height: 5px; top: 9.5px; border-radius: 50%; }
+  .prose-md.note-flow.note-flow ol > li::before { width: auto; height: auto; background: none; box-shadow: none; }
+  /* A number of three digits or more pushes its text along instead of running into it. */
+  .prose-md.note-flow ol > li:not(:has(> p:first-child))::before, .prose-md.note-flow ol > li > p:first-child::before {
+    content: counter(list-item) "."; position: static; display: inline-block; min-width: 22px; margin-inline-start: -22px; padding-inline-end: 5px;
+    color: var(--list-quiet); font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .prose-md.note-flow.note-flow ol > li:has(> p:first-child)::before { display: none; }
+  .prose-md.note-flow ol.paren > li:not(:has(> p:first-child))::before, .prose-md.note-flow ol.paren > li > p:first-child::before { content: counter(list-item) ")"; }
+  .prose-md.note-flow.note-flow li.task-list-item::before, .prose-md.note-flow.note-flow li.task-list-item > p:first-child::before { display: none; }
+  .prose-md.note-flow pre code { display: block; padding: 0; overflow-x: visible; }
+  .prose-md.note-flow blockquote { padding-left: 13px; }
+  .prose-md.note-flow blockquote > :first-child { margin-top: 0; }
+  .prose-md.note-flow blockquote > :last-child { margin-bottom: 0; }
+  .prose-md.note-flow blockquote > :is(ul, ol) { padding: 1.625px 0; }
+  .prose-md.note-flow blockquote li { color: inherit; }
+  .prose-md.note-flow img:not([width], [height], [style]) { max-height: 60vh; border-radius: 4px; }
+  .prose-md.note-flow li.task-list-item input[type="checkbox"] { position: absolute; inset-inline-start: 0; top: 5px; margin: 0; }
+
+  /* The editor's quotes: `--q` bars, 15px each; what is quoted stands right of them (`--in`), lists' columns too (`--l`). */
+  .live-editor :is(.cm-line, .cm-cb-panel, .lp-in) { --in: calc(var(--q, 0) * 15px + var(--l, 0) * 22px); }
+  .live-editor :is(.lp-q, .lp-in, .cm-cb-panel, .lp-qi) {
+    background: repeating-linear-gradient(90deg, hsl(var(--primary) / 0.6) 0 2px, transparent 2px 15px) 0 0 / calc(var(--q, 0) * 15px - 1px) 100% no-repeat;
+  }
+  .live-editor .cm-line.lp-q { padding-left: var(--in); color: hsl(var(--muted-foreground)); font-style: italic; }
+  .live-editor .lp-in { padding-left: var(--in) !important; }
+  .live-editor .cm-line.lp-qi { --qi: 15px; background-size: 14px 100%; background-position-x: calc((var(--d) + 1) * var(--step)); color: hsl(var(--muted-foreground)); font-style: italic; }
+  /* The editor's lists (src/liveLists.ts): `--d` is the item's depth. */
+  .live-editor { --step: 22px; }
+  .live-editor .cm-line:is(.lp-li, .lp-lc) { position: relative; padding: 1.625px 0 1.625px calc(var(--in) + (var(--d) + 1) * var(--step) + var(--qi, 0px)); transition: color 0.25s; }
+  .live-editor .cm-line.lp-lc { padding-top: 0; }
+  .live-editor .cm-line.lp-more { padding-bottom: 0; }
+  .live-editor .cm-line.lp-done { color: var(--list-quiet); }
+  .lp-mk { display: inline-block; width: var(--step); height: 1em; margin-left: calc(-1 * var(--step)); vertical-align: -0.14em; user-select: none; }
+  .lp-mk.lp-num { width: auto; min-width: var(--step); height: auto; vertical-align: baseline; padding-right: 5px; font-variant-numeric: tabular-nums; color: var(--list-quiet); white-space: nowrap; }
+  .lp-mk i { position: absolute; left: calc(var(--in) + var(--d) * var(--step) + 5px); top: 11.125px; width: 5px; height: 5px; border-radius: 50%; background: var(--list-dot); }
+  .lp-mk.lp-l1 i { background: none; box-shadow: inset 0 0 0 1.2px var(--list-dot); }
+  .lp-mk.lp-l2 i { top: 11.625px; width: 4px; height: 4px; border-radius: 1px; }
+  .lp-mk b { position: absolute; left: calc(var(--in) + var(--d) * var(--step)); top: 6.625px; }
+  .lp-mk b::before { content: ""; position: absolute; inset: -5px; }
+
+  /* A note's checkbox, the same in both. */
+  .prose-md.note-flow li.task-list-item input[type="checkbox"], .lp-mk b {
+    appearance: none; -webkit-appearance: none; padding: 0;
+    width: 14px; height: 14px; border: 0; border-radius: 4px; background: transparent; cursor: pointer;
+    box-shadow: inset 0 0 0 1.5px var(--list-edge);
+    transition: background-color 0.16s, box-shadow 0.16s, transform 0.16s;
+  }
+  .prose-md.note-flow li.task-list-item input[type="checkbox"]:hover, .lp-mk b:hover { box-shadow: inset 0 0 0 1.5px hsl(var(--foreground)); }
+  .prose-md.note-flow li.task-list-item input[type="checkbox"]:active, .lp-mk b:active { transform: scale(0.88); }
+  .prose-md.note-flow li.task-list-item input[type="checkbox"]:checked, .lp-mk.lp-on b { background: var(--list-fill); box-shadow: inset 0 0 0 1.5px var(--list-fill); }
+  .prose-md.note-flow li.task-list-item input[type="checkbox"]::after, .lp-mk b::after {
+    content: ""; position: absolute; inset: 0; width: auto; height: auto; border: 0; transform: none; opacity: 1;
+    background: var(--list-tick); -webkit-mask: var(--list-check); mask: var(--list-check);
+    clip-path: inset(0 100% 0 0); transition: clip-path 0.2s ease-out;
+  }
+  .prose-md.note-flow li.task-list-item input[type="checkbox"]:checked::after, .lp-mk.lp-on b::after { clip-path: inset(0); }
+  @media (prefers-reduced-motion: reduce) {
+    .prose-md.note-flow li, .prose-md.note-flow li input[type="checkbox"], .prose-md.note-flow li input[type="checkbox"]::after,
+    .live-editor .cm-line, .lp-mk b, .lp-mk b::after { transition: none !important; }
+  }
+
   /* Radios: same grayscale theme as the checkbox above. Without this
      the native control paints its selected dot in the OS accent color
      (e.g. Windows purple), which clashes with the app's neutral palette. */
@@ -447,77 +577,42 @@
   .prose-user ul, .prose-user ol { @apply pl-5 my-1; }
   .prose-user li { @apply my-0.5; }
 
-  /* Agent pulse: three animations with coprime periods (1.7s / 2.3s /
-     2.9s) plus a slow drift on the wrapper (4.3s) produce a non-
-     repeating pattern for ~8 minutes at a time. The eye never locks
-     onto a predictable rhythm. Core uses a lub-dub shape — two quick
-     expansions followed by a rest — so each individual heartbeat
-     still reads as alive. */
-  /* A word that is working: a soft highlight sweeping through muted text. */
-  .vc-shimmer {
+  /* The words that say what the agent is doing (src/plugins/chat-rows/words.tsx): a light passes through them, left to
+     right, a letter at a time: quick to brighten, slower to fade (30 times a second,
+     which costs half of every frame). One phrase gives way to the next. */
+  .vc-words {
     color: transparent;
-    background: linear-gradient(90deg, hsl(var(--muted-foreground)) 0%, hsl(var(--muted-foreground)) 30%, hsl(var(--foreground)) 50%, hsl(var(--muted-foreground)) 70%, hsl(var(--muted-foreground)) 100%);
-    background-size: 200% 100%;
+    background: linear-gradient(90deg, hsl(var(--foreground) / 0.5) 0 22%, hsl(var(--foreground)) 52%, hsl(var(--foreground) / 0.5) 77% 100%) 0 0 / 14em 100% repeat-x;
     -webkit-background-clip: text;
     background-clip: text;
-    animation: vc-shimmer 1.8s linear infinite;
+    animation: vc-words 1.5s steps(45) infinite;
   }
-  @keyframes vc-shimmer {
-    from { background-position: 100% 0; }
-    to   { background-position: -150% 0; }
-  }
+  @keyframes vc-words { from { background-position-x: 0; } to { background-position-x: 14em; } }
+  .vc-words-in { animation: vc-words-in 0.28s 0.06s ease-out backwards; }
+  .vc-words.vc-words-in { animation: vc-words-in 0.28s ease-out backwards, vc-words 1.5s steps(45) infinite; }
+  @keyframes vc-words-in { from { opacity: 0; } }
+  .vc-words-out { position: absolute; left: 0; top: 0; pointer-events: none; animation: vc-words-out 0.2s ease-out forwards; }
+  @keyframes vc-words-out { to { opacity: 0; } }
   @media (prefers-reduced-motion: reduce) {
-    .vc-shimmer { animation: none; color: hsl(var(--muted-foreground)); background: none; }
+    .vc-words { color: inherit; background: none; }
+    .vc-words, .vc-words-in, .vc-words.vc-words-in { animation: none; }
+    .vc-words-out { display: none; }
   }
 
-  .vc-pulse-drift {
-    animation: vc-pulse-drift 4.3s ease-in-out infinite;
-    transform-origin: center;
-  }
-  @keyframes vc-pulse-drift {
-    0%, 100% { transform: scale(1);    opacity: 0.9; }
-    30%      { transform: scale(1.08); opacity: 1;   }
-    65%      { transform: scale(0.94); opacity: 0.8; }
-  }
-  .vc-pulse-core {
-    animation: vc-pulse-breathe 1.7s cubic-bezier(0.34, 1.1, 0.4, 1) infinite;
-    transform-origin: center;
-  }
-  @keyframes vc-pulse-breathe {
-    0%   { transform: scale(0.82); opacity: 0.72; }
-    10%  { transform: scale(1.18); opacity: 1;    }
-    18%  { transform: scale(0.9);  opacity: 0.85; }
-    28%  { transform: scale(1.08); opacity: 1;    }
-    45%  { transform: scale(0.82); opacity: 0.72; }
-    100% { transform: scale(0.82); opacity: 0.72; }
-  }
-  .vc-pulse-ring-a {
-    animation: vc-pulse-ring 2.3s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
-    transform-origin: center;
-  }
-  .vc-pulse-ring-b {
-    animation: vc-pulse-ring 2.9s cubic-bezier(0.15, 0.7, 0.35, 1) infinite;
-    animation-delay: -1.1s;
-    transform-origin: center;
-  }
-  @keyframes vc-pulse-ring {
-    0%   { transform: scale(1);    opacity: 0;    }
-    8%   { transform: scale(1);    opacity: 0.45; }
-    45%  { transform: scale(1.75); opacity: 0;    }
-    100% { transform: scale(1.75); opacity: 0;    }
-  }
-
-  /* Live-tool ticker: whenever a new tool arrives its key changes,
-     React re-mounts the span, and this animation plays — the previous
-     entry is replaced by a short slide+fade so it "flows" rather than
-     stacking. */
-  .live-tool-flip {
-    animation: live-tool-in 180ms ease-out;
-  }
-  @keyframes live-tool-in {
-    from { opacity: 0; transform: translateY(4px); }
-    to   { opacity: 1; transform: translateY(0); }
-  }
+  /* A streaming reply's words fading in (src/wordFade.ts): twelve shades of its colour
+     (currentColor is black in a highlight, so it is named). */
+  ::highlight(vc-f0) { color: hsl(var(--foreground) / 0.00); }
+  ::highlight(vc-f1) { color: hsl(var(--foreground) / 0.08); }
+  ::highlight(vc-f2) { color: hsl(var(--foreground) / 0.16); }
+  ::highlight(vc-f3) { color: hsl(var(--foreground) / 0.24); }
+  ::highlight(vc-f4) { color: hsl(var(--foreground) / 0.31); }
+  ::highlight(vc-f5) { color: hsl(var(--foreground) / 0.40); }
+  ::highlight(vc-f6) { color: hsl(var(--foreground) / 0.47); }
+  ::highlight(vc-f7) { color: hsl(var(--foreground) / 0.55); }
+  ::highlight(vc-f8) { color: hsl(var(--foreground) / 0.64); }
+  ::highlight(vc-f9) { color: hsl(var(--foreground) / 0.71); }
+  ::highlight(vc-f10) { color: hsl(var(--foreground) / 0.79); }
+  ::highlight(vc-f11) { color: hsl(var(--foreground) / 0.87); }
 
   /* PDF text layer: invisible spans positioned to match rendered
      glyphs. Used *only* by the marquee-capture code (it queries these
@@ -808,3 +903,53 @@ input[type="number"]::-webkit-outer-spin-button {
 [data-tile] [data-tile-head] :is(span, div, time, input) { font-size: 11px !important; }
 [data-tile] [data-tile-head] :is(span, div):not([class*="text-destructive"]):not([class*="text-primary"]) { color: inherit; }
 [data-tile][data-focused] [data-tile-head] { color: hsl(var(--foreground)) !important; }
+
+/* Ctrl+K (src/plugins/ask): an edit shown in the text before he takes it (src/noteReview.ts, src/codeReview.ts), and the box. */
+.live-editor { position: relative; }
+.vc-review { position: absolute; inset: 0; z-index: 2; background: hsl(var(--background)); }
+.vc-review .cm-content { padding-bottom: 220px; }
+.vc-w { --t: var(--edit); --e: var(--edit-edge); background: var(--t); box-shadow: 0 0 0 2px var(--t), 0 0 0 3px var(--e); border-radius: 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.vc-w.now { --t: var(--edit-now); }
+.vc-w.old { --t: var(--edit-old); --e: var(--edit-old-edge); }
+/* A tint over several pieces (code's colours): square, and no wider, where it goes on. */
+.vc-w.vc-on { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.vc-w.vc-off { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.vc-w.vc-on, .vc-w.vc-off { box-shadow: 0 2px 0 var(--t), 0 -2px 0 var(--t), 0 3px 0 var(--e), 0 -3px 0 var(--e); }
+.vc-w.vc-formula { display: inline-block; padding: 0 8px; }
+.vc-w.vc-formula .katex-display { margin: 0.4em 0; }
+.monaco-editor .vc-w { border-radius: 3px; box-shadow: 0 0 0 1px var(--t), 0 0 0 2px var(--e); }
+.vc-in { animation: vc-in 0.42s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; }
+@keyframes vc-in { from { opacity: 0; filter: blur(4px); } }
+.vc-w.vc-settle { animation: vc-settle 0.65s ease-out forwards; --t: var(--edit-now); }
+@keyframes vc-settle { to { background: transparent; box-shadow: 0 0 0 2px transparent, 0 0 0 3px transparent; } }
+.vc-gone.vc-settle { display: none; }
+.vc-ghost { display: inline-block; overflow: hidden; white-space: pre; vertical-align: bottom; }
+.vc-asked, .live-editor .cm-line .vc-asked { background: var(--edit); }
+/* Where a block is not there: a short dash, no height. */
+.vc-gone { position: relative; height: 0; }
+.vc-gone::before, .vc-gone-line::before { content: ""; position: absolute; left: 0; top: -1px; width: 22px; height: 2px; border-radius: 2px; background: hsl(var(--muted-foreground) / 0.5); }
+.vc-gone.now::before, .vc-gone-line.now::before { background: hsl(var(--foreground)); }
+
+.vc-ask { box-shadow: 0 0 0 1px #00000014, 0 2px 6px #0000000f, 0 14px 36px #00000024; animation: vc-pop 0.16s ease-out; }
+:root:not([data-theme="light"]) .vc-ask { box-shadow: 0 0 0 1px hsl(var(--border)), 0 2px 6px #0004, 0 14px 36px #0008; }
+@keyframes vc-pop { from { opacity: 0; transform: translateY(-4px); } }
+.vc-ask[data-slide] { transition: top 0.22s cubic-bezier(0.2, 0.7, 0.2, 1), left 0.22s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.vc-ask[data-drag], .vc-ask[data-drag] * { cursor: grabbing !important; user-select: none; }
+.vc-ask[data-gone] { transition: transform 0.28s cubic-bezier(0.5, 0, 0.8, 0.4), opacity 0.28s; transform: translateX(60px); opacity: 0; }
+/* The ask he sent, still there; typing replaces it. */
+.vc-ask textarea[data-asked="edit"] { color: hsl(var(--muted-foreground)); }
+.vc-ask textarea[data-asked]::selection { background: transparent; color: inherit; }
+/* Something he must know about an edit. */
+.vc-tell { background: var(--edit); color: var(--edit-ink); box-shadow: 0 0 0 1px var(--edit-edge); }
+.vc-think i { width: 5px; height: 5px; border-radius: 50%; background: hsl(var(--muted-foreground) / 0.7); animation: vc-think 1s infinite alternate; }
+.vc-think i + i { animation-delay: 0.2s; }
+.vc-think i + i + i { animation-delay: 0.4s; }
+@keyframes vc-think { to { opacity: 0.2; } }
+.vc-answer { scrollbar-width: none; }
+.vc-answer::-webkit-scrollbar { display: none; }
+.vc-answer[data-more] { -webkit-mask: linear-gradient(#000 calc(100% - 28px), transparent); mask: linear-gradient(#000 calc(100% - 28px), transparent); }
+.vc-thumb { position: absolute; right: 5px; top: 0; width: 3px; height: 26px; border-radius: 2px; background: hsl(var(--muted-foreground) / 0.5); opacity: 0; transition: opacity 0.25s; pointer-events: none; }
+.vc-grip { display: grid; flex: none; place-items: center; height: 12px; margin-top: -8px; cursor: ns-resize; touch-action: none; }
+.vc-grip::before { content: ""; width: 34px; height: 3px; border-radius: 2px; background: hsl(var(--muted-foreground) / 0.35); }
+.vc-grip:hover::before { background: hsl(var(--muted-foreground)); }
+@media (prefers-reduced-motion: reduce) { .vc-in, .vc-settle, .vc-ask, .vc-think i { animation: none !important; transition: none !important; } }

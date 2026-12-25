@@ -43,6 +43,7 @@ import { useStore } from "./store";
 import { gitInitIfNeeded } from "./git";
 import { useGlobalAnchorClickHandler } from "./linkNav";
 import { LinkChoice } from "./LinkChoice";
+import { OpenAskBoxes } from "./InlineEditPrompt";
 import { toggleVoice, toggleVoiceMute } from "./voiceCall";
 import { applyHljsTheme } from "./hljsTheme";
 import {
@@ -697,8 +698,9 @@ export default function App() {
       />
       {/* What src/places.ts mounts over either layout: the Notes panel
           (src/plugins/notes), the shared context (src/plugins/context: draws nothing) and the Ctrl+K / Ctrl+L box's
-          offers (src/plugins/ask: draws nothing; each box is its `prompt` part, src/InlineEditPrompt.tsx). */}
+          offers (src/plugins/ask: draws nothing; each box is its `prompt` part, src/InlineEditPrompt.tsx, the editors' drawn here). */}
       <PlaceMount place="overlay" />
+      <OpenAskBoxes />
       {/* The chat list's overlay, as before tiles: a plugin (src/plugins/chats), with a built-in fallback (src/ChatsPanel.tsx). */}
       <ChatsPanel />
       {/* A web link's choice: the browser or a tile (src/LinkChoice.tsx). */}

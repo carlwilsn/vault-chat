@@ -158,7 +158,7 @@ export type SideStart = {
   context?: string;
   text: string;
   /** Ctrl+K / Ctrl+L: the open file and Carl's selection in it (offsets), for ProposeEdit to resolve against. */
-  doc?: { text: string; from: number; to: number };
+  doc?: { text: string; from: number; to: number; ask?: string };
   /** data: URLs. */
   images?: string[];
   /** The box's turn log (turnLog.ts): one line per request of this side thread, mode "side". Kept for its next requests. */
@@ -171,7 +171,10 @@ export type SideLog = { vault: string; conv: string | null; via: string; version
 /** An edit the agent proposed with ProposeEdit (Ctrl+K / Ctrl+L): the open file's selection (or the cursor) becomes `newText` when Carl accepts. */
 export type EditProposal = {
   newText: string;
-  note?: string;
+  /** Something he must know and cannot see in the edit. */
+  tell?: string;
+  /** His words that ask for more than he selected (src/plugins/ask/review.ts fitScope). */
+  wider?: string;
   kind?: "replace" | "insert" | "delete";
   /** The range of the open file it replaces (offsets in the file as the popover opened it); from === to: an insertion. */
   from?: number;

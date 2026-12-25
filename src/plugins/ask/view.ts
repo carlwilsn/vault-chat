@@ -4,7 +4,6 @@
 // what its buttons do, so the offers (./index.tsx) read and act on the box Carl sees: what the agent does through
 // PluginAct is what his keys and clicks do. Shared with the app, so the plugin
 // and the fallback see the same boxes.
-import type { EditProposal } from "../../complete";
 
 export type InlineEditAnchor = {
   left: number;
@@ -71,8 +70,12 @@ export type AskBoxState = {
   answer: string;
   streaming: boolean;
   error: string | null;
-  /** The edit the agent proposed, waiting for Accept: the text it puts in and what it replaces. */
-  proposal: { newText: string; removed: string | null } | null;
+  /** What the agent says he must know about the edit and cannot see in it, or "". */
+  tell: string;
+  /** The edit showing in the text, change by change: what was there, what it becomes, and which of the two shows (and Accept keeps). */
+  changes: { before: string; after: string; showing: "before" | "after" }[];
+  /** The change he is on (an index in changes), or null: no edit. */
+  change: number | null;
   turns: number;
   images: number;
   /** The vault files @-mentioned in it (name, path), the pictures captured in it (source, anchor), a capture under way. */
@@ -91,7 +94,10 @@ export type AskBox = {
   accept(): boolean;
   close(): void;
   sendToChat(): Promise<void> | void;
-  saveAsNote(): void;
+  /** To change `i` (its arrows, a click on it in the text). */
+  goTo(i: number): void;
+  /** Before / After for the change he is on. */
+  flip(): void;
   focus(): void;
   /** Its other controls (the @ menu's pick, Capture, a picture's ×, moving and resizing it): by name. */
   more?: Record<string, (a: Record<string, unknown>) => unknown>;
@@ -129,7 +135,7 @@ export function askBox(id?: unknown): [string, AskBox] {
   return hit;
 }
 
-/** What the boxes did (opened, closed, asked, answered, accepted, rejected, sentToChat, savedAsNote), for the offers' events. */
+/** What the boxes did (opened, closed, asked, answered, accepted, rejected, sentToChat), for the offers' events. */
 export function onAskEvent(fn: Listener): () => void {
   listeners.add(fn);
   return () => void listeners.delete(fn);
@@ -163,24 +169,6 @@ export function askChanged(): void {
 export function onAskChanged(fn: () => void): () => void {
   changedFns.add(fn);
   return () => void changedFns.delete(fn);
-}
-
-/** The proposal as the offers show it. */
-export const shownProposal = (p: EditProposal | null, selection: string): AskBoxState["proposal"] =>
-  p ? { newText: p.newText, removed: p.removed ?? (selection || null) } : null;
-
-/**
- * Where an accepted proposal lands in the file as it is now: the range the box resolved (the file as the popover
- * opened it), found again by its text if the file moved since; the selection when the box resolved no range (an older
- * box); null when its text is gone or ambiguous (nothing is written then). Every editor applies an accept through this.
- */
-export function proposalRange(cur: string, p: EditProposal | undefined, selection: { from: number; to: number }): { from: number; to: number } | null {
-  if (p?.from === undefined || p.to === undefined) return selection;
-  const removed = p.removed ?? "";
-  if (cur.slice(p.from, p.to) === removed) return { from: p.from, to: p.to };
-  const i = removed ? cur.indexOf(removed) : -1;
-  if (i < 0 || cur.indexOf(removed, i + 1) >= 0) return null;
-  return { from: i, to: i + removed.length };
 }
 
 /** Tests: forget every box. */

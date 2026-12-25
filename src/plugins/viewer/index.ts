@@ -10,6 +10,7 @@
 // off, the one chosen for a type, a type made editable) are kept on the box (./prefs.ts). The active pane's file is
 // published to the shared context (api.context, file).
 import type { PluginApi } from "../../mountHost";
+import { openAsks } from "../../openAsks";
 import type { Offers } from "../../pluginOffers";
 import { useStore } from "../../store";
 import { fileKind } from "../../fileKind";
@@ -471,6 +472,7 @@ export function viewerOffers(): Offers {
         run: (a) => {
           const o = openFor(a);
           if (!o.paneId) throw new Error("the viewer is not split (only a pane of a split closes)");
+          openAsks.drop(o.file);
           S().closePane(o.paneId);
           paneEvent("paneClosed", { path: rel(o.file), pane: o.pane });
           return { closed: o.pane, path: rel(o.file) };

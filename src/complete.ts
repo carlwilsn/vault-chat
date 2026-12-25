@@ -27,7 +27,7 @@ export type SideRequest = {
   /** Whether the open file can take an edit (the agent gets ProposeEdit). */
   editable?: boolean;
   /** The open file and Carl's selection in it (offsets): what ProposeEdit's lines and text are resolved against. */
-  doc?: { text: string; from: number; to: number };
+  doc?: { text: string; from: number; to: number; ask?: string };
   text: string;
   /** data: URLs. */
   images?: string[];
@@ -40,7 +40,10 @@ export type SideRequest = {
 /** An edit the agent proposed (ProposeEdit): `newText` replaces the range from..to of the open file (an insert, a replace or a delete). */
 export type EditProposal = {
   newText: string;
-  note?: string;
+  /** Something he must know and cannot see in the edit. */
+  tell?: string;
+  /** His words that ask for more than he selected (src/plugins/ask/review.ts fitScope). */
+  wider?: string;
   kind?: "replace" | "insert" | "delete";
   /** The range of the open file it replaces (offsets as the popover opened it); from === to: an insertion. */
   from?: number;

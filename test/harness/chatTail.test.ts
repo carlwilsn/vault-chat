@@ -66,13 +66,16 @@ test("the tail's kinds are drawn by the app's own renderers, as the chat pane dr
     assert.equal(rows.rowChain(k)[0]?.id, `builtin:${k}`, k);
   }
   const silent = renderToStaticMarkup(tail({}));
-  assert.match(silent, /data-el="live-thinking" data-silent=""/, "nothing yet: the pulse says Thinking");
+  assert.match(silent, /data-el="live-thinking" data-silent=""/, "nothing yet: Thinking");
   const tool = renderToStaticMarkup(tail({ tools: [bash] }));
   assert.match(tool, /data-el="live-tool"/);
-  assert.match(tool, /pytest -q/);
+  assert.match(tool, />Running a command</);
   // A running call's progress text is never a box of its own in the transcript (Carl 12-09: "still running (30s)").
   assert.ok(!tool.includes("live-tool-output") && !tool.includes("..F."), "no progress box under the ticker");
   assert.ok(!tool.includes("data-silent"), "a tool shows: no Thinking word");
+  const wrote = renderToStaticMarkup(createElement(LiveTail, { text: "", reasoning: "", tools: [], busy: true, place: "text" }));
+  assert.ok(!wrote.includes("data-silent"), "under a reply just written: no Thinking at once");
+  assert.equal(renderToStaticMarkup(createElement(LiveTail, { text: "", reasoning: "", tools: [], busy: true, place: "steps" })), "", "a run of steps says it on its own row");
   const reasoning = renderToStaticMarkup(tail({ reasoning: "Weighing the seeds." }));
   assert.match(reasoning, /Thinking…/);
   assert.match(reasoning, /Weighing the seeds\./);

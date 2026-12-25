@@ -5,7 +5,7 @@ import { Component, memo, useMemo, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import "katex/dist/katex.min.css";
-import { markdownUrlTransform, pluginsFor, prepareMarkdown, splitStreaming, type MdProfile } from "./mdPipeline";
+import { markdownUrlTransform, pluginsFor, rehypeLines, prepareMarkdown, splitStreaming, type MdProfile } from "./mdPipeline";
 
 type Props = {
   /** Markdown source, as written (prepareMarkdown runs here). */
@@ -36,7 +36,8 @@ class MarkdownBoundary extends Component<{ source: string; children: ReactNode }
 
 export const Markdown = memo(function Markdown({ source, profile, components }: Props) {
   const prepared = useMemo(() => prepareMarkdown(source, { frontmatter: profile === "note" }), [source, profile]);
-  const { remarkPlugins, rehypePlugins } = pluginsFor(profile, rehypeHighlight);
+  const { remarkPlugins, rehypePlugins: base } = pluginsFor(profile, rehypeHighlight);
+  const rehypePlugins = useMemo(() => (profile === "note" ? [...base, () => rehypeLines(prepared)] : base), [base, profile, prepared]);
   return (
     <MarkdownBoundary source={source}>
       <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} urlTransform={markdownUrlTransform} components={components}>

@@ -2,15 +2,15 @@
 //  - `mount`: mounted once in the main window's overlays (src/App.tsx); it draws nothing and declares what the box
 //    offers the agent (api.offer, src/pluginOffers.ts);
 //  - `prompt`: the box itself (./Prompt.tsx), mounted by every viewer that opens one through src/InlineEditPrompt.tsx,
-//    with its request, editable, onAccept and onCancel as props (api.props, src/pluginProps.ts). Its own React root, so
+//    with its request, the editor's surface and onCancel as props (api.props, src/pluginProps.ts). Its own React root, so
 //    a keystroke in it redraws only the box.
 // Turned off, the box is still drawn (in the app's tree) and the agent cannot reach it; failing, a plain box says so
 // with Reload and Close. ./view.ts holds the open boxes.
 //
 // Offers: state open (each box on screen: its file, selection, what is typed, the question asked and the answer so
-// far, the edit proposed), actions type, submit, accept, close, sendToChat, saveAsNote, focus (each on the box named,
+// far, the edit showing in the text), actions type, submit, goTo, flip, accept, close, sendToChat, focus (each on the box named,
 // else the newest; the same as Carl's keys and clicks), events opened, closed, asked, answered, accepted, rejected,
-// sentToChat, savedAsNote.
+// sentToChat.
 import { useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -60,7 +60,7 @@ export function askOffers(): Offers {
     state: {
       open: {
         description:
-          "The Ctrl+K / Ctrl+L boxes open now (usually one): id, file (vault-relative), editable (Ctrl+K in an editor: it may propose an edit), selection, where (a page or line), prompt (typed, not sent), asked (the question it last sent), answer (so far), streaming, error, proposal ({newText, removed}: the edit Accept puts in), turns, images, references (@-mentioned files), captured (pictures captured in it), capturing, position (moved, left, top, answerHeight).",
+          "The Ctrl+K / Ctrl+L boxes open now (usually one): id, file (vault-relative), editable (Ctrl+K in an editor: it may propose an edit), selection, where (a page or line), prompt (typed, not sent), asked (the question it last sent), answer (so far), streaming, error, tell (what the agent says he must know about the edit, or empty), changes (the edit as it shows in the text, change by change: before, after, showing: which of the two shows and Accept keeps), change (the index of the one he is on, or null), turns, images, references (@-mentioned files), captured (pictures captured in it), capturing, position (moved, left, top, answerHeight).",
         read: () => askBoxes().map(([, b]) => b.read()),
       },
     },
@@ -125,8 +125,26 @@ export function askOffers(): Offers {
           return { id, asked: b.read().prompt || b.read().asked };
         },
       },
+      goTo: {
+        description: "Go to a change of the edit showing in the text (as the arrows, or a click on it): it scrolls into view with the box under it.",
+        args: { type: "object", properties: { ...BOX, change: { type: "integer", minimum: 0, description: "Its index in open's changes." } }, required: ["change"], additionalProperties: false },
+        run: (a) => {
+          const [, b] = askBox(a.id);
+          b.goTo(Number(a.change));
+          return b.read();
+        },
+      },
+      flip: {
+        description: "Show the change he is on as it was, or as it becomes (as its Before / After button). Accept keeps what shows.",
+        args: ONLY_BOX,
+        run: (a) => {
+          const [, b] = askBox(a.id);
+          b.flip();
+          return b.read();
+        },
+      },
       accept: {
-        description: "Accept the edit the agent proposed in a box (as its Accept): the file takes it and the box closes. Only when Carl asks.",
+        description: "Accept the edit showing in the text (as its Accept): the file takes what shows for each change, as one undo step, and the box closes. Only when Carl asks.",
         args: ONLY_BOX,
         run: (a) => {
           const [id, b] = askBox(a.id);
@@ -135,7 +153,7 @@ export function askOffers(): Offers {
         },
       },
       close: {
-        description: "Close a box (as Esc): a running answer stops, a proposed edit is rejected.",
+        description: "Close a box (as Esc): a running answer stops, an edit showing in the text is taken off it.",
         args: ONLY_BOX,
         run: (a) => {
           const [id, b] = askBox(a.id);
@@ -144,21 +162,12 @@ export function askOffers(): Offers {
         },
       },
       sendToChat: {
-        description: "Send a box's conversation to the chat (as its chat button): its turns become the open chat's, and the box closes.",
+        description: "Send a box's answer to the chat (as Continue in chat; not an edit): its turns become the open chat's, and the box closes.",
         args: ONLY_BOX,
         run: async (a) => {
           const [id, b] = askBox(a.id);
           await b.sendToChat();
           return { sent: id };
-        },
-      },
-      saveAsNote: {
-        description: "Save a box as a note (as its note button): the note composer opens with the selection, the conversation and the source.",
-        args: ONLY_BOX,
-        run: (a) => {
-          const [id, b] = askBox(a.id);
-          b.saveAsNote();
-          return { note: id };
         },
       },
       focus: {
@@ -179,7 +188,6 @@ export function askOffers(): Offers {
       accepted: { description: "A proposed edit was accepted: id." },
       rejected: { description: "A box with a proposed edit was closed without accepting it: id." },
       sentToChat: { description: "A box's conversation went to the chat: id." },
-      savedAsNote: { description: "A box was saved as a note: id." },
     },
   };
 }
@@ -191,10 +199,9 @@ export function mount(_el: HTMLElement, api: PluginApi): void {
 }
 
 function Bound({ props }: { props: PluginProps<AskPromptProps> }) {
-  // Accept / Cancel always reach the viewer's newest handlers (a new function alone does not redraw the box).
-  const onAccept = useCallback<AskPromptProps["onAccept"]>((r, p) => props.get().onAccept(r, p), [props]);
+  // Cancel always reaches the viewer's newest handler (a new function alone does not redraw the box).
   const onCancel = useCallback(() => props.get().onCancel(), [props]);
-  return <AskPrompt {...useProps(props)} onAccept={onAccept} onCancel={onCancel} />;
+  return <AskPrompt {...useProps(props)} onCancel={onCancel} />;
 }
 
 /** The box, where a viewer opens it (src/InlineEditPrompt.tsx hands it its props). */

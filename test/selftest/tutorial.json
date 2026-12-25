@@ -43,10 +43,9 @@
     { "waitFor": "textarea[data-perf-target=ctrl-k]", "timeout": 10000 },
     { "type": "make this shorter", "into": "textarea[data-perf-target=ctrl-k]" },
     { "press": "Enter" },
-    { "expect": { "text": "Proposed a shorter line", "timeout": 120000 } },
-    { "waitFor": "button[title='Accept (Enter)']", "timeout": 30000, "label": "step 3: the edit is proposed in place" },
+    { "waitFor": "button[data-offer='app/ask.accept']", "timeout": 120000, "label": "step 3: the edit is proposed in place" },
     { "wait": 1500 },
-    { "click": "button[title='Accept (Enter)']", "label": "step 3: accept" },
+    { "click": "button[data-offer='app/ask.accept']", "label": "step 3: accept" },
     { "expect": { "file": "Welcome/broad-street.md", "contains": "Snow mapped each death and its water source.", "timeout": 15000 }, "label": "step 3: the note changed on disk" },
     { "waitFor": "[data-el=tutorial][data-step=tool]", "timeout": 20000, "label": "step 3 passed by itself" },
 

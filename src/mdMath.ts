@@ -97,12 +97,27 @@ function splitLines(src: string): Line[] {
   }
 }
 
+const INDENTED = /^(?: {4}| {0,3}\t)[ \t]*\S/;
+const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
+
 /** Fenced code blocks as line ranges [first, last]; an unclosed fence runs to
  *  the end (a reply still streaming), as CommonMark reads it. */
 function fencedBlocks(lines: Line[]): Array<[number, number]> {
   const out: Array<[number, number]> = [];
+  let list = false;
   for (let i = 0; i < lines.length; i++) {
-    const open = FENCE_OPEN.exec(lines[i].text);
+    const t = lines[i].text;
+    // Code by its four spaces: after a blank line, and not text that belongs to a list item.
+    if (!list && INDENTED.test(t) && (i === 0 || !lines[i - 1].text.trim())) {
+      let j = i;
+      for (let k = i + 1; k < lines.length && (INDENTED.test(lines[k].text) || !lines[k].text.trim()); k++) if (lines[k].text.trim()) j = k;
+      out.push([i, j]);
+      i = j;
+      continue;
+    }
+    if (LIST_ITEM.test(t)) list = true;
+    else if (/^\S/.test(t) && (i === 0 || !lines[i - 1].text.trim() || HEADING.test(t))) list = false;
+    const open = FENCE_OPEN.exec(t);
     if (!open || (open[2][0] === "`" && open[3].includes("`"))) continue;
     const fence = open[2];
     let j = i + 1;
@@ -228,7 +243,7 @@ export function scanMath(src: string): MathScan {
   const spans: MathSpan[] = [];
   const literalDollars: number[] = [];
   if (src.indexOf("$") === -1 && src.indexOf("\\(") === -1 && src.indexOf("\\[") === -1) {
-    return { spans, literalDollars, code: src.indexOf("`") === -1 && src.indexOf("~~~") === -1 ? [] : codeRanges(src) };
+    return { spans, literalDollars, code: src.indexOf("`") === -1 && src.indexOf("~~~") === -1 && !/^(?: {4}|\t)/m.test(src) ? [] : codeRanges(src) };
   }
   const lines = splitLines(src);
   const codeLine = new Uint8Array(lines.length);
@@ -399,10 +414,20 @@ export function texForRender(span: MathSpan, src: string): string {
 /** Rewrite a markdown source so remark-math renders exactly the math
  *  scanMath found, and nothing else. Never throws on partial input. */
 export function preprocessMarkdownMath(src: string): string {
+  let out = "";
+  let pos = 0;
+  for (const e of mathEdits(src)) {
+    out += src.slice(pos, e.from) + e.text;
+    pos = e.to;
+  }
+  return pos ? out + src.slice(pos) : src;
+}
+
+/** What preprocessMarkdownMath rewrites, in order, none overlapping. */
+export function mathEdits(src: string): Array<{ from: number; to: number; text: string }> {
   const { spans, literalDollars } = scanMath(src);
-  if (!spans.length && !literalDollars.length) return src;
-  type Edit = { from: number; to: number; text: string };
-  const edits: Edit[] = [];
+  if (!spans.length && !literalDollars.length) return [];
+  const edits: Array<{ from: number; to: number; text: string }> = [];
   const lineStartOf = (pos: number) => src.lastIndexOf("\n", pos - 1) + 1;
   for (const s of spans) {
     const tex = s.table ? tableSafe(s.tex) : s.tex;
@@ -433,12 +458,6 @@ export function preprocessMarkdownMath(src: string): string {
   }
   for (const d of literalDollars) edits.push({ from: d, to: d + 1, text: "\\$" });
   edits.sort((a, b) => a.from - b.from || a.to - b.to);
-  let out = "";
   let pos = 0;
-  for (const e of edits) {
-    if (e.from < pos) continue;
-    out += src.slice(pos, e.from) + e.text;
-    pos = e.to;
-  }
-  return out + src.slice(pos);
+  return edits.filter((e) => e.from >= pos && ((pos = e.to), true));
 }

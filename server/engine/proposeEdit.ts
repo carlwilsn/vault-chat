@@ -1,8 +1,9 @@
 // ProposeEdit: the one tool that turns Ctrl+K / Ctrl+L into an edit. The agent says WHAT kind of edit (replace, insert
 // or delete) and WHERE (line numbers or exact text); nothing is written. The box resolves it against the open file into
 // a concrete range (resolveProposal) and refuses what cannot be right (an insertion that repeats lines the file already
-// has, a text that is not there) with an error the agent can act on. The proposal reaches the popover
+// has, a text that is not there, a change outside what Carl selected) with an error the agent can act on. The proposal reaches the popover
 // (SideState.proposals, handled in claude/side.ts), where Carl accepts or rejects it; git is the undo.
+import { fitScope, SCOPE_RULE, type Doc } from "../../src/plugins/ask/review";
 import type { EditProposal, ToolSpec } from "./backend";
 
 export const PROPOSE_EDIT = "ProposeEdit";
@@ -11,13 +12,14 @@ export const proposeEditSpec: ToolSpec = {
   type: "function",
   name: PROPOSE_EDIT,
   description:
-    "Propose ONE edit to the file Carl has open. Nothing is written; he sees the removed lines struck and the added lines in green, and accepts or rejects. " +
+    "Propose an edit to the file Carl has open. Nothing is written; he sees it in the text itself and accepts or rejects it. " +
+    `${SCOPE_RULE} ` +
     "Pick the action that matches the change: " +
     "replace = existing text becomes newText (rewording, adding comments to existing code, fixing, reformatting: the result REPLACES the old lines, so newText is the new version of just that range, not an addition next to it); " +
     "insert = newText is NEW text that is not in the file yet, added at one spot (before/after a line, or at the cursor); it must carry only the new lines, never a copy of lines already in the file; " +
     "delete = existing text is removed. " +
-    "Where: line numbers (startLine/endLine, 1-based, inclusive; afterLine/beforeLine for an insert, afterLine 0 = top of the file) as numbered in FILE, or oldText (exact text of the file, which must occur once). With neither: replace and delete act on his SELECTION, insert at his CURSOR. Organizing, cleaning up or rewriting the file is a replace of its lines (all of them for the whole file), never an insert of a new version. " +
-    "His selection is where he points, not a limit: when the ask reaches other lines (remove an image elsewhere, merge what is above), the edit covers those lines too (a range spanning them; startLine/endLine may lie outside the selection). To change several places, replace one range that spans them. A later call replaces an earlier proposal. If the tool returns an error, fix the call and call it again. newText has no code fences and no commentary, and is in the file's own style. Afterwards say in a line what you proposed. " +
+    "Where: line numbers (startLine/endLine, 1-based, inclusive; afterLine/beforeLine for an insert, afterLine 0 = top of the file) as numbered in FILE, or oldText (exact text of the file, which must occur once). With neither: replace and delete act on his SELECTION, insert at his CURSOR. Organizing, cleaning up or rewriting is a replace of the lines it covers, never an insert of a new version. " +
+    "Several places: call once for each, touching only the lines that change (line numbers always mean FILE as you were given it); they show as one edit he steps through. Calling again for the same text replaces that proposal. If the tool returns an error, fix the call and call it again. newText has no code fences and no commentary, and is in the file's own style. " +
     "Use it when Carl asks for a change to the file; answer in words when he only asks a question.",
   inputSchema: {
     type: "object",
@@ -29,7 +31,8 @@ export const proposeEditSpec: ToolSpec = {
       oldText: { type: "string", description: "replace/delete: the exact existing text to act on (must occur exactly once); alternative to line numbers." },
       afterLine: { type: "integer", description: "insert: put newText after this line (0 = at the very top)." },
       beforeLine: { type: "integer", description: "insert: put newText before this line." },
-      note: { type: "string", description: "Optional: one short line saying what changed." },
+      wider: { type: "string", description: "Only to reach past his selection (or cursor): the words of his message that clearly ask for it, copied exactly." },
+      assumed: { type: "string", description: "Usually left out. The value you had to guess or choose because he did not give it, or the fact in the file that contradicts what he asked, as one short sentence (\"Four of the five are due Dec 2, not Nov 30.\"). Shown to him as a warning. Not for what you corrected or why: he sees the edit." },
     },
     required: ["action"],
     additionalProperties: false,
@@ -37,7 +40,14 @@ export const proposeEditSpec: ToolSpec = {
 };
 
 /** The open file as the popover saw it: its text and the selection (from === to: the cursor), as character offsets. */
-export type EditDoc = { text: string; from: number; to: number };
+export type EditDoc = Doc;
+
+const lineOf = (t: string, at: number): number => t.slice(0, at).split("\n").length;
+/** Why an edit reaches too far, said to the agent. */
+const outOfScope = (d: EditDoc): string =>
+  (d.from === d.to
+    ? `Nothing is selected (his cursor is on line ${lineOf(d.text, d.from)}), so this reaches too far. `
+    : `That reaches outside his selection (lines ${lineOf(d.text, d.from)}-${lineOf(d.text, d.to - 1)}); leave text around it out of newText. `) + SCOPE_RULE;
 
 export type Resolved = { ok: true; proposal: EditProposal } | { ok: false; error: string };
 
@@ -120,7 +130,8 @@ export function resolveProposal(doc: EditDoc | null, args: unknown): Resolved {
   const action = a.action === undefined ? "replace" : a.action;
   if (action !== "replace" && action !== "insert" && action !== "delete") return fail('action must be "replace", "insert" or "delete".');
   const newText = typeof a.newText === "string" ? a.newText : null;
-  const note = typeof a.note === "string" && a.note.trim() ? { note: a.note.trim().slice(0, 300) } : {};
+  const assumed = typeof a.assumed === "string" ? a.assumed.trim().slice(0, 300) : "";
+  const tell = assumed ? { tell: assumed } : {};
   if (action !== "delete" && newText === null) return fail(`${action} needs newText (a string).`);
   // A client that sends no file: the selection (or cursor) is the only place there is. Lines or text elsewhere cannot
   // be placed, and must not land on the selection instead (11-25: a rewrite of lines 1-24 replaced the one selected line).
@@ -128,9 +139,10 @@ export function resolveProposal(doc: EditDoc | null, args: unknown): Resolved {
     if (["startLine", "endLine", "afterLine", "beforeLine", "oldText"].some((k) => a[k] !== undefined && a[k] !== null && a[k] !== "")) {
       return fail("This editor sent no file, so lines or text elsewhere cannot be placed: leave out startLine/endLine/afterLine/beforeLine/oldText; replace and delete then act on his selection, insert at his cursor.");
     }
-    return { ok: true, proposal: { newText: newText ?? "", kind: action, ...note } };
+    return { ok: true, proposal: { newText: newText ?? "", kind: action, ...tell } };
   }
 
+  const wider = typeof a.wider === "string" && a.wider.trim() ? { wider: a.wider.trim().slice(0, 300) } : {};
   const t = doc.text;
   const n = lineCount(t);
   const startLine = int(a.startLine);
@@ -156,6 +168,8 @@ export function resolveProposal(doc: EditDoc | null, args: unknown): Resolved {
     } else {
       from = to = doc.to;
     }
+    // Beside the cursor or inside the selection first: what is wrong with a new version elsewhere is where it goes.
+    if (!fitScope(doc, { from, to, newText: newText!, ...wider })) return fail(outOfScope(doc));
     const dup = repeatedLines(t, newText!);
     const subst = newText!.split("\n").filter(substantive).length;
     if (dup.length >= 2 && dup.length * 2 >= subst) {
@@ -167,7 +181,7 @@ export function resolveProposal(doc: EditDoc | null, args: unknown): Resolved {
     if (rewordedCopy(t, newText!)) {
       return fail(
         "This insert is a new version of the file's own content, so the file would hold the old text and the new copy. " +
-          "To organize, clean up or rewrite existing text, call replace over the lines it covers (startLine 1, endLine " + n + " for the whole file).",
+          (doc.from === doc.to ? outOfScope(doc) : "To organize, clean up or rewrite existing text, call replace over the lines it covers, inside his selection."),
       );
     }
   } else if (oldText !== null) {
@@ -186,25 +200,29 @@ export function resolveProposal(doc: EditDoc | null, args: unknown): Resolved {
     to = doc.to;
   }
 
-  if (action === "replace") {
-    const copied = copiesOutside(t, from, to, newText!);
-    if (copied) {
-      const [a1, b1] = [t.slice(0, from).split("\n").length, t.slice(0, Math.max(from, to - 1)).split("\n").length];
-      return fail(
-        `This replace covers lines ${a1}-${b1}, but newText repeats text from outside that range (${copied}), so the file would hold the old lines and the new copy. ` +
-          "A selection is where Carl points, not a limit: widen startLine/endLine to cover every line the new text rewrites (the whole file: startLine 1, endLine " + n + "), or make separate edits; otherwise leave the outside text out of newText.",
-      );
-    }
-  }
-
   let out = action === "delete" ? "" : newText!;
   if (wholeLines && out !== "") {
     // Whole lines stay whole lines: a newline where the neighbours need one.
     if (!out.endsWith("\n") && (t.slice(from, to).endsWith("\n") || action === "insert")) out += "\n";
     if (action === "insert" && from === t.length && from > 0 && !t.endsWith("\n")) out = "\n" + out.replace(/\n$/, "");
   }
+  // Whole lines around a part of a line he selected: only his part.
+  const fit = fitScope(doc, { from, to, newText: out, ...wider });
+  if (!fit) return fail(outOfScope(doc));
+  if (action === "replace") {
+    const copied = copiesOutside(t, from, to, newText!);
+    if (copied) {
+      const [a1, b1] = [t.slice(0, from).split("\n").length, t.slice(0, Math.max(from, to - 1)).split("\n").length];
+      return fail(
+        `This replace covers lines ${a1}-${b1}, but newText repeats text from outside that range (${copied}), so the file would hold the old lines and the new copy. ` +
+          "Cover every line the new text rewrites (inside his selection), make separate edits, or leave the outside text out of newText.",
+      );
+    }
+  }
+
+  ({ from, to, newText: out } = fit);
   const removed = t.slice(from, to);
   if (action !== "insert" && removed === "") return fail("Nothing to " + action + " there.");
   if (removed === out) return fail("That proposal changes nothing.");
-  return { ok: true, proposal: { newText: out, kind: action, from, to, removed, ...note } };
+  return { ok: true, proposal: { newText: out, kind: action, from, to, removed, ...tell, ...wider } };
 }

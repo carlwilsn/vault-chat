@@ -53,6 +53,16 @@ const ask = async (text: string) => {
 };
 const plugins = () => join(rig.vault, "pages");
 
+describe("Ctrl+K on the box", () => {
+  it("what he asked reaches the edit: it decides whether one may go past his selection", async () => {
+    script = async () => "Done.";
+    const doc = { text: "Hi\n", from: 0, to: 0, ask: "organize this file" };
+    const r = await rig.engine.sideStart({ kind: "inline", text: "organize this file", editable: true, doc });
+    await (rig.backend as any).side.wait(r.id);
+    expect(sides.at(-1).doc).toEqual(doc);
+  });
+});
+
 describe("Ctrl+L can change the app", () => {
   it("lists the model actions and the handoff for the box; no plugin-writing overlay", async () => {
     script = async () => "ok";

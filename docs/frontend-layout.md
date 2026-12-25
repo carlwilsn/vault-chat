@@ -138,19 +138,20 @@ Split-pane inside `MarkdownArea`: drop a file on one of the four edges of an ope
 - **HTML** ([HtmlView.tsx](../src/HtmlView.tsx)): iframe injects a bridge script. `postMessage` sends the rect to the iframe, which uses DOM Range APIs to extract text.
 - **Image** ([ImageView.tsx](../src/ImageView.tsx)): crop via canvas `drawImage` mapped to natural pixel coords.
 - **Release** pops up `InlineEditPrompt` with `imageDataUrl` + before/after text slices. User types a question; `runInlineAsk()` ([inlineEdit.ts](../src/inlineEdit.ts)) calls a read-only agent (tools limited to Read/Glob/Grep/ListDir/WebFetch/WebSearch) with the image attached.
-- **Send to chat**: "MessageSquare" button transplants the ask turns into the main chat pane. Marquee turns get the image in the visible bubble via `![captured region](data:image/...)`; text-selection asks get the quoted selection.
+- **Continue in chat** transplants the ask turns into the main chat pane. Marquee turns get the image in the visible bubble via `![captured region](data:image/...)`; text-selection asks get the quoted selection.
 
-## Inline edit / ask ([InlineEditPrompt.tsx](../src/InlineEditPrompt.tsx))
+## Inline edit / ask ([plugins/ask/Prompt.tsx](../src/plugins/ask/Prompt.tsx))
 
-- Two modes: `edit` (Ctrl+K — rewrites selected text) and `ask` (Ctrl+L — read-only Q&A).
-- Positioning: computed rect-aware. Drag the popover 6+ pixels to detach it from the source anchor; after that, its position is sticky.
-- Prior turns feed into the next request as conversational history so refinement works.
+- Ctrl+K in an editor may propose edits; Ctrl+L, and an ask on a PDF, image or HTML page, only answers. A question changes nothing.
+- An edit shows in the text itself before it is accepted: the viewer gives the box a surface ([surface.ts](../src/plugins/ask/surface.ts); notes [noteReview.ts](../src/noteReview.ts), code [codeReview.ts](../src/codeReview.ts)). For a note it is a read-only copy laid over the editor, so the editor's own text, and with it autosave and sync, holds nothing he has not accepted.
+- An edit stays inside what he selected (nothing selected: new text at the cursor) unless his own words ask for more: [review.ts](../src/plugins/ask/review.ts) `SCOPE_RULE` tells the agent, `fitScope` enforces it, in the box and on the server.
+- One ask can hold several changes, stepped through with the arrows; each has its own Before / After. Accept keeps what shows, as one undo step; Esc drops all of it.
+- The box opens under the words it changes, docks at the pane's bottom past four changes, and stays where it is dragged.
 
-### Accept / Send-to-chat from an ask
+### Continue in chat
 
-At the bottom of an `ask` result, two buttons:
-- **Accept** — for `edit` mode only, replaces the source selection with the result (via the file's underlying `onAccept` callback).
-- **Send to chat** (MessageSquare icon) — transplants the ask's entire turn history into the main chat pane. What shows in each user bubble depends on what triggered the ask:
+An answer has one button (edits have none):
+- **Continue in chat** — transplants the ask's entire turn history into the main chat pane. What shows in each user bubble depends on what triggered the ask:
   - **Marquee ask** — visible bubble gets `![captured region](data:image/...)` (the image only; any scraped text is incidental). Surrounding file excerpts ride in a hidden preamble so the model sees context without cluttering the bubble.
   - **Text-selection ask** — visible bubble gets the selection as a `>` blockquote; before/after file slices go in a hidden preamble.
   - **Freeform ask** (no selection, no marquee) — no visible prefix; hidden preamble still carries before/after slices for context.

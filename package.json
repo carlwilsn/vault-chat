@@ -55,6 +55,7 @@
     "ipaddr.js": "2.3.0",
     "katex": "^0.16.45",
     "linkedom": "0.18.12",
+    "lowlight": "^3.3.0",
     "lucide-react": "^1.8.0",
     "monaco-editor": "^0.55.1",
     "p-queue": "8.1.1",

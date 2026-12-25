@@ -15,6 +15,7 @@
 import { create } from "zustand";
 import { appByName } from "./apps/client";
 import { appName } from "./apps/model";
+import { openAsks } from "./openAsks";
 import { useStore, type Pane } from "./store";
 import type { Draft } from "./plugins/composer/draft";
 import { ZOOM_STEP, setZoomOf, zoomOf } from "./plugins/viewer/zoom";
@@ -658,12 +659,19 @@ export function placeAtSide(side: "left" | "right", what: { file: string; text: 
   return { opened: true };
 }
 
+/** The file a file tile shows. */
+const fileIn = (c: { paneId: string | null }): string | null => {
+  const s = useStore.getState();
+  return (c.paneId ? s.panes.find((p) => p.id === c.paneId)?.file : s.currentFile) ?? null;
+};
+
 /** Close a tile (its close button, the agent's closePane: one path). Carl 11-26: its neighbours grow into its room
  *  (growInto); only when none fits exactly is the spot left empty. The last tile closed: an empty viewer. An empty
  *  spot: it is taken away the same way. */
 export function closeTile(id: string): boolean {
   const slot = findSlot(slots(), id);
   if (!slot) return false;
+  if (slot.content?.type === "file") openAsks.drop(fileIn(slot.content));
   const cur = slots();
   const grown = cur.length === 1 ? [] : growInto(cur, id);
   if (!slot.content) {

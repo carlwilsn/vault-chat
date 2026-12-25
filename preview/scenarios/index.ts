@@ -18,6 +18,7 @@ import { liveEditScenarios } from "./liveEdit";
 import { backgroundScenarios } from "./background";
 import { projectFolderScenarios } from "./projectFolders";
 import { masterScenarios } from "./master";
+import { CASE_CODE, CASE_NOTE, caseCode, caseNote, ctrlKScripts, WEEK_NOTE, weekNote } from "./ctrlK";
 import type { Script } from "../runtime/llm";
 import { homePlaces, expandHomeFolders } from "./homePlaces";
 
@@ -161,16 +162,6 @@ const whereWere = (pad: number): Script => ({
   match: /where were we/i,
   steps: [{ text: "We were on the 3.2B-token plan: re-fit the cosine schedule for 6100 steps and keep the step-0 LR guard.", promptPad: pad }],
 });
-
-const inlineEdit: Script = {
-  id: "inline-edit",
-  system: /inline editor/i,
-  steps: [
-    {
-      text: "The 160M reproduction is stable across three seeds (eval loss 1.559 ± 0.001), 0.13 nat above the reference — a gap explained almost entirely by training on 1.7B rather than ~3.2B tokens.",
-    },
-  ],
-};
 
 const askScript: Script = {
   id: "ask",
@@ -544,10 +535,15 @@ export const scenarios: Scenario[] = [
     title: "Ctrl+K inline edit",
     group: "Editing",
     notes:
-      "The writeup open in edit mode. Select the Summary paragraph, press Ctrl+K, type an instruction (“tighten this”), Enter: the scripted model streams a rewrite you accept or reject. Ctrl+K uses the chat model (the picker under the composer).",
-    build: (c) => world(c),
-    llm: { scripts: [inlineEdit] },
-    open: [{ file: NOTE, mode: "edit" }, { chat: true }],
+      "Case 1 notes open in edit mode. Select what the ask is about, press Ctrl+K, type one of the scripted asks (preview/scenarios/ctrlK.ts: “fix this” on the variance line, “write patients instead of pts” or “clean this up” with everything selected, “delete this”, “is poisson really ok here?” …), Enter: the edit shows in the note, or the answer in the box.",
+    build: (c) => {
+      world(c);
+      c.write(CASE_NOTE, caseNote);
+      c.write(CASE_CODE, caseCode);
+      c.write(WEEK_NOTE, weekNote);
+    },
+    llm: { scripts: ctrlKScripts },
+    open: [{ file: CASE_NOTE, mode: "edit" }, { chat: true }],
   },
   {
     id: "ask-ctrl-l",

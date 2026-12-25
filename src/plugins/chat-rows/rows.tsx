@@ -5,7 +5,7 @@
 // only, to the built-in and then to the plain fallback row, so the chat always stands.
 import { ChangeLine } from "../../ChangeLine";
 import { Component, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ComponentType, type ReactNode } from "react";
-import { ArrowUpRight, Check, ChevronDown, Clock, Wrench, Mic, AlertCircle, Info, Loader2, FileText, Globe, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, ChevronRight, Clock, Wrench, Mic, AlertCircle, Info, Loader2, FileText, Globe, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { Markdown } from "../../Markdown";
 import { readChatImage } from "../../chatImage";
@@ -28,6 +28,8 @@ import { cn } from "../../lib/utils";
 import { boxLinkFor, fetchBoxFile } from "../../boxChat";
 import { ReplyCost, Thought, isLegacySubagentRecord } from "../../chatExtras";
 import { chainFor, kindOf, noteRowFailure, registerBuiltin, registerRowOptions, rowChain, rowOption, rowsVersion, subscribeRows, toolChain, type RowData, type RowRenderer } from "../../chatRows";
+import { stepsWords, toolPhrase, workingWords } from "./phrase";
+import { LINE, Words } from "./words";
 import { inlineHtmlOptionDefs, planOptionDefs, type InlinePlacement, type PlanDone, type PlanPlacement } from "./options";
 
 // Markdown (math, tables, code, safe HTML, URLs) renders through the shared
@@ -354,8 +356,8 @@ function WorkingRow({ message, index }: RowProps) {
 }
 
 const NOTICE_ICONS = { check: Check, x: X, clock: Clock, handoff: ArrowUpRight } as const;
-/** A line the box put in (a ship's result, a worker's end, a reminder, a failed job): the step rows' own line, its icon
- *  where their wrench is, one line long. */
+/** A line the box put in (a ship's result, a worker's end, a reminder, a failed job): in the steps' own small type,
+ *  one line long. */
 function BoxLine({ icon, text, attrs }: { icon: NoticeIcon; text: string; attrs: Record<string, unknown> }) {
   const Icon = NOTICE_ICONS[icon];
   return (
@@ -476,10 +478,9 @@ function AssistantBubble({ message, index }: RowProps) {
           )}
           {calls.length > 0 && (
             <OpenRow index={index} part="tools" className="group" attrs={{ "data-el": "tool-calls" }}>
-              <summary className="flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer hover:text-foreground list-none select-none">
-                <ChevronDown className="h-3 w-3 transition-transform group-open:rotate-0 -rotate-90" />
-                <Wrench className="h-3 w-3" />
-                <span>{calls.length} tool call{calls.length === 1 ? "" : "s"}</span>
+              <summary className={STEP}>
+                <span>{stepsWords(calls.length)}</span>
+                <Caret />
               </summary>
               <div className="mt-2 space-y-2 pl-4 border-l border-border">
                 {calls.map((t, j) => (
@@ -508,8 +509,10 @@ export function toolSummary(input: any): string {
   return typeof first === "object" || first == null ? "" : String(first);
 }
 
-/** The part of a run still under way: the turn's live tool calls, the reasoning as it streams. */
+/** The part of a run still under way: the turn's live tool calls, the reasoning as it streams; neither: the agent is
+ *  thinking of its next step (THINKING). */
 export type LiveSteps = { tools: readonly LiveTool[]; reasoning: string };
+export const THINKING: LiveSteps = { tools: [], reasoning: "" };
 export type StepsProps = {
   /** The run's messages and their indexes in the chat; live only: none yet, and `index` is where they will be. */
   messages: readonly ChatMessage[];
@@ -517,6 +520,9 @@ export type StepsProps = {
   index: number;
   live?: LiveSteps;
 };
+/** A line of steps: words, then the caret that opens them. */
+const STEP = "flex items-center gap-1.5 min-w-0 overflow-hidden text-[11px] text-muted-foreground cursor-pointer hover:text-foreground list-none select-none";
+const Caret = ({ className }: { className?: string }) => <ChevronRight className={cn("h-3 w-3 shrink-0 transition group-open:rotate-90", className)} />;
 const callsOf = (m: ChatMessage) => (m.toolCalls ?? []).filter((t) => !isLegacySubagentRecord(t));
 
 /** The run's row, through the registry; drawn again only when one of its own steps changed. */
@@ -528,8 +534,8 @@ export const StepsRow = memo(
   (a, b) => a.index === b.index && a.live === b.live && a.messages.length === b.messages.length && a.messages.every((m, i) => m === b.messages[i] && a.of[i] === b.of[i]),
 );
 
-/** An unbroken run of thoughts and tool calls: one quiet row that counts the calls, opened to the steps in order. The
- *  running call shows on the row itself, so the row neither grows nor moves as calls join it. */
+/** An unbroken run of thoughts and tool calls: one quiet row, opened to the steps in order. While the agent is on it
+ *  the row says in plain words what it does (./words.tsx), then how many steps it took: it neither grows nor moves. */
 function StepsRun({ messages, of, index, live }: StepsProps) {
   const chat = useContext(RowChat);
   const open = useRowOpen((s) => !!s.open[rowKey(index, "steps", chat)!]);
@@ -537,15 +543,12 @@ function StepsRun({ messages, of, index, live }: StepsProps) {
   const liveAt = of.length ? of[of.length - 1]! + 1 : index;
   const count = messages.reduce((n, m) => n + callsOf(m).length, 0) + (live?.tools.length ?? 0);
   const running = !!live;
-  const label = count ? `${count} tool call${count === 1 ? "" : "s"}` : live?.reasoning ? "Thinking…" : "Thought";
+  const words = live ? workingWords(live.tools) : count ? stepsWords(count) : "Thought";
   return (
     <OpenRow index={index} part="steps" className="group/steps" attrs={{ "data-el": count ? "tool-calls" : "thinking", ...(running ? { "data-live": "1" } : {}), ...rowAttr(index), "data-rows": of.join(" ") }}>
-      <summary className="flex items-center gap-1.5 min-w-0 text-[11px] text-muted-foreground cursor-pointer hover:text-foreground list-none select-none">
-        <ChevronDown className="h-3 w-3 shrink-0 transition-transform group-open/steps:rotate-0 -rotate-90" />
-        {count > 0 && <Wrench className="h-3 w-3 shrink-0" />}
-        <span className="shrink-0">{label}</span>
-        {live && live.tools.length > 0 && <Row kind="live-tool" props={{ tools: live.tools, inline: true }} data={{ kind: "live-tool", tools: live.tools }} />}
-        {live && !live.tools.length && live.reasoning && count > 0 && <span className="truncate opacity-70">· Thinking…</span>}
+      <summary className={STEP}>
+        <Words text={words} live={running} className={LINE} el={running ? (words === "Thinking" ? "live-thinking" : "live-tool") : undefined} />
+        <Caret className={cn("group-open/steps:rotate-90", running && !open && "opacity-0")} />
       </summary>
       {open && (
         <div className="mt-2 space-y-2 pl-[1.125rem]" data-el="steps">
@@ -572,9 +575,9 @@ function MessageSteps({ message, index }: { message: ChatMessage; index: number 
         if (chain[0] && !chain[0].builtin) return <Part key={t.id ?? j} chain={chain} props={{ tool: t }} data={data} />;
         return (
           <OpenRow key={t.id ?? j} index={index} part={`call:${j}`} className="group" attrs={{ "data-el": "tool-step" }}>
-            <summary className="flex items-center gap-1.5 min-w-0 text-[11px] text-muted-foreground cursor-pointer hover:text-foreground list-none select-none">
-              <ChevronDown className="h-3 w-3 shrink-0 transition-transform group-open:rotate-0 -rotate-90" />
-              <span className="shrink-0">{t.name}</span>
+            <summary className={STEP}>
+              <span className="shrink-0 max-w-full truncate">{toolPhrase(t.name, t.input)}</span>
+              <Caret />
               <span className="truncate opacity-70">{toolSummary(t.input)}</span>
             </summary>
             <div className="mt-1.5 pl-[1.125rem]">
@@ -651,10 +654,10 @@ function FallbackRow({ data }: { data: RowData }) {
   const live = tools ? tools.find((x) => !x.result) ?? tools[tools.length - 1] : undefined;
   const text =
     data.kind === "plan" ? `Plan · ${(data.todos as unknown[] | undefined)?.length ?? 0} steps`
-    : t ? String(t.name ?? "tool call")
+    : t ? toolPhrase(String(t.name ?? ""))
     : data.src ? String(data.alt || data.src)
     : typeof data.text === "string" ? data.text
-    : live ? `${live.name ?? "tool"}${live.result ? " ✓" : " …"}`
+    : live ? workingWords(tools as LiveTool[])
     : data.kind === "thinking-indicator" ? "Working…"
     : String(m.display ?? m.content ?? "");
   if (!text.trim()) return null;

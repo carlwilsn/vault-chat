@@ -57,6 +57,7 @@ const chat = await import("../../src/plugins/chat/index.tsx");
 const { FullscreenChat, FrameFallback } = await import("../../src/FullscreenChat.tsx");
 const S = () => useStore.getState();
 const THEME = { mode: "dark" as const, vars: {} };
+const SURFACE = { prose: true, text: () => "A line.", anchor: () => null, bounds: () => ({ left: 0, top: 0, right: 1000, bottom: 800 }), show() {}, reveal() {}, at: () => null, accept() {}, clear() {}, open: () => () => {} };
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const el = () => document.createElement("div") as unknown as HTMLElement;
 const html = (e: any) => e.innerHTML as string;
@@ -161,15 +162,15 @@ test("the Ctrl+K box through the host: drawn from its props, its offers read and
   const d = listOffers().find((p: any) => p.id === "app/ask");
   assert.ok(d, "listed while it runs");
   assert.deepEqual(d.state.map((s: any) => s.name), ["open"]);
-  assert.deepEqual(d.actions.map((a: any) => a.name), ["open", "mention", "capture", "removeImage", "move", "resize", "type", "submit", "accept", "close", "sendToChat", "saveAsNote", "focus"]);
-  assert.deepEqual(d.events.map((e: any) => e.name), ["opened", "closed", "asked", "answered", "accepted", "rejected", "sentToChat", "savedAsNote", "stateChanged"]);
+  assert.deepEqual(d.actions.map((a: any) => a.name), ["open", "mention", "capture", "removeImage", "move", "resize", "type", "submit", "goTo", "flip", "accept", "close", "sendToChat", "focus"]);
+  assert.deepEqual(d.events.map((e: any) => e.name), ["opened", "closed", "asked", "answered", "accepted", "rejected", "sentToChat", "stateChanged"]);
   assert.deepEqual((await readOffers("app/ask", "open")).state.open, []);
   const nobox = await actOffers("app/ask", "type", { text: "x" });
   assert.equal(nobox.ok, false);
   assert.match(nobox.error, /no Ctrl\+K/);
 
   let cancelled = 0;
-  const props = propsChannel<any>({ request, editable: true, onAccept: () => {}, onCancel: () => cancelled++ });
+  const props = propsChannel<any>({ request, surface: SURFACE, onCancel: () => cancelled++ });
   const h = mountPlugin(el(), { name: "Ctrl+K box", module: ask.prompt }, { path: "app/ask", theme: () => THEME, host: appHostBackend, extend: () => ({ props: { get: props.get, on: props.on } }) });
   await h.ready;
   assert.equal(h.error, null);
@@ -185,7 +186,7 @@ test("the Ctrl+K box through the host: drawn from its props, its offers read and
   assert.equal(noEdit.ok, false, "nothing proposed yet");
   // The place's newest Cancel is the one called (a new function alone does not redraw the box).
   let newest = 0;
-  props.set({ request, editable: true, onAccept: () => {}, onCancel: () => newest++ });
+  props.set({ request, surface: SURFACE, onCancel: () => newest++ });
   const closed = await actOffers("app/ask", "close", {});
   assert.equal(closed.ok, true, closed.error);
   assert.equal(newest, 1);
@@ -199,7 +200,7 @@ test("the box failing: a plain box with Reload and Close", async () => {
   let fail = true;
   const flaky = { mount(e: HTMLElement, api: any) { if (fail) throw new Error("box broke"); return ask.prompt.mount(e, api); } };
   let closed = 0;
-  const p = { request, onAccept: () => {}, onCancel: () => closed++ };
+  const p = { request, onCancel: () => closed++ };
   const container = el();
   const r = createRoot(container);
   let retry: (() => void) | null = null;
@@ -219,7 +220,7 @@ test("InlineEditPrompt, as the viewers use it, mounts the box through app/ask", 
   _appReconciler(true);
   const container = el();
   const r = createRoot(container);
-  r.render(createElement(InlineEditPrompt, { request, onAccept: () => {}, onCancel: () => {} }));
+  r.render(createElement(InlineEditPrompt, { request, onCancel: () => {} }));
   await waitFor("the box", () => !!document.querySelector('[data-perf-target="ctrl-k"]'));
   assert.match(html(container), /data-vc-plugin="app\/ask"/);
   assert.equal(askView.askBoxes().length, 1);

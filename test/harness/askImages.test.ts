@@ -101,13 +101,16 @@ function show(file: string, inner: string): void {
   useStore.setState({ vaultPath: vault, currentFile: file } as any);
 }
 
+/** An editor holding `text`, with nothing to draw on. */
+const surfaceOf = (text: string) => ({ prose: true, text: () => text, anchor: () => null, bounds: () => ({ left: 0, top: 0, right: 1000, bottom: 1000 }), show() {}, reveal() {}, at: () => null, accept() {}, clear() {}, open: () => () => {} });
+
 /** Ask in a new box, then any follow-ups in it: what each sent to the box. */
 async function ask(request: Record<string, unknown>, ...prompts: string[]): Promise<any[]> {
   asked.length = 0;
   reads.length = 0;
   const host = document.createElement("div") as any;
   const root = createRoot(host);
-  root.render(createElement(AskPrompt, { request: { anchor: { left: 1, top: 1, bottom: 2 }, selection: "", before: "", after: "", language: "md", ...request } as any, editable: !!request.doc, onAccept: () => {}, onCancel: () => {} }));
+  root.render(createElement(AskPrompt, { request: { anchor: { left: 1, top: 1, bottom: 2 }, selection: "", before: "", after: "", language: "md", ...request } as any, ...(request.doc ? { surface: surfaceOf((request.doc as any).text) } : {}), onCancel: () => {} }));
   const wait = async (what: string, ok: () => boolean) => {
     for (let i = 0; !ok(); i++) {
       if (i > 300) throw new Error(`timed out: ${what}`);

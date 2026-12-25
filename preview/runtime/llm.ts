@@ -401,7 +401,7 @@ async function serveAnthropic(p: Parsed, step: Step, signal?: AbortSignal): Prom
 
 /** Answer a side request from the scenario's scripts: the instructions are its
  *  rules, the text the user message. An error step throws (the box's 502). */
-export async function answerComplete(req: { instructions?: string; text?: string; images?: string[] }): Promise<string> {
+export async function answerComplete(req: { instructions?: string; text?: string; images?: string[]; onTools?: (t: ToolCallSpec[]) => void }): Promise<string> {
   const text = String(req.text ?? "");
   const p: Parsed = {
     provider: "openai-chat",
@@ -419,6 +419,7 @@ export async function answerComplete(req: { instructions?: string; text?: string
   await holdIfAsked(step);
   await sleep(Math.min(1200, 200 + (step.text?.length ?? 0) * 2));
   if (step.error) throw new Error(`OpenRouter ${step.error.status}: ${step.error.message}`);
+  if (step.tools) req.onTools?.(step.tools);
   return step.text ?? "";
 }
 

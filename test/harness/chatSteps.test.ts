@@ -13,6 +13,7 @@ installFakeTauri(makeTempVault("vc-chatsteps-"));
 const rows = await import("../../src/chatRows.ts");
 const { MessageBubble, StepsRow } = await import("../../src/plugins/chat-rows/rows.tsx");
 await import("../../src/plugins/chat-rows/tail.tsx");
+const { toolPhrase, workingWords } = await import("../../src/plugins/chat-rows/phrase.ts");
 const { noticeLook } = await import("../../src/plugins/chat-rows/notice.ts");
 const { chatRowsOffers } = await import("../../src/plugins/chat-rows/index.ts");
 const { useStore } = await import("../../src/store.ts");
@@ -39,16 +40,37 @@ test("every unbroken run of thoughts and tool calls is one row; what must stay v
   undo();
 });
 
-test("the row counts the calls, says Thought with none, and shows the running call on itself", () => {
-  assert.match(html([calls("Bash", "Read"), thought(), calls("Edit")], [1, 2, 3]), /3 tool calls</);
-  assert.match(html([calls("Bash")], [1]), /1 tool call</);
+test("the row counts the steps, says Thought with none, and says what runs now on itself", () => {
+  assert.match(html([calls("Bash", "Read"), thought(), calls("Edit")], [1, 2, 3]), />3 steps</);
+  assert.match(html([calls("Bash")], [1]), />1 step</);
   assert.match(html([thought()], [1]), />Thought</);
   const live = { tools: [{ id: "L", name: "Bash", input: { command: "pytest -q" } }], reasoning: "" };
   const out = html([calls("Read"), thought()], [1, 2], live);
-  assert.match(out, /2 tool calls</);
-  assert.match(out, /pytest -q/);
+  assert.match(out, /data-el="live-tool"[^]*Running a command</, "in plain words, never the tool's name");
+  assert.ok(!/Bash|pytest/.test(out));
   assert.equal((out.match(/<details/g) ?? []).length, 1);
-  assert.match(html([], [], { tools: [], reasoning: "let me see" }), /Thinking…</);
+  assert.match(html([], [], { tools: [], reasoning: "let me see" }), />Thinking</);
+  assert.match(html([calls("Read")], [1], { tools: [], reasoning: "" }), />Thinking</, "between two calls the run goes on saying so");
+});
+
+test("a call reads as plain words, never as the tool's own name", () => {
+  const p = (name: string, input?: unknown) => toolPhrase(name, input);
+  assert.equal(p("Read", { file_path: "C:\\vault\\Math\\Homework 4.md" }), "Reading Homework 4");
+  assert.equal(p("Bash", { command: "npm ci", description: "Install package dependencies" }), "Installing package dependencies");
+  assert.equal(p("Bash", { command: "x", description: "Check the build and push it" }), "Checking the build and pushing it");
+  assert.equal(p("Bash", { command: "ls -la" }), "Running a command");
+  assert.equal(p("Grep", { pattern: "eigenvalue" }), "Searching the files for “eigenvalue”");
+  assert.equal(p("Grep", { pattern: "foo\\(.*\\)" }), "Searching the files");
+  assert.equal(p("WebFetch", { url: "https://www.nature.com/articles/1" }), "Reading nature.com");
+  assert.equal(p("Agent", { description: "Better checkboxes", prompt: "…" }), "Starting a worker: Better checkboxes");
+  assert.equal(p("mcp__vault_chat__Screen"), "Looking at your screen");
+  assert.equal(p("mcp__claude-in-chrome__navigate"), "Using your browser");
+  assert.equal(p("mcp__vault_chat__ListProjects"), "Listing projects");
+  assert.equal(p("mcp__google_drive__frobnicate"), "Using Google Drive");
+  assert.equal(p("Frobnicate", { a: 1 }), "Using a tool");
+  assert.equal(workingWords([{ name: "Read", input: { path: "Hom" }, inputChars: 12 }]), "Reading a file", "a path still being written is not shown");
+  assert.equal(workingWords([{ name: "Read", input: { path: "a.md" } }, { name: "Grep", result: "" }]), "Reading a", "the slow one, not the newest");
+  assert.equal(workingWords([{ name: "Read", result: "ok" }]), "Thinking");
 });
 
 test("the agent reads and opens a grouped row as any other", () => {

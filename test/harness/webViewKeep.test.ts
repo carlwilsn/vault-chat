@@ -28,6 +28,8 @@ G.document = document;
 G.getComputedStyle ??= () => ({ getPropertyValue: () => "" });
 (lw as any).getComputedStyle ??= G.getComputedStyle;
 G.MutationObserver ??= class { observe() {} disconnect() {} };
+G.NodeFilter ??= { SHOW_TEXT: 4 };
+G.document.createRange = () => ({ selectNodeContents() {}, getClientRects: () => [] }); // (nothing is laid out here)
 G.ResizeObserver ??= class { observe() {} disconnect() {} };
 G.IntersectionObserver ??= class { observe() {} unobserve() {} disconnect() {} };
 G.requestAnimationFrame ??= (f: () => void) => setTimeout(f, 0);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { copiesOutside, resolveProposal, rewordedCopy } from "../engine/proposeEdit";
-import { proposalRange } from "../../src/plugins/ask/view";
+import { SELECT_FIRST } from "../../src/plugins/ask/review";
 
 // Psych 221/vite.config.ts as Carl had it open (9 lines), asked "add some comments".
 const VITE = `import { defineConfig } from "vite";
@@ -13,7 +13,12 @@ export default defineConfig({
   },
 });
 `;
-const doc = { text: VITE, from: 0, to: 0 };
+// The whole file selected (anything in it may change), and nothing selected (only new text at the cursor).
+const doc = { text: VITE, from: 0, to: VITE.length };
+const cursor = (text: string, line: number) => {
+  const from = text.split("\n").slice(0, line - 1).join("\n").length + (line > 1 ? 1 : 0);
+  return { text, from, to: from };
+};
 const apply = (t: string, p: { from?: number; to?: number; newText: string }) => t.slice(0, p.from) + p.newText + t.slice(p.to);
 
 const COMMENTED = `// Vite configuration for this project.
@@ -38,14 +43,15 @@ describe("ProposeEdit resolves against the open file", () => {
     if (!r.ok) expect(r.error).toMatch(/repeats \d+ line/);
     // The same copy inserted at the cursor, or below the file, is refused too.
     expect(resolveProposal(doc, { action: "insert", newText: COMMENTED }).ok).toBe(false);
+    expect(resolveProposal(cursor(VITE, 1), { action: "insert", newText: COMMENTED }).ok).toBe(false);
     expect(resolveProposal(doc, { action: "insert", afterLine: 9, newText: COMMENTED }).ok).toBe(false);
   });
 
   it("accepts a replace of the lines with the commented version, and it applies cleanly", () => {
-    const r = resolveProposal(doc, { action: "replace", startLine: 1, endLine: 9, newText: COMMENTED, note: "comments" });
+    const r = resolveProposal(doc, { action: "replace", startLine: 1, endLine: 9, newText: COMMENTED, assumed: "comments" });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.proposal).toMatchObject({ kind: "replace", from: 0, to: VITE.length, removed: VITE, note: "comments" });
+    expect(r.proposal).toMatchObject({ kind: "replace", from: 0, to: VITE.length, removed: VITE, tell: "comments" });
     const out = apply(VITE, r.proposal);
     expect(out).toBe(COMMENTED);
     expect(out.split("\n").filter((l) => l === 'import { defineConfig } from "vite";')).toHaveLength(1);
@@ -79,7 +85,7 @@ describe("ProposeEdit resolves against the open file", () => {
     expect(r.ok && apply(VITE, r.proposal)).toBe(VITE.replace("5173", "3000"));
     const ins = resolveProposal({ text: VITE, from: 0, to: 0 }, { action: "insert", newText: "// top\n" });
     expect(ins.ok && apply(VITE, ins.proposal)).toBe("// top\n" + VITE);
-    expect(resolveProposal(doc, { action: "delete" })).toMatchObject({ ok: false });
+    expect(resolveProposal(cursor(VITE, 1), { action: "delete" })).toMatchObject({ ok: false });
   });
 
   // A to-do note with the same items written twice in different words, asked "organize this file" with nothing
@@ -131,17 +137,20 @@ Algorithms - Just a final exam - what date?
 `;
 
   it("refuses an insert of a reworded, organized copy of the file, and accepts it as a replace of the whole file", () => {
-    const messy = { text: MESSY, from: MESSY.length, to: MESSY.length };
+    const messy = { text: MESSY, from: 0, to: MESSY.length };
     expect(rewordedCopy(MESSY, ORGANIZED)).toBe(true);
     const r = resolveProposal(messy, { action: "insert", newText: ORGANIZED });
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error).toMatch(/replace .*startLine 1, endLine 26/);
+    if (!r.ok) expect(r.error).toMatch(/call replace over the lines it covers/);
+    // Nothing selected: he is asked to select, and the file stays as it is.
+    const none = resolveProposal(cursor(MESSY, 27), { action: "replace", startLine: 1, endLine: 26, newText: ORGANIZED });
+    expect(none).toMatchObject({ ok: false, error: expect.stringContaining(SELECT_FIRST) });
     const whole = resolveProposal(messy, { action: "replace", startLine: 1, endLine: 26, newText: ORGANIZED });
     expect(whole.ok && apply(MESSY, whole.proposal)).toBe(ORGANIZED);
   });
 
   it("still accepts inserts of genuinely new text into that file: a short summary, a new item", () => {
-    const messy = { text: MESSY, from: 0, to: 0 };
+    const messy = { text: MESSY, from: 0, to: MESSY.length };
     expect(resolveProposal(messy, { action: "insert", afterLine: 0, newText: "TL;DR: finish lab and seminar work, email the advisor, find the final exam dates.\n" }).ok).toBe(true);
     expect(resolveProposal(messy, { action: "insert", afterLine: 9, newText: "- Book a dentist appointment\n- Renew the library loan\n" }).ok).toBe(true);
     expect(rewordedCopy(MESSY, "## Plan\n- Lab work first thing Monday, then the seminar slides.\n- Ask the advisor about funding for the summer.\n")).toBe(false);
@@ -201,12 +210,12 @@ ${ITEMS}
 **Fri**
 `;
 
-  it("refuses a replace of one selected line whose newText rewrites the lines above it, and says to widen the range", () => {
+  it("refuses a replace of one selected line whose newText rewrites the lines above it", () => {
     const sel = { text: PLAN, ...lineAt(POINTER) };
     for (const args of [{ action: "replace", newText: TOP }, { action: "replace", startLine: POINTER, endLine: POINTER, newText: TOP }]) {
       const r = resolveProposal(sel, args);
       expect(r.ok).toBe(false);
-      if (!r.ok) expect(r.error).toMatch(/outside that range.*widen startLine\/endLine/s);
+      if (!r.ok) expect(r.error).toMatch(/outside that range.*inside his selection/s);
     }
     // Reworded rather than copied line for line: refused too.
     const reworded = TOP.replace(/- \[ \] /g, "* ").replace("Email the lab manager", "Write to the lab manager").replace("today to Monday", "now until Monday");
@@ -215,8 +224,10 @@ ${ITEMS}
   });
 
   it("accepts the same rewrite as a range spanning the lines it rewrites, and it applies cleanly", () => {
-    const r = resolveProposal({ text: PLAN, ...lineAt(POINTER) }, { action: "replace", startLine: 1, endLine: POINTER, newText: TOP });
+    const r = resolveProposal({ text: PLAN, from: 0, to: PLAN.length }, { action: "replace", startLine: 1, endLine: POINTER, newText: TOP });
     expect(r.ok).toBe(true);
+    // With only the pointer line selected it reaches further than he said.
+    expect(resolveProposal({ text: PLAN, ...lineAt(POINTER) }, { action: "replace", startLine: 1, endLine: POINTER, newText: TOP })).toMatchObject({ ok: false, error: expect.stringMatching(/outside his selection/) });
     const out = r.ok ? apply(PLAN, r.proposal) : "";
     expect(out).not.toContain("pasted-shot.png");
     expect(out.split("\n").filter((l) => l === "- [ ] Email the lab manager")).toHaveLength(1);
@@ -224,8 +235,8 @@ ${ITEMS}
   });
 
   it("no false alarms on ordinary replaces: new items for a pointer, rewording, commenting, reordering, a whole-file rewrite", () => {
-    const sel = { text: PLAN, ...lineAt(POINTER) };
-    expect(resolveProposal(sel, { action: "replace", newText: ITEMS }).ok).toBe(true);
+    expect(resolveProposal({ text: PLAN, ...lineAt(POINTER) }, { action: "replace", newText: ITEMS }).ok).toBe(true);
+    const sel = { text: PLAN, from: 0, to: PLAN.length };
     expect(resolveProposal(sel, { action: "replace", startLine: 5, endLine: 5, newText: "The whole studio project gets finished over break.\n" }).ok).toBe(true);
     // Reorder the Wed items (they repeat their own range only).
     expect(resolveProposal(sel, { action: "replace", startLine: 11, endLine: 14, newText: "- [ ] Email the professor about attendance\n- [ ] Email the lab manager\n- [ ] Ask Jo about the tutoring shift\n- [ ] Stats homework due today\n" }).ok).toBe(true);
@@ -234,7 +245,7 @@ ${ITEMS}
     // Code: comment one block of the Vite config.
     expect(resolveProposal(doc, { action: "replace", startLine: 4, endLine: 9, newText: COMMENTED.split("\n").slice(4).join("\n") }).ok).toBe(true);
     // Organize one section of the messy note, leaving the others.
-    const messy = { text: MESSY, from: 0, to: 0 };
+    const messy = { text: MESSY, from: 0, to: MESSY.length };
     expect(resolveProposal(messy, { action: "replace", startLine: 20, endLine: 26, newText: "## During break\n- Lab work\n- Seminar: final presentation, 2 interviews left\n- Databases: Homework 8\n- Algorithms: final exam, what date?\n" }).ok).toBe(true);
   });
 
@@ -244,13 +255,27 @@ ${ITEMS}
     expect(resolveProposal(null, { action: "replace", newText: ITEMS })).toMatchObject({ ok: true, proposal: { newText: ITEMS, kind: "replace" } });
   });
 
-  it("an accept lands on the resolved range (found again by its text if the file moved), the selection only without one", () => {
-    const sel = lineAt(POINTER);
-    const r = resolveProposal({ text: PLAN, ...sel }, { action: "replace", startLine: 1, endLine: POINTER, newText: TOP });
-    if (!r.ok) throw new Error(r.error);
-    expect(proposalRange(PLAN, r.proposal, sel)).toEqual({ from: 0, to: sel.to });
-    expect(proposalRange("typed above\n" + PLAN, r.proposal, sel)).toEqual({ from: 12, to: sel.to + 12 });
-    expect(proposalRange("gone", r.proposal, sel)).toBeNull();
-    expect(proposalRange(PLAN, { newText: ITEMS }, sel)).toEqual(sel);
+  it("what he selected is what may change", () => {
+    const t = "One two three.\n\nFour five six.\n\nSeven.\n";
+    const from = t.indexOf("Four");
+    const sel = { text: t, from, to: from + "Four five six.".length };
+    // Inside: by line, by text. The line's own newline is not a reach.
+    expect(resolveProposal(sel, { action: "replace", startLine: 3, newText: "Four, five, six." })).toMatchObject({ ok: true, proposal: { from, newText: "Four, five, six.\n" } });
+    expect(resolveProposal(sel, { action: "replace", oldText: "five", newText: "5" })).toMatchObject({ ok: true, proposal: { from: from + 5, to: from + 9 } });
+    // Outside: refused, whichever way it is said.
+    for (const a of [{ startLine: 1, newText: "x" }, { oldText: "Seven", newText: "x" }, { startLine: 1, endLine: 5, newText: "x" }]) expect(resolveProposal(sel, { action: "replace", ...a }).ok).toBe(false);
+    expect(resolveProposal(sel, { action: "delete", startLine: 5 }).ok).toBe(false);
+    expect(resolveProposal(sel, { action: "insert", afterLine: 0, newText: "x" }).ok).toBe(false);
+    // Text it only repeats around the selection is left out.
+    expect(resolveProposal({ text: t, from: from + 5, to: from + 9 }, { action: "replace", startLine: 3, newText: "Four 5 six." })).toMatchObject({ ok: true, proposal: { from: from + 5, to: from + 9, newText: "5", removed: "five" } });
+    // His own words ask for more; words he did not write do not count.
+    const wide = { ...sel, ask: "tidy this file please" };
+    expect(resolveProposal(wide, { action: "replace", startLine: 1, newText: "x", wider: "this file" })).toMatchObject({ ok: true, proposal: { from: 0, wider: "this file" } });
+    expect(resolveProposal(wide, { action: "replace", startLine: 1, newText: "x", wider: "the whole note" }).ok).toBe(false);
+    // Nothing selected: only new text at the cursor.
+    const at = cursor(t, 4);
+    expect(resolveProposal(at, { action: "insert", newText: "New.\n" })).toMatchObject({ ok: true, proposal: { from: at.from, to: at.from, removed: "" } });
+    expect(resolveProposal(at, { action: "insert", afterLine: 5, newText: "New.\n" }).ok).toBe(false);
+    expect(resolveProposal(at, { action: "delete", startLine: 3 }).ok).toBe(false);
   });
 });

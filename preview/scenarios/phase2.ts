@@ -200,11 +200,11 @@ const NOTE = "projects/bitnet-160m/writeup.md";
 const CHATS = "[title^='Chats — switch']";
 const open = (conv: string, extra: Step[] = []): Step[] => [{ file: NOTE }, { chat: true }, { conversation: conv }, { sleep: 600 }, ...extra];
 const boxNext: Step = { run: () => (window as any).__preview?.boxNext?.() };
-/** Open the newest reply's tool calls ("3 tool calls"). */
+/** Open the newest reply's tool calls ("3 steps"). */
 const openTools: Step = {
   run: async (api) => {
     for (let i = 0; i < 40; i++) {
-      const all = api.qa("details > summary").filter((e) => /\d+ tool calls?/.test(e.textContent ?? ""));
+      const all = api.qa("details > summary").filter((e) => /\d+ steps?/.test(e.textContent ?? ""));
       const s = all[all.length - 1];
       if (s) return void s.click();
       await new Promise((r) => setTimeout(r, 150));

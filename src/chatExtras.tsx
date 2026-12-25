@@ -3,7 +3,7 @@
 // vocabulary (the tool-call summary line, the plan card, the system line).
 // Where Carl has a presentation choice to make, uiChoices.ts picks the option.
 import { OpenRow } from "./rowOpen";
-import { ChevronDown } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import type { Conversation } from "./conversations";
 import type { ChatMessage } from "./store";
 import { cn } from "./lib/utils";
@@ -20,8 +20,8 @@ export function Thought({ text, index }: { text: string; index?: number }) {
   return (
     <OpenRow index={index} part="thought" className="group" attrs={{ "data-el": "thinking" }}>
       <summary className="flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer hover:text-foreground list-none select-none">
-        <ChevronDown className="h-3 w-3 transition-transform group-open:rotate-0 -rotate-90" />
         <span>Thought</span>
+        <ChevronRight className="h-3 w-3 transition group-open:rotate-90" />
       </summary>
       <div className="mt-1.5 pl-4 border-l border-border text-[11.5px] leading-relaxed text-muted-foreground/80 whitespace-pre-wrap max-h-60 overflow-auto">{text}</div>
     </OpenRow>

@@ -12,90 +12,101 @@
 //     (pipes in code and math, alignment, escapes) and raw HTML is sanitised
 //     — it used to be set as innerHTML unfiltered, so a note's
 //     `<img onerror=…>` ran in edit mode.
-import { EditorState, StateEffect, StateField } from "@codemirror/state";
-import type { Range } from "@codemirror/state";
-import { EditorView, Decoration, WidgetType } from "@codemirror/view";
+import { EditorSelection, EditorState, RangeSet, StateEffect, StateField } from "@codemirror/state";
+import type { Extension, Range, Transaction } from "@codemirror/state";
+import { BlockWrapper, EditorView, Decoration, ViewPlugin, WidgetType } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import type { Tree } from "@lezer/common";
 import { invoke } from "@tauri-apps/api/core";
 import katex from "katex";
 import { scanMath, texForRender, type MathSpan } from "./mdMath";
-import { localPathFromUrl, safeUrl } from "./mdPipeline";
+import { SPACED_DEST_RE, localPathFromUrl, safeUrl } from "./mdPipeline";
 import { markdownHtml } from "./mdHtml";
 import { isHtmlSrc } from "./inlineHtml";
+import { reviewing, setShown, tintAt, tintOf, underReview } from "./noteReview";
+import { tintBlock, tintTex, type BlockTint } from "./plugins/ask/tint";
+import { drawFence, fenceOf, languageOf, wrapFence, type Fence } from "./codeBlocks";
+import { insetOf, listLine } from "./liveLists";
 import { changedRev, onFileChanged, useChangedFiles } from "./changedFiles";
 
 const hideDeco = Decoration.replace({});
 
-/** A rendered fragment of markdown (a table, an HTML block, a fenced code
- *  block), through the viewer's pipeline. Block quote / list prefixes on its
- *  lines go first. */
+/** The same Ctrl+K tint on a block (src/noteReview.ts), or none. */
+const sameTint = (a: BlockTint | null, b: BlockTint | null) => a?.other === b?.other && a?.cls === b?.cls;
+
+/** What stands beside a block in a quote or a list (`--q` bars, `--l` columns): App.css `.lp-in`. */
+function inset(el: HTMLElement, at: string) {
+  if (!at) return;
+  el.classList.add("lp-in");
+  el.style.cssText += at;
+}
+
+/** A rendered fragment of markdown (a table, an HTML block), through the viewer's pipeline. Block quote / list prefixes on
+ *  its lines go first. */
 class RenderedBlockWidget extends WidgetType {
   constructor(
     readonly src: string,
-    readonly kind: "table" | "html" | "code",
+    readonly kind: "table" | "html",
+    readonly inset = "",
+    readonly tint: BlockTint | null = null,
   ) {
     super();
   }
   eq(other: RenderedBlockWidget) {
-    return other.src === this.src && other.kind === this.kind;
+    return other.src === this.src && other.kind === this.kind && other.inset === this.inset && sameTint(other.tint, this.tint);
   }
   toDOM(view: EditorView) {
     const wrap = document.createElement("div");
     // Spacing is PADDING on the wrapper, not margin on the table: CodeMirror
     // measures a block widget by its border-box height, which excludes
     // margin — a margin makes clicks below it land too low. (note 2c611cee)
-    // A code block is the viewer's (and the chat's) own: highlight.js colours, a rounded panel, long lines scroll.
-    wrap.className = this.kind === "table" ? "cm-table-wrap" : this.kind === "code" ? "cm-code-block" : "cm-html-block";
+    wrap.className = this.kind === "table" ? "cm-table-wrap" : "cm-html-block";
     // Rendered HTML flows as HTML: the editor's `white-space: pre-wrap` would
     // turn the whitespace between tags into blank lines above the table.
     wrap.style.whiteSpace = "normal";
     wrap.innerHTML = markdownHtml(this.src, "note").trim();
+    inset(wrap, this.inset);
     if (this.kind === "table") wrap.querySelectorAll("table").forEach((t) => t.classList.add("cm-table"));
-    if (this.kind === "code") wrap.addEventListener("mousedown", (e) => this.clickIntoCode(view, wrap, e));
+    if (this.tint) {
+      const was = this.tint.other === null ? null : document.createElement("div");
+      if (was) was.innerHTML = markdownHtml(this.tint.other!, "note").trim();
+      tintBlock(wrap, was, this.tint.cls);
+    }
+    if (this.kind === "table") wrap.addEventListener("mousedown", (e) => clickIntoTable(view, wrap, e));
     return wrap;
   }
-  /** A click on rendered code puts the cursor at that character of its source
-   *  (the block opens as source there), not at the block's end; a press on its
-   *  horizontal scrollbar just scrolls. */
-  private clickIntoCode(view: EditorView, wrap: HTMLElement, e: MouseEvent) {
-    if (e.button !== 0) return;
-    const pre = wrap.querySelector("pre");
-    const code = pre?.querySelector("code");
-    if (!pre || !code) return;
-    if (e.target === pre && e.offsetY > pre.clientTop + pre.clientHeight) return; // the scrollbar
-    e.preventDefault();
-    const lines = this.src.split("\n"); // [fence, ...body, fence]
-    let row = 0;
-    let col = 0;
-    const hit = caretAt(e.clientX, e.clientY);
-    if (hit && code.contains(hit.node)) {
-      const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
-      let before = "";
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        if (n === hit.node) {
-          before += (n.textContent ?? "").slice(0, hit.offset);
-          break;
-        }
-        before += n.textContent ?? "";
-      }
-      row = before.split("\n").length - 1;
-      col = before.length - before.lastIndexOf("\n") - 1;
-    }
-    const doc = view.state.doc;
-    const first = doc.lineAt(view.posAtDOM(wrap));
-    const n = Math.min(first.number + 1 + row, first.number + Math.max(1, lines.length - 2), doc.lines);
-    const line = doc.line(n);
-    const own = lines[Math.min(row + 1, lines.length - 1)] ?? "";
-    const pos = Math.min(line.to, line.from + Math.max(0, line.length - own.length) + col);
-    view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
-    view.focus();
-  }
   ignoreEvent(e: Event) {
-    // Rendered code takes its own presses (clickIntoCode); everything else goes to the editor.
-    return this.kind === "code" && e.type === "mousedown";
+    return this.kind === "table" && e.type === "mousedown" && !!(e.target as Element).closest?.("td, th");
   }
+}
+
+/** A click in a rendered table puts the cursor in that cell of its source, at that letter when the cell is plain words. */
+function clickIntoTable(view: EditorView, wrap: HTMLElement, e: MouseEvent) {
+  const cell = (e.target as Element).closest<HTMLTableCellElement>("td, th"), tr = cell?.closest("tr");
+  if (e.button !== 0 || !cell || !tr) return;
+  e.preventDefault();
+  const { doc } = view.state, row = Array.from(wrap.querySelectorAll("tr")).indexOf(tr);
+  const line = doc.line(Math.min(doc.lines, doc.lineAt(view.posAtDOM(wrap)).number + (row ? row + 1 : 0)));
+  const c = cellsOf(line.text)[cell.cellIndex];
+  const hit = caretAt(e.clientX, e.clientY), plain = c && cell.textContent === line.text.slice(c[0], c[1]) && hit && cell.contains(hit.node) && cell.childNodes.length === 1;
+  view.dispatch({ selection: { anchor: c ? line.from + (plain ? c[0] + hit!.offset : c[1]) : line.to }, scrollIntoView: true, userEvent: "select" });
+  view.focus();
+}
+/** Where each cell's words are in a table's source row: [start, end], without the spaces around them. */
+export function cellsOf(row: string): [number, number][] {
+  const out: [number, number][] = [], lead = /^[ \t>]*/.exec(row)![0].length;
+  let at = row[lead] === "|" ? lead + 1 : lead, tick = "";
+  for (let i = at; i <= row.length; i++) {
+    const ch = row[i];
+    if (ch === "\\") { i++; continue; }
+    if (ch === "`") { const run = /^`+/.exec(row.slice(i))![0]; tick = tick === run ? "" : tick || (row.indexOf(run, i + run.length) > 0 ? run : ""); i += run.length - 1; continue; }
+    if (i < row.length && (ch !== "|" || tick)) continue;
+    const t = row.slice(at, i);
+    if (i < row.length || t.trim()) { const s = at + (t.trim() ? t.length - t.trimStart().length : Math.min(1, t.length)); out.push([s, s + t.trim().length]); }
+    at = i + 1;
+  }
+  return out;
 }
 
 /** The text node and offset under a point (caretPositionFromPoint where there is one). */
@@ -109,14 +120,19 @@ function caretAt(x: number, y: number): { node: Node; offset: number } | null {
   return r ? { node: r.startContainer, offset: r.startOffset } : null;
 }
 
-class BulletWidget extends WidgetType {
-  eq() {
-    return true;
+/** Words drawn in place of their source (a wiki link's name, `&amp;`). */
+class WordsWidget extends WidgetType {
+  constructor(readonly text: string, readonly cls: string, /** `&amp;`: the letter it names. */ readonly entity = false) {
+    super();
+  }
+  eq(o: WordsWidget) {
+    return o.text === this.text && o.cls === this.cls;
   }
   toDOM() {
     const el = document.createElement("span");
-    el.className = "cm-bullet";
-    el.textContent = "•";
+    el.className = this.cls;
+    if (this.entity && /^&#?\w+;$/.test(this.text)) el.innerHTML = this.text;
+    else el.textContent = this.text;
     return el;
   }
   ignoreEvent() {
@@ -233,7 +249,7 @@ class ImageWidget extends WidgetType {
     const fallback = () => {
       const el = document.createElement("span");
       el.className = "cm-image-fallback";
-      el.textContent = `[image not found: ${this.alt || this.src}]`;
+      el.textContent = `image not found: ${this.src}${this.alt ? ` (${this.alt})` : ""}`;
       wrap.replaceChildren(el);
     };
     // External / data / blob URLs go straight in (a javascript: one never).
@@ -321,15 +337,33 @@ class MathWidget extends WidgetType {
   constructor(
     readonly src: string,
     readonly display: boolean,
+    readonly inset = "",
+    readonly tint: BlockTint | null = null,
   ) {
     super();
   }
   eq(other: MathWidget) {
-    return other.src === this.src && other.display === this.display;
+    return other.src === this.src && other.display === this.display && other.inset === this.inset && sameTint(other.tint, this.tint);
   }
   toDOM() {
     const el = document.createElement(this.display ? "div" : "span");
     el.className = this.display ? "cm-math-block" : "cm-math-inline";
+    inset(el, this.inset);
+    if (this.tint) {
+      // Its changed symbols; where they can't be set apart, the formula.
+      for (const tex of tintTex(this.src, this.tint.other, this.tint.cls)) {
+        try {
+          katex.render(tex, el, { displayMode: this.display, throwOnError: true, strict: "ignore", trust: (c) => c.command === "\\htmlClass" });
+          return el;
+        } catch {
+          /* the next way of setting them apart */
+        }
+      }
+      const f = el.appendChild(document.createElement("span"));
+      f.className = `vc-w ${this.display ? "vc-formula " : ""}${this.tint.cls}`;
+      katex.render(this.src, f, { displayMode: this.display, throwOnError: false, strict: "ignore", trust: false });
+      return el;
+    }
     try {
       katex.render(this.src, el, { displayMode: this.display, throwOnError: false, strict: "ignore", trust: false });
     } catch {
@@ -366,6 +400,7 @@ function applyTexTokens(builder: Range<Decoration>[], doc: EditorState["doc"], f
 
 export function activeLineSet(state: EditorState): Set<number> {
   const s = new Set<number>();
+  if (state.facet(reviewing)) return s;
   for (const r of state.selection.ranges) {
     const a = state.doc.lineAt(r.from).number;
     const b = state.doc.lineAt(r.to).number;
@@ -382,30 +417,27 @@ function dedentBlock(src: string): string {
     .join("\n");
 }
 
-/** A fenced block's source with its quote / list prefix (the fence line's
- *  own, as long as each line has it) taken off, its indentation kept. */
-function stripFencePrefix(src: string): string {
-  const lines = src.split("\n");
-  const prefix = /^[ \t]*(?:>[ \t]?)*[ \t]*/.exec(lines[0])![0];
-  if (!prefix) return src;
-  return lines
-    .map((l) => {
-      let i = 0;
-      while (i < prefix.length && i < l.length && (l[i] === prefix[i] || (/[ \t]/.test(l[i]) && /[ \t]/.test(prefix[i])))) i++;
-      return l.slice(i);
-    })
-    .join("\n");
-}
-
-const INLINE_NODES = new Set(["StrongEmphasis", "Emphasis", "InlineCode", "Link"]);
+const INLINE_NODES = new Set(["StrongEmphasis", "Emphasis", "Strikethrough", "InlineCode", "Link", "Escape", "HardBreak", "URL", "Autolink"]);
+const MARKED: Record<string, [cls: string, mark: string]> = { StrongEmphasis: ["cm-strong", "EmphasisMark"], Emphasis: ["cm-em", "EmphasisMark"], Strikethrough: ["cm-strike", "StrikethroughMark"] };
+const WIKI = /(!?)\[\[([^\[\]\n|#^]*)(#[^\[\]\n|]*)?(?:\|([^\[\]\n]*))?\]\]/g;
 
 /** `tree`: the parse to read (tests pass a complete one; the editor reads
- *  whatever the incremental parser has so far). */
-export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(state)): DecorationSet {
+ *  whatever the incremental parser has so far). `found` gets the note's code
+ *  blocks and what wraps them (src/codeBlocks.ts). `only`: just this
+ *  top-level block (a letter typed in it changes no other). */
+type Found = { fences: Fence[]; wraps: Range<BlockWrapper>[][]; /** What shows its source while the cursor touches it: from, to, from, to … */ spans: number[] };
+export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(state), found?: Found, only?: { from: number; to: number }): DecorationSet {
   const builder: Range<Decoration>[] = [];
   const doc = state.doc;
-  const text = doc.toString();
-  const active = activeLineSet(state);
+  const base = only?.from ?? 0;
+  const text = only ? doc.sliceString(only.from, only.to) : doc.toString();
+  const seen = state.field(caretSeen, false) !== false;
+  const active = seen ? activeLineSet(state) : new Set<number>();
+  const insetAt = (line: number) => { const { q, l } = insetOf(state, line - 1); return `${q ? `--q:${q};` : ""}${l ? `--l:${l};` : ""}`; };
+  /** From the line's start when only a quote's or a list's prefix stands before the block. */
+  const blockFrom = (from: number) => { const l = doc.lineAt(from); return /^[ \t>]*$/.test(doc.sliceString(l.from, from)) ? l.from : from; };
+  let refs: Set<string> | null = null;
+  const defined = (label: string) => (refs ??= new Set(Array.from(doc.toString().matchAll(/^ {0,3}\[([^\]\n]+)\]:/gm), (m) => m[1].toLowerCase()))).has(label.toLowerCase());
   const lineActive = (pos: number) => active.has(doc.lineAt(pos).number);
   const rangeActive = (from: number, to: number) => {
     const a = doc.lineAt(from).number;
@@ -414,15 +446,39 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
     return false;
   };
   const spanActive = (from: number, to: number) => {
+    found?.spans.push(from, to);
+    if (!seen || state.facet(reviewing)) return false;
     for (const r of state.selection.ranges) {
       if (r.from <= to && r.to >= from) return true;
     }
     return false;
   };
 
+  // A formula under review, against its TeX as it was (without its delimiters).
+  const mathTint = (from: number, to: number): BlockTint | null => {
+    const t = tintOf(state, from, to);
+    const was = t?.other ? scanMath(t.other).spans[0] : undefined;
+    const fence = t?.other && /^\s*(?:```|~~~)\s*math\s*\n([\s\S]*?)\n\s*(?:```|~~~)$/.exec(t.other)?.[1];
+    return t && { ...t, other: was ? texForRender(was, t.other!) : (fence ?? null) };
+  };
+
+  // A formula among words: tinted when they are (a word like them), only its changed part when it was there before.
+  const lineMathTint = (m: MathSpan, tex: string): BlockTint | null => {
+    const cls = tintAt(state, m.from, m.to);
+    if (cls === null) return null;
+    const line = doc.lineAt(m.from);
+    const other = tintOf(state, line.from, line.to)?.other;
+    const was = other ? scanMath(other).spans : [];
+    const now = math.filter((x) => x.from >= line.from && x.to <= line.to);
+    const old = was.length === now.length ? texForRender(was[now.indexOf(m)]!, other!) : null;
+    return { other: old === tex ? null : old, cls };
+  };
+
   // Math first: what the viewer renders as math (scanMath), so emphasis
   // marks inside TeX (`$a_1 * b_2$`) are never hidden as markdown.
-  const math: MathSpan[] = scanMath(text).spans;
+  const scan = scanMath(text);
+  const math: MathSpan[] = scan.spans.map((m) => (base ? { ...m, from: m.from + base, to: m.to + base } : m));
+  const code = scan.code.map(([a, b]) => [a + base, b + base]);
   const inMath = (from: number, to: number) => math.some((m) => from < m.to && to > m.from);
   // A markdown inline node that starts or ends inside a formula is TeX
   // misread as markdown; one that merely contains a formula is fine.
@@ -433,6 +489,8 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
   const widgetBlocks: Array<[number, number]> = [];
 
   tree.iterate({
+    from: only?.from,
+    to: only?.to,
     enter: (node) => {
       const name = node.name;
       const nFrom = node.from;
@@ -445,9 +503,10 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
         builder.push(Decoration.line({ class: `cm-h cm-h${level}` }).range(doc.lineAt(nFrom).from));
         if (!lineActive(nFrom)) {
           node.node.getChildren("HeaderMark").forEach((m) => {
-            const next = doc.sliceString(m.to, m.to + 1);
-            const end = next === " " ? m.to + 1 : m.to;
-            if (end > m.from) builder.push(hideDeco.range(m.from, end));
+            const l = doc.lineAt(m.from), closing = m.from > nFrom;
+            const from = closing ? l.from + l.text.slice(0, m.from - l.from).trimEnd().length : m.from;
+            const end = closing ? m.to : m.to + /^[ \t]*/.exec(l.text.slice(m.to - l.from))![0].length;
+            if (end > from) builder.push(hideDeco.range(from, end));
           });
         }
         return;
@@ -459,21 +518,32 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
         const level = name === "SetextHeading1" ? 1 : 2;
         const startLine = doc.lineAt(nFrom).number;
         const endLine = doc.lineAt(nTo).number;
-        if (lineActive(doc.line(endLine).from)) return;
         for (let ln = startLine; ln < endLine; ln++) {
           builder.push(Decoration.line({ class: `cm-h cm-h${level}` }).range(doc.line(ln).from));
+        }
+        if (!rangeActive(nFrom, nTo)) {
+          const under = doc.line(endLine);
+          builder.push(Decoration.line({ class: "cm-gone" }).range(under.from));
+          builder.push(hideDeco.range(under.from, under.to));
         }
         return;
       }
 
-      if (name === "StrongEmphasis" || name === "Emphasis") {
-        const cls = name === "StrongEmphasis" ? "cm-strong" : "cm-em";
-        builder.push(Decoration.mark({ class: cls }).range(nFrom, nTo));
-        if (!spanActive(nFrom, nTo)) {
-          node.node.getChildren("EmphasisMark").forEach((m) => {
-            builder.push(hideDeco.range(m.from, m.to));
-          });
-        }
+      const marked = MARKED[name];
+      if (marked) {
+        builder.push(Decoration.mark({ class: marked[0] }).range(nFrom, nTo));
+        if (!spanActive(nFrom, nTo)) node.node.getChildren(marked[1]).forEach((m) => builder.push(hideDeco.range(m.from, m.to)));
+        return;
+      }
+
+      // `\*` is a star; a `\` that ends a line is a line break. The backslash shows while the cursor is at it.
+      if (name === "Escape" || name === "HardBreak") {
+        if (!inMath(nFrom, nTo) && doc.sliceString(nFrom, nFrom + 1) === "\\" && !spanActive(nFrom, name === "Escape" ? nTo : nFrom + 1)) builder.push(hideDeco.range(nFrom, nFrom + 1));
+        return;
+      }
+
+      if (name === "Entity") {
+        if (!inMath(nFrom, nTo) && !spanActive(nFrom, nTo)) builder.push(Decoration.replace({ widget: new WordsWidget(doc.sliceString(nFrom, nTo), "", true) }).range(nFrom, nTo));
         return;
       }
 
@@ -488,38 +558,42 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
       }
 
       if (name === "Link") {
+        const marks = node.node.getChildren("LinkMark"), shut = marks[1], label = node.node.getChild("LinkLabel");
+        if (!shut || shut.from <= marks[0].to) return;
+        // `[words](address)`, or `[words][name]` / `[name]` with `[name]: address` somewhere. Else just brackets.
+        const to = marks.length > 2;
+        if (!to && !defined(label && label.to - label.from > 2 ? doc.sliceString(label.from + 1, label.to - 1) : doc.sliceString(marks[0].to, shut.from))) return;
         if (!spanActive(nFrom, nTo)) {
-          const src = doc.sliceString(nFrom, nTo);
-          const m = /^\[([^\]]*)\]\(([^)]*)\)$/.exec(src);
-          if (m && m[1].length > 0) {
-            builder.push(hideDeco.range(nFrom, nFrom + 1));
-            const closeBracket = nFrom + 1 + m[1].length;
-            builder.push(hideDeco.range(closeBracket, nTo));
-            builder.push(Decoration.mark({ class: "cm-link" }).range(nFrom + 1, closeBracket));
-          }
-        } else {
-          builder.push(Decoration.mark({ class: "cm-link" }).range(nFrom, nTo));
-        }
+          builder.push(hideDeco.range(nFrom, marks[0].to));
+          builder.push(hideDeco.range(shut.from, nTo));
+          builder.push(Decoration.mark({ class: "cm-link" }).range(marks[0].to, shut.from));
+        } else builder.push(Decoration.mark({ class: "cm-link" }).range(nFrom, nTo));
+        return;
+      }
+      if (name === "Autolink") {
+        builder.push(Decoration.mark({ class: "cm-link" }).range(nFrom, nTo));
+        if (!spanActive(nFrom, nTo)) node.node.getChildren("LinkMark").forEach((m) => builder.push(hideDeco.range(m.from, m.to)));
+        return false;
+      }
+      if (name === "URL") {
+        if (!/^(Link|Image|Autolink|LinkReference)$/.test(node.node.parent?.name ?? "")) builder.push(Decoration.mark({ class: "cm-link" }).range(nFrom, nTo));
         return;
       }
 
-      if (name === "Blockquote") {
-        const startLine = doc.lineAt(nFrom).number;
-        const endLine = doc.lineAt(nTo).number;
-        for (let ln = startLine; ln <= endLine; ln++) {
-          builder.push(Decoration.line({ class: "cm-quote" }).range(doc.line(ln).from));
-        }
+      // A quote inside a list item (`- > words`); a quote of its own is src/liveLists.ts's.
+      if (name === "QuoteMark") {
+        const l = doc.lineAt(nFrom), n = l.number - 1;
+        if (!listLine(state, n) || insetOf(state, n).q) return;
+        builder.push(Decoration.line({ class: "lp-qi" }).range(l.from));
+        if (!active.has(l.number)) builder.push(hideDeco.range(nFrom, nTo + (doc.sliceString(nTo, nTo + 1) === " " ? 1 : 0)));
         return;
       }
 
-      if (name === "ListMark") {
-        const mark = doc.sliceString(nFrom, nTo);
-        if (/^[-*+]$/.test(mark) && !spanActive(nFrom, nTo)) {
-          builder.push(Decoration.replace({ widget: new BulletWidget() }).range(nFrom, nTo));
-        } else {
-          builder.push(Decoration.mark({ class: "cm-list-mark" }).range(nFrom, nTo));
-        }
-        return;
+      // The note's settings (`---` … `---` at its top): the viewer leaves them out; here they are quiet text.
+      if (name === "FrontMatter") {
+        for (let n = 1, end = doc.lineAt(nTo).number; n <= end; n++) builder.push(Decoration.line({ class: "cm-front" }).range(doc.line(n).from));
+        widgetBlocks.push([nFrom, nTo]);
+        return false;
       }
 
       // An HTML comment: the viewer hides it; here it stays (it's the
@@ -530,53 +604,45 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
       }
 
       if (name === "FencedCode") {
-        const startLine = doc.lineAt(nFrom);
-        const endLine = doc.lineAt(nTo);
-        const a = rangeActive(nFrom, nTo);
-        // ```math renders as display math in the viewer (rehype-katex); here too.
-        const info = /^\s*(?:>\s?)*\s*(?:```|~~~)\s*([\w-]*)/.exec(startLine.text)?.[1];
-        if (info === "math" && !a && endLine.number > startLine.number + 1 && /^\s*(?:>\s?)*\s*(```|~~~)\s*$/.test(endLine.text)) {
-          const body = doc.sliceString(doc.line(startLine.number + 1).from, doc.line(endLine.number - 1).to);
-          builder.push(Decoration.replace({ widget: new MathWidget(dedentBlock("\n" + body).trim(), true), block: true }).range(startLine.from, endLine.to));
-          widgetBlocks.push([startLine.from, endLine.to]);
+        const f = fenceOf(doc, node.node);
+        if (!f) return false;
+        f.inset = insetAt(f.open);
+        // ```math renders as display math in the viewer (rehype-katex); here too, until the cursor is in it.
+        if (languageOf(f.info) === "math" && f.close && f.last >= f.first && !rangeActive(nFrom, nTo)) {
+          const body = doc.sliceString(doc.line(f.first).from, doc.line(f.last).to);
+          builder.push(Decoration.replace({ widget: new MathWidget(dedentBlock("\n" + body).trim(), true, f.inset, mathTint(f.from, f.to)), block: true }).range(f.from, f.to));
+          widgetBlocks.push([f.from, f.to]);
           return false;
         }
-        const firstIsFence = /^\s*(?:>\s?)*\s*(```|~~~)/.test(startLine.text);
-        const lastIsFence = endLine.number !== startLine.number && /^\s*(?:>\s?)*\s*(```|~~~)\s*$/.test(endLine.text);
-        // A whole block, cursor outside it: rendered as the viewer and the chat show it (highlighted, no wrapping).
-        // Click into it (or move the cursor onto it) for its source. A ```widget block stays source (the viewer mounts it).
-        if (!a && firstIsFence && lastIsFence && info !== "widget") {
-          const src = stripFencePrefix(doc.sliceString(startLine.from, endLine.to));
-          builder.push(Decoration.replace({ widget: new RenderedBlockWidget(src, "code"), block: true }).range(startLine.from, endLine.to));
-          widgetBlocks.push([startLine.from, endLine.to]);
-          return false;
+        const typing = seen && state.selection.main.empty && lineActive(f.markAt);
+        found?.fences.push(f);
+        drawFence(doc, f, typing, builder);
+        if (found) {
+          const own: Range<BlockWrapper>[] = [];
+          wrapFence(doc, f, typing, own);
+          found.wraps.push(own);
         }
-        for (let ln = startLine.number; ln <= endLine.number; ln++) {
-          builder.push(Decoration.line({ class: "cm-fenced-line" }).range(doc.line(ln).from));
+        return false;
+      }
+
+      // Code by its four spaces: the same panel. The spaces show (as space) only while the cursor is in it.
+      if (name === "CodeBlock") {
+        const a = doc.lineAt(nFrom), b = doc.lineAt(nTo), here = rangeActive(nFrom, nTo), lead = nFrom - a.from;
+        for (let n = a.number; n <= b.number; n++) {
+          const l = doc.line(n), p = Math.min(lead, /^[ \t>]*/.exec(l.text)![0].length);
+          builder.push(Decoration.line({ class: "cm-cb" }).range(l.from));
+          if (p && !here) builder.push(hideDeco.range(l.from, l.from + p));
         }
-        if (!a) {
-          if (firstIsFence) {
-            builder.push(Decoration.line({ class: "cm-fence-collapsed" }).range(startLine.from));
-            if (startLine.to > startLine.from) builder.push(hideDeco.range(startLine.from, startLine.to));
-          }
-          if (lastIsFence) {
-            builder.push(Decoration.line({ class: "cm-fence-collapsed" }).range(endLine.from));
-            if (endLine.to > endLine.from) builder.push(hideDeco.range(endLine.from, endLine.to));
-          }
-        }
+        const at = insetAt(a.number);
+        if (found && b.to > a.from) found.wraps.push([BlockWrapper.create({ tagName: "div", attributes: { class: "cm-cb-panel", ...(at ? { style: at } : {}) } }).range(a.from, b.to), BlockWrapper.create({ tagName: "div", attributes: { class: "cm-cb-scroll" } }).range(a.from, b.to - 1)]);
         return false;
       }
 
       if (name === "Table" || name === "HTMLBlock") {
         if (!rangeActive(nFrom, nTo)) {
-          const src = dedentBlock(doc.sliceString(nFrom, nTo));
-          builder.push(
-            Decoration.replace({
-              widget: new RenderedBlockWidget(src, name === "Table" ? "table" : "html"),
-              block: true,
-            }).range(nFrom, nTo),
-          );
-          widgetBlocks.push([nFrom, nTo]);
+          const src = dedentBlock(doc.sliceString(nFrom, nTo)), from = blockFrom(nFrom);
+          builder.push(Decoration.replace({ widget: new RenderedBlockWidget(src, name === "Table" ? "table" : "html", insetAt(doc.lineAt(nFrom).number), tintOf(state, nFrom, nTo)), block: true }).range(from, nTo));
+          widgetBlocks.push([from, nTo]);
           return false;
         }
         return;
@@ -599,15 +665,15 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
       applyTexTokens(builder, doc, m.from, m.to);
       continue;
     }
-    const tex = texForRender(m, text);
+    const tex = texForRender(base ? { ...m, from: m.from - base, to: m.to - base } : m, text);
     if (m.display) {
       // A block widget only when the formula owns its lines; inside a list
       // item or a quote (`1. $$…`, `> $$…`) a display widget sits in the line.
-      const lead = doc.sliceString(doc.lineAt(m.from).from, m.from);
-      const block = /^[ \t]*$/.test(lead) && /^[ \t]*$/.test(doc.sliceString(m.to, doc.lineAt(m.to).to));
-      builder.push(Decoration.replace({ widget: new MathWidget(tex, true), block }).range(m.from, m.to));
+      const from = blockFrom(m.from), line = doc.lineAt(m.from);
+      const block = from === line.from && /^[ \t]*$/.test(doc.sliceString(m.to, doc.lineAt(m.to).to));
+      builder.push(Decoration.replace({ widget: new MathWidget(tex, true, block ? insetAt(line.number) : "", block ? mathTint(m.from, m.to) : lineMathTint(m, tex)), block }).range(block ? from : m.from, m.to));
     } else {
-      builder.push(Decoration.replace({ widget: new MathWidget(tex, false) }).range(m.from, m.to));
+      builder.push(Decoration.replace({ widget: new MathWidget(tex, false, "", lineMathTint(m, tex)) }).range(m.from, m.to));
     }
   }
 
@@ -615,10 +681,9 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
   // the cursor is on its line). Not inside code, math or a rendered block.
   if (text.indexOf("![") !== -1) {
     const baseFile = state.field(currentFileField, false) ?? null;
-    const code = scanMath(text).code;
     const inCode = (pos: number) => code.some(([a, b]) => pos >= a && pos < b);
     const imageRe = /!\[([^\]\n]*)\]\((<[^>\n]+>|[^)\n]+?)\)/g;
-    for (let ln = 1; ln <= doc.lines; ln++) {
+    for (let ln = doc.lineAt(base).number, end = doc.lineAt(base + text.length).number; ln <= end; ln++) {
       const line = doc.line(ln);
       if (line.text.indexOf("![") === -1) continue;
       if (lineActive(line.from)) continue;
@@ -640,6 +705,29 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
     }
   }
 
+  // `[notes](Week 3/Lecture notes.md)`: a link in the viewer (mdPipeline.ts), not to the markdown parser.
+  if (text.includes("](")) {
+    for (const m of text.matchAll(SPACED_DEST_RE)) {
+      const s = base + m.index, e = s + m[0].length, open = s + m[1].length - 2;
+      if (m[1][0] === "!" || code.some(([a, b]) => s < b && e > a) || inMath(s, e) || widgetBlocks.some(([a, b]) => s >= a && e <= b)) continue;
+      const here = spanActive(s, e);
+      builder.push(Decoration.mark({ class: "cm-link" }).range(here ? s : s + 1, here ? e : open));
+      if (!here) builder.push(hideDeco.range(s, s + 1), hideDeco.range(open, e));
+    }
+  }
+
+  // `[[Note]]`, `[[Note|name]]`, `![[picture.png]]`, as the viewer reads them.
+  if (text.includes("[[")) {
+    WIKI.lastIndex = 0;
+    for (let m = WIKI.exec(text); m; m = WIKI.exec(text)) {
+      const s = base + m.index, e = s + m[0].length, target = m[2].trim();
+      if ((!target && !m[3]) || spanActive(s, e) || code.some(([a, b]) => s < b && e > a) || inMath(s, e) || widgetBlocks.some(([a, b]) => s >= a && e <= b)) continue;
+      const image = m[1] && /\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(target);
+      const widget = image ? new ImageWidget(target, m[4]?.trim() || target, state.field(currentFileField, false) ?? null) : new WordsWidget(m[4]?.trim() || target + (m[3] ? m[3].replace(/^#/, " › ") : "").trimEnd(), "cm-link");
+      builder.push(Decoration.replace({ widget }).range(s + (m[1] && !image ? 1 : 0), e));
+    }
+  }
+
   builder.sort((a, b) => a.from - b.from || a.value.startSide - b.value.startSide);
   return Decoration.set(builder, true);
 }
@@ -652,26 +740,152 @@ function eqLineSet(a: Set<number>, b: Set<number>): boolean {
   return true;
 }
 
-export const livePreviewField = StateField.define<DecorationSet>({
-  create: (state) => buildDecorations(state),
-  update: (deco, tr) => {
-    if (tr.docChanged) return buildDecorations(tr.state);
+/** Until he has put the cursor somewhere, the note is all drawn: no `#` on its first line because the cursor waits there. */
+export const seeCaret = StateEffect.define<null>();
+const caretSeen = StateField.define<boolean>({ create: () => false, update: (v, tr) => v || !!tr.selection || tr.isUserEvent("input") || tr.effects.some((e) => e.is(seeCaret)) });
+/** While the mouse button is down nothing turns into its source, so the words stay under the pointer. */
+const press = StateEffect.define<boolean>();
+const pressed = StateField.define<boolean>({ create: () => false, update: (v, tr) => tr.effects.reduce((x, e) => (e.is(press) ? e.value : x), v) });
+
+type Wraps = readonly RangeSet<BlockWrapper>[];
+type Preview = { deco: DecorationSet; fences: readonly Fence[]; wraps: Wraps; spans: number[] };
+/** Each block's wrappers are a set of their own, and the one it had when only its place moved: the editor then sees at a
+ *  glance that nothing there changed. (Compared as one set, every key drew the edge of every block below it again.) */
+function preview(state: EditorState, was?: Wraps, tr?: Transaction): Preview {
+  const found: Found = { fences: [], wraps: [], spans: [] };
+  const deco = buildDecorations(state, syntaxTree(state), found);
+  if (found.wraps.length > 200) return { deco, fences: found.fences, spans: found.spans, wraps: [BlockWrapper.set(found.wraps.flat(), true)] };
+  const wraps = found.wraps.map((own, i) => {
+    const old = was?.length === found.wraps.length ? was[i].map(tr!.changes) : null;
+    return old && sameWraps(old, own) ? old : BlockWrapper.set(own, true);
+  });
+  return { deco, fences: found.fences, spans: found.spans, wraps };
+}
+function sameWraps(set: RangeSet<BlockWrapper>, now: Range<BlockWrapper>[]): boolean {
+  if (set.size !== now.length) return false;
+  const it = set.iter();
+  for (const r of now) {
+    if (!it.value || it.from !== r.from || it.to !== r.to || !it.value.eq(r.value)) return false;
+    it.next();
+  }
+  return true;
+}
+/** Which of them the cursor touches. */
+function touched(spans: number[], s: EditorState): string {
+  let out = "";
+  for (let i = 0; i < spans.length; i += 2) if (s.selection.ranges.some((r) => r.from <= spans[i + 1] && r.to >= spans[i])) out += i + ",";
+  return out;
+}
+/** A letter typed in a block (or taken out of it): only that block is drawn again, the rest moves along. Null when more may
+ *  have changed: a mark, a line, the block's kind. */
+const LETTERS = /^[\p{L}\p{N} ,.;:'"?!%&/()@+-]*$/u;
+function within(was: Preview, tr: Transaction): Preview | null {
+  const a = tr.startState, b = tr.state;
+  if (underReview(a) || was.fences.length > 200 || a.selection.ranges.length > 1 || a.field(caretSeen) !== b.field(caretSeen) || a.field(pressed) || b.field(pressed) || tr.effects.length) return null;
+  let n = 0, from = 0, to = 0, plain = true;
+  tr.changes.iterChanges((fa, ta, _fb, _tb, ins) => { n++; from = fa; to = ta; plain &&= LETTERS.test(ins.toString()) && LETTERS.test(a.doc.sliceString(fa, ta)); });
+  if (n !== 1 || !plain) return null;
+  const at = b.selection.main, olds = syntaxTree(a), news = syntaxTree(b), delta = b.doc.length - a.doc.length;
+  const line = a.doc.lineAt(from), p = line.from + /^\s*/.exec(line.text)![0].length;
+  const block = (t: Tree, pos: number) => { let x = t.resolveInner(pos, 1); if (!x.parent) return null; while (x.parent?.parent) x = x.parent; return x; };
+  const old = block(olds, p), now = block(news, p);
+  if (!old || !now || news.length - olds.length !== delta || old.name !== now.name || old.from !== now.from || old.to + delta !== now.to || now.name === "LinkReference" || (now.name !== "DisplayMath" && a.doc.sliceString(old.from, old.to).includes("$$"))) return null;
+  const lo = a.doc.lineAt(old.from).from, hi = a.doc.lineAt(old.to).to, m = a.selection.main;
+  if (from < p || to > hi || m.from < lo || m.to > hi || at.from < lo || at.to > hi + delta) return null;
+  if (olds.length !== a.doc.length) return null;
+  if (now.name === "DisplayMath" && !/(\$\$|\\\])\s*$/.test(b.doc.sliceString(lo, hi + delta))) return null;
+  // (a table right above may read this block's first line as its own)
+  if (lo > 0 && a.doc.lineAt(lo - 1).text.includes("|")) return null;
+  const found: Found = { fences: [], wraps: [], spans: [] }, out = (x: number, y: number) => y < lo || x > hi;
+  const mine = buildDecorations(b, news, found, { from: lo, to: hi + delta });
+  const deco = was.deco.update({ filterFrom: lo, filterTo: hi, filter: () => false }).map(tr.changes);
+  const add: Range<Decoration>[] = [];
+  mine.between(lo, hi + delta, (x, y, value) => void add.push(value.range(x, y)));
+  const shift = (x: number) => (x > hi ? x + delta : x);
+  const spans: number[] = [];
+  for (let i = 0; i < was.spans.length; i += 2) if (out(was.spans[i], was.spans[i + 1])) spans.push(shift(was.spans[i]), shift(was.spans[i + 1]));
+  const sets: RangeSet<BlockWrapper>[] = [], mineWraps = found.wraps.map((w) => BlockWrapper.set(w, true));
+  let put = false;
+  for (const w of was.wraps) {
+    const it = w.iter();
+    if (it.value && it.from > hi && !put) { sets.push(...mineWraps); put = true; }
+    if (!it.value || out(it.from, it.from)) sets.push(w.map(tr.changes));
+    else {
+      const k = mineWraps.findIndex((x) => x.iter().from === tr.changes.mapPos(it.from, -1)), moved = w.map(tr.changes);
+      if (k >= 0 && !put && sameWraps(moved, found.wraps[k])) mineWraps[k] = moved;
+    }
+  }
+  if (!put) sets.push(...mineWraps);
+  return {
+    deco: deco.update({ add, sort: true }),
+    fences: [...was.fences.filter((f) => f.to < lo), ...found.fences, ...was.fences.filter((f) => f.from > hi).map((f) => (delta ? { ...f, from: f.from + delta, to: f.to + delta, markAt: f.markAt + delta } : f))],
+    wraps: sets,
+    spans: [...spans, ...found.spans],
+  };
+}
+const previewField = StateField.define<Preview>({
+  create: (state) => preview(state),
+  update: (was, tr) => {
     // The parser finished more of the document (it parses a long note in
     // the background, after the first paint): decorate what it reached —
     // without this, tables and headings past the first screenful of a
     // freshly opened long note stayed raw until the next edit.
-    if (syntaxTree(tr.state) !== syntaxTree(tr.startState)) return buildDecorations(tr.state);
+    if (tr.docChanged || syntaxTree(tr.state) !== syntaxTree(tr.startState)) return (tr.docChanged && within(was, tr)) || preview(tr.state, was.wraps, tr);
     // Rebuild when the underlying file changes — image widgets capture the
     // base path at construction to resolve relative srcs.
-    for (const e of tr.effects) {
-      if (e.is(setCurrentFileEffect)) return buildDecorations(tr.state);
-    }
-    if (tr.selection) {
-      const prev = activeLineSet(tr.startState);
-      const next = activeLineSet(tr.state);
-      if (!eqLineSet(prev, next)) return buildDecorations(tr.state);
-    }
-    return deco;
+    if (tr.effects.some((e) => e.is(setCurrentFileEffect) || e.is(setShown))) return preview(tr.state, was.wraps, tr);
+    const down = tr.state.field(pressed), up = tr.startState.field(pressed) && !down;
+    if (up || tr.state.field(caretSeen) !== tr.startState.field(caretSeen)) return down ? was : preview(tr.state, was.wraps, tr);
+    if (tr.selection && !down && (!eqLineSet(activeLineSet(tr.startState), activeLineSet(tr.state)) || touched(was.spans, tr.startState) !== touched(was.spans, tr.state))) return preview(tr.state, was.wraps, tr);
+    return was;
   },
-  provide: (f) => EditorView.decorations.from(f),
+  provide: (f) => [EditorView.decorations.from(f, (v) => v.deco), EditorView.blockWrappers.computeN([f], (state) => state.field(f).wraps)],
 });
+export const fencesIn = (state: EditorState): readonly Fence[] => state.field(previewField, false)?.fences ?? [];
+
+/** The mouse: what is under it stays put while the button is down, and a double click takes the word the first click was on
+ *  (that click may have shown a word's marks and moved the letters under the pointer). */
+const mouse = ViewPlugin.fromClass(
+  class {
+    last: { pos: number; x: number; y: number; at: number } | null = null;
+    constructor(readonly view: EditorView) {
+      this.up = this.up.bind(this);
+      window.addEventListener("mouseup", this.up);
+      window.addEventListener("dragend", this.up);
+      window.addEventListener("blur", this.up);
+    }
+    down(e: MouseEvent) {
+      if (e.button !== 0) return;
+      if (e.detail < 2) { const pos = this.view.posAtCoords({ x: e.clientX, y: e.clientY }); this.last = pos === null ? null : { pos, x: e.clientX, y: e.clientY, at: e.timeStamp }; }
+      this.view.dispatch({ effects: press.of(true) });
+    }
+    up() {
+      if (this.view.state.field(pressed)) this.view.dispatch({ effects: [press.of(false), seeCaret.of(null)] });
+    }
+    destroy() {
+      window.removeEventListener("mouseup", this.up);
+      window.removeEventListener("dragend", this.up);
+      window.removeEventListener("blur", this.up);
+    }
+  },
+  {
+    eventHandlers: {
+      mousedown(e) { this.down(e); },
+      focus() { if (!this.view.state.field(pressed)) queueMicrotask(() => this.view.dom.isConnected && !this.view.state.field(caretSeen) && this.view.dispatch({ effects: seeCaret.of(null) })); },
+    },
+  },
+);
+const doubleClick = EditorView.mouseSelectionStyle.of((view, e) => {
+  const last = view.plugin(mouse)?.last;
+  if (e.button !== 0 || e.detail !== 2 || !last || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || Math.hypot(e.clientX - last.x, e.clientY - last.y) > 6) return null;
+  const start = view.state.wordAt(last.pos) ?? EditorSelection.cursor(last.pos);
+  return {
+    update: () => false,
+    get(now) {
+      if (Math.hypot(now.clientX - e.clientX, now.clientY - e.clientY) < 4) return EditorSelection.single(start.from, start.to);
+      const p = view.posAtCoords({ x: now.clientX, y: now.clientY }, false), w = view.state.wordAt(p) ?? EditorSelection.cursor(p);
+      return w.from < start.from ? EditorSelection.single(start.to, w.from) : EditorSelection.single(start.from, Math.max(start.to, w.to));
+    },
+  };
+});
+export const livePreview: Extension = [caretSeen, pressed, previewField, mouse, doubleClick];

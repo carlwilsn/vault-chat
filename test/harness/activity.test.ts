@@ -153,7 +153,7 @@ test("Ctrl+K / Ctrl+L: an edit the agent proposed (ProposeEdit) comes back with 
     assert.deepEqual(out.proposals, [{ newText: "# Short title", kind: "replace", from: 0, to: 19, removed: "# A very long title" }]);
     const req = boxReqs.find((r) => r.method === "POST" && r.url.startsWith("/api/v1/side"))!;
     assert.equal(req.body.model, undefined);
-    assert.deepEqual(req.body.doc, { text: "# A very long title\nbody\n", from: 0, to: 19 });
+    assert.deepEqual(req.body.doc, { text: "# A very long title\nbody\n", from: 0, to: 19, ask: "shorten" });
     assert.ok(req.body.text.includes("FILE (2 lines;") && req.body.text.includes("1| # A very long title") && req.body.text.includes("CARET: selection on line 1"));
     assert.equal(buildInlineRequest({ prompt: "x", selection: "", before: "", after: "", editable: false }).editable, false);
   } finally {

@@ -64,7 +64,7 @@ import { recordUITool, RECORD_DESCRIPTION, RECORD_SCHEMA } from "../recordUI";
 import { externalRecordUI } from "../mcp/recordUI";
 import { loadConfig } from "../config";
 import { ENGINE_ROLE_PROMPT } from "./prompt";
-import { proposeEditSpec } from "./proposeEdit";
+import { proposeEditSpec, type EditDoc } from "./proposeEdit";
 import { capabilitiesOf, capabilityNote } from "./capabilities";
 import { randomUUID } from "node:crypto";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -411,6 +411,12 @@ export function agentToolSpecs(): ToolSpec[] {
 }
 /** The model Ctrl+K / Ctrl+L runs on unless Carl picks another: small interactions want speed. */
 export const INLINE_DEFAULT_MODEL = "claude-haiku-5-5";
+/** The open file as a request sends it, checked: its text, his selection in it, and what he asked (it decides how far an edit may reach). */
+export function sideDoc(d: { text?: unknown; from?: unknown; to?: unknown; ask?: unknown } | undefined): EditDoc | undefined {
+  if (!d || typeof d.text !== "string" || d.text.length > 2_000_000 || !Number.isInteger(d.from) || !Number.isInteger(d.to)) return undefined;
+  const n = d.text.length, at = (x: unknown) => Math.max(0, Math.min(x as number, n));
+  return { text: d.text, from: at(d.from), to: at(d.to), ...(typeof d.ask === "string" ? { ask: d.ask } : {}) };
+}
 /** The agent's tools that change nothing (marked readOnly where they are defined). */
 export function sideToolSpecs(): ToolSpec[] {
   return agentToolSpecs().filter((t) => t.readOnly === true);
@@ -1612,10 +1618,7 @@ export class Engine {
     // "edit" / "ask" are what older clients send, and still work as before.
     const kind = b.kind === "once" ? "once" : b.kind === "inline" ? "inline" : b.kind === "edit" ? "edit" : "ask";
     const editable = b.editable === true;
-    const d = b.doc as { text?: unknown; from?: unknown; to?: unknown } | undefined;
-    const doc = kind === "inline" && editable && d && typeof d.text === "string" && d.text.length <= 2_000_000 && Number.isInteger(d.from) && Number.isInteger(d.to)
-      ? { text: d.text, from: Math.max(0, Math.min(d.from as number, d.text.length)), to: Math.max(0, Math.min(d.to as number, d.text.length)) }
-      : undefined;
+    const doc = kind === "inline" && editable ? sideDoc(b.doc) : undefined;
     const images: string[] = (Array.isArray(b.images) ? b.images : []).filter((u: unknown) => typeof u === "string" && u.startsWith("data:image/"));
     let model = kind === "once" && onceModel ? onceModel : kind === "once" && b.fast ? ctxConfig().recapModel : kind === "inline" ? INLINE_DEFAULT_MODEL : this.d.model();
     if (images.length && !capabilitiesOf(model).images) model = this.d.visionModel ?? model;

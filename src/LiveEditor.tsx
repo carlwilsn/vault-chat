@@ -1,5 +1,5 @@
 import { setCaret, registerEditor } from "./editorState";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Annotation, EditorSelection, EditorState } from "@codemirror/state";
 import type { Extension } from "@codemirror/state";
 import { invoke } from "@tauri-apps/api/core";
@@ -12,24 +12,23 @@ import { invoke } from "@tauri-apps/api/core";
 // switching between files quickly.
 const ExternalSet = Annotation.define<boolean>();
 import { EditorView, keymap } from "@codemirror/view";
-import { markdown } from "@codemirror/lang-markdown";
-import { Table } from "@lezer/markdown";
-// `$$ … $$` / `\[ … \]` as a block, so TeX lines are never setext / list / rule markup.
-import { DisplayMath } from "./mdMathBlock";
 import { indentUnit } from "@codemirror/language";
-import { history, historyKeymap, defaultKeymap, indentWithTab } from "@codemirror/commands";
-import {
-  InlineEditPrompt,
-  type InlineEditRequest,
-} from "./InlineEditPrompt";
+import { history, historyKeymap, defaultKeymap, historyField } from "@codemirror/commands";
+import type { InlineEditRequest } from "./InlineEditPrompt";
+import { openAsks } from "./openAsks";
 import { useStore } from "./store";
-import type { EditProposal } from "./complete";
-import { proposalRange } from "./plugins/ask/view";
+import { NoteSurface, reviewMarks } from "./noteReview";
 import { reportScroll } from "./scrollTarget";
 import { cmKey } from "./shortcuts";
 import { decodeTarget, landLines } from "./viewTarget";
 // The in-place preview (math, tables, images, rules, …) lives in livePreview.ts.
-import { currentFileField, livePreviewField, setCurrentFileEffect } from "./livePreview";
+import { placeInEditor, showInEditor, type ModePlace } from "./modePlace";
+import { liveLists } from "./liveLists";
+import { codeBlocks } from "./codeBlocks";
+import { LineEnds } from "./lineEnds";
+import { liveKeys } from "./liveKeys";
+import { noteMarkdown } from "./noteMarkdown";
+import { currentFileField, fencesIn, livePreview, seeCaret, setCurrentFileEffect } from "./livePreview";
 import { dictationInNote, registerNoteEditor } from "./dictation/note";
 
 async function savePastedImageToDisk(
@@ -123,61 +122,77 @@ const liveTheme = EditorView.theme({
     overflow: "auto",
     fontFamily: "inherit",
   },
-  // Headings use the same weight as `**bold**` (cm-strong: 700) so a
-  // heading that contains a bolded span doesn't get a visible weight
-  // jump in the middle. View mode renders ATX headings at the same
-  // weight as nested strong, and edit should match.
-  ".cm-h": { fontWeight: "700" },
-  ".cm-h1": { fontSize: "1.7em" },
-  ".cm-h2": { fontSize: "1.4em" },
-  ".cm-h3": { fontSize: "1.2em" },
-  ".cm-h4": { fontSize: "1.05em" },
-  ".cm-h5": { fontSize: "1em" },
-  ".cm-h6": { fontSize: "0.95em" },
+  // The viewer's heading sizes (App.css, `.note-flow`), so a heading is the same in both modes.
+  ".cm-h": { fontWeight: "600" },
+  ".cm-h .cm-strong": { fontWeight: "inherit" },
+  ".cm-h1": { fontSize: "19.5px", lineHeight: "26px" },
+  ".cm-h2": { fontSize: "16.25px", lineHeight: "22.75px" },
+  ".cm-h3": { fontSize: "14.625px", lineHeight: "22.75px" },
+  ".cm-h4, .cm-h5, .cm-h6": { fontSize: "13px", lineHeight: "19.5px" },
   ".cm-strong": { fontWeight: "700" },
   ".cm-em": { fontStyle: "italic" },
   ".cm-code": {
-    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-    fontSize: "0.9em",
-    background: "hsl(var(--muted))",
-    padding: "1px 4px",
-    borderRadius: "3px",
-  },
-  ".cm-link": { color: "hsl(var(--primary))", textDecoration: "underline" },
-  ".cm-quote": {
-    borderLeft: "2px solid hsl(var(--primary) / 0.6)",
-    paddingLeft: "12px",
-    color: "hsl(var(--muted-foreground))",
-    fontStyle: "italic",
-  },
-  ".cm-list-mark": {
-    color: "hsl(var(--muted-foreground))",
-  },
-  ".cm-bullet": {
-    color: "hsl(var(--muted-foreground))",
-    display: "inline-block",
-    width: "1ch",
-  },
-  ".cm-fenced-line": {
     fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
     fontSize: "0.9em",
-    background: "hsl(var(--muted) / 0.5)",
+    background: "hsl(var(--muted))",
+    padding: "1.625px 4.875px",
+    borderRadius: "3.25px",
   },
-  ".cm-fence-collapsed": {
-    fontSize: "0 !important",
-    lineHeight: "0 !important",
-    padding: "0 !important",
-    height: "0 !important",
-    overflow: "hidden",
+  ".cm-strike": { textDecoration: "line-through" },
+  ".cm-link": { color: "hsl(var(--primary))", textDecoration: "underline", textUnderlineOffset: "2px" },
+  ".cm-front": { color: "hsl(var(--muted-foreground))" },
+  // Code blocks (src/codeBlocks.ts): the viewer's panel (App.css `.prose-md pre`), edited in place. The box is drawn 0.6em
+  // inside the wrapper, whose padding the editor measures (a margin it would not). `--in`: App.css `.lp-in`.
+  ".cm-cb-panel": { position: "relative", marginRight: "0.282em", isolation: "isolate", padding: "calc(0.6em + 14px) 1px calc(0.6em + 14px) calc(var(--in, 0px) + 1px)", cursor: "text", minHeight: "calc(1.2em + 47.9px)" },
+  ".cm-cb-panel::before": {
+    content: '""',
+    position: "absolute",
+    inset: "0.6em 0 0.6em var(--in, 0px)",
+    zIndex: "-1",
+    background: "hsl(var(--muted) / 0.6)",
+    border: "1px solid hsl(var(--border) / 0.6)",
+    borderRadius: "var(--radius)",
   },
+  ".cm-cb-scroll": { overflowX: "auto", contain: "inline-size", padding: "0 13px" },
+  ".cm-line.cm-cb": {
+    fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+    fontSize: "11.7px",
+    fontStyle: "normal",
+    background: "none",
+    whiteSpace: "pre",
+    width: "max-content",
+    minWidth: "100%",
+  },
+  ".cm-line.cm-cb:not(.hljs)": { color: "hsl(var(--foreground))" },
+  ".cm-line.cm-cb-tail": { background: "hsl(var(--muted) / 0.6)", padding: "0 13px", minWidth: "0", width: "auto" },
+  ".cm-line.cm-cb-open": { padding: "0 13px", minWidth: "0", width: "auto", whiteSpace: "break-spaces" },
+  ".cm-line.cm-cb-fence, .cm-line.cm-gone": { height: "0", lineHeight: "0", fontSize: "0", padding: "0", overflow: "hidden" },
+  ".cm-line.cm-cb-fence": { overflow: "visible" },
+  ".cm-cb-name": {
+    position: "absolute",
+    top: "calc(0.6rem + 5px)",
+    right: "10px",
+    font: "11px/16px Inter, system-ui, sans-serif",
+    color: "hsl(var(--muted-foreground))",
+    background: "none",
+    border: "0",
+    padding: "0 2px",
+    cursor: "pointer",
+    opacity: "0",
+    transition: "opacity 0.12s",
+  },
+  ".cm-cb-panel:hover .cm-cb-name, .cm-cb-name:focus-visible": { opacity: "1" },
+  ".cm-cb-name:hover": { color: "hsl(var(--foreground))" },
+  ".cm-cb-name.cm-cb-naming": { opacity: "1", color: "hsl(var(--foreground))", cursor: "text", outline: "none", textAlign: "right", borderBottom: "1px solid hsl(var(--border))" },
   ".cm-hr-widget": {
     display: "inline-block",
-    width: "100%",
+    width: "calc(100% - 0.282em)",
     height: "1px",
     background: "hsl(var(--border))",
     verticalAlign: "middle",
   },
-  ".cm-math-block": { display: "block", padding: "0.5em 0", textAlign: "center" },
+  ".cm-math-block": { display: "block", padding: "13px 0.282em 13px 0", textAlign: "center" },
+  ".cm-math-block > .katex-display": { margin: "0", padding: "2px 0", overflowX: "auto", overflowY: "hidden" },
   ".cm-image-widget": {
     display: "inline-block",
     verticalAlign: "middle",
@@ -191,8 +206,13 @@ const liveTheme = EditorView.theme({
     display: "block",
   },
   ".cm-image-fallback": {
+    display: "inline-block",
     color: "hsl(var(--muted-foreground))",
     fontStyle: "italic",
+    fontSize: "12px",
+    border: "1px dashed hsl(var(--border) / 0.6)",
+    borderRadius: "3.25px",
+    padding: "1.625px 4.875px",
   },
   ".cm-math-src": {
     color: "hsl(var(--tex-body))",
@@ -207,8 +227,6 @@ const liveTheme = EditorView.theme({
   ".cm-tex-sub": { color: "hsl(var(--tex-sub))", fontStyle: "normal" },
   ".cm-tex-num": { color: "hsl(var(--tex-num))", fontStyle: "normal" },
   ".cm-tex-esc": { color: "hsl(var(--tex-esc))", fontStyle: "normal" },
-  // A rendered code block (pre styles: App.css, shared with the viewer). Spacing is the wrapper's padding (see below).
-  ".cm-code-block": { display: "block", padding: "0.6em 0" },
   ".cm-html-block": {
     display: "block",
     padding: "0.25em 0",
@@ -232,7 +250,7 @@ const liveTheme = EditorView.theme({
   },
   ".cm-table th, .cm-table td": {
     border: "1px solid hsl(var(--border))",
-    padding: "6px 12px",
+    padding: "4.875px 9.75px",
   },
   ".cm-table th": {
     background: "hsl(var(--muted))",
@@ -246,22 +264,38 @@ const liveTheme = EditorView.theme({
   },
 });
 
-type InlineEditContext = InlineEditRequest & {
-  from: number;
-  to: number;
-};
+/** What draws the note: the editor's own, and all a Ctrl+K review's copy of it has (src/noteReview.ts). */
+const LOOK: Extension = [
+  indentUnit.of("    "),
+  noteMarkdown(),
+  currentFileField,
+  reviewMarks,
+  liveLists,
+  liveKeys,
+  livePreview,
+  codeBlocks(fencesIn),
+  liveTheme,
+  EditorView.lineWrapping,
+];
+
+/** The place kept across a mode switch (src/modePlace.ts): what the editor leaves for the viewer, and takes from it. */
+export type EditorPlace = { take: (() => ModePlace | null) | null; place: ModePlace | null; left?: Left | null };
+type Left = { file?: string | null; raw: string; state: unknown; focused: boolean };
+const KEPT = { history: historyField };
 
 export function LiveEditor({
   value,
   onChange,
   initialScrollRatio,
   onScrollRatio,
+  place,
   file,
 }: {
   value: string;
   onChange: (next: string) => void;
   initialScrollRatio?: number;
   onScrollRatio?: (ratio: number) => void;
+  place?: { current: EditorPlace };
   // Absolute path of the file this editor is showing. Used to resolve
   // relative `![alt](./foo.png)` srcs against the right base directory
   // so image widgets can read the bytes off disk.
@@ -275,10 +309,20 @@ export function LiveEditor({
   // The file the caret is in (src/editorState.ts: app/viewer's `editing`).
   const currentFileRef = useRef(file);
   currentFileRef.current = file;
+  // The file's own line ends (src/lineEnds.ts).
+  const endsRef = useRef<LineEnds>(null as unknown as LineEnds);
+  endsRef.current ??= new LineEnds(value);
   const onScrollRatioRef = useRef(onScrollRatio);
   onScrollRatioRef.current = onScrollRatio;
 
-  const [inlineEdit, setInlineEdit] = useState<InlineEditContext | null>(null);
+  // Its Ctrl+K box is the file's (src/openAsks.ts); this is what it draws in here.
+  const surfaceRef = useRef<NoteSurface | null>(null);
+  const surfaceOn = (view: EditorView) => {
+    const asked = currentFileRef.current;
+    const look = () => [LOOK, currentFileField.init(() => asked ?? null)];
+    return (surfaceRef.current = new NoteSurface(view, look, () => currentFileRef.current === asked));
+  };
+  const openInline = (view: EditorView) => openAsks.open(currentFileRef.current, buildInlineEditContext(view, "md"), surfaceOn(view));
 
   // Refs so the once-built paste handler (extensions useMemo has empty
   // deps) always sees the current file/vault without rebuilding the view.
@@ -296,7 +340,7 @@ export function LiveEditor({
           key: cmKey("edit.inline"),
           preventDefault: true,
           run: (view) => {
-            setInlineEdit(buildInlineEditContext(view, "md"));
+            openInline(view);
             return true;
           },
         },
@@ -304,21 +348,16 @@ export function LiveEditor({
           key: cmKey("edit.ask"),
           preventDefault: true,
           run: (view) => {
-            setInlineEdit(buildInlineEditContext(view, "md"));
+            openInline(view);
             return true;
           },
         },
-        indentWithTab,
-        ...defaultKeymap,
+        // (Ctrl+/ is bound to nothing: here it would write an HTML comment around the line, code too)
+        ...defaultKeymap.filter((k) => k.key !== "Mod-/"),
         ...historyKeymap,
       ]),
-      indentUnit.of("    "),
-      markdown({ extensions: [Table, DisplayMath] }),
-      currentFileField,
-      livePreviewField,
+      LOOK,
       dictationInNote,
-      liveTheme,
-      EditorView.lineWrapping,
       EditorView.updateListener.of((u) => {
         if (u.selectionSet || u.docChanged) {
           const m = u.state.selection.main;
@@ -326,11 +365,13 @@ export function LiveEditor({
           setCaret(currentFileRef.current, l.number, m.head - l.from + 1, Math.abs(m.to - m.from));
         }
         if (!u.docChanged) return;
+        surfaceRef.current?.changed();
+        for (const t of u.transactions) if (!t.annotation(ExternalSet)) endsRef.current.update(t.changes, t.startState.doc);
         // Echoes from the [value]-effect dispatch are flagged with
         // ExternalSet — skip those so they don't masquerade as user
         // edits and trigger the autosave with stale closures.
         if (u.transactions.some((t) => t.annotation(ExternalSet))) return;
-        onChangeRef.current(u.state.doc.toString());
+        onChangeRef.current(endsRef.current.raw(u.state.doc));
       }),
       EditorView.domEventHandlers({
         scroll: (_e, view) => {
@@ -368,16 +409,22 @@ export function LiveEditor({
 
   useEffect(() => {
     if (!hostRef.current) return;
+    // Back from reading: the cursor and the undo are as he left them, if the note is.
+    const left = place?.current.left;
+    const back = left && left.file === file && left.raw === value ? left : null;
     const view = new EditorView({
-      state: EditorState.create({ doc: value, extensions }),
+      state: back ? EditorState.fromJSON(back.state, { extensions }, KEPT) : EditorState.create({ doc: value, extensions }),
       parent: hostRef.current,
     });
     viewRef.current = view;
+    let focused = false;
+    view.contentDOM.addEventListener("focus", () => (focused = true));
+    view.contentDOM.addEventListener("blur", () => queueMicrotask(() => view.dom.isConnected && (focused = false)));
     dictationRef.current = registerNoteEditor(view, () => currentFileRef.current ?? null);
     // Typing and selecting as Carl's keys do, for app/viewer's type / select actions.
     const offHandle = registerEditor(currentFileRef.current, {
       type: (text) => view.dispatch(view.state.replaceSelection(text), { userEvent: "input.type", scrollIntoView: true }),
-      ask: () => setInlineEdit(buildInlineEditContext(view, "md")),
+      ask: () => openInline(view),
       select: (line, col, endLine, endCol) => {
         const doc = view.state.doc;
         const at = (l: number, c: number) => {
@@ -398,7 +445,16 @@ export function LiveEditor({
     if (file) {
       view.dispatch({ effects: setCurrentFileEffect.of(file) });
     }
-    if (initialScrollRatio && initialScrollRatio > 0) {
+    const kept = place?.current.place;
+    if (place) {
+      place.current = { take: () => placeInEditor(view), place: null, left: null };
+      if (back) {
+        view.dispatch({ effects: seeCaret.of(null) });
+        if (back.focused && (!document.activeElement || document.activeElement === document.body)) view.focus();
+      }
+    }
+    if (kept) showInEditor(view, kept);
+    else if (initialScrollRatio && initialScrollRatio > 0) {
       requestAnimationFrame(() => {
         const el = view.scrollDOM;
         const max = el.scrollHeight - el.clientHeight;
@@ -408,6 +464,7 @@ export function LiveEditor({
     return () => {
       offHandle();
       dictationRef.current?.off();
+      if (place) Object.assign(place.current, { take: null, left: { file: currentFileRef.current, raw: endsRef.current.raw(view.state.doc), state: view.state.toJSON(KEPT), focused } });
       view.destroy();
       viewRef.current = null;
     };
@@ -447,6 +504,9 @@ export function LiveEditor({
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    if (endsRef.current.raw(view.state.doc) === value) return;
+    endsRef.current.set(value);
+    value = value.replace(/\r\n?/g, "\n");
     const cur = view.state.doc.toString();
     if (cur !== value) {
       // Replace only the span that differs (an agent's edit reloaded live):
@@ -463,48 +523,20 @@ export function LiveEditor({
     }
   }, [value]);
 
-  const acceptInlineEdit = (result: string, proposal?: EditProposal) => {
+  // (After the file's text is in, above.)
+  useEffect(() => {
     const view = viewRef.current;
-    if (!view || !inlineEdit) return;
-    // The range the box resolved (lines anywhere in the file), not only the selection the box opened on.
-    const at = proposalRange(view.state.doc.toString(), proposal, inlineEdit);
-    if (!at) {
-      setInlineEdit(null);
-      view.focus();
-      return;
-    }
-    view.dispatch({
-      changes: { from: at.from, to: at.to, insert: result },
-      selection: { anchor: at.from + result.length },
-    });
-    setInlineEdit(null);
-    view.focus();
-  };
+    if (view) openAsks.sit(file, () => surfaceOn(view));
+    return () => openAsks.leave(surfaceRef.current);
+  }, [file]);
 
-  const cancelInlineEdit = () => {
-    setInlineEdit(null);
-    viewRef.current?.focus();
-  };
-
-  return (
-    <>
-      <div ref={hostRef} className="live-editor h-full" />
-      {inlineEdit && (
-        <InlineEditPrompt
-          request={inlineEdit}
-          editable
-          onAccept={acceptInlineEdit}
-          onCancel={cancelInlineEdit}
-        />
-      )}
-    </>
-  );
+  return <div ref={hostRef} className="live-editor h-full" />;
 }
 
 function buildInlineEditContext(
   view: EditorView,
   language: string,
-): InlineEditContext {
+): InlineEditRequest {
   const sel = view.state.selection.main;
   const from = sel.from;
   const to = sel.to;
@@ -519,5 +551,5 @@ function buildInlineEditContext(
     : { left: 100, top: 100, bottom: 120 };
 
   // The whole file too, so the agent sees it numbered and its ProposeEdit can address any lines of it.
-  return { from, to, selection, before, after, language, anchor, doc: { text: doc.toString(), from, to } };
+  return { selection, before, after, language, anchor, doc: { text: doc.toString(), from, to } };
 }

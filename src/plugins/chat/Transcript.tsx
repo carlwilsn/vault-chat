@@ -22,8 +22,9 @@ import { OngoingLine } from "../../OngoingLine";
 import { useChatGate } from "../../chatGate";
 import { ComposerSlot } from "../../ComposerPanel";
 import { scrollHold } from "../composer/draft";
-import { MessageBubble, PinnedPlan, PlanRow, StepsRow, planShowsInline, type LiveSteps } from "../chat-rows/rows";
-import { LiveTail } from "../chat-rows/tail";
+import { MessageBubble, PinnedPlan, PlanRow, StepsRow, THINKING, planShowsInline, type LiveSteps } from "../chat-rows/rows";
+import { LiveTail, type Place as TailPlace } from "../chat-rows/tail";
+import { riseSent } from "./rise";
 import { CHAT_REVEAL_EVENT, groupsSteps, rowChain, rowItems, rowsVersion, setVisibleRows, subscribeRows, type RowItem } from "../../chatRows";
 import { ChatHeaderSlot } from "../../ChatHeader";
 import { DockHeader } from "./Header";
@@ -218,6 +219,7 @@ export function Transcript() {
     // as stutter. Snap instantly during stream — the eye sees a
     // smooth flow because tokens land in quick succession.
     if (pinnedToBottomRef.current) toEnd(el);
+    riseSent(el, messages);
     // A call's captions grow word by word with no new message: the thread follows them too.
   }, [activeConversationId, messages, streamingText, streamingReasoning, liveTools, caption]);
 
@@ -360,7 +362,20 @@ export function Transcript() {
   }, [rowsV]);
   const runTools = inRun.tools && liveTools.length ? liveTools : NO_LIVE_TOOLS;
   const runReasoning = inRun.reasoning && !shown.live ? streamingReasoning : "";
-  const liveSteps = useMemo<LiveSteps | null>(() => (runTools.length || runReasoning.trim() ? { tools: runTools, reasoning: runReasoning } : null), [runTools, runReasoning]);
+  // Where the turn stands with nothing streaming: on the run of steps it just did (its row goes on saying so), under
+  // what it just wrote, or on a row of its own.
+  const place = useMemo<TailPlace>(() => {
+    if (!busy) return "row";
+    const at = taken(shown.messages as ChatMessage[]);
+    const last = items.filter((it) => it.index < at).pop();
+    if (last && inRun.tools && inRun.reasoning && joinsRun(last, at, plans)) return "steps";
+    const m = shown.messages[at - 1];
+    return m?.role === "assistant" && !m.system && m.content.trim() ? "text" : "row";
+  }, [busy, shown.messages, items, inRun, plans]);
+  const liveSteps = useMemo<LiveSteps | null>(
+    () => (runTools.length || runReasoning.trim() ? { tools: runTools, reasoning: runReasoning } : place === "steps" && !shown.live && !liveTools.length && !streamingReasoning ? THINKING : null),
+    [runTools, runReasoning, place, shown.live, liveTools, streamingReasoning],
+  );
   if (starting) {
     return (
       <div className="h-full flex flex-col bg-card border-l border-border" data-el="box-starting">
@@ -455,11 +470,8 @@ export function Transcript() {
 
         {verdict && uiChoice("verdict") === "thread" && <VerdictLine verdict={verdict} />}
 
-        {/* Running, nothing streamed yet: the model is thinking without showing
-            it. Gone at the first text, thinking or tool line. */}
-
         {/* What streams now: the live tail's rows (src/plugins/chat-rows/tail.tsx), each drawn by its kind's renderer. */}
-        <LiveTail text={shown.live} reasoning={streamingReasoning} tools={liveTools} busy={busy} inRun={inRun} />
+        <LiveTail text={shown.live} reasoning={streamingReasoning} tools={liveTools} busy={busy} inRun={inRun} place={place} />
 
         </div>
       </div>
@@ -498,6 +510,16 @@ export function Transcript() {
 }
 
 
+/** How many messages the agent has taken: what still waits for it is drawn below. */
+function taken(messages: readonly ChatMessage[]): number {
+  let end = messages.length;
+  while (end > 0 && (messages[end - 1]!.waiting || messages[end - 1]!.hidden)) end--;
+  return end;
+}
+/** Whether the newest row is a run of steps the work under way goes on in (nothing is drawn right under it). */
+const joinsRun = (last: RowItem, end: number, plans: PlanCard[]): boolean =>
+  last.steps && last.of[last.of.length - 1] === end - 1 && !plans.some((p) => p.index === end - 1 && planShowsInline(p.todos));
+
 /** The thread's messages. Its own memoized component so a keystroke in the composer
  * (its own root) never re-walks the history: only a new message, the window or the
  * run state redraws it. */
@@ -517,11 +539,10 @@ const HistoryList = memo(function HistoryList({
   // What is on screen, for the agent (src/chatRows.ts visibleRows; read only when asked).
   useEffect(() => void (!scoped && setVisibleRows(messages, windowStart, isDivider, items)), [messages, windowStart, scoped, items]);
   // Under way: right after the last message the agent has taken (what waits for it is drawn below).
-  let end = messages.length;
-  while (end > 0 && (messages[end - 1]!.waiting || messages[end - 1]!.hidden)) end--;
+  const end = taken(messages);
   const drawn = items.filter((it) => (it.steps ? it.of[it.of.length - 1]! : it.index) >= windowStart);
   const last = live ? drawn.filter((it) => it.index < end).pop() : undefined;
-  const joins = last?.steps && last.of[last.of.length - 1] === end - 1 && !plans.some((p) => p.index === end - 1 && planShowsInline(p.todos)) ? last : null;
+  const joins = last?.steps && joinsRun(last, end, plans) ? last : null;
   const steps = (it: { index: number; of: number[] }, l: LiveSteps | null) => <StepsRow key={`steps-${it.index}`} index={it.index} of={it.of} messages={it.of.map((i) => messages[i]!)} live={l ?? undefined} />;
   const alone = live && !joins ? steps({ index: end, of: [] }, live) : null;
   // One list, so a run under way keeps its place (and its element) when its steps land in the log.

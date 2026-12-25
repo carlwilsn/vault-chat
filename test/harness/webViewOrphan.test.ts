@@ -29,6 +29,8 @@ G.document = document;
 G.getComputedStyle ??= () => ({ getPropertyValue: () => "" });
 (lw as any).getComputedStyle ??= G.getComputedStyle;
 for (const o of ["MutationObserver", "ResizeObserver", "IntersectionObserver"]) G[o] ??= class { observe() {} unobserve() {} disconnect() {} };
+G.NodeFilter ??= { SHOW_TEXT: 4 };
+G.document.createRange = () => ({ selectNodeContents() {}, getClientRects: () => [] }); // (nothing is laid out here)
 G.requestAnimationFrame ??= (f: () => void) => setTimeout(f, 0);
 G.cancelAnimationFrame ??= (t: any) => clearTimeout(t);
 const mem = new Map<string, string>();

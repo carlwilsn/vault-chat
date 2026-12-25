@@ -10,7 +10,7 @@ import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState
 import { invoke } from "@tauri-apps/api/core";
 import { AlertTriangle } from "lucide-react";
 import type { FileKind } from "../../fileKind";
-import { LiveEditor } from "../../LiveEditor";
+import { LiveEditor, type EditorPlace } from "../../LiveEditor";
 import { CodeView } from "../../CodeView";
 import { NotebookView } from "../../NotebookView";
 import { PdfView } from "../../PdfView";
@@ -66,6 +66,7 @@ export type ViewerProps = {
     components: Record<string, unknown>;
     noteSource: NoteSource | null;
     scrollRatioRef: { current: number };
+    modePlace: { current: EditorPlace };
     onEditorScrollRatio: (r: number) => void;
   };
 };
@@ -75,7 +76,7 @@ export type ViewerProps = {
 function MarkdownViewer({ content, md }: ViewerProps) {
   return (
     <div ref={md.viewScrollRef} onScroll={md.onViewScroll} data-look-scroll className="flex-1 overflow-auto py-10 px-8">
-      <div className="prose-md mx-auto" data-note-widgets>
+      <div className="prose-md note-flow mx-auto" data-note-widgets>
         <NoteSourceContext.Provider value={md.noteSource}>
           <Markdown source={content} profile="note" components={md.components as never} />
         </NoteSourceContext.Provider>
@@ -99,7 +100,7 @@ export function SourceEditor({ file, content, ext, type, onChange, md }: ViewerP
   if (type === "markdown") {
     return (
       <div className="flex-1 min-h-0">
-        <LiveEditor value={content} onChange={onChange} initialScrollRatio={md.scrollRatioRef.current} onScrollRatio={md.onEditorScrollRatio} file={file} />
+        <LiveEditor value={content} onChange={onChange} place={md.modePlace} initialScrollRatio={md.scrollRatioRef.current} onScrollRatio={md.onEditorScrollRatio} file={file} />
       </div>
     );
   }

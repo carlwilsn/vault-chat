@@ -17,6 +17,7 @@ import { randomUUID } from "node:crypto";
 import { query, type HookCallback, type Options, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { ProcessServices } from "../../mcp/runtime";
 import type { McpRuntime } from "../../mcp/runtime";
+import { SELECT_FIRST } from "../../../src/plugins/ask/review";
 import { PROPOSE_EDIT, resolveProposal, type EditDoc } from "../proposeEdit";
 import type { EditProposal, Handlers, ToolAnswer, SideLog, SideRunner, SideStart, SideState, ToolSpec } from "../backend";
 import { TurnRecorder } from "../turnLog";
@@ -50,6 +51,8 @@ type Run = {
   proposals: EditProposal[];
   /** The open file as of this request, for ProposeEdit to resolve against. */
   doc: EditDoc | null;
+  /** An edit of this request was refused (cleared when one lands). */
+  refused?: boolean;
   busy: boolean;
   endedAt: number;
   waiters: Set<() => void>;
@@ -133,6 +136,7 @@ export class ClaudeSideRuns implements SideRunner {
     run.text = "";
     run.proposals = [];
     run.doc = o.doc ?? null;
+    run.refused = false;
     run.error = null;
     run.done = false;
     run.busy = true;
@@ -330,11 +334,14 @@ export class ClaudeSideRuns implements SideRunner {
   /** The agent's ProposeEdit: kept on the run for the popover to show. */
   private async propose(run: Run, args: unknown): Promise<ToolAnswer> {
     const r = resolveProposal(run.doc, args);
+    run.refused = !r.ok;
     if (!r.ok) return { ok: false, text: `Not proposed: ${r.error}` };
-    // One proposal at a time: a later call replaces the earlier one.
-    run.proposals = [r.proposal];
+    // Several make one edit; one for the same text replaces the earlier.
+    const p = r.proposal;
+    const same = (q: EditProposal) => p.from === undefined || q.from === undefined || (q.from === p.from && q.to === p.to) || (q.from < p.to! && p.from < q.to!);
+    run.proposals = [...run.proposals.filter((q) => !same(q)), p];
     this.bump(run);
-    return { ok: true, text: "Proposed. Carl sees it as an edit he can accept or reject; the file is unchanged until he accepts. Say briefly what you proposed." };
+    return { ok: true, text: "Proposed. Carl sees it in the text and accepts or rejects it; the file is unchanged until then. Propose any other places it needs, then reply with only: Done." };
   }
 
   /** What Carl did elsewhere, as of the conversation this was opened from. */
@@ -369,13 +376,19 @@ export class ClaudeSideRuns implements SideRunner {
   }
 
   private state(run: Run): SideState {
-    return { id: run.id, text: run.text, v: run.v, done: run.done, error: run.error, file: null, ...(run.proposals.length ? { proposals: run.proposals } : {}) };
+    return { id: run.id, text: answerOf(run), v: run.v, done: run.done, error: run.error, file: null, ...(run.proposals.length ? { proposals: run.proposals } : {}) };
   }
 
   private reap(): void {
     const now = Date.now();
     for (const [id, run] of [...this.runs]) if (!run.busy && run.endedAt && now - run.endedAt > FORGET_MS) this.runs.delete(id);
   }
+}
+
+/** "Done." after an edit that was refused is not an answer: nothing changed, and he is told what would. */
+function answerOf(run: Run): string {
+  if (!run.refused || run.proposals.length || !/^\s*done\b[.!]?\s*$/i.test(run.text)) return run.text;
+  return run.doc && run.doc.from === run.doc.to ? SELECT_FIRST : "Nothing was changed. Select all the text it should change, or say it another way.";
 }
 
 /** A request that carries images: one user message, its text and its image blocks (a chat turn's shape). */

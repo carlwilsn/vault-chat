@@ -19,7 +19,7 @@ import remarkBreaks from "remark-breaks";
 import rehypeRaw from "rehype-raw";
 import rehypeKatex from "rehype-katex";
 import rehypeSlug from "rehype-slug";
-import { codeRanges, mapOutsideCode, preprocessMarkdownMath } from "./mdMath";
+import { codeRanges, mapOutsideCode, mathEdits, preprocessMarkdownMath } from "./mdMath";
 
 // Lenient KaTeX options shared by every renderer: `strict: "ignore"` silences
 // "unicode in math mode" and similar warnings; `errorColor: currentColor`
@@ -53,7 +53,7 @@ export function splitFrontmatter(src: string): { frontmatter: string | null; bod
 // destination with spaces is not a link in CommonMark, so it showed as raw
 // text. Wrap such a destination in <…> (the CommonMark way to allow spaces)
 // when it names a file (an extension at the end), never a URL with a scheme.
-const SPACED_DEST_RE =
+export const SPACED_DEST_RE =
   /(!?\[[^\]\n]*\]\()(?!<)(?![a-z][a-z0-9+.-]*:\/\/)([^()\n<>"]*? [^()\n<>"]*?\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif|md|markdown|pdf|txt|csv|ipynb|tex|html?|py))(\s+"[^"\n]*")?\)/gi;
 
 function fixImagePaths(src: string): string {
@@ -325,6 +325,49 @@ export function rehypeLayout() {
   return (tree: HNode) => walk(tree);
 }
 
+/** Each block says which line of the prepared source it starts on (`data-line`), so switching a note between reading and
+ *  writing keeps its place (src/modePlace.ts). */
+export function rehypeLines(source = "") {
+  const AT = new Set(["p", "li", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "tr", "hr", "blockquote"]);
+  const walk = (node: HNode) => {
+    for (const c of node.children ?? []) {
+      if (c.type !== "element") continue;
+      const line = (c.position as { start?: { line?: number } } | undefined)?.start?.line;
+      if (line && AT.has(c.tagName ?? "")) (c.properties ??= {}).dataLine = line;
+      // `1)` is not `1.`: a list says which its source has.
+      if (c.tagName === "ol") {
+        const at = (c.children?.find((k) => k.tagName === "li")?.position as { start?: { offset?: number } } | undefined)?.start?.offset;
+        if (at !== undefined && /^\s*\d+\)/.test(source.slice(at, at + 24))) (c.properties ??= {}).className = [...classesOf(c), "paren"];
+      }
+      if (c.tagName !== "pre") walk(c);
+    }
+  };
+  return (tree: HNode) => walk(tree);
+}
+
+/** The source line a line of the prepared note (prepareMarkdown, frontmatter off) came from, both 1-based. */
+export function sourceLineOf(src: string): (prepared: number) => number {
+  const s = normalizeNewlines(src);
+  const { body } = splitFrontmatter(s);
+  const before = s.slice(0, s.length - body.length).split("\n").length - 1;
+  const text = fixImagePaths(body);
+  const lines = (t: string) => t.split("\n").length - 1;
+  // Only a rewritten formula adds lines: [the prepared line it ends on, lines added by then].
+  const added: Array<[number, number]> = [];
+  let pos = 0, at = 1, sum = 0;
+  for (const e of mathEdits(text)) {
+    at += lines(text.slice(pos, e.from)) + lines(e.text);
+    pos = e.to;
+    const n = lines(e.text) - lines(text.slice(e.from, e.to));
+    if (n) added.push([at, (sum += n)]);
+  }
+  return (prepared) => {
+    let off = 0;
+    for (const [line, n] of added) if (prepared >= line) off = n;
+    return Math.max(1, prepared - off) + before;
+  };
+}
+
 function hasClass(n: HNode, cls: string): boolean {
   const c = n.properties?.className;
   return Array.isArray(c) ? c.includes(cls) : c === cls;
@@ -425,6 +468,20 @@ export function rehypeKatexToCache() {
  *  flush). */
 export type MdProfile = "note" | "chat" | "user" | "phone" | "stream";
 
+/** A task with no words yet (`- [ ]`) is a box too, as in the editor; GFM would show its brackets, and a click on the box
+ *  under it would tick the wrong one (flipNthTaskCheckbox counts it). */
+export function remarkEmptyTasks() {
+  return (tree: MdNode) => {
+    const walk = (n: MdNode & { checked?: boolean | null }) => {
+      const p = n.type === "listItem" && n.checked == null ? n.children?.[0] : undefined;
+      const mark = p?.type === "paragraph" && p.children?.length === 1 && p.children[0].type === "text" ? /^\[([ xX])\]$/.exec(p.children[0].value ?? "") : null;
+      if (mark) (n.checked = mark[1] !== " "), (p!.children = []);
+      n.children?.forEach(walk);
+    };
+    walk(tree);
+  };
+}
+
 type Plugin = any; // unified's PluggableList, without importing unified's types
 
 /** The plugin chains for a profile. Syntax highlighting is passed in
@@ -439,7 +496,7 @@ export function markdownPlugins(profile: MdProfile, rehypeHighlight?: Plugin): {
   const remarkPlugins: Plugin[] = [[remarkGfm, { singleTilde: false }], remarkMath, remarkWikiLinks];
   if (breaks) remarkPlugins.push(remarkBreaks);
   // ```widget path``` in a note: the path joins the block's body (src/noteWidgets.ts; the viewer mounts it live).
-  if (profile === "note") remarkPlugins.push(remarkWidgetMeta);
+  if (profile === "note") remarkPlugins.push(remarkWidgetMeta, remarkEmptyTasks);
   const rehypePlugins: Plugin[] = [rehypeRaw, rehypeSafeHtml, rehypeLayout];
   if (profile === "note") rehypePlugins.push(rehypeSlug);
   rehypePlugins.push(rehypeKatexFromCache, [rehypeKatex, KATEX_OPTIONS], rehypeKatexToCache);
@@ -511,7 +568,7 @@ export function splitStreaming(src: string): { blocks: string[]; tail: string } 
 
 /** Flip the Nth GFM task-list checkbox in a note's source (the Nth rendered
  *  checkbox). A task item is a list item (`-`, `*`, `+`, `1.`, `1)`), maybe
- *  inside quotes, whose content starts with `[ ]`/`[x]`/`[X]` and a space.
+ *  inside quotes, whose content starts with `[ ]`/`[x]`/`[X]` and a space or nothing.
  *  Items inside code blocks and the frontmatter render no checkbox, so they
  *  don't count. Null when there is no Nth one. */
 export function flipNthTaskCheckbox(content: string, n: number): string | null {
@@ -519,7 +576,7 @@ export function flipNthTaskCheckbox(content: string, n: number): string | null {
   const skipTo = content.length - fm.body.length;
   const code = codeRanges(content);
   const inCode = (pos: number) => code.some(([a, b]) => pos >= a && pos < b);
-  const re = /^([ \t]*(?:>[ \t]*)*(?:[-*+]|\d+[.)])[ \t]+)\[([ xX])\](?=[ \t])/gm;
+  const re = /^([ \t]*(?:>[ \t]*)*(?:[-*+]|\d+[.)])[ \t]+)\[([ xX])\](?=[ \t]|\r?$)/gm;
   let i = 0;
   let match: RegExpExecArray | null;
   while ((match = re.exec(content)) !== null) {

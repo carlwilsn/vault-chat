@@ -151,10 +151,10 @@ describe("a side thread on Claude Code", () => {
 
   it("ProposeEdit writes nothing: the proposal rides on the run's state for the popover to accept or reject", async () => {
     toolCalls.length = 0;
-    const r = await side.start(base({ kind: "inline", text: 'CALL mcp__vault_chat__ProposeEdit {"action":"replace","newText":"# Short title","note":"shorter"}', hostTools: [...READ_ONLY, proposeEditSpec], you: { convId: "the-chat" } }));
+    const r = await side.start(base({ kind: "inline", text: 'CALL mcp__vault_chat__ProposeEdit {"action":"replace","newText":"# Short title","assumed":"shorter"}', hostTools: [...READ_ONLY, proposeEditSpec], you: { convId: "the-chat" } }));
     const done = await side.wait(r.id);
     expect(done.error).toBeNull();
-    expect(done.proposals).toEqual([{ newText: "# Short title", kind: "replace", note: "shorter" }]);
+    expect(done.proposals).toEqual([{ newText: "# Short title", kind: "replace", tell: "shorter" }]);
     expect(toolCalls).toEqual([]);
     // A refinement starts with none.
     const again = await side.start(base({ kind: "inline", side: r.id, text: "thanks", hostTools: [...READ_ONLY, proposeEditSpec] }));
@@ -163,7 +163,7 @@ describe("a side thread on Claude Code", () => {
 
   it("ProposeEdit against the open file: a duplicating insert is answered with an error, a replace becomes a range", async () => {
     const text = "a = 1\nb = 2\nc = 3\n";
-    const doc = { text, from: 0, to: 0 };
+    const doc = { text, from: 0, to: text.length };
     const dup = await side.start(base({ kind: "inline", text: 'CALL mcp__vault_chat__ProposeEdit {"action":"insert","afterLine":0,"newText":"# numbers\\na = 1\\nb = 2\\nc = 3"}', hostTools: [...READ_ONLY, proposeEditSpec], doc }));
     const d1 = await side.wait(dup.id);
     expect(d1.proposals).toBeUndefined();
@@ -171,6 +171,15 @@ describe("a side thread on Claude Code", () => {
     const d2 = await side.wait(ok.id);
     expect(d2.proposals).toEqual([{ newText: "# numbers\na = 1\nb = 2\nc = 3\n", kind: "replace", from: 0, to: text.length, removed: text }]);
   }, 180_000);
+
+  it("\"Done.\" after a refused edit is not shown as the answer; after an edit that landed it is", async () => {
+    const run = (o: Record<string, unknown>) => (side as any).state({ id: "x", v: 1, done: true, error: null, text: "Done.", proposals: [], ...o }).text;
+    const doc = { text: "one\ntwo\n", from: 0, to: 0 };
+    expect(run({ refused: true, doc })).toBe("Select the text you want changed.");
+    expect(run({ refused: true, doc: { ...doc, to: 3 } })).toMatch(/^Nothing was changed/);
+    expect(run({ refused: false, doc })).toBe("Done.");
+    expect(run({ refused: true, doc, text: "It is 20 minutes." })).toBe("It is 20 minutes.");
+  });
 
   it("a one-shot has its own prompt, no tools and nothing kept", async () => {
     const r = await side.start(base({ kind: "title", system: "You name notes. Answer with the title only.", ephemeral: true, text: "ONE-SHOT: name this note" }));

@@ -1,13 +1,15 @@
 // Where a viewer opens the Ctrl+K / Ctrl+L box. The box is a plugin (src/plugins/ask, app/ask; part `prompt`), mounted
 // through the plugin host and the supervisor's records (src/PluginMount.tsx AppPluginMount) with the viewer's request,
-// editable, onAccept and onCancel as its props (src/pluginProps.ts). Carl's question never just disappears:
+// surface and onCancel as its props (src/pluginProps.ts). Carl's question never just disappears:
 //  - while the records are not known yet, or app/ask is turned off, the same box is drawn here in the app's own tree
 //    (nothing looks different; off, the agent cannot reach it);
 //  - failing to mount or render (the built-in copy too), a plain box says so, with Reload and Close.
+import { useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { ASK_PLUGIN } from "./appPlugins";
 import { PlaceMount, type PluginFallbackInfo } from "./PluginMount";
 import { placeModule } from "./places";
+import { openAsks } from "./openAsks";
 import * as askPlugin from "./plugins/ask";
 import { AskPrompt, type AskPromptProps } from "./plugins/ask/Prompt";
 import { shortcutHint } from "./shortcuts";
@@ -24,6 +26,18 @@ export function InlineEditPrompt(props: AskPromptProps) {
       props={props}
       fallback={(f) => (f.error === null ? <AskPrompt {...props} /> : <AskFallback info={f} props={props} />)}
     />
+  );
+}
+
+/** The boxes the editors have open (src/openAsks.ts), drawn by the app: a tile can go and its box stay. */
+export function OpenAskBoxes() {
+  const list = useSyncExternalStore(openAsks.on, openAsks.all, openAsks.all);
+  return (
+    <>
+      {list.map((a) => (
+        <InlineEditPrompt key={a.id} request={a.request} surface={a.surface} onCancel={() => openAsks.close(a.id)} />
+      ))}
+    </>
   );
 }
 
