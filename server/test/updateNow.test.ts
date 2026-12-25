@@ -29,9 +29,10 @@ function box() {
     writeFileSync(join(dist, "server-version.json"), JSON.stringify({ rev: says }));
     if (log) writeFileSync(join(dist, "..", "..", `${rev}-build-server.log`), "");
   };
-  const unit = { state: "inactive", starts: 0, looks: 0 };
+  const unit = { state: "inactive", starts: 0, looks: 0, diffs: 0 };
   const run = async (cmd: string, args: string[]) => {
     if (cmd === "git") {
+      if (args.includes("diff")) unit.diffs++;
       try {
         return { ok: true, out: execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() };
       } catch {
@@ -69,7 +70,8 @@ it("a pass already running is waited for, then the newest main gets one pass", a
   b.unit.state = "activating";
   b.build(b.commit("server/a.ts"));
   b.start(old); // as after a swap: a ship was accepted meanwhile
-  await vi.waitFor(() => expect(b.unit.looks).toBeGreaterThan(1), 5_000);
+  await vi.waitFor(() => expect(b.unit.looks).toBeGreaterThan(3), 5_000);
+  expect(b.unit.diffs).toBe(1); // waiting repeats no diff
   b.build(b.commit("server/b.ts"));
   await quiet();
   expect(b.unit.starts).toBe(0);

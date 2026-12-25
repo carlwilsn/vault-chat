@@ -24,35 +24,46 @@ const run: Run = (cmd, args) =>
 
 export type UpdateNow = { repo: string; stateDir: string; serverRev: string; shipRuns: string; run?: Run };
 
-/** The ship's finished server build of `rev`, by the updater's own test (vault-chat-update.sh box_build). */
-async function built(shipRuns: string, rev: string): Promise<boolean> {
-  const runs = await readdir(shipRuns).catch(() => [] as string[]);
-  const hit = await Promise.all(runs.map(async (r) => {
+/** What the looks at one main have found, so a look while waiting repeats none of it: whether it changed the server
+ *  here, and the ship's runs that hold it (of ~900 on the disk). */
+type Seen = { main: string; server?: boolean; runs?: string[] };
+
+/** The ship's finished server build of `seen.main`, by the updater's own test (vault-chat-update.sh box_build). */
+async function built(shipRuns: string, seen: Seen): Promise<boolean> {
+  const rev = seen.main;
+  const there = (p: string) => access(p).then(() => true, () => false);
+  if (!seen.runs?.length) {
+    const all = await readdir(shipRuns).catch(() => [] as string[]);
+    const has = await Promise.all(all.map((r) => there(join(shipRuns, r, rev))));
+    seen.runs = all.filter((_, i) => has[i]);
+  }
+  for (const r of seen.runs) {
+    const dist = join(shipRuns, r, rev, "dist-server");
+    if (!(await there(join(shipRuns, r, `${rev}-build-server.log`))) || !(await there(join(dist, "vault-chat-server.mjs")))) continue;
     try {
-      const dist = join(shipRuns, r, rev, "dist-server");
-      await access(join(shipRuns, r, `${rev}-build-server.log`));
-      await access(join(dist, "vault-chat-server.mjs"));
-      return JSON.parse(await readFile(join(dist, "server-version.json"), "utf8")).rev === rev;
+      if (JSON.parse(await readFile(join(dist, "server-version.json"), "utf8")).rev === rev) return true;
     } catch {
-      return false;
+      /* not finished */
     }
-  }));
-  return hit.includes(true);
+  }
+  return false;
 }
 
 /** One look at `main`: "asked" (the pass was started), "wait" (look again soon: its build or a running pass is not
  *  finished) or "nothing" (this main needs no pass from here). */
-export async function askForUpdate(o: UpdateNow, main: string): Promise<"asked" | "wait" | "nothing"> {
+export async function askForUpdate(o: UpdateNow, main: string, seen: Seen = { main }): Promise<"asked" | "wait" | "nothing"> {
   const exec = o.run ?? run;
   const git = (...a: string[]) => exec("git", ["-C", o.repo, ...a]);
   if (main === o.serverRev || existsSync(join(o.stateDir, "failed", main))) return "nothing";
-  if (!(await git("merge-base", "--is-ancestor", o.serverRev, main)).ok) return "nothing";
-  const diff = await git("diff", "--name-only", o.serverRev, main);
-  if (!diff.ok || !diff.out.split("\n").some((f) => partOf(f) === "server")) return "nothing";
-  if (!(await built(o.shipRuns, main))) return "wait";
+  if (seen.server === undefined) {
+    const diff = (await git("merge-base", "--is-ancestor", o.serverRev, main)).ok ? await git("diff", "--name-only", o.serverRev, main) : null;
+    seen.server = !!diff?.ok && diff.out.split("\n").some((f) => partOf(f) === "server");
+  }
+  if (!seen.server) return "nothing";
   // A oneshot unit is "activating" for its whole pass.
   const state = (await exec("systemctl", ["--user", "show", "-p", "ActiveState", "--value", UPDATE_UNIT])).out;
   if (state === "activating" || state === "deactivating") return "wait";
+  if (!(await built(o.shipRuns, seen))) return "wait";
   if (!(await exec("systemctl", ["--user", "start", "--no-block", UPDATE_UNIT])).ok) return "nothing";
   console.log(`[update] main ${main.slice(0, 12)} changed the server: its swap starts now`);
   return "asked";
@@ -63,7 +74,7 @@ export function startUpdateNow(d: Omit<UpdateNow, "shipRuns"> & { shipRuns?: str
   const o: UpdateNow = { ...d, shipRuns: d.shipRuns ?? join(homedir(), "agent-work", "vault-chat", "host-ship-runs") };
   const retry = d.retryMs ?? RETRY_MS;
   if (!/^[0-9a-f]{40}$/.test(o.serverRev) || !existsSync(join(o.repo, ".git")) || !existsSync(o.shipRuns)) return () => {};
-  let settled = "", waiting = { main: "", since: 0 }, looking = false, again = false, stopped = false;
+  let settled = "", waiting: Seen & { since: number } = { main: "", since: 0 }, looking = false, again = false, stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const later = () => {
     if (timer) clearTimeout(timer);
@@ -79,7 +90,7 @@ export function startUpdateNow(d: Omit<UpdateNow, "shipRuns"> & { shipRuns?: str
       const head = (await (o.run ?? run)("git", ["-C", o.repo, "rev-parse", "--verify", "refs/heads/main^{commit}"])).out;
       if (/^[0-9a-f]{40}$/.test(head) && head !== settled) {
         if (waiting.main !== head) waiting = { main: head, since: Date.now() };
-        if ((await askForUpdate(o, head)) === "wait" && Date.now() - waiting.since < WAIT_MAX_MS) later();
+        if ((await askForUpdate(o, head, waiting)) === "wait" && Date.now() - waiting.since < WAIT_MAX_MS) later();
         else settled = head;
       }
     } catch (e) {
