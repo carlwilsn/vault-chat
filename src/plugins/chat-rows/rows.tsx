@@ -889,10 +889,8 @@ function CompactionDivider({ message, index }: { message: ChatMessage; index?: n
   return (
     <OpenRow index={index} part="divider" className="group py-2" attrs={{ "data-el": "divider", ...rowAttr(index) }}>
       <summary className="flex items-center justify-center gap-2 text-[11px] text-muted-foreground cursor-pointer hover:text-foreground list-none select-none">
-        <div className="h-px w-8 bg-border" />
         <ChevronDown className="h-3 w-3 transition-transform group-open:rotate-0 -rotate-90" />
         <span className="italic">{dividerLabel(message)}</span>
-        <div className="h-px w-8 bg-border" />
       </summary>
       <div className="mt-2 pl-4 border-l border-border prose-chat text-[12px] text-muted-foreground">
         <Markdown source={dividerSummary(message)} profile="chat" components={chatComponents} />
