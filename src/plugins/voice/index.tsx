@@ -45,7 +45,7 @@ export function voiceOffers() {
     },
     state: {
       call: {
-        description: "The voice call: on, connecting, listening, speaking, thinking, muted (the mic: nothing is sent), tool (what the voice agent runs now), error (why it failed), notice (voice moved to another device), chat (the one chat it speaks: bright bars in that chat's line).",
+        description: "The voice call: on, connecting, listening, speaking, thinking, muted (the mic: nothing is sent), tool (what the voice agent runs now), error (why it failed), notice (voice moved to another device), chat (the one conversation voice is in: 'main', the title bar's own, or a chat's; only that place's bars move).",
         read: () => callOf(S()),
       },
       textPanel: {
@@ -55,7 +55,7 @@ export function voiceOffers() {
     },
     actions: {
       start: {
-        description: "Start a voice call here (as the mic or Ctrl+D). Only when Carl asks.",
+        description: "Start a voice call in the title bar's own conversation, Main, whichever chat is open (as its button or Ctrl+D; move starts one in a chat). Only when Carl asks.",
         run: () => {
           const s = S();
           if (!s.vaultPath) throw new Error("no vault is open");
@@ -73,15 +73,15 @@ export function voiceOffers() {
         },
       },
       move: {
-        description: "Voice into this chat (as its dim bars, 'Move voice here'): a live call moves there with no new connection; with no call, one starts there (only when Carl asks).",
+        description: "Voice into this conversation (as a press on its bars; 'main': the title bar's): a live call moves there with no new connection; one still connecting moves when it is live; with no call, one starts there (only when Carl asks).",
         args: { type: "object", properties: { chat: { type: "string", description: "The chat's id (box:chats)." } }, required: ["chat"], additionalProperties: false },
         run: async (a: Record<string, unknown>) => {
           const chat = String(a.chat ?? "").trim();
           if (!chat) throw new Error("which chat");
           if (!S().vaultPath) throw new Error("no vault is open");
-          if (isVoiceCallPending()) throw new Error("the call is still connecting");
+          const kept = isVoiceCallPending() && S().voiceChatId !== chat;
           await moveVoiceTo(chat, "agent");
-          return callOf(S());
+          return { ...callOf(S()), ...(kept ? { note: "moves there when the call is live" } : {}) };
         },
       },
       mute: {
@@ -152,8 +152,9 @@ export function mount(el: HTMLElement, api: PluginApi): () => void {
       was = now;
     }),
   );
-  // The box moved the call (he opened a project: server/voiceBrain.ts followCall): when a chat newly says the call
-  // speaks it, the bright bars go there.
+  // The box moved the call (he asked the agent for a project, or deleted the one it was in: server/voiceBrain.ts
+  // followCall): when a chat newly says the call speaks it, voice is shown there. Only the box says so: opening,
+  // switching or making a chat here moves nothing.
   let speaking = new Set(useStore.getState().conversations.filter((c) => c.voiceCall === true).map((c) => c.id));
   api.effect(
     useStore.subscribe((s) => {

@@ -56,13 +56,23 @@ function reportVoiceError(message: string): void {
   useStore.getState().setVoiceConnecting(false);
 }
 
-/** Start a call on `convId` (the conversation that is open when left out; Main when none is). Errors end it with one
+/** The chat pressed last while the call connects: it moves there once it is live. */
+let wanted: string | null = null;
+function goWanted(): void {
+  if (!active || !wanted || useStore.getState().voiceConnecting) return;
+  const to = wanted;
+  wanted = null;
+  void moveVoiceTo(to, "pressed while connecting");
+}
+
+/** Start a call on `convId` (left out: Main, the title bar's own conversation, whichever chat is open). Errors end it with one
  *  plain line. */
 export async function startVoiceCall(convId?: string): Promise<void> {
   if (active) return;
   const myCall = ++liveCall;
+  wanted = null;
   const state = useStore.getState();
-  const chat = convId ?? state.activeConversationId ?? MAIN_ID;
+  const chat = convId ?? MAIN_ID;
   useStore.setState({ voiceChatId: chat });
   const { boxLinkFor, boxPost, boxGet } = await import("./boxChat");
   const link = await boxLinkFor(state.vaultPath);
@@ -118,6 +128,7 @@ export async function startVoiceCall(convId?: string): Promise<void> {
         useStore.getState().setVoiceListening(true);
         useStore.getState().setVoiceSpeaking(false);
         useStore.getState().setVoiceThinking(false);
+        goWanted();
       },
       onMode: (mode) => {
         useStore.getState().setVoiceListening(mode === "listening");
@@ -138,6 +149,7 @@ export async function startVoiceCall(convId?: string): Promise<void> {
     active = conv;
     // A mute asked for while it connected (Mute, Ctrl+Shift+M, app/voice mute, the text box): applied now.
     if (useStore.getState().voiceMicMuted) setVoiceMicMuted(true);
+    goWanted();
   } catch (e) {
     console.error("[voice] the voice did not start:", e);
     active = null;
@@ -247,27 +259,35 @@ export function setVoiceOutputMuted(muted: boolean): void {
 
 /** Voice into this chat (its dim bars, app/voice move): with no call, a call starts there; a live call moves there on
  *  the box with no new connection (server/voiceBrain.ts moveCall), or, when the box does not have it, ends and starts
- *  again there. While a call connects: nothing (it connects, then it can move). */
+ *  again there. While a call connects it is kept, and done when the call is live. */
 export async function moveVoiceTo(convId: string, by = "move voice here"): Promise<void> {
   const s = useStore.getState();
   if (!s.voiceMode) return toggleVoice(by, convId);
+  wanted = null;
   if (s.voiceChatId === convId) return;
   const conv = active;
   if (!conv) {
-    vlog("voice move ignored", { why: "connecting", to: convId, by });
+    vlog("voice move kept", { why: "connecting", to: convId, by });
+    wanted = convId;
     return;
   }
   vlog("voice move", { from: s.voiceChatId, to: convId, by });
+  // Shown at once, so a press right after goes by where he just put it.
+  useStore.setState({ voiceChatId: convId });
   const moved = (await conv.move?.(convId).catch(() => false)) ?? false;
-  if (active !== conv) return;
-  if (moved) {
-    useStore.setState({ voiceChatId: convId });
-    return;
-  }
+  if (moved || active !== conv || useStore.getState().voiceChatId !== convId) return;
   // The box did not move it (an older box): the same call again, on that chat.
   vlog("voice move by restart", { to: convId });
   await endVoiceCall(by);
   toggleVoice(by, convId);
+}
+
+/** A press on a place's glyph (the title bar's is Main's, each chat's its own): where voice is, the call ends; anywhere
+ *  else voice comes there (moveVoiceTo). While it connects, a press back on its place only drops a kept move. */
+export function pressVoice(convId: string, by: string): void {
+  const s = useStore.getState();
+  if (s.voiceMode && s.voiceChatId === convId && !wanted) return toggleVoice(by);
+  void moveVoiceTo(convId, by);
 }
 
 /** A typed line during a call: the same kind of turn as a spoken one, a message to the conversation; the voice says
@@ -288,8 +308,7 @@ export async function sendVoiceUserMultimodal(text: string, imageDataUrl: string
 
 /** The chat the call speaks (where a typed line to the voice goes). */
 function voiceChat(): string | null {
-  const s = useStore.getState();
-  return s.voiceChatId ?? s.activeConversationId;
+  return useStore.getState().voiceChatId ?? MAIN_ID;
 }
 
 /**
@@ -323,7 +342,7 @@ export function adoptVoiceSessionForPreview(conv: unknown): void {
   if (conv) {
     active = conv as Conv;
     const s = useStore.getState();
-    useStore.setState({ voiceMode: true, voiceMicMuted: false, voiceChatId: s.voiceChatId ?? s.activeConversationId ?? MAIN_ID });
+    useStore.setState({ voiceMode: true, voiceMicMuted: false, voiceChatId: s.voiceChatId ?? MAIN_ID });
     useStore.getState().setVoiceConnecting(false);
   } else {
     active = null;

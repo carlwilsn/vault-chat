@@ -42,14 +42,14 @@ BrainConversation.start = async (o) => {
 };
 after(async () => { await voice.endVoiceCall(); BrainConversation.start = realStart; await voice.voiceShipperForTests().flush(); });
 
-test("persisted Classic is inert: the laptop starts only New on the selected thread, keeping other preferences and mic OFF", async () => {
+test("persisted Classic is inert: the laptop starts only New, in Main whichever chat is open, keeping other preferences and mic OFF", async () => {
   localStorage.setItem("vault_chat_voice_engine", "classic");
   localStorage.setItem("vault_chat_microphone", "off");
   localStorage.setItem("unrelated", "keep");
   useStore.setState({ vaultPath: vault, activeConversationId: "project-original", voiceMode: true });
   await voice.startVoiceCall();
   assert.equal(starts.length, 1);
-  assert.equal(starts[0].convId, "project-original");
+  assert.equal(starts[0].convId, "main", "never the open chat");
   assert.equal(starts[0].device, "laptop");
   const paths = gets.map((p) => new URL(p).pathname);
   assert.ok(paths.includes("/api/v1/brain/engine"), `the engine readiness was asked for: ${paths}`);
@@ -140,4 +140,93 @@ test("voice moves between chats: 'Move voice here' moves the live call on the bo
   assert.equal(starts[1].convId, "c-b");
   await voice.endVoiceCall();
   assert.equal(useStore.getState().voiceChatId, null, "no call: no chat holds voice");
+});
+
+test("one press rule: where voice is ends the call, anywhere else moves it; opening or closing a chat moves nothing; a press while connecting is kept", async () => {
+  starts = [];
+  const moves: string[] = [];
+  let connect: () => void = () => {};
+  let fail: (e: Error) => void = () => {};
+  BrainConversation.start = async (o) => {
+    starts.push(o);
+    await new Promise<void>((r, no) => ((connect = r), (fail = no)));
+    o.onConnect?.();
+    return { setMicMuted() {}, endSession: async () => { ended++; }, move: async (c: string) => (moves.push(c), true) } as unknown as BrainConversation;
+  };
+  const at = () => useStore.getState().voiceChatId;
+  const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));
+  const until = async (f: () => boolean) => { for (let i = 0; i < 80 && !f(); i++) await tick(); assert.ok(f()); };
+  const connecting = (n: number) => until(() => starts.length === n);
+  const live = async () => { connect(); await until(() => voice.isVoiceSessionActive()); await tick(); };
+  useStore.setState({ vaultPath: vault, activeConversationId: "c-open", voiceMode: false, voiceConnecting: false, voiceError: null });
+
+  voice.pressVoice("main", "test");
+  await connecting(1);
+  assert.equal(starts[0].convId, "main", "from the title bar: Main, not the open chat");
+  await live();
+  useStore.setState({ activeConversationId: "c-other" });
+  assert.equal(at(), "main", "switching chats moves nothing");
+  for (const to of ["c-a", "c-b", "main", "c-a"]) {
+    voice.pressVoice(to, "test");
+    await tick();
+    assert.equal(at(), to);
+  }
+  assert.deepEqual(moves, ["c-a", "c-b", "main", "c-a"]);
+  assert.equal(starts.length, 1, "one connection throughout");
+  // Its tile closed (another chat open, voice's in none): voice stays, and the title bar still takes it.
+  useStore.setState({ activeConversationId: "c-open" });
+  assert.equal(at(), "c-a");
+  // There and straight back, before the box answered: a move, not an end.
+  voice.pressVoice("main", "test");
+  voice.pressVoice("c-a", "test");
+  await tick();
+  assert.equal(at(), "c-a");
+  assert.equal(moves.at(-1), "c-a");
+  voice.pressVoice("c-a", "test");
+  await until(() => !useStore.getState().voiceMode);
+  assert.equal(voice.isVoiceSessionActive(), false, "pressed where it is: ended, from a chat");
+
+  voice.pressVoice("main", "test");
+  await connecting(2);
+  await live();
+  voice.pressVoice("main", "test");
+  await until(() => !useStore.getState().voiceMode);
+
+  // Connecting: the last press counts, once.
+  moves.length = 0;
+  voice.pressVoice("main", "test");
+  await connecting(3);
+  voice.pressVoice("c-a", "test");
+  voice.pressVoice("c-b", "test");
+  assert.equal(at(), "main", "still where it connects");
+  await live();
+  assert.deepEqual(moves, ["c-b"]);
+  assert.equal(at(), "c-b");
+  await voice.endVoiceCall();
+
+  // Pressed elsewhere, then back on its own place: stays, and the call goes on.
+  moves.length = 0;
+  voice.pressVoice("main", "test");
+  await connecting(4);
+  voice.pressVoice("c-a", "test");
+  voice.pressVoice("main", "test");
+  await live();
+  assert.deepEqual(moves, []);
+  assert.equal(at(), "main");
+  await voice.endVoiceCall();
+
+  // A failed call forgets it.
+  voice.pressVoice("main", "test");
+  await connecting(5);
+  voice.pressVoice("c-a", "test");
+  fail(new Error("no answer"));
+  await until(() => !!useStore.getState().voiceError);
+  voice.pressVoice("main", "test");
+  await connecting(6);
+  await live();
+  assert.deepEqual(moves, []);
+  // Ctrl+D ends it from anywhere.
+  voice.pressVoice("c-a", "test");
+  voice.toggleVoice("ctrl+d");
+  await until(() => !useStore.getState().voiceMode);
 });

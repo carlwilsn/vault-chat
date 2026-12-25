@@ -435,13 +435,30 @@ export function moveCall(id: string, convId: string): boolean {
   return true;
 }
 
+/** Carl took voice elsewhere: what the old chat already gave the voice stops too, not only what would come. The pipeline
+ *  leaves a reply alone until it has seen its end (bot.py SpeechCut), so once more a moment later, unless something new
+ *  is being said by then. */
+function hush(c: Call): void {
+  const utt = c.utt;
+  const stop = () => {
+    for (const ch of c.channels) ch.write(`data: ${JSON.stringify({ interrupt: true, utt })}\n\n`);
+  };
+  stop();
+  setTimeout(() => {
+    if (c.utt === utt && !c.channelSaid && !c.sink) stop();
+  }, 150).unref();
+}
+
 function retarget(c: Call, convId: string, ev: string): void {
   if (c.convId === convId) return;
   const other = callByConv.get(callOwner(c.vault, convId));
   if (other && other !== c.id) endCall(c.deps, other, "replaced");
+  const moved = ev === "call.move";
+  if (moved) c.channelSaid = false; // hushed below
   revokeSpeech(c);
   if (c.sink) endSink(c.sink);
   c.sink = null;
+  if (moved) hush(c);
   c.dropping = false;
   c.armed = false;
   c.ownTurn = true;

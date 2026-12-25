@@ -489,6 +489,26 @@ describe("voice with one brain", () => {
     await p.then((r) => sse(r)).catch(() => null);
   });
 
+  it("a move stops what the old chat was saying: nothing more of its reply is sent, and what the voice was given is cut", async () => {
+    const c = await call();
+    const ac = new AbortController();
+    const res = await fetch(`${base}/api/v1/brain/call/${c.id}/speak`, { headers: { authorization: `Bearer ${c.token}` }, signal: ac.signal });
+    const reader = res.body!.getReader();
+    let got = "";
+    const reading = (async () => { try { for (;;) { const r = await reader.read(); if (r.done) return; got += new TextDecoder().decode(r.value); } } catch {} })();
+    await until(() => brainEvents().some((e) => e.ev === "speak.open" && e.call === c.id));
+    const p = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: "tell me about page one" }] }) });
+    await until(() => eng.messages.length);
+    eng.emit({ type: "vc_turn_start", kind: "user", origin: "voice" });
+    eng.emit(delta("Page one is long. "));
+    await fetch(`${base}/api/v1/brain/call/${c.id}/move`, { method: "POST", body: JSON.stringify({ convId: "c-two" }) });
+    await sse(await p); // the old reply's stream ends
+    await until(() => got.split('"interrupt":true').length > 2);
+    expect(got.split('"interrupt":true').length - 1).toBe(2);
+    ac.abort();
+    await reading;
+  });
+
   it("a live call is the vault's voice: it counts as live and busy, and it follows him to another thread (OpenProject)", async () => {
     const vb = await import("../voiceBrain");
     expect(vb.voiceLiveIn("/v")).toBe(false);

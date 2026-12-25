@@ -14,7 +14,8 @@ import { fileKind } from "../../fileKind";
 import { clipboardImageDataUrls } from "../../chatImage";
 import { dispatchChatAction, isPopout } from "../../sync";
 import { useStore } from "../../store";
-import { toggleVoice } from "../../voiceCall";
+import { pressVoice } from "../../voiceCall";
+import { MAIN_ID } from "../../threads";
 import { ChatVoice, InlineVoiceWaves, VoiceMuteButton } from "../../voiceParts";
 import { Button, Textarea } from "../../ui";
 import { cn } from "../../lib/utils";
@@ -103,6 +104,7 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
   const chatPaneLastCapture = useStore((s) => s.chatPaneLastCapture);
   const chatFullscreen = useStore((s) => isPopout || (s.chatFullscreen && !s.popoutOpen));
   const voiceMode = useStore((s) => s.voiceMode);
+  const voiceInMain = useStore((s) => s.voiceChatId === MAIN_ID);
   const voiceError = useStore((s) => s.voiceError);
   const voiceNotice = useStore((s) => s.voiceNotice);
   const { ready, aiBlocked, archived, older, connecting, boxDown, downWhy, held, reason } = useChatGate(chatId);
@@ -680,11 +682,11 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
               {chatFullscreen && (
                 <button data-offer="app/voice.start"
                   // Voice runs in the main window (the popout's mic asks it).
-                  onClick={isPopout ? () => dispatchChatAction({ kind: "toggleVoice" }) : () => toggleVoice("mic button")}
+                  onClick={isPopout ? () => dispatchChatAction({ kind: "toggleVoice" }) : () => pressVoice(MAIN_ID, "mic button")}
                   disabled={!vaultPath}
                   data-el="composer-voice"
                   className={cn("h-7 w-7 flex items-center justify-center rounded-lg hover:bg-accent/60 hover:text-foreground disabled:opacity-40", voiceMode ? "text-foreground" : "text-muted-foreground")}
-                  title={voiceMode ? `Voice on — ${shortcutHint("voice.toggle")} to turn off` : `Voice (${shortcutHint("voice.toggle")})`}
+                  title={voiceMode && !isPopout && !voiceInMain ? "Move voice here" : voiceMode ? `Voice on — ${shortcutHint("voice.toggle")} to turn off` : `Voice (${shortcutHint("voice.toggle")})`}
                 >
                   <Mic className="h-3.5 w-3.5" strokeWidth={voiceMode ? 2.5 : 2} />
                 </button>

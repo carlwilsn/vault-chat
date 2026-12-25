@@ -396,8 +396,8 @@ type State = {
   chatSidebarOpen: boolean;
   // Resets to false on app start — never persisted.
   voiceMode: boolean;
-  // The ONE chat the call speaks (its composer line shows the voice's bars bright; every other chat's, dim, moves voice
-  // there: src/voiceCall.ts moveVoiceTo). Null with no call.
+  // The ONE conversation voice is in: Main (the title bar's own) or a chat; only that place's bars move, a press on
+  // another moves voice there (src/voiceCall.ts pressVoice). Null with no call.
   voiceChatId: string | null;
   // Always-on: the active document and viewport are sent as context
   // with every voice contextual update and chat message. No UI toggle;

@@ -129,10 +129,10 @@ export const voiceScenarios: Scenario[] = [
   },
 ];
 
-// ---- voice-chats: which ONE chat voice is in (Carl 12-09) ----------------------------------------------------------
-// Two chats side by side in tiles and one docked on the right; the call is live in the left tile. Each chat's composer
-// line has the voice's four still bars right of its model and effort: bright where the call is, dim elsewhere ("Move
-// voice here"); only the title bar's four bars move. ?theme=light|contrast; ?voice=right|dock: where it starts.
+// ---- voice-chats: voice is in one conversation at a time (Carl 12-25) ------------------------------------------------
+// Two chats side by side in tiles and one docked on the right. The title bar's bars are Main's place, each chat's line has
+// its own; only the one voice is in moves. ?theme=light|contrast; ?voice=left|right|dock|main: where it starts;
+// ?connect=ms: it connects that long first; ?quiet=1: nobody talks.
 const Q = () => new URLSearchParams(location.search);
 const TILE_L = "c-lr";
 const TILE_R = "c-syllabus";
@@ -151,10 +151,10 @@ function talking(): void {
 export const voiceChatScenarios: Scenario[] = [
   {
     id: "voice-chats",
-    title: "Voice in one chat: its bars bright there, dim 'Move voice here' in every other; only the title bar's move",
+    title: "Voice in one place at a time: its bars move there; a press on another's moves the call, on its own ends it",
     group: "Voice · Box",
     notes:
-      "Two chat tiles and the docked chat; the call is live in the left tile. Click a chat's dim bars to move voice there (the same call, moved on the box). ?theme=light|contrast, ?voice=right|dock.",
+      "Two chat tiles and the docked chat; the call is live in the left tile. Press another place's bars (a chat's, the title bar's) to move the same call there; press where it is to end it. ?theme=light|contrast, ?voice=left|right|dock|main, ?connect=ms, ?quiet=1.",
     clock: "2026-12-09T10:00:00",
     build: (ctx) => homePlaces(ctx),
     activeConversation: DOCK,
@@ -176,11 +176,16 @@ export const voiceChatScenarios: Scenario[] = [
           const s = st.getState();
           if (s.rightCollapsed) s.toggleRight();
           const v = Q().get("voice");
-          const at = v === "right" ? TILE_R : v === "dock" ? DOCK : TILE_L;
+          const at = v === "right" ? TILE_R : v === "dock" ? DOCK : v === "main" ? "main" : TILE_L;
           st.setState({ activeConversationId: DOCK, voiceChatId: at });
           const call = await import("../../src/voiceCall");
+          const wait = Number(Q().get("connect") ?? 0);
+          if (wait) {
+            st.setState({ voiceMode: true, voiceConnecting: true });
+            await new Promise((r) => setTimeout(r, wait));
+          }
           call.adoptVoiceSessionForPreview(scriptedConversation());
-          talking();
+          if (!Q().get("quiet")) talking();
         },
       },
     ],
