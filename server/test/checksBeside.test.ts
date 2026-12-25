@@ -88,6 +88,11 @@ describe("checks beside the model", () => {
     };
     try {
       expect(await shell("bad")).toContain("runs beside you");
+      // In a vault-chat tree it also says which tests are the agent's to run; elsewhere nothing ships them.
+      expect(await checkedBeside({ who: "t/b", cwd: root, files: ["a.ts"] })).toContain("do not run tsc for it yourself");
+      mkdirSync(join(root, "preview"));
+      writeFileSync(join(root, "preview/serve.mjs"), "");
+      expect(await checkedBeside({ who: "t/c", cwd: root, files: ["a.ts"] })).toContain("Run your change's test files; the ship runs all it reaches.");
       expect(await until(/error/)).toBe("Typecheck (this project): 1 error\na.ts(1,1): error TS1: bad");
       expect(await shell("good")).toBe("Typecheck (this project): clean again.");
       // A check still running when it commits is waited for, and its errors come with the commit.

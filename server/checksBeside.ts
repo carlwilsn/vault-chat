@@ -149,6 +149,15 @@ function touch(w: Watch): void {
   w.idle.unref?.();
 }
 
+/** Whether a project is in a vault-chat tree, whose ship runs the tests a change reaches. Its AGENTS.md says so, but an
+ *  agent started elsewhere has not read that (44 of 72, 12-10 to 12-25; they ran most of the full suites run by hand). */
+function ships(dir: string): boolean {
+  for (let d = dir; ; d = dirname(d)) {
+    if (existsSync(join(d, "preview", "serve.mjs"))) return true;
+    if (existsSync(join(d, ".git")) || dirname(d) === d) return false;
+  }
+}
+
 const name = (dir: string, under: string) => {
   const r = relative(under, dir);
   return !r ? "this project" : r.startsWith("..") ? dir : r;
@@ -197,7 +206,7 @@ export async function checkedBeside(o: { who: string; cwd: string; files?: strin
     }
     if (!w.told.has(o.who)) {
       w.told.set(o.who, "");
-      return `The typecheck of ${name(p.dir, o.cwd)} runs beside you: it re-checks after every edit and its errors arrive here, so do not run tsc for it yourself.`;
+      return `The typecheck of ${name(p.dir, o.cwd)}${ships(p.dir) ? " runs beside you, errors arrive here: run no tsc. Run your change's test files; the ship runs all it reaches." : " runs beside you: it re-checks after every edit and its errors arrive here, so do not run tsc for it yourself."}`;
     }
     return "";
   }));
