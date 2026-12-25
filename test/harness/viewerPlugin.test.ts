@@ -26,7 +26,9 @@ G.CustomEvent ??= class extends Event { detail: unknown; constructor(t: string, 
 G.document = document;
 (document as any).defaultView ??= lw;
 (lw as any).getComputedStyle ??= () => ({ getPropertyValue: () => "" });
-G.MutationObserver ??= class { observe() {} disconnect() {} };
+// With takeRecords: without it the note's editor threw half built, and its background parser, already started, later
+// updated that half-built editor and ended the process (only when a loaded box had not parsed the note in the first go).
+G.MutationObserver ??= class { observe() {} disconnect() {} takeRecords() { return []; } };
 G.ResizeObserver ??= class { observe() {} disconnect() {} };
 G.IntersectionObserver ??= class { observe() {} unobserve() {} disconnect() {} };
 G.requestAnimationFrame ??= (f: () => void) => setTimeout(f, 0);
