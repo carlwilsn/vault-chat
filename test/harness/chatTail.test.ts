@@ -178,7 +178,7 @@ test("/compact: the row says it compacted, with the sizes from the compaction it
   const out = renderToStaticMarkup(createElement(MessageBubble, { message: divider as any, index: 2 }));
   assert.match(out, /data-el="divider"/);
   assert.match(out, /Conversation compacted · 182k → 14\.2k tokens/);
-  assert.match(out, /down to 14,200/, "the summary under it, as before");
+  assert.doesNotMatch(out, /<summary|down to 14,200/, "a plain line: nothing to open");
 
   b.intent({ type: "compact", convId: "c" });
   b.compacted("c", {});

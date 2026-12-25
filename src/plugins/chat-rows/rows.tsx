@@ -882,10 +882,16 @@ export function dividerLabel(m: ChatMessage): string {
   return `Conversation compacted${sizes}`;
 }
 
-// Where the earlier conversation was summarized: the quiet system-line divider,
-// whose summary expands like a tool-call list.
+// Where the earlier conversation was summarized: one quiet line. A compaction says it all there; only an old roll-over,
+// which carries a recap, opens.
 function CompactionDivider({ message, index }: { message: ChatMessage; index?: number }) {
-  // A compaction and the box's roll-over read the same: earlier, summarized here.
+  if (!message.rollover) {
+    return (
+      <div data-el="divider" {...rowAttr(index)} className="py-2 text-center text-[11px] text-muted-foreground">
+        <span className="italic">{dividerLabel(message)}</span>
+      </div>
+    );
+  }
   return (
     <OpenRow index={index} part="divider" className="group py-2" attrs={{ "data-el": "divider", ...rowAttr(index) }}>
       <summary className="flex items-center justify-center gap-2 text-[11px] text-muted-foreground cursor-pointer hover:text-foreground list-none select-none">
