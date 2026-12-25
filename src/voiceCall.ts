@@ -38,6 +38,9 @@ type Conv = {
   move?(convId: string): Promise<boolean>;
 };
 
+/** How long a press waits for the box's voice to be up before it says so. */
+export const READY_WAIT_MS = 40_000;
+
 let active: Conv | null = null;
 /** This start's number: only the newest call's close may clear the call's state. */
 let liveCall = 0;
@@ -71,11 +74,16 @@ export async function startVoiceCall(convId?: string): Promise<void> {
   if (active) return;
   const myCall = ++liveCall;
   wanted = null;
+  // From the press: every step's end, said when it connects ("voice connected"), so a slow start says where it was.
+  const startedAt = Date.now();
+  const steps: Record<string, number> = {};
+  const step = (name: string) => void (steps[name] = Date.now() - startedAt);
   const state = useStore.getState();
   const chat = convId ?? MAIN_ID;
   useStore.setState({ voiceChatId: chat });
   // Ended (or ended and started again) while it started: this attempt touches nothing any more.
   const cancelled = () => myCall !== liveCall || !useStore.getState().voiceMode;
+  useStore.getState().setVoiceConnecting(true);
   const { boxLinkFor, boxPost, boxGet } = await import("./boxChat");
   const link = await boxLinkFor(state.vaultPath);
   if (cancelled()) return;
@@ -87,18 +95,47 @@ export async function startVoiceCall(convId?: string): Promise<void> {
   // does. Not a red error: the mic has no room for a prompt, so the cockpit
   // draws the sentence and the button where the waves would have been
   // (src/claudeAuthLive.ts askVoiceSignIn, src/plugins/voice/Controls.tsx).
-  const health = await readClaudeHealth();
-  if (cancelled()) return;
-  if (!claudeSignedIn(state.serviceKeys.claudeCode, health)) {
+  // Known already (this laptop holds the sign-in): the call does not wait for the box's whole health, which took most
+  // of 8.6 s on 2026-12-25 right after an update. It is read beside the call, and a refused sign-in still ends it.
+  step("linkMs");
+  const signedOut = () => {
     useStore.setState({ voiceMode: false, voiceError: null });
     useStore.getState().setVoiceConnecting(false);
     askVoiceSignIn(true);
-    return;
+  };
+  const health = readClaudeHealth();
+  const askReady = () => boxGet(link, "/api/v1/brain/engine", 8000).catch(() => null);
+  let firstReady: Promise<any> | null = askReady();
+  if (claudeSignedInNow() !== true) {
+    const read = await health;
+    if (cancelled()) return;
+    if (!claudeSignedIn(state.serviceKeys.claudeCode, read)) return signedOut();
+  } else {
+    void health.then(() => {
+      if (claudeSignedInNow() !== false || cancelled()) return;
+      void endVoiceCall("not signed in to Claude").finally(signedOut);
+    });
   }
-  const readiness = await boxGet(link, "/api/v1/brain/engine", 4000).catch(() => null);
-  if (cancelled()) return;
+  step("signInMs");
+  // A busy box answers late, and one that just updated itself has its voice back some seconds later: neither is a
+  // refusal (2026-12-22: a slow answer was reported as "not ready"). Connecting shows meanwhile.
+  const askedAt = Date.now();
+  let readiness: any = null;
+  let asked = 0;
+  for (;;) {
+    asked++;
+    readiness = await (firstReady ?? askReady());
+    firstReady = null;
+    if (cancelled()) return;
+    if (readiness?.pipeline || readiness?.error || Date.now() - askedAt >= READY_WAIT_MS) break;
+    await new Promise((r) => setTimeout(r, 500));
+    if (cancelled()) return;
+  }
+  const readyMs = Date.now() - askedAt;
+  step("readyMs");
+  if (readyMs > 1000) vlog("voice brain ready wait", { ms: readyMs, asked, answered: !!readiness, pipeline: !!readiness?.pipeline });
   if (!readiness?.pipeline || readiness.error) {
-    reportVoiceError(readiness?.error || "The box’s voice is not ready yet; ask the agent why (voice-pipeline.log on the box).");
+    reportVoiceError(readiness?.error || (readiness ? "The box’s voice did not start (voice-pipeline.log on the box says why)." : "The box did not answer. Try again in a moment."));
     return; // Refuse BEFORE microphone access, including enumeration.
   }
   ship.post = async (body) => {
@@ -106,7 +143,6 @@ export async function startVoiceCall(convId?: string): Promise<void> {
     if (!r.ok) throw new Error(r.error ?? "not sent");
   };
   ship.installPageHide();
-  useStore.getState().setVoiceConnecting(true);
   useStore.setState({ voiceNotice: null });
   // The voice is a setting on the box (src/settingsRecords.ts): the call speaks with it; nothing to send from here.
   const post: BrainPost = async (path, body) => {
@@ -116,11 +152,11 @@ export async function startVoiceCall(convId?: string): Promise<void> {
     if (!r.ok) throw new Error(r.error ?? "the box did not answer");
     return r.data;
   };
-  const startedAt = Date.now();
   try {
     const listed = await micPin.devices();
     const micId = await micPin.atStart(listed);
     const outId = canPickOutput() ? await outPin.atStart(listed) : (outPin.reset(), undefined);
+    step("devicesMs");
     const conv: BrainConversation = await BrainConversation.start({
       post,
       convId: chat,
@@ -130,7 +166,7 @@ export async function startVoiceCall(convId?: string): Promise<void> {
       log: (ev, data) => vlog(ev, data),
       onConnect: () => {
         if (cancelled()) return;
-        vlog("voice connected", { transport: "brain", connectMs: Date.now() - startedAt });
+        vlog("voice connected", { transport: "brain", connectMs: Date.now() - startedAt, ...steps });
         useStore.setState({ voiceError: null });
         useStore.getState().setVoiceConnecting(false);
         useStore.getState().setVoiceListening(true);

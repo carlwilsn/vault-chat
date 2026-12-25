@@ -90,10 +90,8 @@ test("signed out of Claude: nothing starts, no media, and the prompt is raised i
   assert.equal(useStore.getState().voiceMode, false);
   assert.equal(useStore.getState().voiceError, null, "a sign-in is not an error: the prompt says it, in words, with a button");
   assert.equal(auth.claudeSignedInNow(), false);
-  // The readiness was never even asked for: the sign-in is checked first, so a
-  // signed-out tap cannot reach the microphone. (The tap and the explicit start
-  // above both ask, so the count is not pinned — the paths are.)
-  assert.deepEqual([...new Set(gets.map((p) => new URL(p).pathname))], ["/api/v1/health"]);
+  // The readiness is read beside the sign-in (a start waits for the slower one, not both), and nothing else is.
+  assert.deepEqual([...new Set(gets.map((p) => new URL(p).pathname))].sort(), ["/api/v1/brain/engine", "/api/v1/health"]);
 
   // Signed in again, the same tap starts a call.
   signedIn = true;
@@ -256,4 +254,58 @@ test("one press rule: where voice is ends the call, anywhere else moves it; open
   voice.pressVoice("c-a", "test");
   voice.toggleVoice("ctrl+d");
   await until(() => !useStore.getState().voiceMode);
+});
+
+test("this laptop holds the sign-in: the call does not wait for the box's slow health", async () => {
+  ready = true;
+  reread();
+  starts = [];
+  BrainConversation.start = async (o) => {
+    starts.push(o);
+    o.onConnect?.();
+    return { setMicMuted() {}, endSession: async () => {} } as unknown as BrainConversation;
+  };
+  gets.length = posts.length = 0;
+  const keys = useStore.getState().serviceKeys;
+  let answer = () => {};
+  fake.setHandler("box_get_json", async ({ url }) => {
+    gets.push(url);
+    if (new URL(url).pathname === "/api/v1/health") {
+      await new Promise<void>((r) => (answer = r));
+      return { status: 200, body: JSON.stringify({ engine: { engines: { default: "claude", claude: { signedIn: true, version: "2.1.0" } } } }) };
+    }
+    return { status: 200, body: JSON.stringify({ engine: "new", pipeline: true, error: null }) };
+  });
+  useStore.setState({ serviceKeys: { ...keys, claudeCode: "held-here" }, voiceMode: true });
+  await voice.startVoiceCall();
+  assert.equal(starts.length, 1, "started with the health still unanswered");
+  for (let i = 0; i < 80 && !gets.some((u) => u.includes("/api/v1/health")); i++) await new Promise((r) => setTimeout(r, 25));
+  await new Promise((r) => setTimeout(r, 25));
+  answer();
+  await voice.endVoiceCall();
+  useStore.setState({ serviceKeys: keys });
+});
+
+test("a call ended while it connects says nothing about the next one", async () => {
+  const connects: (() => void)[] = [];
+  BrainConversation.start = async (o) => {
+    await new Promise<void>((r) => connects.push(r));
+    o.onConnect?.();
+    return { setMicMuted() {}, endSession: async () => {} } as unknown as BrainConversation;
+  };
+  const until = async (f: () => boolean) => { for (let i = 0; i < 80 && !f(); i++) await new Promise((r) => setTimeout(r, 25)); assert.ok(f()); };
+  useStore.setState({ voiceMode: false, voiceConnecting: false });
+  voice.toggleVoice("test");
+  await until(() => connects.length === 1);
+  await voice.endVoiceCall();
+  voice.toggleVoice("test");
+  await until(() => connects.length === 2);
+  connects[0]!();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(useStore.getState().voiceConnecting, true, "the new call is still connecting");
+  assert.equal(voice.isVoiceSessionActive(), false);
+  connects[1]!();
+  await until(() => voice.isVoiceSessionActive());
+  assert.equal(useStore.getState().voiceConnecting, false);
+  await voice.endVoiceCall();
 });

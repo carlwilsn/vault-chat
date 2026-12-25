@@ -224,6 +224,71 @@ describe("voice with one brain", () => {
     }
   });
 
+  it("a short line ('Hey there.') gets the talker's opener after its wait; cut before it reached the agent, its words go with the rest of the line; on a chat at other work the opener is said and cutting it stops nothing", async () => {
+    const { startCall } = await import("../voiceBrain");
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (u: any, init?: any) => {
+      if (!String(u).includes("generativelanguage")) return real(u, init);
+      return new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "I'm here, Carl." }] } }] })}\n\n`, { status: 200 });
+    }) as typeof fetch;
+    const deps = { vault: "/v", engine: async () => eng, elKey: () => "k", voiceId: () => "v", botUrl: "", selfUrl: "", logDir, talkerKeys: () => ({ google: "g", openai: null }) };
+    const srv = createServer(async (req, res) => {
+      const ch: Buffer[] = [];
+      for await (const c of req) ch.push(c as Buffer);
+      await brainRoute(deps, req, res, new URL(req.url ?? "/", "http://x").pathname, req.method ?? "GET", true, async () => JSON.parse(Buffer.concat(ch).toString() || "{}"));
+    });
+    try {
+      const r = await startCall(deps, { convId: "conv-123456", device: "laptop" });
+      await new Promise<void>((ok) => srv.listen(0, "127.0.0.1", () => ok()));
+      const ask = (t: string, signal?: AbortSignal) => real(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${r.body.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: t }] }), signal });
+      // He goes on inside the wait: nothing had reached the agent, and nothing is lost.
+      const cut = new AbortController();
+      const p1 = ask("Hey there.", cut.signal).then((x) => x.text()).catch(() => "");
+      await new Promise((ok) => setTimeout(ok, 300));
+      cut.abort();
+      expect(await p1).not.toContain("I'm here");
+      await until(() => brainEvents().some((e) => e.ev === "turn.cut"));
+      await new Promise((ok) => setTimeout(ok, 50));
+      expect(eng.messages).toHaveLength(0);
+      const t0 = Date.now();
+      const p2 = ask("No.");
+      await until(() => eng.messages.length === 1);
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(OPENER_MS - 50);
+      expect(eng.messages[0].text).toBe("Hey there. No.");
+      expect(eng.messages[0].context).toContain("«I'm here, Carl.»");
+      eng.emit({ type: "vc_turn_start", kind: "user", origin: "voice" });
+      eng.emit({ type: "vc_turn_end", status: "completed" });
+      expect((await p2.then((x) => x.text()))).toContain("I'm here, Carl.");
+      // The chat is at other work (a worker's report, a long turn): his line waits for it, the opener does not.
+      eng.running = true;
+      const cut3 = new AbortController();
+      const stopped = eng.interrupted;
+      const p3 = ask("How is the build going now?", cut3.signal);
+      await until(() => eng.messages.length === 2);
+      cut3.abort();
+      await p3.then((x) => x.text()).catch(() => "");
+      await until(() => brainEvents().filter((e) => e.ev === "turn.cut").length === 2);
+      expect(brainEvents().filter((e) => e.ev === "turn.cut")[1].spokenChars).toBeGreaterThan(0);
+      expect(eng.interrupted).toBe(stopped);
+      // Cut before it reached the agent, and nothing follows (a noise cut it): it goes after the hold, never lost.
+      eng.running = false;
+      eng.emit({ type: "vc_turn_end", status: "completed" });
+      const n = eng.messages.length;
+      const cut4 = new AbortController();
+      const p4 = ask("Hey you.", cut4.signal).then((x) => x.text()).catch(() => "");
+      await new Promise((ok) => setTimeout(ok, 100));
+      cut4.abort();
+      await p4;
+      expect(eng.messages).toHaveLength(n);
+      await until(() => eng.messages.length > n);
+      expect(eng.messages[n]).toMatchObject({ text: "Hey you.", source: "voice" });
+    } finally {
+      eng.running = false;
+      globalThis.fetch = real;
+      srv.close();
+    }
+  });
+
   it("progress commentary written beside a tool call is never spoken; the answer after the tool is (any model: GPT-6.1 Sol's 'I'll check…' preamble)", async () => {
     const c = await call();
     const p = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: "what's in chan work" }] }) });
@@ -507,6 +572,32 @@ describe("voice with one brain", () => {
     expect(got.split('"interrupt":true').length - 1).toBe(2);
     ac.abort();
     await reading;
+  });
+
+  it("a move mid-reply: nothing the old chat writes after it is said, and his first line in the new chat carries no word of the reply he left", async () => {
+    const c = await call();
+    const ch = await fetch(`${base}/api/v1/brain/call/${c.id}/speak`, { headers: { authorization: `Bearer ${c.token}` } });
+    let heard = "";
+    void (async () => { for await (const b of ch.body as any) heard += Buffer.from(b).toString(); })().catch(() => {});
+    const p = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: "explain the first page to me" }] }) }).then((r) => r.text()).catch(() => "");
+    await until(() => eng.messages.length);
+    eng.emit({ type: "vc_turn_start", kind: "user", origin: "voice" });
+    eng.emit({ type: "message_start", message: { role: "assistant" } });
+    eng.emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "The first page sets up the whole idea in a few careful steps. Then it proves the main result. " } });
+    await new Promise((r) => setTimeout(r, 50));
+    await fetch(`${base}/api/v1/brain/call/${c.id}/move`, { method: "POST", body: JSON.stringify({ convId: "c-two" }) });
+    expect(await p).toContain("[DONE]");
+    eng.emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "And the old chat goes on writing. More of it here." } });
+    eng.emit({ type: "vc_turn_end", status: "completed" });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(heard).not.toContain("goes on writing");
+    // His first line there: a new line, with no word about the reply he left behind.
+    const q = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: "what is on page two" }] }) });
+    await until(() => eng.messages.length > 1);
+    expect(eng.messages[1]).toMatchObject({ convId: "c-two", text: "what is on page two" });
+    expect(eng.messages[1].context ?? "").not.toContain("cut in");
+    eng.emit({ type: "vc_turn_end", status: "completed" });
+    await q.then((r) => sse(r)).catch(() => null);
   });
 
   it("a live call is the vault's voice: it counts as live and busy, and it follows him to another thread (OpenProject)", async () => {

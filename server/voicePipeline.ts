@@ -44,7 +44,29 @@ export type PipelineFailure = { code: "VOICE_PORT_CONFLICT" | "VOICE_START_FAILE
 export class VoiceStartupError extends Error {
   constructor(readonly reason: PipelineFailure) { super(reason.message); }
 }
+/** One line in voice-pipeline.log: when the pipeline started, was ready, ended and why (its own warnings and errors go
+ *  there too, bot.py log_problems). */
+function plog(o: PipelineOptions, line: string): void {
+  try {
+    mkdirSync(join(o.stateDir, "logs"), { recursive: true });
+    appendFileSync(join(o.stateDir, "logs", "voice-pipeline.log"), `${new Date().toISOString()} ${line}\n`);
+  } catch { /* logs dir gone */ }
+}
+let scopes: boolean | null = null;
+/** Whether this server can start the pipeline in a systemd scope of its own (false: a plain child, as before). */
+function canScope(): boolean {
+  if (scopes === null) {
+    scopes = process.env.VC_VOICE_SCOPE !== "off" && !!process.env.INVOCATION_ID && !!process.env.XDG_RUNTIME_DIR &&
+      spawnSync("systemd-run", ["--user", "--scope", "--quiet", "--collect", "-p", "MemorySwapMax=0", "true"], { stdio: "ignore", timeout: 5_000 }).status === 0;
+  }
+  return scopes;
+}
+/** The pipeline in its own scope (systemd-run execs it: same pid, still this server's child): never swapped out, and
+ *  ahead of ship gates and test runs for the CPU. In the server's own group it was: 27 s from offer to a hearing call
+ *  on 2026-11-19, 24 s on 2026-12-22. */
+const SCOPE = ["--user", "--scope", "--quiet", "--collect", "-p", "MemorySwapMax=0", "-p", "CPUWeight=1000", "--"];
 function fail(o: PipelineOptions, code: PipelineFailure["code"], message: string): void {
+  plog(o, `[voice] failed: ${message}`);
   ready = false; failure = { code, host: "127.0.0.1", port: o.port, message }; lastError = message;
   o.log?.(`[voice] ${message}`);
 }
@@ -259,7 +281,11 @@ function launch(o: PipelineOptions, dir: string, session: number, forced?: strin
   if (watch) clearTimeout(watch);
   watch = proven ? null : setTimeout(() => { if (child && runningVersion === version) giveUp(`did not say ready in ${Math.round(wait / 1000)} s`); }, wait);
   watch?.unref?.();
-  const p = spawn(join(dir, "venv", "bin", "python"), ["bot.py"], {
+  const python = join(dir, "venv", "bin", "python");
+  const scoped = canScope();
+  const startedAt = Date.now();
+  plog(o, `[voice] starting pipeline ${version}${scoped ? " in its own scope" : ""}`);
+  const p = spawn(scoped ? "systemd-run" : python, scoped ? [...SCOPE, python, "bot.py"] : ["bot.py"], {
     cwd: join(dir, "versions", version),
     env: {
       ...process.env,
@@ -290,6 +316,7 @@ function launch(o: PipelineOptions, dir: string, session: number, forced?: strin
     diagnostics = (diagnostics + b.toString("utf8")).slice(-4096);
     if (child === p && session === generation && !ready && diagnostics.includes("[voice ready]")) {
       ready = true;
+      plog(o, `[voice] pipeline ${version} ready in ${Date.now() - startedAt} ms`);
       if (watch) { clearTimeout(watch); watch = null; }
       markProven(dir, version);
     }
@@ -306,7 +333,8 @@ function launch(o: PipelineOptions, dir: string, session: number, forced?: strin
     child = null;
     fail(o, "VOICE_START_FAILED", "Voice child could not start; check the Python environment.");
   });
-  p.once("exit", (code) => {
+  p.once("exit", (code, signal) => {
+    plog(o, `[voice] pipeline ${version} ended (${code ?? signal}) after ${Math.round((Date.now() - startedAt) / 1000)} s`);
     if (child !== p || session !== generation) return;
     child = null; ready = false;
     if (!wanted) return;

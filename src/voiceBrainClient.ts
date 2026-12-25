@@ -179,16 +179,47 @@ export class BrainConversation {
     this.levelAn = parts.levelAn;
   }
 
-  /** Open the mic, start the call on the box, connect. Throws (a refused mic, the box's error) and leaves nothing open. */
+  /** Open the mic, start the call on the box, connect. Throws (a refused mic, the box's error) and leaves nothing open.
+   *  The mic (about a second on Windows) and the box go side by side: the connection is offered with an empty sender,
+   *  and the mic's track goes into it. Connected is said once both are there. */
   static async start(o: BrainOptions): Promise<BrainConversation> {
     const d = { ...defaultDeps(), ...(o.deps ?? {}) };
     const t0 = d.now();
-    const mic = await d.getUserMedia({
+    const steps: Record<string, number> = {};
+    const step = <T>(name: string, p: Promise<T>): Promise<T> => p.then((v) => ((steps[name] = d.now() - t0), v));
+    const opened = step("micMs", d.getUserMedia({
       audio: { ...(o.inputDeviceId ? { deviceId: { exact: o.inputDeviceId } } : {}), echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
+    }));
     let pc: RTCPeerConnection | null = null;
     let ctx: AudioContext | null = null;
+    let callId: string | null = null;
+    let conv: BrainConversation | null = null;
     try {
+      pc = d.peer();
+      const sender = pc.addTransceiver("audio", { direction: "sendrecv" }).sender;
+      const offered = pc;
+      let track: RTCTrackEvent | null = null;
+      offered.ontrack = (ev) => (track = ev);
+      const answered = (async () => {
+        const call = await step("callMs", o.post("/api/v1/brain/call", { convId: o.convId, device: o.device }));
+        if (!call?.callId) throw new Error(call?.error ?? "the box did not start the call");
+        callId = String(call.callId);
+        await offered.setLocalDescription(await offered.createOffer());
+        // All candidates in the offer (no trickle): the tailnet address is among them.
+        await new Promise<void>((res) => {
+          if (offered.iceGatheringState === "complete") return res();
+          offered.addEventListener("icegatheringstatechange", () => offered.iceGatheringState === "complete" && res());
+          setTimeout(res, 2000);
+        });
+        steps.iceMs = d.now() - t0;
+        const ans = await o.post("/api/v1/brain/offer", { callId, sdp: offered.localDescription!.sdp, type: offered.localDescription!.type });
+        if (!ans?.sdp) throw new Error(ans?.error ?? "the box's voice pipeline did not answer");
+        await offered.setRemoteDescription({ sdp: ans.sdp, type: ans.type });
+        steps.answerMs = d.now() - t0;
+        return call;
+      })();
+      answered.catch(() => {});
+      const mic = await opened;
       ctx = d.audioContext();
       void ctx.resume?.().catch(() => {});
       const inAn = ctx.createAnalyser();
@@ -200,32 +231,24 @@ export class BrainConversation {
       src.connect(levelAn);
       const el = d.audioElement();
       if (o.outputDeviceId && typeof (el as any).setSinkId === "function") await (el as any).setSinkId(o.outputDeviceId).catch(() => {});
-      pc = d.peer();
-      for (const t of mic.getAudioTracks()) pc.addTrack(t, mic);
-      const call = await o.post("/api/v1/brain/call", { convId: o.convId, device: o.device });
-      if (!call?.callId) throw new Error(call?.error ?? "the box did not start the call");
-      const conv = new BrainConversation(o, d, { callId: String(call.callId), pc, mic, ctx, el, inAn, levelAn });
+      await sender.replaceTrack(mic.getAudioTracks()[0] ?? null);
+      const call = await answered;
+      conv = new BrainConversation(o, d, { callId: String(call.callId), pc, mic, ctx, el, inAn, levelAn });
       conv.wire();
-      await pc.setLocalDescription(await pc.createOffer());
-      // All candidates in the offer (no trickle): the tailnet address is among them.
-      await new Promise<void>((res) => {
-        if (pc!.iceGatheringState === "complete") return res();
-        const done = () => pc!.iceGatheringState === "complete" && res();
-        pc!.addEventListener("icegatheringstatechange", done);
-        setTimeout(res, 2000);
-      });
-      const ans = await o.post("/api/v1/brain/offer", { callId: conv.callId, sdp: pc.localDescription!.sdp, type: pc.localDescription!.type });
-      if (!ans?.sdp) {
-        await o.post(`/api/v1/brain/call/${encodeURIComponent(conv.callId)}/end`, {}).catch(() => {});
-        throw new Error(ans?.error ?? "the box's voice pipeline did not answer");
-      }
-      await pc.setRemoteDescription({ sdp: ans.sdp, type: ans.type });
-      o.log?.("voice brain offer", { ms: d.now() - t0, model: call.model ?? null });
+      o.log?.("voice brain offer", { ms: d.now() - t0, ...steps, model: call.model ?? null });
+      // What happened on the connection while the mic opened.
+      if (track) pc.ontrack?.(track);
+      if (pc.connectionState !== "new") pc.onconnectionstatechange?.(new Event("connectionstatechange"));
       return conv;
     } catch (e) {
-      for (const t of mic.getTracks()) t.stop();
+      if (conv) conv.teardown();
+      void opened.then((m) => m.getTracks().forEach((t) => t.stop()), () => {});
       pc?.close();
       void ctx?.close?.().catch(() => {});
+      // The call the box already started (or is starting) ends with it.
+      const end = () => void (callId && o.post(`/api/v1/brain/call/${encodeURIComponent(callId)}/end`, {}).catch(() => {}));
+      if (callId) end();
+      else setTimeout(end, 5000);
       throw e;
     }
   }
@@ -373,7 +396,11 @@ export class BrainConversation {
       if (rms(buf) > PLAYING_RMS) {
         this.lastPlaying = now;
         this.thinkingSince = null;
-        this.stretch ??= { at: now, ducks: 0, duckedMs: 0, capped: 0, pausedTicks: 0 };
+        if (!this.stretch) {
+          this.stretch = { at: now, ducks: 0, duckedMs: 0, capped: 0, pausedTicks: 0 };
+          // What he waits: the last sound of his voice to the first sound of the reply, both here on his device.
+          this.o.log?.("voice brain first sound", { afterVoiceMs: this.lastSpeech ? now - this.lastSpeech : null });
+        }
         this.readPlayout(now);
         // The reply arrives but its element is not playing (the analyser hears the track, he hears nothing).
         if (this.el.paused === true) {

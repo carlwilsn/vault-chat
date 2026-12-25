@@ -40,8 +40,11 @@ if __name__ == "__main__":
         sys.exit(98 if error.errno == 98 else 1)
 import asyncio
 import json
+import logging
 import re
+import threading
 import time
+from datetime import datetime
 from typing import Any
 
 import aiohttp
@@ -119,6 +122,41 @@ def jlog(**o: Any) -> None:
         f.write(json.dumps({"at": time.time(), **o}) + "\n")
 
 
+# The live calls' secrets (the ElevenLabs key, the call's token): cut out of everything this process logs.
+SECRETS: set[str] = set()
+
+
+def redact(text: str) -> str:
+    for s in SECRETS:
+        text = text.replace(s, "***")
+    return re.sub(r"(?i)(xi-api-key|authorization|bearer|api[_-]?key|token)(['\"]?\s*[:=]\s*['\"]?|\s+)[^\s'\",}]+", r"\1\2***", text)
+
+
+def log_problems() -> None:
+    """Warnings and errors (Pipecat's, asyncio's, ours) to voice-pipeline.log beside the turn log, secrets cut out: this
+    process's stderr is not kept, so a call that failed inside it used to leave nothing to read."""
+    if not LOG:
+        return
+    path = os.path.join(os.path.dirname(LOG), "voice-pipeline.log")
+
+    def write(line: str) -> None:
+        try:
+            with open(path, "a", encoding="utf8") as f:
+                f.write(redact(line)[:2000].rstrip() + "\n")
+        except OSError:
+            pass
+
+    class Std(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            why = f": {record.exc_info[0].__name__}: {record.exc_info[1]}" if record.exc_info and record.exc_info[0] else ""
+            write(f"{datetime.now().isoformat(timespec='seconds')} {record.levelname} {record.name} {record.getMessage()}{why}")
+
+    # No traceback values (diagnose): they can hold a request's headers.
+    logger.add(lambda m: write(str(m)), level="WARNING", format="{time:YYYY-MM-DDTHH:mm:ss} {level} {name}:{line} {message}", backtrace=False, diagnose=False)
+    for name in ("asyncio", "aiohttp"):
+        logging.getLogger(name).addHandler(Std(logging.WARNING))
+
+
 # ---------------------------------------------------------------- services (swappable)
 
 
@@ -130,12 +168,25 @@ def providers(call: dict) -> tuple[str, str]:
     return stt, tts
 
 
+def keep_words(frame: Frame) -> None:
+    """His finished line is never lost to an interruption. The first partial of a line starts his turn, which interrupts:
+    every queue on the way is emptied, and a final that had already arrived behind that partial (a short line, the turn
+    model busy) went with it: a turn with no words, never answered."""
+    if isinstance(frame, TranscriptionFrame):
+        frame.interruptible = False
+
+
 def make_stt(call: dict):
     stt, _ = providers(call)
     if stt == "elevenlabs":
         from pipecat.services.elevenlabs.stt import ElevenLabsRealtimeSTTService
 
-        return ElevenLabsRealtimeSTTService(api_key=call["elKey"])
+        class KeptWords(ElevenLabsRealtimeSTTService):
+            async def push_frame(self, frame, direction=FrameDirection.DOWNSTREAM):
+                keep_words(frame)
+                await super().push_frame(frame, direction)
+
+        return KeptWords(api_key=call["elKey"])
     if stt == "whisper":
         return local_voice.stt()
     raise ValueError(f"unknown STT {stt}")
@@ -560,6 +611,39 @@ class SttWatch:
         return False
 
 
+class QuietWords:
+    """Words with no voice: the STT hears a line the VAD never marked as his voice (said softly, or as the call opened).
+    The STT commits a line when the VAD says his voice stopped, so such a line was never committed, its turn never
+    ended, and he waited in silence until he said something louder (his call of 2026-12-25: "Hello?" held 13 s; the
+    same line on the test box, never answered). Once such words stay the same for STILL_SECS, they are his line. Pure
+    (tested in test_gate.py)."""
+
+    STILL_SECS = 0.7
+
+    def __init__(self):
+        self.voice = False
+        self.text: str | None = None
+        self.since = 0.0
+
+    def on_voice(self, on: bool) -> None:
+        # From his voice on, the VAD's own stop commits the line.
+        self.voice, self.text = on, None
+
+    def on_partial(self, text: str, now: float) -> None:
+        w = " ".join(_words(text))
+        if not self.voice and w and w != self.text:
+            self.text, self.since = w, now
+
+    def on_final(self) -> None:
+        self.text = None
+
+    def due(self, now: float) -> bool:
+        if self.voice or self.text is None or now - self.since < self.STILL_SECS:
+            return False
+        self.text = None
+        return True
+
+
 class AfterStt(FrameProcessor):
     """Between Scribe and his turn: noise marks out of his words, and a line lost in STT said so (SttWatch).
     With VC_VOICE_TEST=1, POST /test/drop-transcripts {secs} (loopback) drops every transcript for that long: Scribe
@@ -573,6 +657,7 @@ class AfterStt(FrameProcessor):
         self.stats = stats
         self.call_id = call_id
         self.watch = SttWatch()
+        self.soft = QuietWords()
         self.task: PipelineTask | None = None
         self.loop: asyncio.Task | None = None
 
@@ -582,7 +667,13 @@ class AfterStt(FrameProcessor):
 
     async def _poll(self):
         while True:
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(0.1)
+            if self.soft.due(time.monotonic()):
+                jlog(ev="stt.soft", call=self.call_id)
+                if self.stats:
+                    self.stats.voice_end(time.monotonic() - QuietWords.STILL_SECS)
+                # To the STT only: commit what it heard (its final transcript then ends the turn).
+                await self.push_frame(VADUserStoppedSpeakingFrame(stop_secs=VAD_STOP_SECS), FrameDirection.UPSTREAM)
             if self.task and self.watch.due(time.monotonic(), self.quiet.gate.bot):
                 jlog(ev="stt.miss", call=self.call_id)
                 await self.task.queue_frame(TTSSpeakFrame(self.MISSED))
@@ -596,10 +687,14 @@ class AfterStt(FrameProcessor):
             self.quiet.gate.on_frame(frame, now)
         if isinstance(frame, VADUserStartedSpeakingFrame):
             self.watch.voice_start(now)
+            self.soft.on_voice(True)
             if self.stats:
                 self.stats.add("vad")
         elif isinstance(frame, VADUserStoppedSpeakingFrame):
             self.watch.voice_stop(now)
+            self.soft.on_voice(False)
+            if self.stats:
+                self.stats.voice_end(now - VAD_STOP_SECS)
         elif isinstance(frame, (TranscriptionFrame, InterimTranscriptionFrame)) and direction == FrameDirection.DOWNSTREAM:
             if time.monotonic() < TEST_DROP["until"]:
                 return
@@ -609,6 +704,10 @@ class AfterStt(FrameProcessor):
             if text != frame.text:
                 frame.text = text
             self.watch.words()
+            if isinstance(frame, InterimTranscriptionFrame):
+                self.soft.on_partial(text, now)
+            else:
+                self.soft.on_final()
         await self.push_frame(frame, direction)
 
 
@@ -619,16 +718,38 @@ class CallStats:
     the STT), words but no request (requests: the turn), a request but no audio out (tts_audio: the TTS), or a
     provider's own error (errors, at most MAX_ERRORS, the call's secrets cut out). Pure (tested in test_gate.py)."""
 
-    STAGES = ("audio_in", "vad", "partials", "finals", "requests", "replies", "speak", "tts_audio", "bot_spoke")
+    STAGES = ("audio_in", "vad", "partials", "finals", "requests", "text", "replies", "speak", "tts_audio", "bot_spoke")
     MAX_ERRORS = 5
 
     def __init__(self, secrets: tuple = ()):
         self.n = {k: 0 for k in self.STAGES}
+        self.mic_peak = 0  # the loudest sample his device sent (0-32767): a silent mic and a quiet room differ
         self.errors: list[dict] = []
+        self.at: dict[str, float] = {}  # the current reply's moments (reply_stages)
+        self.ended_at = self.final_at = 0.0
         self._secrets = [s for s in secrets if isinstance(s, str) and len(s) >= 4]
 
     def add(self, stage: str, k: int = 1) -> None:
         self.n[stage] += k
+        now = time.monotonic()
+        if stage == "finals":
+            self.final_at = now
+        elif stage == "requests":
+            self.at = {"voice_end": self.ended_at or now, "final": self.final_at or now, "request": now}
+        elif stage in ("text", "tts_audio") and "request" in self.at:
+            self.at.setdefault(stage, now)
+
+    def voice_end(self, at: float) -> None:
+        """His last sound (the VAD's stop, less the silence it waited)."""
+        self.ended_at = at
+
+    def reply_stages(self) -> dict | None:
+        """The reply starts sounding: each stage's end in ms from his last sound, once per request."""
+        t = self.at
+        if "request" not in t or "spoke" in t:
+            return None
+        t["spoke"] = time.monotonic()
+        return {k: round((v - t["voice_end"]) * 1000) for k, v in t.items() if k != "voice_end"}
 
     def error(self, where: str, message: str) -> None:
         if len(self.errors) >= self.MAX_ERRORS:
@@ -657,14 +778,15 @@ class CallStats:
         return "tts"
 
     def summary(self) -> dict:
-        return {**self.n, "silent_at": self.silent_at(), "errors": self.errors}
+        return {**self.n, "mic_peak": self.mic_peak, "silent_at": self.silent_at(), "errors": self.errors}
 
 
 class StageCount(FrameProcessor):
     """Counts the frames of the given kinds passing downstream into CallStats; passes everything on."""
 
-    def __init__(self, stats: CallStats, kinds: dict):
+    def __init__(self, stats: CallStats, kinds: dict, call_id: str | None = None):
         super().__init__()
+        self.call_id = call_id
         self.stats = stats
         self.kinds = kinds
 
@@ -674,6 +796,10 @@ class StageCount(FrameProcessor):
             for kind, stage in self.kinds.items():
                 if isinstance(frame, kind):
                     self.stats.add(stage)
+                    if stage == "bot_spoke" and (ms := self.stats.reply_stages()):
+                        jlog(ev="reply.stages", call=self.call_id, ms=ms)
+                    if stage == "audio_in" and frame.audio:
+                        self.stats.mic_peak = max(self.stats.mic_peak, int(np.abs(np.frombuffer(frame.audio, dtype=np.int16).astype(np.int32)).max()))
                     break
         await self.push_frame(frame, direction)
 
@@ -1191,7 +1317,112 @@ def user_aggregator_params(vad_analyzer) -> LLMUserAggregatorParams:
     )
 
 
+class Ears:
+    """The next call's VAD and turn models, loaded ahead: a call opened its models and imported its speech services after
+    his device had connected, so for 2-7 s (27 s swapped out) he talked to a call that did not hear yet. Kept in use
+    while no call runs, so the box does not page them out."""
+
+    KEEP_SECS = 20.0
+
+    def __init__(self):
+        self.spare: LLMUserAggregatorParams | None = None
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def make() -> LLMUserAggregatorParams:
+        return user_aggregator_params(SileroVADAnalyzer(params=VADParams(start_secs=VAD_START_SECS, stop_secs=VAD_STOP_SECS)))
+
+    def exercise(self) -> None:
+        """Run both models once on silence (their pages stay in memory; the VAD's state is left as new)."""
+        with self.lock:
+            p = self.spare
+            if p is None:
+                return
+            p.vad_analyzer._model(np.zeros(512, dtype=np.float32), 16000)
+            p.vad_analyzer._model.reset_states()
+            for s in p.user_turn_strategies.stop or []:
+                a = getattr(s, "_turn_analyzer", None)
+                if hasattr(a, "_predict_endpoint"):
+                    a._predict_endpoint(np.zeros(16000, dtype=np.float32))
+
+    def refill(self) -> None:
+        if self.spare is None:
+            self.spare = self.make()
+        self.exercise()
+
+    async def take(self) -> LLMUserAggregatorParams:
+        # Loading is off the event loop: 2026-11-19 this process was swapped out and a call's setup took 27 s; loaded in
+        # the loop, nothing else (the device's ICE, /health) is answered meanwhile.
+        if self.spare is None:
+            return await asyncio.to_thread(self.make)
+        # Not while the keep-warm run is in it (a few ms).
+        await asyncio.to_thread(self.lock.acquire)
+        try:
+            p, self.spare = self.spare, None
+        finally:
+            self.lock.release()
+        return p or await asyncio.to_thread(self.make)
+
+    def refill_soon(self) -> None:
+        self.refilling = asyncio.create_task(asyncio.to_thread(self.refill))
+
+    async def keep(self) -> None:
+        while True:
+            await asyncio.sleep(self.KEEP_SECS)
+            if RUNS:
+                continue  # a live call has the CPU; the next one's ears are made after it
+            try:
+                await asyncio.to_thread(self.refill)
+            except Exception as e:
+                logger.warning(f"the next call's models: {type(e).__name__}: {e}")
+
+
+EARS = Ears()
+
+
+async def first_request() -> None:
+    """One request to a stand-in on loopback, through the client a call uses: its first one loads some 80 modules, which
+    held a call's first reply for 0.5 s on a quiet box and 2-6 s on a busy one."""
+
+    async def answer(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
+        await r.readuntil(b"\r\n\r\n")
+        chunk = {"id": "x", "object": "chat.completion.chunk", "created": 1, "model": "pi", "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}]}
+        body = f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
+        w.write(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\ncontent-length: %d\r\n\r\n" % len(body) + body)
+        await w.drain()
+        w.close()
+
+    server = await asyncio.start_server(answer, "127.0.0.1", 0)
+    async with server:
+        base = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        client = make_brain({"token": "warm", "base": base})._client
+        async for _ in await client.chat.completions.create(model="pi", messages=[{"role": "user", "content": "x"}], stream=True, timeout=10):
+            pass
+        await client.close()
+
+
+def preload() -> None:
+    """Before "[voice ready]": everything a call needs from disk (its services' modules, its models)."""
+    if BRAIN == "pi":
+        try:
+            asyncio.run(first_request())
+        except Exception as e:  # only the head start is lost
+            logger.warning(f"the first request ahead of a call: {type(e).__name__}: {e}")
+    import cryptography.hazmat.primitives.serialization.ssh  # noqa: F401  (the connection's DTLS)
+    if STT in ("auto", "elevenlabs"):
+        import pipecat.services.elevenlabs.stt  # noqa: F401
+    if TTS in ("auto", "elevenlabs"):
+        import pipecat.services.elevenlabs.tts  # noqa: F401
+    EARS.refill()
+
+
 async def run_call(connection, call: dict):
+    offered = time.monotonic()
+    # His first words, from the moment his device says connected: Pipecat throws the track's sound away until its
+    # pipeline reads it, a second or more later (the speech services connect first). Kept, it is read when they are up.
+    ears = connection.audio_input_track()
+    if ears is not None:
+        ears._receiver._enabled = True
     stt, tts = providers(call)
     # Local models: downloaded and loaded once per process (a first call waits for them; later calls start at once).
     if stt == "whisper" or tts == "kokoro":
@@ -1201,12 +1432,7 @@ async def run_call(connection, call: dict):
         params=TransportParams(audio_in_enabled=True, audio_out_enabled=True),
     )
     context = LLMContext()
-    # The VAD and turn models load off the event loop: 2026-11-19 11:15 this process was swapped out (memory.high on the
-    # server's cgroup) and the call's setup took 27 s from offer to call.start; loaded in the loop, nothing else (the
-    # device's ICE, /health) is answered meanwhile, and the device's reconnect was refused as "not ready".
-    user_params = await asyncio.to_thread(lambda: user_aggregator_params(SileroVADAnalyzer(
-        params=VADParams(start_secs=VAD_START_SECS, stop_secs=VAD_STOP_SECS),
-    )))
+    user_params = await EARS.take()
     pair = LLMContextAggregatorPair(context, user_params=user_params)
     stats = CallStats((call.get("elKey"), call.get("token")))
     quiet = Quiet()
@@ -1230,6 +1456,7 @@ async def run_call(connection, call: dict):
             quiet,
             StageCount(stats, {LLMContextFrame: "requests"}),
             make_brain(call),
+            StageCount(stats, {LLMTextFrame: "text"}),
             ReplyEnd(quiet),
             ReplyHold(quiet),
             StageCount(stats, {LLMFullResponseEndFrame: "replies", TTSSpeakFrame: "speak"}),
@@ -1240,7 +1467,7 @@ async def run_call(connection, call: dict):
             transport.output(),
             cues.post,
             hold,
-            StageCount(stats, {BotStartedSpeakingFrame: "bot_spoke"}),
+            StageCount(stats, {BotStartedSpeakingFrame: "bot_spoke"}, call["id"]),
             pair.assistant(),
         ]
     )
@@ -1280,7 +1507,7 @@ async def run_call(connection, call: dict):
     async def _gone(_t, _c):
         await task.cancel()
 
-    jlog(ev="call.start", call=call["id"], brain=BRAIN, stt=stt, tts=tts)
+    jlog(ev="call.start", call=call["id"], brain=BRAIN, stt=stt, tts=tts, setupMs=round((time.monotonic() - offered) * 1000))
     try:
         await PipelineRunner(handle_sigint=False).run(task)
     finally:
@@ -1296,6 +1523,7 @@ async def run_call(connection, call: dict):
         if not replaced:
             RUNS.pop(call["id"], None)
         jlog(ev="call.end", call=call["id"], replaced=replaced, stages=stats.summary())
+        EARS.refill_soon()  # a second press right after this call finds its models loaded
         # The device is gone: the call ends on the box too (its turns go back to the conversation's own model) —
         # unless a reconnect took it over.
         if call.get("base") and not replaced:
@@ -1340,8 +1568,18 @@ async def offer(request: web.Request) -> web.Response:
             return web.json_response({"error": f"local voice not installed ({missing})"}, status=503)
     call.setdefault("id", f"echo-{int(time.time() * 1000)}")
 
+    SECRETS.update(s for s in (call.get("elKey"), call.get("token")) if isinstance(s, str) and len(s) >= 8)
+
+    async def go(connection):
+        try:
+            await run_call(connection, call)
+        except Exception as e:
+            # A call that broke here ended with no line anywhere (an unawaited task's exception).
+            jlog(ev="call.error", call=call["id"], error=redact(f"{type(e).__name__}: {e}")[:300])
+            logger.error(f"call {call['id']}: {type(e).__name__}: {e}")
+
     async def started(connection):
-        asyncio.create_task(run_call(connection, call))
+        asyncio.create_task(go(connection))
 
     answer = await handler.handle_web_request(
         SmallWebRTCRequest(sdp=b["sdp"], type=b["type"], pc_id=b.get("pc_id")),
@@ -1379,9 +1617,31 @@ async def say(request: web.Request) -> web.Response:
     return web.json_response({"wav": base64.b64encode(buf.getvalue()).decode("ascii")})
 
 
+def end_with_server() -> None:
+    """In a scope of its own, systemd no longer ends this process with the server's: a server that dies takes it along
+    (else it would hold the port against the next one)."""
+    try:
+        import ctypes
+        import signal
+
+        ctypes.CDLL(None).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG: its calls ended with the server
+    except Exception as e:
+        logger.warning(f"pdeathsig: {e}")
+
+
 def main():
+    log_problems()
+    end_with_server()
     _patch_audio_track()
+    preload()
     app = web.Application()
+
+    async def keep_ears(_app):
+        task = asyncio.create_task(EARS.keep())
+        yield
+        task.cancel()
+
+    app.cleanup_ctx.append(keep_ears)
     app.router.add_post("/offer", offer)
     app.router.add_post("/say", say)
     if os.environ.get("VC_VOICE_TEST") == "1":
@@ -1392,7 +1652,9 @@ def main():
         import threading
 
         threading.Thread(target=local_voice.prefetch, daemon=True).start()
-    web.run_app(app, sock=LISTENER, print=lambda _s: print("[voice ready]", flush=True))
+    # Told to stop, it gives the port up in seconds (aiohttp waits a minute for open requests otherwise): the next server's
+    # pipeline finds it free.
+    web.run_app(app, sock=LISTENER, shutdown_timeout=2.0, print=lambda _s: print("[voice ready]", flush=True))
 
 
 if __name__ == "__main__":

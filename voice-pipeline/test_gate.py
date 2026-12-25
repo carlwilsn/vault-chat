@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -20,13 +21,35 @@ from pipecat.frames.frames import (  # noqa: E402
     VADUserStoppedSpeakingFrame,
 )
 
-from bot import AudioClock, CallStats, CueTrack, HoldClock, HoldRule, FreshWordsStartStrategy, Gate, ResultFlow, SttWatch, clean_noise, listener_sound, spoken_words, turn_settled  # noqa: E402
+from bot import AudioClock, CallStats, CueTrack, HoldClock, HoldRule, FreshWordsStartStrategy, Gate, QuietWords, ResultFlow, SttWatch, clean_noise, listener_sound, spoken_words, turn_settled  # noqa: E402
 
 Q = Gate.QUIET_SECS
 
 
 def fresh() -> Gate:
     return Gate(0.0)
+
+
+def test_words_the_vad_never_marked_are_his_line_once_they_stay_the_same():
+    q = QuietWords()
+    q.on_partial("Hello?", 1.0)
+    assert not q.due(1.5)
+    q.on_partial("Hello? No.", 1.6)  # still coming
+    q.on_partial("hello, no", 2.0)  # the STT repeats itself: not news
+    assert not q.due(2.2)
+    assert q.due(2.31)
+    assert not q.due(5.0)  # once
+    # His voice is marked: the VAD's own stop ends the line.
+    q.on_partial("What", 6.0)
+    q.on_voice(True)
+    q.on_partial("What is", 6.2)
+    assert not q.due(9.0)
+    q.on_voice(False)
+    assert not q.due(12.0)
+    # Committed meanwhile.
+    q.on_partial("Okay", 13.0)
+    q.on_final()
+    assert not q.due(15.0)
 
 
 def test_idle_when_nobody_talks():
@@ -212,6 +235,65 @@ def test_a_silent_call_says_where_it_stopped():
     assert s.silent_at() == "tts"
     s.add("bot_spoke")
     assert s.silent_at() is None and s.summary()["silent_at"] is None
+
+
+def test_a_replys_stages_are_timed_from_his_last_sound_once_per_request():
+    s = CallStats()
+    assert s.reply_stages() is None
+    s.voice_end(time.monotonic() - 1.0)
+    for stage in ("finals", "requests", "text", "tts_audio"):
+        s.add(stage)
+    ms = s.reply_stages()
+    assert list(ms) == ["final", "request", "text", "tts_audio", "spoke"]
+    assert all(1000 <= v < 1500 for v in ms.values())
+    assert s.reply_stages() is None  # the same reply going on after a pause
+
+
+def test_a_finished_line_waiting_behind_its_first_partial_is_answered():
+    # 2026-12-25, on a busy box: the partial started his turn, whose interruption emptied the queue the final was
+    # waiting in; the turn ended with no words.
+    import asyncio
+
+    import bot
+    from pipecat.frames.frames import InterimTranscriptionFrame, LLMContextFrame, TranscriptionFrame
+    from pipecat.processors.aggregators.llm_context import LLMContext
+    from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
+    from pipecat.processors.frame_processor import FrameProcessor
+
+    asked = []
+
+    class Brain(FrameProcessor):
+        async def process_frame(self, frame, direction):
+            await super().process_frame(frame, direction)
+            if isinstance(frame, LLMContextFrame):
+                asked.append(frame.context.messages[-1]["content"])
+            await self.push_frame(frame, direction)
+
+    async def run():
+        pair = LLMContextAggregatorPair(LLMContext(), user_params=bot.Ears.make())
+        task = bot.PipelineTask(bot.Pipeline([pair.user(), Brain()]), idle_timeout_secs=None)
+
+        async def feed():
+            await asyncio.sleep(0.5)
+            line = TranscriptionFrame("Hello? No.", "u", "t")
+            line.finalized = True
+            bot.keep_words(line)
+            await task.queue_frames([InterimTranscriptionFrame("Hello?", "u", "t"), line])
+            for _ in range(80):
+                await asyncio.sleep(0.1)
+                if asked:
+                    break
+            await task.cancel()
+
+        feeding = asyncio.create_task(feed())
+        try:
+            await bot.PipelineRunner(handle_sigint=False).run(task)
+        except asyncio.CancelledError:
+            pass
+        await feeding
+
+    asyncio.run(run())
+    assert asked == ["Hello? No."]
 
 
 def test_a_providers_error_is_kept_without_the_calls_secrets():

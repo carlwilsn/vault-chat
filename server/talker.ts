@@ -23,7 +23,10 @@ Never filler: no "great question", "let me think", "sure", "so", "okay", "absolu
 Never promise or report a result, never claim you looked at, ran, opened, checked or changed anything, never give numbers or specifics you are not sure of. Keep it content-light and safe; the next model will give details.
 If answering needs something done or looked up first (run, open, check, read, search, change, write a file, his notes, today's changes), say only what is starting, in under six words ("Looking at today's commits."), never the answer.
 You never see his screen, his files or his selection: when he points at something ("what's this?", "line seven", "this proof"), say only what is starting ("Looking at it."), never a guess at what it is.
-If no reply is wanted (he is only listening or thinking aloud), or nothing safe can be said, output exactly: -
+Only a bare greeting, or him checking that you hear him ("Hello?"), is answered "Hey, I'm here.".
+A line that breaks off halfway ("I was going to-") is answered "Go on.".
+If he asks for a result you are not sure of (a sum, a fact), say only what is starting ("Working that out."), never the result.
+Only if no reply is wanted (he is just listening or thinking aloud), output exactly: -
 Plain spoken words only: no markdown, no lists, no symbols or math notation.`;
 
 /** The words to say, cut to the opening clause: the first sentence, at most MAX_WORDS words. "" when there is none. */
@@ -135,7 +138,8 @@ export async function talkerOpener(o: { line: string; recent: TalkerLine[]; keys
         line: o.line, recent: o.recent, key: key!, signal: acs[i]!.signal,
         onText: (t) => {
           if (winner >= 0 && winner !== i) return true;
-          if (t && t.trim()) {
+          // A pass ("-") wins nothing: the other model may have a line (2026-12-25: "Hello? No." passed, 11 s of silence).
+          if (/[^\s-]/.test(text + t)) {
             if (winner < 0) {
               winner = i;
               acs.forEach((a, k) => k !== i && a.abort());

@@ -29,6 +29,12 @@ describe("talker", () => {
       impl: { gemini: async () => { throw new Error("HTTP 503"); }, openai: stream(["It maps scores to probabilities."]) },
     });
     expect(f).toMatchObject({ text: "It maps scores to probabilities.", provider: "openai" });
+    // A pass from the faster one leaves the other's line; two passes are silence.
+    const later = async ({ onText }: any) => { await new Promise((r) => setTimeout(r, 30)); onText("Hey, I'm here."); };
+    const p = await talkerOpener({ line: "Hello? No.", recent: [], keys: { google: "g", openai: "o" }, impl: { gemini: later as any, openai: stream(["-"]) } });
+    expect(p).toMatchObject({ text: "Hey, I'm here.", provider: "gemini" });
+    const both = await talkerOpener({ line: "hm", recent: [], keys: { google: "g", openai: "o" }, impl: { gemini: stream(["-"]), openai: stream(["-"]) } });
+    expect(both.text).toBe("");
     const none = await talkerOpener({ line: "x", recent: [], keys: { google: null, openai: null } });
     expect(none.text).toBe("");
   });

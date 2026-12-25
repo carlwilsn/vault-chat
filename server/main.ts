@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { activeVoiceSessions, voiceLiveIn } from "./voiceBrain";
+import { speechReady } from "./speakMath";
 import { localVoiceReady, pipelineState, stopPipeline, wantPipeline } from "./voicePipeline";
 import { ELEVENLABS_VOICE_PLUGIN, ELEVENLABS_VOICE_KEY, voiceProvider } from "./voiceProvider";
 
@@ -659,6 +660,8 @@ async function main(): Promise<void> {
   if (process.env.VC_VOICE_PIPELINE !== "off")
     void wantPipeline({ stateDir: cfg.stateDir, serverPort: cfg.publicPort, port: cfg.voicePort, log: (s) => console.log(s),
       wantsLocal: () => voiceProvider({ elevenlabsPluginOn: !pluginStopped(cfg.vault, ELEVENLABS_VOICE_PLUGIN), elKey: keyValue(ELEVENLABS_VOICE_KEY) }) === "local" }, true).catch(() => {}); // failure is retained in health/UI
+  // Math as words (server/speakMath.ts) starts now, not inside the first call's start.
+  void speechReady();
   process.on("exit", () => stopPipeline());
   process.on("SIGINT", () => void shutdown("SIGINT"));
 }

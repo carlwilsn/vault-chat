@@ -40,6 +40,9 @@ class FakePC {
   ontrack: unknown = null;
   closed = false;
   addTrack() {}
+  addTransceiver() {
+    return { sender: { replaceTrack: async () => {} } };
+  }
   addEventListener() {}
   async createOffer() {
     return { sdp: "offer", type: "offer" };
@@ -119,6 +122,29 @@ test("a dropped connection is offered again on the same call; a second drop with
   } finally {
     await c.endSession();
   }
+});
+
+test("the mic and the box open side by side; connected is said once both are there", async () => {
+  const f = fakes({ t: 1 });
+  let open: () => void = () => {};
+  const mic = new Promise<void>((r) => (open = r));
+  let connects = 0;
+  const starting = BrainConversation.start({ post: f.post, convId: "main", device: "laptop", deps: { ...f.deps, getUserMedia: async () => (await mic, f.deps.getUserMedia()) }, onConnect: () => connects++ });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(f.posts.map((p) => p.path), ["/api/v1/brain/call", "/api/v1/brain/offer"], "the box did not wait for the mic");
+  f.pcs[0]!.set("connected");
+  assert.equal(connects, 0, "not connected while he cannot be heard");
+  open();
+  const c = await starting;
+  assert.equal(connects, 1);
+  await c.endSession();
+});
+
+test("a refused mic ends the call the box already started", async () => {
+  const f = fakes({ t: 1 });
+  await assert.rejects(BrainConversation.start({ post: f.post, convId: "main", device: "laptop", deps: { ...f.deps, getUserMedia: async () => { await new Promise((r) => setTimeout(r, 20)); throw new Error("denied"); } } }), /denied/);
+  assert.ok(f.posts.some((p) => p.path === "/api/v1/brain/call/bc-1/end"));
+  assert.ok(f.pcs[0]!.closed);
 });
 
 /** A call whose reply track is playing (its analyser hears it) and whose mic level is `mic.level`. */
