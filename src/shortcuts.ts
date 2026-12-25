@@ -60,6 +60,8 @@ export const SHORTCUTS = [
   { id: "voice.toggle", keys: ["Ctrl+D"], label: "Voice on / off", group: "Voice", where: "anywhere", files: ["src/App.tsx", "src/ChatWindow.tsx"] },
   { id: "voice.mute", keys: ["Ctrl+Shift+M"], label: "Mute / unmute", group: "Voice", where: "during a call", files: ["src/App.tsx"] },
 
+  { id: "voice.dictate", keys: ["Win+Alt"], label: "Dictate", group: "Voice", where: "a note being edited, a chat's composer (hold, or tap on and off)", files: ["src/dictation/chord.ts"] },
+
   // ---- Views & windows
   { id: "view.files", keys: ["Mod+B"], label: "Files panel", group: "Views & windows", where: "anywhere", files: ["src/App.tsx", "src/ChatWindow.tsx"] },
   { id: "view.chat", keys: ["Mod+Shift+B"], label: "Chat panel", group: "Views & windows", where: "the main window (its chat dragged into a tile: a new chat in the same place)", files: ["src/App.tsx"] },
@@ -215,6 +217,7 @@ const KEY_NAMES: Record<string, string> = { ArrowUp: "↑", ArrowDown: "↓", Ar
 export function chordLabel(chord: string, mac = IS_MAC): string[] {
   const c = parseChord(chord);
   const caps: string[] = [];
+  if (chord.startsWith("Win+")) caps.push("Win");
   if (c.ctrl || c.mod) caps.push(mac ? "⌘" : "Ctrl");
   if (c.alt) caps.push(mac ? "⌥" : "Alt");
   if (c.shift) caps.push(mac ? "⇧" : "Shift");

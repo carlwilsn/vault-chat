@@ -1,0 +1,130 @@
+// Dictation in a note being edited (src/LiveEditor.tsx's CodeMirror): the grey words are a widget at the place, never part
+// of the document, so the autosave and the sync never see them.
+import { StateEffect, StateField, Transaction, type Extension } from "@codemirror/state";
+import { Decoration, EditorView, WidgetType } from "@codemirror/view";
+import { isolateHistory } from "@codemirror/commands";
+import { registerPlace, spaced, type Heard, type Target } from "./target";
+
+type Spot = { pos: number; grey: string; last: { from: number; to: number; text: string } | null };
+const setSpot = StateEffect.define<Spot | null>();
+
+class Grey extends WidgetType {
+  constructor(readonly text: string) {
+    super();
+  }
+  eq(o: Grey) {
+    return o.text === this.text;
+  }
+  toDOM() {
+    const s = document.createElement("span");
+    s.className = "dictated-grey";
+    s.textContent = this.text;
+    return s;
+  }
+  updateDOM(dom: HTMLElement) {
+    dom.textContent = this.text;
+    return true;
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
+const spotField = StateField.define<Spot | null>({
+  create: () => null,
+  update(s, tr) {
+    for (const e of tr.effects) if (e.is(setSpot)) return e.value;
+    if (!s || !tr.docChanged) return s;
+    const l = s.last;
+    let last = l && { ...l, from: tr.changes.mapPos(l.from, 1), to: tr.changes.mapPos(l.to, -1) };
+    // Edited since (by hand, or undone): it is his now.
+    if (last && (last.to <= last.from || tr.newDoc.sliceString(last.from, last.to) !== last.text)) last = null;
+    return { ...s, pos: tr.changes.mapPos(s.pos, -1), last };
+  },
+  provide: (f) =>
+    EditorView.decorations.from(f, (s) => (s?.grey ? Decoration.set(Decoration.widget({ widget: new Grey(s.grey), side: -1 }).range(s.pos)) : Decoration.none)),
+});
+
+/** What a running dictation in an editor is told when the editor goes. */
+type Gone = { fn: (() => void) | null };
+
+function noteTarget(view: EditorView, file: string | null, gone: Gone, on: Heard): Target {
+  /** The editor went: the rest goes into the file itself, at the same place in the text as it was. */
+  let left: { doc: string; pos: number } | null = null;
+  const spot = () => (left ? null : view.state.field(spotField));
+  const set = (s: Spot | null) => view.dispatch({ effects: setSpot.of(s) });
+  set({ pos: view.state.selection.main.head, grey: "", last: null });
+  gone.fn = () => {
+    const s = spot();
+    if (s) left = { doc: view.state.doc.toString(), pos: s.pos };
+    gone.fn = null;
+    if (s) set(null);
+    on.gone();
+  };
+  const putInFile = (text: string) => {
+    if (!left || !file) return;
+    const { doc, pos } = left;
+    const said = spaced(text, doc.slice(Math.max(0, pos - 1), pos), doc.slice(pos, pos + 1));
+    left = { doc: doc.slice(0, pos) + said + doc.slice(pos), pos: pos + said.length };
+    const next = left.doc;
+    void import("./closedNote").then((m) => m.saveClosed(file, doc, next));
+  };
+  const write = (from: number, to: number, insert: string, said: string) => {
+    const changes = view.state.changes({ from, to, insert });
+    const at = from + insert.indexOf(said);
+    view.dispatch({
+      changes,
+      // A cursor at the place goes on after the words; one he moved stays where it is.
+      selection: view.state.selection.map(changes, 1),
+      effects: setSpot.of({ pos: at + said.length, grey: "", last: { from: at, to: at + said.length, text: said } }),
+      annotations: [isolateHistory.of("full"), Transaction.userEvent.of("input.dictate")],
+    });
+  };
+  return {
+    grey(text) {
+      const s = spot();
+      if (!s) return;
+      const doc = view.state.doc;
+      set({ ...s, grey: text && spaced(text, doc.sliceString(Math.max(0, s.pos - 1), s.pos), doc.sliceString(s.pos, s.pos + 1)) });
+      if (text && view.state.selection.main.head === s.pos) view.dispatch({ effects: EditorView.scrollIntoView(s.pos) });
+    },
+    put(text) {
+      if (left) return putInFile(text);
+      const s = spot();
+      if (!s || !text) return;
+      const { from, to } = view.state.selection.main;
+      // Words over a selection replace it, as typing does.
+      const over = !s.last && from !== to && (s.pos === from || s.pos === to);
+      const a = over ? from : s.pos;
+      const b = over ? to : s.pos;
+      const doc = view.state.doc;
+      write(a, b, spaced(text, doc.sliceString(Math.max(0, a - 1), a), doc.sliceString(b, b + 1)), text);
+    },
+    last() {
+      const s = spot();
+      return s?.last && s.last.to === s.pos ? s.last.text : null;
+    },
+    replaceLast(text) {
+      const s = spot();
+      if (s?.last) write(s.last.from, s.last.to, text, text);
+    },
+    close() {
+      gone.fn = null;
+      if (spot()) set(null);
+    },
+  };
+}
+
+/** The editor's part, and its registration as a place. `off` first tells a running dictation the place goes. */
+export const dictationInNote: Extension = spotField;
+export function registerNoteEditor(view: EditorView, file: () => string | null): { gone: () => void; off: () => void } {
+  const gone: Gone = { fn: null };
+  const off = registerPlace(() => (view.hasFocus && !view.state.readOnly ? { kind: "note", where: file(), open: (on) => noteTarget(view, file(), gone, on) } : null));
+  return {
+    gone: () => gone.fn?.(),
+    off: () => {
+      gone.fn?.();
+      off();
+    },
+  };
+}

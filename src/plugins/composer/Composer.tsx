@@ -26,11 +26,12 @@ import { useFittedPlaceholder } from "../../fitPlaceholder";
 import { useChatGate } from "../../chatGate";
 import { ChatFooterTools } from "../../ChatFooter";
 import { chatCaptureTarget, startCapture } from "../../capture";
-import { shortcutHint } from "../../shortcuts";
+import { isMod, shortcutHint } from "../../shortcuts";
 import { draftFor, pickName, escapeRegExp, focusHandoff, noteRecentFile, recentFiles, scrollHold, type MentionHit } from "./draft";
 import { scopedState } from "../../chatScope";
 import { rankMentions, rankNames } from "./mentionMatch";
 import { ComposerMenu, Lit } from "./Menu";
+import { useDictatedText } from "../../dictation/composerText";
 import { chipKey, chipRanges, snapCaret, type ChipRange } from "./chips";
 import { FileTypeIcon, resolveVaultFile } from "../../fileChip";
 
@@ -43,12 +44,20 @@ const HANDOFF_MS = 1500;
 
 /** The text drawn again under the text box, the same size and wrapping, with each @-reference as a chip; the box's own
  *  text is transparent over it (its caret and selection stay), so a chip sits exactly where its "@name" is. */
-const ChipBackdrop = forwardRef<HTMLDivElement, { text: string; chips: ChipRange[]; className: string }>(function ChipBackdrop({ text, chips, className }, ref) {
+const ChipBackdrop = forwardRef<HTMLDivElement, { text: string; chips: ChipRange[]; grey: { from: number; to: number } | null; className: string }>(function ChipBackdrop({ text, chips, grey, className }, ref) {
   const parts: React.ReactNode[] = [];
   let at = 0;
+  /** The text up to `to`, the words being dictated grey (src/dictation). */
+  const plain = (to: number) => {
+    if (grey && grey.from >= at && grey.to <= to) {
+      parts.push(text.slice(at, grey.from), <span key="grey" className="dictated-grey">{text.slice(grey.from, grey.to)}</span>);
+      at = grey.to;
+    }
+    parts.push(text.slice(at, to));
+  };
   for (const c of chips) {
     if (c.start < at) continue;
-    parts.push(text.slice(at, c.start));
+    plain(c.start);
     const f = resolveVaultFile(c.name);
     parts.push(
       <span key={c.start} className="file-chip composer-chip" data-el="composer-chip">
@@ -60,7 +69,8 @@ const ChipBackdrop = forwardRef<HTMLDivElement, { text: string; chips: ChipRange
     );
     at = c.end;
   }
-  parts.push(text.slice(at), "\u200b");
+  plain(text.length);
+  parts.push("\u200b");
   return (
     <div ref={ref} aria-hidden className={className} data-el="composer-backdrop">
       {parts}
@@ -74,7 +84,7 @@ const ChipBackdrop = forwardRef<HTMLDivElement, { text: string; chips: ChipRange
  *  focus go to the composer they were asked from (the app-wide ones, with no chat named, to the panel's). */
 export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
   const {
-    addAttached, addCapture, addReference, attachImages, detachItem, attachPaths, sendDraft, setAttachError, setInputOnly, setMentions, stopAgent, useDraft,
+    addAttached, addCapture, addReference, attachImages, detachItem, attachPaths, sendDraft, setAttachError, setInputOnly: setDraftText, setMentions, stopAgent, useDraft,
   } = draftFor(chatId);
   const vaultPath = useStore((s) => s.vaultPath);
   const skills = useStore((s) => s.skills);
@@ -97,7 +107,10 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
   const voiceNotice = useStore((s) => s.voiceNotice);
   const { ready, aiBlocked, archived, older, connecting, boxDown, downWhy, held, reason } = useChatGate(chatId);
 
-  const input = useDraft((d) => d.input);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const draftText = useDraft((d) => d.input);
+  // What the box shows: the draft, with the words being dictated in it (they are not the draft's until cleaned).
+  const { shown: input, grey, setShown: setInputOnly, undo: undoDictated } = useDictatedText(chatId, useDraft, setDraftText, draftText, inputRef);
   const pendingImages = useDraft((d) => d.images);
   const pendingFiles = useDraft((d) => d.files);
   const picks = useDraft((d) => d.picks);
@@ -115,7 +128,6 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
   const [skillMentionIdx, setSkillMentionIdx] = useState(0);
   const [fileMention, setFileMention] = useState<{ query: string; start: number } | null>(null);
   const [fileMentionIdx, setFileMentionIdx] = useState(0);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
 
   // A capture taken for the chat (the marquee over the viewer): into the draft of the composer that asked (a tile's own).
@@ -274,6 +286,10 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
         menu.close();
         return;
       }
+    }
+    if (isMod(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && undoDictated()) {
+      e.preventDefault();
+      return;
     }
     // A chip is one thing: Backspace / Delete take it whole, the arrows step over it.
     if (chips.length && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
@@ -625,11 +641,12 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
               )}
             </div>
             <div className="relative w-full min-w-0">
-              {chips.length > 0 && (
+              {(chips.length > 0 || grey) && (
                 <ChipBackdrop
                   ref={backdropRef}
                   text={input}
                   chips={chips}
+                  grey={grey}
                   className={cn(
                     "composer-backdrop text-[13px] leading-relaxed px-3 !py-2 !pl-11",
                     (chatFullscreen && voiceMode) || (voiceNotice && !voiceMode) ? (chatFullscreen ? "!pr-52" : "!pr-40") : chatFullscreen && voiceError ? "!pr-32" : "!pr-20",
@@ -644,7 +661,7 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
                 onKeyDown={onKey}
                 onPaste={onPaste}
                 onSelect={chips.length ? onSelectChips : undefined}
-                onScroll={chips.length ? syncBackdrop : undefined}
+                onScroll={chips.length || grey ? syncBackdrop : undefined}
                 placeholder={placeholder}
                 disabled={!ready && !boxDown}
                 rows={1}
@@ -652,7 +669,7 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
                   "composer-input border-0 bg-transparent min-h-0 max-h-[200px] overflow-y-hidden focus-visible:ring-0 shadow-none !py-2",
                   (chatFullscreen && voiceMode) || (voiceNotice && !voiceMode) ? (chatFullscreen ? "!pr-52" : "!pr-40") : chatFullscreen && voiceError ? "!pr-32" : "!pr-20",
                   "!pl-11",
-                  chips.length > 0 && "composer-chipped",
+                  (chips.length > 0 || grey) && "composer-chipped",
                 )}
               />
             </div>

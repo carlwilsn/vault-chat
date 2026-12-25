@@ -512,6 +512,18 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
     if (await brainRoute(hooks.brain(scope), req, res, path, method, isDirectLoopback(req), () => jsonBody(req))) return;
   }
 
+  // Dictation (src/dictation): a stream to hear with, and the heard words cleaned (server/dictation.ts).
+  if (path.startsWith("/api/v1/dictation/") && method === "POST") {
+    const { listenUrl, cleanDictation } = await import("./dictation");
+    try {
+      if (path.endsWith("/listen")) return json(res, 200, { url: await listenUrl() });
+      const b = await jsonBody(req);
+      if (path.endsWith("/clean")) return json(res, 200, { text: await cleanDictation(String(b.before ?? "").slice(-4000), String(b.heard ?? "").slice(0, 8000)) });
+    } catch (e) {
+      return json(res, 502, { error: String((e as Error)?.message ?? e).slice(0, 200) });
+    }
+  }
+
   // Carl's Claude plan usage (the context ring's popover): the 5-hour window, the weekly limit, per-model
   // limits and extra usage. The box's kept figures at once; ?fresh=1 (the popover opening) reads them again when stale.
   if (path === "/api/v1/usage" && method === "GET") {

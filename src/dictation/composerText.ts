@@ -1,0 +1,172 @@
+// Dictation in a composer (src/plugins/composer/Composer.tsx). A text box can only show its own value, so the box is given
+// the draft with the grey words in it (`shown`) while the draft itself never holds them: what is sent is the draft. An
+// edit in the box is read back as an edit of the draft (`setShown`).
+import { useEffect, useMemo, type RefObject } from "react";
+import { flushSync } from "react-dom";
+import { create } from "zustand";
+import { registerPlace, spaced, type Heard, type Target } from "./target";
+
+type Last = { from: number; text: string };
+export type Spot = { at: number; grey: string; last: Last | null };
+
+/** The one replaced span between two texts; `caret`: where the cursor is after it (which of two equal letters is new). */
+export function change(prev: string, next: string, caret = next.length): { from: number; to: number; insert: string } {
+  const tailMax = Math.min(prev.length, next.length, Math.max(0, next.length - caret));
+  let b = 0;
+  while (b < tailMax && prev[prev.length - 1 - b] === next[next.length - 1 - b]) b++;
+  let a = 0;
+  const headMax = Math.min(prev.length, next.length) - b;
+  while (a < headMax && prev[a] === next[a]) a++;
+  while (b < Math.min(prev.length, next.length) - a && prev[prev.length - 1 - b] === next[next.length - 1 - b]) b++;
+  return { from: a, to: prev.length - b, insert: next.slice(a, next.length - b) };
+}
+
+/** An edit of what the box shows (the draft with `grey` at `at`), as an edit of the draft. `dropped`: it cut into the grey. */
+export function readBack(draft: string, s: Spot, value: string, caret: number): { draft: string; at: number; dropped: boolean } {
+  const shown = draft.slice(0, s.at) + s.grey + draft.slice(s.at);
+  const c = change(shown, value, caret);
+  const end = s.at + s.grey.length;
+  if (c.to <= s.at) return { draft: value.slice(0, value.length - (shown.length - s.at)) + draft.slice(s.at), at: s.at + c.insert.length - (c.to - c.from), dropped: false };
+  if (c.from >= end) return { draft: draft.slice(0, s.at) + value.slice(end), at: s.at, dropped: false };
+  const head = shown.slice(0, Math.min(c.from, s.at));
+  return { draft: head + c.insert + shown.slice(Math.max(c.to, end)), at: head.length, dropped: true };
+}
+
+type DraftStore = { getState(): { input: string }; subscribe(fn: (s: { input: string }, prev: { input: string }) => void): () => void };
+type Step = { before: string; after: string; at: number };
+
+const useSpots = create<Record<string, Spot | undefined>>(() => ({}));
+
+/** The composer's side of it. `box`: its text box. */
+export function useDictatedText(chatId: string | null, draft: DraftStore, setInput: (v: string) => void, input: string, box: RefObject<HTMLTextAreaElement | null>) {
+  const key = chatId ?? "";
+  const spot = useSpots((s) => s[key]);
+  const at = spot ? Math.min(spot.at, input.length) : 0;
+  const grey = spot?.grey ? { from: at, to: at + spot.grey.length } : null;
+
+  const ctl = useMemo(() => {
+    const get = () => useSpots.getState()[key];
+    const set = (s: Spot | undefined) => useSpots.setState({ [key]: s });
+    let steps: Step[] = [];
+    let on: Heard | null = null;
+    /** A change of the draft made here: the place is already moved for it. */
+    let mine = false;
+    const write = (v: string) => {
+      mine = true;
+      try {
+        setInput(v);
+      } finally {
+        mine = false;
+      }
+    };
+    /** Redraw with the cursor kept: `from`..`to` of what is shown became `size` long. */
+    const paint = (from: number, to: number, size: number, run: () => void) => {
+      const el = box.current;
+      const move = (p: number) => (p < from || (p === from && to > from) ? p : p >= to ? p + size - (to - from) : from + size);
+      const sel = el && ([move(el.selectionStart), move(el.selectionEnd)] as const);
+      flushSync(run);
+      if (el && sel) el.setSelectionRange(sel[0], sel[1]);
+    };
+    const target: Target = {
+      grey(text) {
+        const s = get();
+        if (!s) return;
+        const d = draft.getState().input;
+        const next = text && spaced(text, d.slice(Math.max(0, s.at - 1), s.at), d.slice(s.at, s.at + 1));
+        if (next !== s.grey) paint(s.at, s.at + s.grey.length, next.length, () => set({ ...s, grey: next }));
+      },
+      put(text) {
+        const s = get();
+        if (!s) return;
+        const d = draft.getState().input;
+        const said = spaced(text, d.slice(Math.max(0, s.at - 1), s.at), d.slice(s.at, s.at + 1));
+        const from = s.at + said.indexOf(text);
+        const after = d.slice(0, s.at) + said + d.slice(s.at);
+        steps.push({ before: d, after, at: s.at });
+        paint(s.at, s.at + s.grey.length, said.length, () => {
+          set({ at: from + text.length, grey: "", last: { from, text } });
+          write(after);
+        });
+      },
+      last: () => get()?.last?.text ?? null,
+      replaceLast(text) {
+        const s = get();
+        if (!s?.last) return;
+        const d = draft.getState().input;
+        const { from } = s.last;
+        const after = d.slice(0, from) + text + d.slice(s.at);
+        steps.push({ before: d, after, at: s.at });
+        paint(from, s.at + s.grey.length, text.length, () => {
+          set({ at: from + text.length, grey: "", last: { from, text } });
+          write(after);
+        });
+      },
+      close() {
+        on = null;
+        const s = get();
+        if (s) paint(s.at, s.at + s.grey.length, 0, () => set(undefined));
+      },
+    };
+    return {
+      open(h: Heard): Target {
+        const el = box.current;
+        on = h;
+        let pos = el?.selectionStart ?? draft.getState().input.length;
+        if (el && el.selectionEnd > pos) {
+          // Words over a selection replace it, as typing does.
+          const d = draft.getState().input;
+          const after = d.slice(0, pos) + d.slice(el.selectionEnd);
+          steps.push({ before: d, after, at: pos });
+          paint(pos, el.selectionEnd, 0, () => write(after));
+        }
+        pos = Math.min(pos, draft.getState().input.length);
+        set({ at: pos, grey: "", last: null });
+        return target;
+      },
+      /** The box's new text (typed, picked from a menu): the draft's edit, and the place moved with it. */
+      setShown(value: string): void {
+        const s = get();
+        if (!s) return write(value);
+        const d = draft.getState().input;
+        const r = readBack(d, s, value, box.current?.selectionStart ?? value.length);
+        const l = s.last;
+        set({ at: r.at, grey: r.dropped ? "" : s.grey, last: l && r.draft.slice(r.at - l.text.length, r.at) === l.text ? { from: r.at - l.text.length, text: l.text } : null });
+        if (r.dropped) on?.dropped();
+        write(r.draft);
+      },
+      /** Ctrl+Z right after a dictated sentence takes back that sentence. False: not one, the box undoes its own. */
+      undo(): boolean {
+        const t = steps[steps.length - 1];
+        const d = draft.getState().input;
+        if (!t || t.after !== d) return false;
+        steps.pop();
+        const s = get();
+        flushSync(() => {
+          if (s) set({ ...s, at: t.at, last: null });
+          write(t.before);
+        });
+        const end = t.at + (s?.grey.length ?? 0);
+        box.current?.setSelectionRange(end, end);
+        return true;
+      },
+      /** The draft changed some other way (sent, set by the agent): the place moves with it. */
+      follow: () =>
+        draft.subscribe((now, was) => {
+          if (now.input === was.input) return;
+          if (!now.input) steps = [];
+          const s = get();
+          if (mine || !s) return;
+          const c = change(was.input, now.input);
+          const to = s.at <= c.from ? s.at : s.at >= c.to ? s.at + c.insert.length - (c.to - c.from) : c.from;
+          set({ ...s, at: Math.min(to, now.input.length), last: null });
+        }),
+    };
+  }, [key, draft]);
+
+  useEffect(() => ctl.follow(), [ctl]);
+  useEffect(
+    () => registerPlace(() => (box.current && box.current === document.activeElement && !box.current.disabled ? { kind: "composer", where: chatId, open: ctl.open } : null)),
+    [ctl, chatId],
+  );
+  return { shown: spot?.grey ? input.slice(0, at) + spot.grey + input.slice(at) : input, grey, setShown: ctl.setShown, undo: ctl.undo };
+}

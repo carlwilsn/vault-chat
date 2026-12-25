@@ -705,6 +705,9 @@ input[type="number"]::-webkit-outer-spin-button {
 
 /* In the composer the chip is drawn under the text box (its text transparent over it), so it must take exactly the
    room its "@name" takes: an inline span, the "@" hidden under the icon, the fill drawn wider than the text behind it. */
+/* Words being dictated, not text yet (src/dictation). */
+.dictated-grey { color: hsl(var(--muted-foreground) / 0.75); }
+
 .composer-backdrop {
   position: absolute;
   inset: 0;

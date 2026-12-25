@@ -19,6 +19,7 @@ import { aiBlockedNow, chatGateOf } from "../../chatGate";
 import { scopedState } from "../../chatScope";
 
 import { splitFilesLine } from "../../filesLine";
+import { finishDictationIn } from "../../dictation/session";
 import { pickContext, type WebPick } from "../../webDrive";
 
 export type PendingImage = { imageDataUrl: string; sourcePath?: string; sourceAnchor?: string | null; capturedFilePath?: string };
@@ -304,6 +305,8 @@ function createDraft(convId: string | null) {
     const st = useStore.getState();
     if (aiBlockedNow()) return "signed out of Claude";
     if (!chatGateOf(scopedState(st, convId)).ready) return "the chat can't take a message now (no box, the box out of reach, or a read-only chat)";
+    // Words still being dictated here are finished first (at most a few seconds).
+    await finishDictationIn(convId);
     const draft = store.getState();
     let text = draft.input.trim();
     const { mentions, images: pendingImages, files: pendingFiles, picks } = draft;

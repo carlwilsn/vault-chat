@@ -16,7 +16,7 @@ export const PLACES: Readonly<Record<string, readonly PlaceMountSpec[]>> = {
   titlebar: [m("app/titlebar")],
   "titlebar.vaults": [m("app/vaults")],
   "left.tree": [m("app/filetree")],
-  overlay: [m("app/notes"), m("app/context"), m("app/ask"), m("app/elevenlabs-voice")],
+  overlay: [m("app/notes"), m("app/context"), m("app/ask"), m("app/elevenlabs-voice"), m("app/dictation")],
   "chats.overlay": [m("app/chats")],
   "chats.sidebar": [m("app/chats", "sidebar")],
   "chat.header": [m("app/chat")],

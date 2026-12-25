@@ -30,6 +30,7 @@ import { cmKey } from "./shortcuts";
 import { decodeTarget, landLines } from "./viewTarget";
 // The in-place preview (math, tables, images, rules, …) lives in livePreview.ts.
 import { currentFileField, livePreviewField, setCurrentFileEffect } from "./livePreview";
+import { dictationInNote, registerNoteEditor } from "./dictation/note";
 
 async function savePastedImageToDisk(
   blob: Blob,
@@ -268,6 +269,7 @@ export function LiveEditor({
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const dictationRef = useRef<ReturnType<typeof registerNoteEditor> | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   // The file the caret is in (src/editorState.ts: app/viewer's `editing`).
@@ -314,6 +316,7 @@ export function LiveEditor({
       markdown({ extensions: [Table, DisplayMath] }),
       currentFileField,
       livePreviewField,
+      dictationInNote,
       liveTheme,
       EditorView.lineWrapping,
       EditorView.updateListener.of((u) => {
@@ -370,6 +373,7 @@ export function LiveEditor({
       parent: hostRef.current,
     });
     viewRef.current = view;
+    dictationRef.current = registerNoteEditor(view, () => currentFileRef.current ?? null);
     // Typing and selecting as Carl's keys do, for app/viewer's type / select actions.
     const offHandle = registerEditor(currentFileRef.current, {
       type: (text) => view.dispatch(view.state.replaceSelection(text), { userEvent: "input.type", scrollIntoView: true }),
@@ -403,6 +407,7 @@ export function LiveEditor({
     }
     return () => {
       offHandle();
+      dictationRef.current?.off();
       view.destroy();
       viewRef.current = null;
     };
@@ -435,6 +440,7 @@ export function LiveEditor({
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    dictationRef.current?.gone();
     view.dispatch({ effects: setCurrentFileEffect.of(file ?? null) });
   }, [file]);
 

@@ -24,6 +24,7 @@ export const COVERAGE: Record<string, Coverage> = {
   "src/plugins/chats": { state: ["app/chats"] },
   "src/plugins/composer": { state: ["app/composer"] },
   "src/plugins/context": { state: ["app/context"] },
+  "src/plugins/dictation": { state: ["app/dictation"] },
   "src/plugins/elevenlabs-voice": { none: "draws nothing: its voice is box:settings' voice (and app/elevenlabs-voice's offers)" },
   "src/plugins/filetree": { state: ["app/filetree"] },
   "src/plugins/notes": { state: ["app/notes", "box:notes"] },

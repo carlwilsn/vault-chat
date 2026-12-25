@@ -86,6 +86,7 @@ describe("the catalog", () => {
       { id: "app/context", name: "Context", mount: "panel", description: expect.stringContaining("shared context") },
       { id: "app/ask", name: "Ctrl+K box", mount: "panel", description: expect.stringContaining("Ctrl+K / Ctrl+L box") },
       { id: "app/elevenlabs-voice", name: "ElevenLabs voice", mount: "panel", description: expect.stringContaining("free local voice") },
+      { id: "app/dictation", name: "Dictation", mount: "panel", description: expect.stringContaining("Win+Alt") },
       { id: "app/phone", name: "Phone app", mount: "surface", description: expect.stringContaining("phone app") },
     ]);
     expect(c.truncated).toBeUndefined();

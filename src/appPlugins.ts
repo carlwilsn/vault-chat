@@ -187,7 +187,19 @@ export const ELEVENLABS_VOICE_PLUGIN: AppPluginInfo = {
   keys: [ELEVENLABS_VOICE_KEY],
 };
 
-export const APP_PLUGINS: readonly AppPluginInfo[] = [NOTES_PLUGIN, CHATS_PLUGIN, COMPOSER_PLUGIN, CHAT_ROWS_PLUGIN, VAULTS_PLUGIN, FILETREE_PLUGIN, TITLEBAR_PLUGIN, VIEWER_PLUGIN, CHAT_PLUGIN, SETTINGS_PLUGIN, VOICE_PLUGIN, CONTEXT_PLUGIN, ASK_PLUGIN, ELEVENLABS_VOICE_PLUGIN];
+export const DICTATION_PLUGIN_ID = "app/dictation";
+
+/** Dictation (src/plugins/dictation): Win+Alt, speech into a note being edited or a composer. Draws nothing of its own. */
+export const DICTATION_PLUGIN: AppPluginInfo = {
+  id: DICTATION_PLUGIN_ID,
+  name: "Dictation",
+  mount: "panel",
+  description:
+    "Dictation (Win+Alt, held or tapped): speech becomes text at the cursor, in a note being edited or a chat's composer; whether it is on and where, start it, stop it. Heard by ElevenLabs, cleaned by OpenAI, with the keys in Keys. Off: Win+Alt does nothing.",
+  words: ["dictation", "dictate", "speech to text", "win+alt"],
+};
+
+export const APP_PLUGINS: readonly AppPluginInfo[] = [NOTES_PLUGIN, CHATS_PLUGIN, COMPOSER_PLUGIN, CHAT_ROWS_PLUGIN, VAULTS_PLUGIN, FILETREE_PLUGIN, TITLEBAR_PLUGIN, VIEWER_PLUGIN, CHAT_PLUGIN, SETTINGS_PLUGIN, VOICE_PLUGIN, CONTEXT_PLUGIN, ASK_PLUGIN, ELEVENLABS_VOICE_PLUGIN, DICTATION_PLUGIN];
 
 // The surfaces (Track 2: the phone is a host, an app Carl can switch off). A `plugin.desired` record for it
 // turns the whole app off or on live, no release: off, the box serves the one "turned off" line where its app would
