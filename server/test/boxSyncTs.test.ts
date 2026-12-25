@@ -6,6 +6,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, openSync, ftruncateSync, closeSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, chmodSync, readdirSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { dotGitRel, inDotGit, type Git, type GitOut } from "../../src/boxSync/git";
@@ -17,6 +18,7 @@ import {
   BOX_REF,
   NO_SYNC_MARK,
   MASTER_FILE,
+  classifyError,
   githubProblem,
   githubSteps,
   isLfsHook,
@@ -25,6 +27,7 @@ import {
   parseLfsAttrLine,
   parseStatusV2,
 } from "../../src/boxSync/rules";
+import { BoxSync } from "../sync";
 
 // ---------- the bridge, in Node ----------
 
@@ -399,6 +402,76 @@ describe("box sync (TypeScript cycle) on real repos", { concurrent: true }, () =
     expect(read(r.laptop, "later.md")).toBe("later\n");
   });
 
+  it("a mission-zone conflict in a file with a non-ASCII name still resolves to the box", async () => {
+    const r = await rig("zone-utf8");
+    const zone = ".vault-chat/supervisor/café plan.md";
+    // The box deletes nothing and both sides hold a different version: add/add, named in octal quotes without -z.
+    r.boxCommit([[zone, "box\n"], ["naïve note.md", "box note\n"]], "box zone");
+    r.laptopCommit([[zone, "laptop\n"]], "stale zone");
+    const rep = await r.cycle();
+    expect(rep.conflict, JSON.stringify(rep)).toBeNull();
+    expect(rep.ok && rep.merged, JSON.stringify(rep)).toBe(true);
+    expect(read(r.laptop, zone)).toBe("box\n");
+    expect(rep.merged_paths).toContain("naïve note.md");
+  });
+
+  it("a conflict names a non-ASCII file as it is, not in git's quotes", async () => {
+    const r = await rig("conflict-utf8");
+    r.boxCommit([["résumé.md", "box\n"]], "box");
+    r.laptopCommit([["résumé.md", "laptop\n"]], "laptop");
+    expect((await r.cycle()).conflict?.files).toEqual(["résumé.md"]);
+  });
+
+  it("an ignored file with a non-ASCII name leaves the index too", async () => {
+    const r = await rig("untrack-utf8");
+    write(r.laptop, "café.tmpx", "x\n");
+    git(r.laptop, ["add", "-A"]);
+    git(r.laptop, ["commit", "-q", "-m", "tracked"]);
+    write(r.laptop, ".gitignore", `${read(r.laptop, ".gitignore")}*.tmpx\n`);
+    const rep = await r.cycle();
+    expect(rep.ok, String(rep.error)).toBe(true);
+    expect(git(r.laptop, ["-c", "core.quotePath=false", "ls-files"])).not.toContain("café.tmpx");
+    expect(read(r.laptop, "café.tmpx"), "the file itself stays").toBe("x\n");
+  });
+
+  it("a push or fetch that runs out of time gets longer the next time, and the leash goes back once it works", async () => {
+    const r = await rig("slow-net");
+    const seen: Record<string, number[]> = { fetch: [], push: [] };
+    const need: Record<string, number> = { fetch: 200, push: 400 };
+    // A link so slow that each transfer needs `need` seconds.
+    const slow: Git = {
+      ...nodeGit,
+      run(cwd, args, o = {}) {
+        const op = args.find((a) => a === "fetch" || a === "push");
+        if (op) {
+          seen[op]!.push(o.timeoutSecs ?? 0);
+          if ((o.timeoutSecs ?? 0) < need[op]!) return Promise.reject(new Error(`git timed out after ${o.timeoutSecs}s: git ${op}`));
+        }
+        return nodeGit.run(cwd, args, o);
+      },
+    };
+    r.laptopCommit([["backlog.md", "a long offline spell\n"]], "backlog");
+    let rep = await boxSyncCycle(slow, s(r.laptop));
+    for (let i = 0; i < 5 && !rep.ok; i++) rep = await boxSyncCycle(slow, s(r.laptop));
+    expect(rep.ok, JSON.stringify(rep)).toBe(true);
+    expect(git(r.bare, ["rev-parse", "refs/heads/master"])).toBe(r.head());
+    expect(seen.fetch!.slice(0, 2)).toEqual([120, 240]);
+    expect(seen.push).toEqual([120, 240, 480]);
+    seen.push = [];
+    need.fetch = need.push = 0;
+    r.laptopCommit([["next.md", "next\n"]], "next");
+    await boxSyncCycle(slow, s(r.laptop));
+    expect(seen.push).toEqual([120]);
+  });
+
+  it("a number in a file's name is not a gateway error", () => {
+    expect(classifyError("git add -A failed (exit 128):\nerror: open(\"IMG_5040.png\"): Permission denied")).toBe("git");
+    expect(classifyError("git merge box/box failed (exit 1):\nerror: 502 files would be overwritten")).toBe("git");
+    expect(classifyError("fatal: unable to access 'https://b/': The requested URL returned error: 502")).toBe("unreachable");
+    expect(classifyError("error: RPC failed; HTTP 504 curl 22 The requested URL returned error: 504")).toBe("unreachable");
+    expect(classifyError("error: RPC failed; curl 56 Recv failure: Connection was reset\nfatal: early EOF")).toBe("unreachable");
+  });
+
   it("the mission zone is never written by the laptop", async () => {
     const r = await rig("zone");
     const mission = '{"id":"m1","source":"mission","missionState":"RUNNING"}\n{"role":"assistant","content":"box turn"}\n';
@@ -496,6 +569,36 @@ describe("box sync (TypeScript cycle) on real repos", { concurrent: true }, () =
     expect(rep.ok, String(rep.error)).toBe(true);
     expect(git(r.bare, ["show", "master:moved/renamed.bin"])).toBe("small now");
     expect(read(r.laptop, ".gitattributes")).not.toContain("renamed.bin");
+  });
+
+  it("a file over 50 MB written while the cycle fetches: the merge gate's commit keeps it owed, its bytes reach the box", async () => {
+    if (!HAS_LFS) return;
+    const r = await rig("bigmidcycle");
+    r.boxCommit([["box-note.md", "from the box\n"]], "box edit");
+    // Git LFS's own hooks, as after this vault's first big file: the sync's git then runs with the hooks off, so only
+    // the cycle's own `git lfs push` sends the bytes.
+    git(r.laptop, ["lfs", "install", "--local"]);
+    const size = BOX_MAX_FILE_BYTES + 11;
+    const body = bigBody(5, size);
+    // Written just after step 1 committed (here: as the fetch runs), so only the merge gate's own commit stages it.
+    const racing: Git = {
+      ...nodeGit,
+      async run(cwd, args, o) {
+        const out = await nodeGit.run(cwd, args, o);
+        if (args.includes("fetch") && args.includes("box")) writeFileSync(join(r.laptop, "late.mp4"), body);
+        return out;
+      },
+    };
+    write(r.laptop, "small.md", "small\n");
+    const rep = await boxSyncCycle(racing, s(r.laptop));
+    expect(rep.ok && rep.merged, JSON.stringify(rep)).toBe(true);
+    const ptr = git(r.bare, ["show", "master:late.mp4"]);
+    expect(ptr.startsWith("version https://git-lfs.github.com/spec/v1\noid sha256:")).toBe(true);
+    expect(statSync(lfsObject(r.bare, ptr)).size, "the bytes went up with the commit").toBe(size);
+    expect(parseState(read(r.laptop, ".git/vault-chat-box-sync.json")).lfs_owed).toEqual([]);
+    // The hooks stayed off: git-lfs's filter found no folder to install its hooks into.
+    expect(statSync(join(r.laptop, ".git/vault-chat-hooks-off")).isFile()).toBe(true);
+    expect(existsSync(join(r.laptop, ".git/vault-chat-no-hooks"))).toBe(false);
   });
 
   it("files the old rule kept out go through LFS (without git-lfs here: no raw blob)", async () => {
@@ -964,6 +1067,53 @@ describe("box sync (TypeScript cycle) on real repos", { concurrent: true }, () =
     expect(rep.origin_push, String(rep.origin_warning)).toBe("pushed main to origin (the box has no credentials)");
     expect(git(gh, ["rev-parse", "main"])).toBe(git(site, ["rev-parse", "main"]));
   });
+
+  it("both real halves: a backlog on the box arrives in steps while the laptop keeps editing, and they end equal", async () => {
+    const r = await rig("steps");
+    // What a system-wide git-lfs leaves behind: it fails every push to a local path.
+    write(r.boxwc, ".git/hooks/pre-push", '#!/bin/sh\ngit lfs nonexistent-subcommand-for-test "$@" || exit 1\n');
+    chmodSync(join(r.boxwc, ".git/hooks/pre-push"), 0o755);
+    const box = new BoxSync(r.boxwc, r.bare, 60_000, async () => {}, 60_000, undefined, undefined, 50_000);
+    const boxCycle = async () => {
+      await box.runOnce();
+      expect(box.status.ok, String(box.status.lastError)).toBe(true);
+    };
+    try {
+      await box.ensure(false);
+      await boxCycle();
+      for (let i = 0; i < 4; i++) {
+        writeFileSync(join(r.boxwc, `Aufnahme ä${i}.dat`), randomBytes(40_000));
+        git(r.boxwc, ["add", "-A"]);
+        git(r.boxwc, ["commit", "-q", "-m", `big ${i}`]);
+      }
+      await boxCycle();
+      expect(box.status.steps.push?.detail, "held back").toMatch(/3 commit/);
+      // Each round: an edit on both sides, the two cycles at the same time.
+      for (let i = 0; i < 6; i++) {
+        write(r.laptop, `laptop-${i}.md`, `${i}\n`);
+        write(r.boxwc, `box-${i}.md`, `${i}\n`);
+        const [rep] = await Promise.all([r.cycle(), boxCycle()]);
+        expect(rep.ok, String(rep.error)).toBe(true);
+        expect(rep.conflict).toBeNull();
+      }
+      // Quiet now: they settle on one commit.
+      for (let i = 0; i < 6 && git(r.boxwc, ["rev-parse", "HEAD"]) !== r.head(); i++) {
+        await boxCycle();
+        expect((await r.cycle()).ok).toBe(true);
+      }
+      await boxCycle();
+      expect(git(r.boxwc, ["rev-parse", "HEAD"])).toBe(r.head());
+      expect(git(r.bare, ["rev-parse", "master"])).toBe(r.head());
+      expect(git(r.bare, ["rev-parse", "box"])).toBe(r.head());
+      for (const d of [r.laptop, r.boxwc]) {
+        expect(git(d, ["status", "--porcelain"])).toBe("");
+        for (let i = 0; i < 6; i++) expect(read(d, `laptop-${i}.md`) + read(d, `box-${i}.md`)).toBe(`${i}\n${i}\n`);
+        for (let i = 0; i < 4; i++) expect(statSync(join(d, `Aufnahme ä${i}.dat`)).size).toBe(40_000);
+      }
+    } finally {
+      box.stop();
+    }
+  }, 60_000);
 
   // ---------- the bridge's own pieces ----------
 
