@@ -51,7 +51,7 @@ const press = (name: string) => act(async () => void (await actions[name].run({}
 const click = async (el: any, find: (b: any) => boolean) => {
   const b = [...el.querySelectorAll("button")].find(find);
   assert.ok(b, "the button is there");
-  await act(async () => b[Object.keys(b).find((k) => k.startsWith("__reactProps$"))!].onClick());
+  await act(async () => void b[Object.keys(b).find((k) => k.startsWith("__reactProps$"))!].onClick());
 };
 
 function scene(name: string, fn: () => Promise<void>) {
@@ -119,6 +119,76 @@ scene("silenced: the agent sees the update waiting and can still install it", as
   await settle();
   assert.equal(installs, 1);
   await b.close();
+});
+
+/** Settings' "Check for update" (app/titlebar showReady is the same call), and what it answers. */
+const checkNow = async () => {
+  let r: any;
+  await act(async () => void (r = await actions.showReady.run({})));
+  await settle();
+  return r;
+};
+
+scene("Check for update brings the prompt back after Later, and installs nothing", async () => {
+  const p = await load();
+  await click(p.el, (b) => /Later/.test(b.textContent));
+  assert.equal(p.shown(), false);
+  const before = checks;
+  const r = await checkNow();
+  assert.equal(p.shown(), true);
+  assert.equal(checks - before, 1, "the updater was asked now");
+  assert.equal(g.localStorage.getItem("vc.updateSilenced"), null, "the silence is cleared");
+  assert.deepEqual(r.update, { state: "available", version: "1.0.0" });
+  assert.deepEqual(updateNow(), r.update);
+  assert.match(r.note, /^the install prompt is up: v1\.0\.0/);
+  assert.doesNotMatch(r.note, /up to date/);
+  await pass(10 * MIN);
+  assert.equal(p.shown(), true, "it stays up through the rechecks");
+  assert.equal(installs, 0);
+  await p.close();
+});
+
+scene("Check for update with the updater out of reach: a prompt put off is back; with none waiting it says so", async () => {
+  const check = () => (checks++, { rid: 1, version: offered, currentVersion: "0.9.0", body: "", rawJson: {} });
+  const quiet = mock.method(console, "warn", () => {});
+  const down = () => { throw "offline"; };
+  try {
+    const p = await load();
+    await press("dismissUpdate");
+    tauri.setHandler("plugin:updater|check", down);
+    assert.match((await checkNow()).note, /the install prompt is up: v1\.0\.0/);
+    assert.equal(p.shown(), true);
+    await p.close();
+    const q = await load();
+    const r = await checkNow();
+    assert.equal(q.shown(), false);
+    assert.match(r.note, /could not check for an app update: offline/);
+    assert.equal(installs, 0);
+    await q.close();
+  } finally {
+    tauri.setHandler("plugin:updater|check", check);
+    quiet.mock.restore();
+  }
+});
+
+scene("Check for update during a download leaves it alone", async () => {
+  let done!: () => void;
+  tauri.setHandler("plugin:updater|download_and_install", () => (installs++, new Promise<null>((ok) => (done = () => ok(null)))));
+  try {
+    const p = await load();
+    await click(p.el, (b) => /Install/.test(b.textContent));
+    const before = checks;
+    const r = await checkNow();
+    assert.equal(checks, before);
+    assert.equal(r.update.state, "downloading");
+    assert.match(r.note, /an app update is installing now/);
+    assert.equal(installs, 1, "only the press on Install");
+    done();
+    await settle();
+    await p.close();
+  } finally {
+    tauri.setHandler("plugin:updater|download_and_install", () => (installs++, null));
+  }
 });
 
 scene("a background install that failed raises no prompt for a silenced version", async () => {

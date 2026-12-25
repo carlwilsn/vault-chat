@@ -1,9 +1,11 @@
 // The update banner as state (Native agency: it was screen-only; LaptopBuild read versions, not the banner). The
 // banner (src/UpdateBanner.tsx) publishes where it stands and hands over its own actions; app/titlebar offers them:
-// `update` to read, installUpdate / dismissUpdate to act, `updateChanged` to watch. (The app checks by itself; there is
-// no "check now".)
+// `update` to read, installUpdate / dismissUpdate to act, `updateChanged` to watch. (The app checks by itself; "Check for
+// update", src/coreReady.ts showReady, undoes Later and checks now.)
 export type UpdateSummary = { state: "idle" | "available" | "downloading" | "installing" | "error"; version?: string; /** Later was pressed for this version: it waits, the prompt is hidden. */ silenced?: true; notes?: string; downloaded?: number; total?: number | null; message?: string };
-type Actions = { install: () => Promise<void> | void; dismiss: () => void };
+/** What a check now found; error: the updater could not be asked (what was waiting still waits). */
+export type Recheck = { update: UpdateSummary; error?: string };
+type Actions = { install: () => Promise<void> | void; dismiss: () => void; /** Later undone and the updater asked now; never installs. */ recheck?: () => Promise<Recheck> };
 
 const KEY = "__vcUpdateState";
 type Slot = { now: UpdateSummary; actions: Actions | null; fns: Set<(s: UpdateSummary) => void> };
@@ -42,6 +44,15 @@ export function silenceUpdate(version: string): void {
     unsaved = null;
   } catch {
     unsaved = s;
+  }
+}
+/** Later undone, whatever version it was for. */
+export function unsilenceUpdate(): void {
+  unsaved = null;
+  try {
+    localStorage.removeItem(SILENCED_KEY);
+  } catch {
+    /* no storage: nothing was saved */
   }
 }
 /** Later was pressed for exactly this version less than a day ago. Missing or broken storage: no. */

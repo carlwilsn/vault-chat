@@ -239,6 +239,11 @@ test("showReady brings the card back after Later, asks the box now and never pre
   const u = await R.showReady(async () => ({ step: { kind: "stay" as const, why: "running it already" } }));
   assert.equal(u.ready.shown, false);
   assert.match(u.note, /up to date/);
+  // Nothing newer from the box, but an app update waits: never "up to date".
+  const stay = async () => ({ step: { kind: "stay" as const, why: "running it already" } });
+  const w = await R.showReady(stay, async () => ({ update: { state: "available", version: "9.9.9" } }));
+  assert.equal(w.note, "the install prompt is up: v9.9.9");
+  assert.match((await R.showReady(stay, async () => ({ update: { state: "idle" } }))).note, /up to date/);
   // The box out of reach: says so.
   const n = await R.showReady(async () => ({ step: { kind: "none" as const, why: "no box" } }));
   assert.match(n.note, /could not ask the box: no box/);
@@ -247,7 +252,7 @@ test("showReady brings the card back after Later, asks the box now and never pre
 test("agent parity: app/titlebar showReady is the Settings control's action and says it never presses OK", async () => {
   const o = titlebarOffers({ host: {} } as any, () => ({}) as any) as any;
   assert.ok(o.actions.showReady);
-  assert.ok(/Never presses OK/.test(o.actions.showReady.description));
+  assert.ok(/Never presses OK or Install/.test(o.actions.showReady.description));
 });
 
 test("after OK lands: the card's place says \"Updated · what it brought\" for a moment (state and event), only when the loader runs it", async () => {

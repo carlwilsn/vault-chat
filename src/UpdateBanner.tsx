@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { publishUpdate, silenceUpdate, updateSilenced } from "./updateState";
+import { publishUpdate, silenceUpdate, unsilenceUpdate, updateSilenced, type Recheck, type UpdateSummary } from "./updateState";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { Sparkles, X, RefreshCcw, Check } from "lucide-react";
@@ -19,6 +19,15 @@ type Phase =
   | { kind: "installing" }
   | { kind: "error"; message: string };
 
+const offered = (update: Update): Phase => ({ kind: "available", update, silenced: updateSilenced(update.version) });
+
+/** The banner as the agent reads it (src/updateState.ts → app/titlebar's `update`). */
+function summary(phase: Phase): UpdateSummary {
+  if (phase.kind === "available") return { state: "available", version: phase.update.version, ...(phase.silenced ? { silenced: true } : {}), ...(phase.update.body ? { notes: String(phase.update.body).slice(0, 400) } : {}) };
+  if (phase.kind === "downloading") return { state: "downloading", downloaded: phase.downloaded, total: phase.total };
+  if (phase.kind === "error") return { state: "error", message: phase.message };
+  return { state: phase.kind };
+}
 
 const isDev = import.meta.env.DEV;
 
@@ -29,6 +38,8 @@ const isDev = import.meta.env.DEV;
 // the whole test loop. It's cheap (a manifest GET) and the box only RELAUNCHES
 // when idle (boxIsIdle), so a tight interval never interrupts a live mission.
 const RECHECK_MS = 5 * 60 * 1000;
+/** How long "Check for update" waits for the updater's answer. */
+const ASK_TIMEOUT_MS = 15_000;
 
 // Module-level: once an unattended download has staged the new version, only a
 // relaunch is needed to apply it — don't re-download on every later check.
@@ -45,6 +56,8 @@ function boxIsIdle(): boolean {
 export function UpdateBanner() {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const installRef = useRef<(() => Promise<void>) | null>(null);
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
 
   useEffect(() => {
     if (isDev) return;
@@ -57,7 +70,7 @@ export function UpdateBanner() {
     // keep the manual banner.
     const unattended = isRunInBackground();
 
-    const offer = (update: Update) => setPhase({ kind: "available", update, silenced: updateSilenced(update.version) });
+    const offer = (update: Update) => setPhase(offered(update));
 
     const applyUnattended = async (update: Update) => {
       try {
@@ -112,17 +125,29 @@ export function UpdateBanner() {
     setPhase({ ...phase, silenced: true });
   };
 
-  // The banner as state the agent reads and acts on (src/updateState.ts → app/titlebar's `update`).
-  publishUpdate(
-    phase.kind === "available"
-      ? { state: "available", version: phase.update.version, ...(phase.silenced ? { silenced: true } : {}), ...(phase.update.body ? { notes: String(phase.update.body).slice(0, 400) } : {}) }
-      : phase.kind === "downloading"
-        ? { state: "downloading", downloaded: phase.downloaded, total: phase.total }
-        : phase.kind === "error"
-          ? { state: "error", message: phase.message }
-          : { state: phase.kind },
-    { install: () => installRef.current?.(), dismiss },
-  );
+  // "Check for update" (src/coreReady.ts showReady): Later undone, so a waiting prompt is back at once, and the updater
+  // asked now. It only ever offers, also on a background app; a download under way is left alone.
+  const recheck = async (): Promise<Recheck> => {
+    const show = (p: Phase) => {
+      phaseRef.current = p;
+      setPhase(p);
+    };
+    const under = () => phaseRef.current.kind === "downloading" || phaseRef.current.kind === "installing";
+    unsilenceUpdate();
+    if (phaseRef.current.kind === "available") show({ ...phaseRef.current, silenced: false });
+    let error: string | undefined;
+    if (!isDev && !under() && !(await isSelfTestLaunch())) {
+      try {
+        const update = await check({ timeout: ASK_TIMEOUT_MS });
+        if (update && !under()) show(offered(update));
+      } catch (e) {
+        error = String((e as Error)?.message ?? e);
+      }
+    }
+    return { update: summary(phaseRef.current), ...(error ? { error } : {}) };
+  };
+
+  publishUpdate(summary(phase), { install: () => installRef.current?.(), dismiss, recheck });
 
   if (phase.kind === "idle" || phase.kind === "error") return null;
 

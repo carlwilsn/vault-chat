@@ -6,12 +6,13 @@
 // the swap. One card at a time: a Landed card (a core that arrived without his OK, e.g. an installer's own) never
 // shows beside a pending Ready card: what landed joins the Ready card's list and is acknowledged (absorbLanded).
 // The loader's safe-boot fallback is untouched. As state: app/titlebar's `ready`, acceptReady, laterReady,
-// readyChanged, showReady (Later undone and the box asked now).
+// readyChanged, showReady (Later undone, for the install prompt too, and the box and the updater asked now).
 // After OK the window reloads into the new core with the screen as it was (src/coreSwap.ts); once it shows, the card's
 // place says "Updated · what it brought" in a thin toast for UPDATED_MS (phase "updated", the same state and event),
 // then goes (showUpdated).
 import { BUILT_IN } from "./pluginDrafts";
 import type { CoreStep } from "./coreBundle";
+import { updateActions, updateNow, type Recheck, type UpdateSummary } from "./updateState";
 import { LANDED_ACK_KEY, LANDED_FALLBACK, dismissLanded, landedLines, landedNow, saveLandedAck, setLandedAbsorber } from "./landed";
 
 export type ReadySummary = {
@@ -84,16 +85,35 @@ export function laterReady(): void {
   publishReady({ shown: false });
 }
 
-/** Show the update card (app/titlebar showReady, Settings' "Check for update"): what Later put off is offered again,
- *  the box is asked now (`look`: src/coreFollow.ts lookForCore, which fetches and checks but never swaps), and the
- *  card is up when the box has a newer core than the window runs. Never presses OK. */
-export async function showReady(look: () => Promise<{ step: CoreStep | { kind: "none"; why: string }; error?: string } | null>): Promise<{ ready: ReadySummary; note: string }> {
+/** What the install prompt has to say in showReady's note, or null when there is no app update. */
+function appUpdateNote(r: Recheck | null): string | null {
+  if (!r) return null;
+  const u = r.update;
+  if (u.state === "available") return u.silenced ? `v${u.version} waits, put off with Later` : `the install prompt is up: v${u.version}`;
+  if (u.state === "downloading" || u.state === "installing") return "an app update is installing now";
+  if (r.error) return `could not check for an app update: ${r.error}`;
+  return u.state === "error" ? `the last app update failed: ${u.message}` : null;
+}
+
+/** Show what waits (app/titlebar showReady, Settings' "Check for update"): what Later put off is offered again, both
+ *  the Ready card and the app update's install prompt. The box is asked now (`look`: src/coreFollow.ts lookForCore,
+ *  which fetches and checks but never swaps) and so is the updater (`recheck`: src/UpdateBanner.tsx, which never
+ *  installs). Never presses OK or Install. */
+export async function showReady(
+  look: () => Promise<{ step: CoreStep | { kind: "none"; why: string }; error?: string } | null>,
+  recheck: () => Promise<Recheck | null> = async () => null,
+): Promise<{ ready: ReadySummary; update: UpdateSummary; note: string }> {
   slot().later.clear();
-  const r = await look().catch(() => null);
+  const [r, app] = await Promise.all([look().catch(() => null), recheck().catch(() => null)]);
   const now = readyNow();
-  if (now.shown) return { ready: now, note: now.phase === "switching" ? "switching to it now" : `the card is up: ${now.version === BUILT_IN ? "the installed app's own interface" : `core ${now.version}`}` };
-  const why = !r ? "could not ask the box" : r.step.kind === "none" ? `could not ask the box: ${r.step.why}${r.error ? ` (${r.error})` : ""}` : r.step.kind === "stay" ? `up to date (${r.step.why})` : "up to date";
-  return { ready: now, note: why };
+  const appNote = appUpdateNote(app);
+  const say = (core: string | null) => ({ ready: now, update: app?.update ?? updateNow(), note: [appNote, core].filter(Boolean).join("; ") });
+  if (now.shown) return say(now.phase === "switching" ? "switching to it now" : `the card is up: ${now.version === BUILT_IN ? "the installed app's own interface" : `core ${now.version}`}`);
+  if (!r) return say("could not ask the box");
+  if (r.step.kind === "none") return say(`could not ask the box: ${r.step.why}${r.error ? ` (${r.error})` : ""}`);
+  // "Up to date" is only true when the app update has nothing to say either.
+  if (appNote) return say(null);
+  return say(r.step.kind === "stay" ? `up to date (${r.step.why})` : "up to date");
 }
 
 /** Two main commits are the same one (either may be abbreviated, at least 7 characters). */
@@ -223,8 +243,8 @@ export async function acceptReady(swap: () => Promise<{ did: string; error?: str
 /** OK on the Ready card (the card, or app/titlebar acceptReady): the loader swaps in the box's core now. */
 export const pressReadyOk = () => acceptReady(async () => (await import("./coreFollow")).acceptCoreNow());
 
-/** "Show update card" (app/titlebar showReady, Settings' Check for update): Later undone, the box asked now. */
-export const pressShowReady = () => showReady(async () => (await import("./coreFollow")).lookForCore());
+/** "Show update card" (app/titlebar showReady, Settings' Check for update): Later undone, the box and the updater asked now. */
+export const pressShowReady = () => showReady(async () => (await import("./coreFollow")).lookForCore(), async () => (await updateActions()?.recheck?.()) ?? null);
 
 // ---------------------------------------------------------------- after OK: "Updated", for a moment
 

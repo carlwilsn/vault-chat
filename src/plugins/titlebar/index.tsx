@@ -194,7 +194,7 @@ export function titlebarOffers(_api: Pick<PluginApi, "host">, sync: () => BoxSyn
         },
       },
       dismissUpdate: {
-        description: "Press Later on the update banner: that version is silenced for 24 hours, a newer one still shows. installUpdate still works.",
+        description: "Press Later on the update banner: that version is silenced for 24 hours, a newer one still shows. installUpdate still works; showReady brings the prompt back.",
         run: async () => {
           updateActions()?.dismiss();
           return { update: updateNow() };
@@ -221,7 +221,7 @@ export function titlebarOffers(_api: Pick<PluginApi, "host">, sync: () => BoxSyn
         },
       },
       showReady: {
-        description: "Bring the Ready card back (Settings' Check for update): undoes Later, asks the box now (fetches and checks, never swaps) and shows the card when the box has a newer core than the window runs. Returns ready and a note (the card is up, up to date, or why the box could not be asked). Never presses OK: that stays Carl's.",
+        description: "Bring the Ready card and the app update's install prompt back (Settings' Check for update): undoes Later for both, asks the box (fetches and checks, never swaps) and the updater now, and shows the card when the box has a newer core than the window runs, the prompt when an app update waits. Returns ready, update and a note (which is up, up to date, or what could not be asked). Never presses OK or Install: those stay Carl's.",
         run: async () => pressShowReady(),
       },
       openSyncDetails: {

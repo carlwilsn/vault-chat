@@ -661,8 +661,8 @@ function BoxSyncPanel({ box, onDisconnected }: { vault: string; box: BoxConfig; 
   );
 }
 
-/** Check for update: brings the bottom-right Ready card back (after Later, or when it went), asking the box now. The
- *  same action as app/titlebar showReady; it never presses OK. */
+/** Check for update: brings the bottom-right Ready card and install prompt back (after Later, or when they went), asking
+ *  the box and the updater now. The same action as app/titlebar showReady; it never presses OK or Install. */
 function CheckForUpdate() {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -670,7 +670,7 @@ function CheckForUpdate() {
     setBusy(true);
     try {
       const r = await pressShowReady();
-      setNote(r.ready.shown ? "The update card is up (bottom right)." : r.note.charAt(0).toUpperCase() + r.note.slice(1) + ".");
+      setNote(r.ready.shown && r.update.state === "idle" ? "The update card is up (bottom right)." : r.note.charAt(0).toUpperCase() + r.note.slice(1) + ".");
     } finally {
       setBusy(false);
     }
