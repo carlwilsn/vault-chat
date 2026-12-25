@@ -5887,6 +5887,8 @@ dependencies = [
  "tokio",
  "walkdir",
  "webkit2gtk",
+ "webview2-com",
+ "windows",
  "windows-sys 0.59.0",
  "wry",
 ]

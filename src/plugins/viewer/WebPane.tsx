@@ -24,9 +24,10 @@ import { takeAdoption } from "../../webBackground";
 import { displayHost, WEB_EMBED_EVENT, type WebEmbedEvent } from "../../inlineWeb";
 import type { WebPageSeen } from "../../layoutTypes";
 import { pageInputOf } from "../../pageInput";
-import { lookAt } from "../../pageSnap";
+import { lookAt, nativePictures } from "../../pageSnap";
 import { boxDevUrl, embedKind, frameArrived, frameHistory, frameStep, navigateWebPane, openTyped, paneKey, paneSideOf, registerWebPane, setPickingPane, webPageAct, type WebPageDo } from "../../webPane";
 import { answerOf, answerText, driveScript, inputInstallScript, inputPollScript, pickOf, seenOf, type DriveOp } from "../../webDrive";
+import { lookAtView, viewPicture } from "../../viewPicture";
 import { TileHeadActions, useFileTile } from "../../TileTitle";
 import { useAddressAsk, useTiles, webBarHidden } from "../../tiles";
 import { TileBar } from "../../TileBar";
@@ -547,12 +548,19 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
     void inOrder(id, () => invoke("web_embed_place", { id, x: 0, y: 0, width: 1, height: 1, visible: false })).catch(() => undefined);
     return { id, url: viewUrl.current };
   }, [failed, id, setPicking]);
-  useEffect(() => registerWebPane(key, { live: !failed, ...(failed ? { why: failed } : {}), act, drive, read, pick, detach }), [key, failed, act, drive, read, pick, detach]);
+  useEffect(() => registerWebPane(key, { live: !failed, ...(failed ? { why: failed } : {}), act, drive, read, pick, detach, look: () => lookAtView(id) }), [id, key, failed, act, drive, read, pick, detach]);
+
+  // The window's picture (src/screenCapture.ts) shows the page here while its view is over this place, as the screen does.
+  useEffect(() => {
+    if (failed) return;
+    nativePictures.set(id, async () => (body.current && view.current?.open && measure(body.current, 1).visible ? viewPicture(id) : "its view is hidden"));
+    return () => void nativePictures.delete(id);
+  }, [id, failed]);
 
   return (
     <PaneShell paneId={paneId} url={url} failed={failed} loading={loading} note={note} act={act} picking={picking} embedId={failed ? undefined : id}>
       {/* The native view sits exactly over this element; what shows here is only seen while it loads, or as the link. */}
-      <div ref={body} className="relative flex-1 min-h-0 bg-background" data-el="web-pane-body">
+      <div ref={body} className="relative flex-1 min-h-0 bg-background" data-el="web-pane-body" data-native-view={failed ? undefined : id}>
         {failed ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center text-[12px] text-muted-foreground" data-el="web-pane-link">
             <Globe className="h-7 w-7 opacity-30" />

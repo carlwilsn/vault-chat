@@ -19,7 +19,7 @@ export const SCREEN_DESCRIPTION =
   "See Carl's real laptop app as it looks now: a picture of the vault-chat window (only the app's own window, never the rest of his desktop), downscaled to at most 1600 px wide. " +
   "target: \"window\" (default, the whole app), \"viewer\" (the file viewer column), \"chat\" (the chat column), or \"left\" / \"right\": that pane alone, at his screen's own pixels (sharp: use it to see a dev server's page or a file you are working in). " +
   "Use it to check what he actually sees (after Show or box:workspace, when he says \"look at my screen\", \"what's wrong with this\", or to confirm a UI change on his laptop), instead of asking him for a screenshot. It is the truth over any headless check (RecordUI): when they differ believe this, and read the page's _page state (PluginRead of the page) for why. " +
-  "Laptop only: when the app isn't open and connected it says so (don't guess what is on screen). A viewer HTML page and a dev server's page draw themselves into the picture (src/pageSnap.ts); other live frames (inline chat pages; a public web page, which webPage read reads) are drawn as a labelled box.";
+  "Laptop only: when the app isn't open and connected it says so (don't guess what is on screen). A viewer HTML page and a dev server's page draw themselves into the picture (src/pageSnap.ts); a public web page's view gives its own picture; other live frames (inline chat pages) are drawn as a labelled box.";
 
 export const SCREEN_SCHEMA = {
   type: "object",

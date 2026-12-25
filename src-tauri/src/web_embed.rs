@@ -17,6 +17,8 @@
 //! One exception, asked for by name (`web_embed_open_dev`): a viewer pane showing the agent's dev server through the
 //! box's tailnet proxy (server/devProxy.ts, https on a `*.ts.net` host): that view may also go anywhere on that one
 //! origin, and nowhere else private.
+//! The app can take a picture of a view (`web_embed_picture`), as it can run its script in one: the picture goes to the
+//! app's window and nowhere else, and the page is not told.
 //! The page's bytes come straight from the site: nothing is proxied through the box, no credentials are added.
 //!
 //! Every wry call happens on the main thread (wry views are not Send), in `EMBEDS`.
@@ -596,6 +598,72 @@ pub async fn web_embed_eval(app: AppHandle, id: String, js: String) -> Result<St
         Ok(Err(_)) => Err("the page did not answer".into()),
         Err(_) => Err("the page did not answer within 10 s".into()),
     }
+}
+
+/// How long a picture may take: a view that draws no frame (its window minimized) never answers.
+const PICTURE_MS: u64 = 3_000;
+
+/// The page `id` as its view shows it now: a PNG at the screen's own pixels, as base64. An error, at once or within
+/// PICTURE_MS, when the view is hidden or draws nothing. Windows only (WebView2's CapturePreview).
+#[tauri::command]
+pub async fn web_embed_picture(app: AppHandle, id: String) -> Result<String, String> {
+    check_id(&id)?;
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<Vec<u8>, String>>();
+    on_main(&app, move || with_embed(&id, |e| capture(&e.view, move |png| drop(tx.send(png))))).await?;
+    let png = match tokio::time::timeout(std::time::Duration::from_millis(PICTURE_MS), rx).await {
+        Ok(Ok(png)) => png?,
+        Ok(Err(_)) => return Err("the page's view went before its picture was taken".into()),
+        Err(_) => return Err(format!("the page's view gave no picture within {} s", PICTURE_MS / 1000)),
+    };
+    use base64::Engine as _;
+    Ok(base64::engine::general_purpose::STANDARD.encode(png))
+}
+
+/// Asks the view for its picture (on the main thread; `done` is called there, later, at most once).
+#[cfg(target_os = "windows")]
+fn capture(view: &WebView, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) -> Result<(), String> {
+    use webview2_com::{CapturePreviewCompletedHandler, Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG};
+    use windows::Win32::{Foundation::HGLOBAL, System::Com::StructuredStorage::CreateStreamOnHGlobal};
+    use wry::WebViewExtWindows;
+    let text = |e: windows::core::Error| e.to_string();
+    // SAFETY: COM calls on the thread the view was made on; the stream outlives the call (the handler holds it).
+    unsafe {
+        let mut shown = windows::core::BOOL(0);
+        view.controller().IsVisible(&mut shown).map_err(text)?;
+        if !shown.as_bool() {
+            return Err("the page's view is hidden".into());
+        }
+        let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true).map_err(text)?;
+        let written = stream.clone();
+        let handler = CapturePreviewCompletedHandler::create(Box::new(move |r| {
+            done(r.and_then(|()| read_stream(&written)).map_err(|e| e.to_string()));
+            Ok(())
+        }));
+        view.webview().CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &handler).map_err(text)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn read_stream(s: &windows::Win32::System::Com::IStream) -> windows::core::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut part = vec![0u8; 64 * 1024];
+    // SAFETY: each read is told the buffer's own length.
+    unsafe {
+        s.Seek(0, windows::Win32::System::Com::STREAM_SEEK_SET, None)?;
+        loop {
+            let mut n = 0u32;
+            s.Read(part.as_mut_ptr().cast(), part.len() as u32, Some(&mut n)).ok()?;
+            if n == 0 {
+                return Ok(out);
+            }
+            out.extend_from_slice(&part[..n as usize]);
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn capture(_view: &WebView, _done: impl FnOnce(Result<Vec<u8>, String>) + 'static) -> Result<(), String> {
+    Err("a picture of a page's own view needs the Windows app".into())
 }
 
 /// Closes one page (`id`), or with no id every page in the calling window (the chat starting over: a reload must

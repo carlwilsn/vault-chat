@@ -76,8 +76,9 @@ export type WebPaneHandle = {
   drive?: (op: DriveOp & { hold?: string }) => Promise<Record<string, unknown>>;
   read?: (settled?: boolean) => Promise<void>;
   pick?: (on: boolean) => Promise<void>;
-  /** A small picture of the page as it is now: a page that draws itself (src/pageSnap.ts lookAt). */
-  look?: () => Promise<Look | null>;
+  /** A small picture of the page as it is now: a page that draws itself (src/pageSnap.ts lookAt), or a public one's view
+   *  (src/viewPicture.ts). A string: why there is none. */
+  look?: () => Promise<Look | string | null>;
   /** A public page's live view leaves the pane, hidden and still running (src/webBackground.ts): its id and where it
    *  is; the pane then closes without closing it. null: no live view to hand over. */
   detach?: () => { id: string; url: string } | null;
@@ -253,8 +254,8 @@ async function drivePage(h: WebPaneHandle, what: WebDriveDo, a: DriveArgs, pageU
   }
 }
 
-const pictured = (image: Look | null | undefined): { note: string; image?: Look } =>
-  image ? { note: `picture: x and y are its pixels times ${image.scale}`, image } : { note: "no picture of this page here (Screen draws the window)" };
+const pictured = (image: Look | string | null | undefined): { note: string; image?: Look } =>
+  image && typeof image !== "string" ? { note: `picture: x and y are its pixels times ${image.scale}${image.note ? ` (${image.note})` : ""}`, image } : { note: `no picture of this page here (${image || "Screen draws the window"})` };
 
 /** The steps in order, stopping at the first that fails or when Carl takes over; the page is read afterwards either way. */
 async function runSteps(h: WebPaneHandle, steps: WebStep[], many: boolean, look: boolean): Promise<Did> {
@@ -277,14 +278,14 @@ async function runSteps(h: WebPaneHandle, steps: WebStep[], many: boolean, look:
   await h.drive!({ op: "release" }).catch(() => undefined);
   // (Only a word to a routine: nothing to settle, so the answer comes at once.)
   // (look: he acts by what he sees, so a moment for the page to draw what the step did, not the wait for it to settle.)
-  let image: Look | undefined;
+  let image: Look | string | undefined;
   if (look) {
     await sleep(60);
     image = (await h.look?.().catch(() => null)) ?? undefined;
   }
   const seen = await h.read!(!look && steps.some((s) => s.do !== "tell")).then(() => "", (e: unknown) => ` (the page could not be read afterwards: ${e instanceof Error ? e.message : String(e)})`);
   const done = many ? did.map((d, i) => `${i + 1}. ${d}`).join("; ") : (did[0] ?? "");
-  if (failed) return { ok: false, error: `${failed}${many ? `. ${done ? `Done before it: ${done}` : "Nothing ran before it"}; the ${it} now is in ${h.what ? "app.page" : "panes[].page"}` : ""}${seen}`, ...(image ? { image } : {}) };
+  if (failed) return { ok: false, error: `${failed}${many ? `. ${done ? `Done before it: ${done}` : "Nothing ran before it"}; the ${it} now is in ${h.what ? "app.page" : "panes[].page"}` : ""}${seen}`, ...(image && typeof image !== "string" ? { image } : {}) };
   const p = look ? pictured(image) : null;
   return { ok: true, ...p, note: `${done}${p ? `; ${p.note}` : ""}${seen}` };
 }

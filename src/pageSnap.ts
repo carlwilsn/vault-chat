@@ -172,6 +172,17 @@ export const PAGE_SNAP_BRIDGE = String.raw`<script>(function(){
   });
 })();</script>`;
 
+/** The same in a page no frame of ours holds (a public page, src/viewPicture.ts): the app runs a script there and gets its
+ *  value at once, so the drawing is started with one and collected with others. Its answer: "" while it draws, then the
+ *  result as PAGE_SNAP_BRIDGE posts it, once. */
+export const selfDrawStart = (id: string, width?: number): string =>
+  `(function(){if(!window.__vcDrawn){window.__vcDrawn={};addEventListener("message",function(e){var r=e.source===window&&e.data&&e.data.__vc_snap_result;if(r)window.__vcDrawn[r.id]=r});${PAGE_SNAP_BRIDGE.replace(/^<script>/, "").replace(/<\/script>$/, "")}}window.postMessage(${JSON.stringify({ __vc_snap: id, ...(width ? { width } : {}) })},"*");return "1"})()`;
+export const selfDrawTake = (id: string): string => `(function(){var a=window.__vcDrawn||{},r=a[${JSON.stringify(id)}];delete a[${JSON.stringify(id)}];return r?JSON.stringify(r):""})()`;
+
+/** Pages in the shell's native views, by the id their placeholder carries (data-native-view): the window's drawing puts
+ *  their picture there (src/plugins/viewer/WebPane.tsx registers them). A string: why there is none now. */
+export const nativePictures = new Map<string, () => Promise<{ url: string; own: boolean } | string>>();
+
 /** The frames the window's drawing asks to draw themselves: every page of ours in a frame (it carries PAGE_SNAP_BRIDGE:
  *  the viewer's HTML pages, apps, pages in a note or a chat, and the box's dev servers in a pane, server/devProxy.ts). */
 export const SNAP_FRAME_SELECTOR = "iframe[data-look-frame], iframe[data-el=\"web-pane-frame\"], iframe[data-vc-live], iframe[data-vc-page]";
@@ -214,11 +225,13 @@ export function snapFrame(frame: FrameLike, ms = 3000, win: WinLike = window as 
 
 /** A step's picture (webPage look): the page alone, small, so it is cheap to draw and to read. scale: from its pixels to
  *  the page's own (page.view). */
-export type Look = { data: string; mimeType: "image/png"; scale: number };
-const LOOK_WIDTH = 640;
+export type Look = { data: string; mimeType: "image/png"; scale: number; /** what is not in it */ note?: string };
+export const LOOK_WIDTH = 640;
 export async function lookAt(frame: HTMLIFrameElement | null): Promise<Look | null> {
-  const url = frame && (await snapFrame(frame, 2000, undefined, LOOK_WIDTH));
-  return url ? { data: url.slice(url.indexOf(",") + 1), mimeType: "image/png", scale: Math.max(1, Math.round((frame.clientWidth / LOOK_WIDTH) * 100) / 100) } : null;
+  // (No wider than the page's own view: its pixels are the page's, on a screen of more pixels too.)
+  const width = frame ? Math.min(LOOK_WIDTH, frame.clientWidth) : 0;
+  const url = frame && width ? await snapFrame(frame, 2000, undefined, width) : null;
+  return url ? { data: url.slice(url.indexOf(",") + 1), mimeType: "image/png", scale: Math.round((frame!.clientWidth / width) * 100) / 100 } : null;
 }
 
 /** Ask a page frame for the text it shows (PAGE_SNAP_BRIDGE's __vc_text): app/viewer's pageText. Null: no answer. */

@@ -373,6 +373,7 @@ export function backgroundHandle(id: string): (WebPaneHandle & { url: string }) 
     },
     drive,
     read,
+    look: async () => (await import("./viewPicture")).lookAtView(id),
     async pick(on: boolean) {
       if (on) throw new Error("Select waits for Carl's click on the page, and this page is not on his screen: select by ref or text instead");
     },

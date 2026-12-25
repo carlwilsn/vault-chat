@@ -8,10 +8,12 @@
 // and no app permission: the same on every desktop. WebView2 (Windows, Chromium) reads that canvas back; a webview
 // that taints foreignObject canvases (WebKit) answers with a clear error. Sandboxed live pages (iframes with an opaque
 // origin) cannot be read from outside: a viewer page draws itself on request (src/pageSnap.ts) and its picture goes where
-// its frame is; any other frame (or a page that does not answer) is drawn as a labelled box. Nothing runs until something asks.
+// its frame is; any other frame (or a page that does not answer) is drawn as a labelled box. A public page is no part of
+// this DOM (the shell's native view lies over its place): its view's picture goes there (src/viewPicture.ts). Nothing runs
+// until something asks.
 
 import { SECRET_FIELD_JS } from "./pageInput";
-import { KEEP_SCROLL_JS, SNAP_FRAME_SELECTOR, snapFrame } from "./pageSnap";
+import { KEEP_SCROLL_JS, nativePictures, SNAP_FRAME_SELECTOR, snapFrame } from "./pageSnap";
 
 /** left / right: that pane of the viewer (as webPage's pane; the one viewer when nothing is split), at the screen's own
  *  pixels. */
@@ -208,7 +210,7 @@ export async function warmCapture(): Promise<void> {
   await collectCss();
 }
 
-type Ctx = { /** the part drawn: only a frame in it draws itself, or counts as not drawn */ within?: Rect; vw: number; vh: number; jobs: Promise<void>[]; frames: number; blankFrames?: boolean; /** what the copies of scrolled boxes need (KEEP_SCROLL_JS) */ css: string[] };
+type Ctx = { /** the part drawn: only a frame in it draws itself, or counts as not drawn */ within?: Rect; vw: number; vh: number; jobs: Promise<void>[]; frames: number; blankFrames?: boolean; /** public pages whose native view gave no picture, and those that drew themselves instead */ views: number; own: number; /** what the copies of scrolled boxes need (KEEP_SCROLL_JS) */ css: string[] };
 
 /** A labelled box standing in for something that can't be drawn (a sandboxed live page). */
 function placeholder(el: Element, label: string, blank = false): HTMLElement {
@@ -314,6 +316,23 @@ function cloneTree(src: Node, ctx: Ctx): Node | null {
     out.textContent = secretField(el) ? dots(v) : v;
     return out;
   }
+  // A public page: the shell's native view lies over this place, so its own picture goes here. (Not in a core swap's
+  // picture, which the views stay over.)
+  const page = ctx.blankFrames ? null : el.getAttribute("data-native-view");
+  if (page && inRect(el, ctx.within) && onScreen(el, ctx.vw, ctx.vh)) {
+    ctx.views++;
+    ctx.jobs.push(
+      (nativePictures.get(page)?.() ?? Promise.resolve("")).then((p) => {
+        if (typeof p === "string") return;
+        ctx.views--;
+        if (p.own) ctx.own++;
+        const img = document.createElement("img");
+        img.setAttribute("src", p.url);
+        img.setAttribute("style", "position:absolute;left:0;top:0;width:100%;height:100%");
+        out.replaceChildren(img);
+      }),
+    );
+  }
   for (const child of [...el.childNodes]) {
     const c = cloneTree(child, ctx);
     if (c) out.appendChild(c);
@@ -335,9 +354,9 @@ function loadImage(url: string, ms: number): Promise<HTMLImageElement> {
 }
 
 /** The SVG document that draws the window: the cloned <html> inside a foreignObject, with the app's styles. */
-export async function windowSvg(o: { blankFrames?: boolean; within?: Rect; /** device pixels per CSS pixel the SVG is sized in */ scale?: number } = {}): Promise<{ svg: string; width: number; height: number; frames: number }> {
+export async function windowSvg(o: { blankFrames?: boolean; within?: Rect; /** device pixels per CSS pixel the SVG is sized in */ scale?: number } = {}): Promise<{ svg: string; width: number; height: number; frames: number; views: number; own: number }> {
   const { width, height } = viewportSize();
-  const ctx: Ctx = { vw: width, vh: height, jobs: [], frames: 0, blankFrames: o.blankFrames, within: o.within, css: [] };
+  const ctx: Ctx = { vw: width, vh: height, jobs: [], frames: 0, blankFrames: o.blankFrames, within: o.within, views: 0, own: 0, css: [] };
   const root = document.documentElement;
   const html = root.cloneNode(false) as HTMLElement;
   if (document.body) {
@@ -373,7 +392,7 @@ export async function windowSvg(o: { blankFrames?: boolean; within?: Rect; /** d
   const ph = Math.round(height * k);
   const box = zoomed ? `0 0 ${pw} ${ph}` : `0 0 ${width} ${height}`;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${pw}" height="${ph}" viewBox="${box}"${fontAttr}><foreignObject x="0" y="0" width="100%" height="100%">${xhtml}</foreignObject></svg>`;
-  return { svg, width, height, frames: ctx.frames };
+  return { svg, width, height, frames: ctx.frames, views: ctx.views, own: ctx.own };
 }
 
 /** Draw the app's window (or one column of it) as a PNG, at most maxWidth wide. Throws with a plain reason. */
@@ -385,7 +404,7 @@ export async function captureWindow(target: CaptureTarget = "window", o: { maxWi
   if (typeof rect === "string") throw new Error(rect);
   const size = fitSize(rect.width, rect.height, window.devicePixelRatio || 1, o.maxWidth ?? CAPTURE_MAX_WIDTH);
   const k = size.scale;
-  const { svg, frames } = await windowSvg({ blankFrames: o.blankFrames, scale: k, within: rect });
+  const { svg, frames, views, own } = await windowSvg({ blankFrames: o.blankFrames, scale: k, within: rect });
   const img = await loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, o.timeoutMs ?? 12_000);
   const canvas = document.createElement("canvas");
   canvas.width = size.width;
@@ -403,5 +422,6 @@ export async function captureWindow(target: CaptureTarget = "window", o: { maxWi
     throw new Error("this webview does not let the app read its own drawing back (a tainted canvas; WebKit does this, WebView2 does not)");
   }
   const data = url.replace(/^data:image\/png;base64,/, "");
-  return { data, mimeType: "image/png", width: size.width, height: size.height, target, ...(frames ? { note: `${frames} live page${frames > 1 ? "s" : ""} drawn as a labelled box` } : {}) };
+  const missing = [frames ? `${frames} live page${frames > 1 ? "s" : ""} drawn as a labelled box` : "", views ? `${views} public page${views > 1 ? "s" : ""} not in the picture (only the place under it: its view is hidden, or gave none)` : "", own ? `${own} public page${own > 1 ? "s" : ""} drawn by the page itself (other sites' images and frames may be missing)` : ""].filter(Boolean).join("; ");
+  return { data, mimeType: "image/png", width: size.width, height: size.height, target, ...(missing ? { note: missing } : {}) };
 }

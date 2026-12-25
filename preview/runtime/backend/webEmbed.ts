@@ -119,6 +119,10 @@ export const webEmbedCommands: Record<string, (a: Record<string, any>) => unknow
       return "null";
     }
   },
+  // The shell's picture of a view has no stand-in: the page draws its own (src/viewPicture.ts), as with an older app.
+  web_embed_picture: () => {
+    throw "no picture of a view in the preview";
+  },
   web_embed_url: ({ id }) => {
     const v = views.get(id);
     if (!v) throw "no such inline page";

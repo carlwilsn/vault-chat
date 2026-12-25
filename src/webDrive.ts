@@ -65,6 +65,8 @@ export type DriveOp =
   | { op: "keep" }
   | { op: "release" }
   | { op: "describe"; ref: string }
+  /** Where a picture of the page would show a key or token in plain text (a password's own field shows dots). */
+  | { op: "secrets" }
   /** The agent's cursor glides to the element (and rings it) before a click / type / scroll acts on it. */
   | ({ op: "point" } & Spot)
   /** Where it is (x, y), nothing shown. */
@@ -251,6 +253,14 @@ function scroll(o) {
   if (o.by === "top") scrollTo(0, 0); else if (o.by === "bottom") scrollTo(0, d.documentElement.scrollHeight);
   else scrollBy(0, typeof o.by === "number" ? o.by : Math.round(innerHeight * 0.8));
   return { did: "scrolled to " + Math.round(scrollY) };
+}
+function secrets() {
+  var out = [];
+  d.querySelectorAll("input,textarea,[contenteditable]").forEach(function (e) {
+    if (e.type === "password" || !secret(e) || !(e.isContentEditable ? e.textContent : e.value) || !shown(e)) return;
+    var r = e.getBoundingClientRect(); out.push([r.left, r.top, r.width, r.height]);
+  });
+  return { secrets: out, view: { width: innerWidth, height: innerHeight } };
 }
 function describe(el) {
   // (Judged on the page's own fields: a copy has lost its label.)
@@ -868,6 +878,7 @@ try {
   else if (o.op === "keep") out = { ok: true };
   else if (o.op === "release") { if (!st.run) release(); out = { ok: true, still: !!st.run }; }
   else if (o.op === "scroll") out = scroll(o);
+  else if (o.op === "secrets") out = secrets();
   else if (o.op === "describe") out = { picked: describe(find(o)) };
   else if (o.op === "point") out = point(o);
   else if (o.op === "where") { var q = spot(o); out = { x: q.x, y: q.y, on: said(q.el || q.hit) }; }
