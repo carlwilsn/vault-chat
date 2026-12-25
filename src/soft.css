@@ -1,0 +1,132 @@
+/* Soft: the second look (data-look="soft" on <html>), over any theme. Its rules are the seven in
+   ~/agent-work/vault-chat/soft/soft.md; every line here follows from one of them.
+   Loaded after App.css, so it wins at equal weight. Off, none of it matches and the app is exactly as before. */
+
+/* ---- Tokens: three heights of paper, one ink, one tint ---- */
+[data-look="soft"] {
+  --s-ground: 0 0% 11%;      /* the desk: title bar, files, the gaps */
+  --background: 0 0% 14.5%;  /* a sheet: every tile, the chat */
+  --card: 0 0% 14.5%;
+  --s-well: 0 0% 18.5%;      /* pressed into a sheet: code, your message, a field */
+  --popover: 0 0% 19%;       /* lifted off it: menus, boxes, dialogs */
+  --foreground: 0 0% 90%;
+  --card-foreground: 0 0% 90%;
+  --popover-foreground: 0 0% 90%;
+  --muted: 0 0% 18.5%;
+  --muted-foreground: 0 0% 62%;
+  --secondary: 0 0% 22%;
+  --accent: 0 0% 23%;
+  --border: 0 0% 23%;
+  --input: 0 0% 25%;
+  --s-tint: 344 33% 27%;     /* rose: what changed */
+  --s-rim: 0 0% 100% / 0.07;
+  --s-sheet: 0 0 0 0.5px hsl(0 0% 100% / 0.05);
+  --s-lift: 0 0 0 1px hsl(var(--s-rim)), 0 2px 6px rgb(0 0 0 / 0.2), 0 14px 36px rgb(0 0 0 / 0.42);
+  --s-r-sheet: 12px;
+  --s-r-box: 11px;
+  --s-r-row: 7px;
+  --s-r-chip: 5px;
+  --s-gap: 6px;
+  --s-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --titlebar: var(--s-ground);
+  --titlebar-border: var(--s-ground);
+  --divider: var(--s-ground);
+}
+[data-look="soft"][data-theme="light"] {
+  --s-ground: 0 0% 94.5%;
+  --background: 0 0% 99.2%;
+  --card: 0 0% 99.2%;
+  --s-well: 0 0% 95.3%;
+  --popover: 0 0% 100%;
+  --foreground: 0 0% 14%;
+  --card-foreground: 0 0% 14%;
+  --popover-foreground: 0 0% 14%;
+  --muted: 0 0% 95.3%;
+  --muted-foreground: 0 0% 43%;
+  --secondary: 0 0% 93%;
+  --accent: 0 0% 92.5%;
+  --border: 0 0% 90%;
+  --input: 0 0% 90%;
+  --s-tint: 345 77% 90%;
+  --s-rim: 0 0% 0% / 0.07;
+  --s-sheet: 0 0 0 0.5px rgb(0 0 0 / 0.06), 0 1px 2px rgb(0 0 0 / 0.03);
+  --s-lift: 0 0 0 1px hsl(var(--s-rim)), 0 2px 6px rgb(0 0 0 / 0.06), 0 14px 36px rgb(0 0 0 / 0.14);
+}
+
+/* ---- The desk and the sheets on it: space parts them, not lines ---- */
+[data-look="soft"] :is(body, #root > div, [data-el="markdown-area"], [data-el="chat-dock"]) { background: hsl(var(--s-ground)); }
+[data-look="soft"] [data-el="titlebar"] { border-color: transparent; }
+[data-look="soft"] [data-el="file-tree"] { background: hsl(var(--s-ground)); border-color: transparent; }
+[data-look="soft"] [data-el="file-tree"] > div { border-color: transparent; }
+[data-look="soft"] [class*="allotment-module_splitView__"] { --separator-border: transparent; }
+[data-look="soft"] [data-el="tile-grid"] { inset: 0 calc(var(--s-gap) / 2) calc(var(--s-gap) / 2); }
+[data-look="soft"] [data-el="tile-grid"] > [data-spot] { border-width: 0; padding: 0 calc(var(--s-gap) / 2) var(--s-gap); overflow: visible; }
+[data-look="soft"] [data-tile] { border-radius: var(--s-r-sheet); overflow: hidden; box-shadow: var(--s-sheet); }
+[data-look="soft"] [data-tile][data-tile-empty] { background: none; box-shadow: none; }
+[data-look="soft"] [data-el="chat-dock"] { padding: 0 var(--s-gap) calc(var(--s-gap) * 1.5) 0; }
+[data-look="soft"] [data-el="chat-dock"] [data-el="chat-transcript"] { border-width: 0; border-radius: var(--s-r-sheet); overflow: hidden; box-shadow: var(--s-sheet); }
+[data-look="soft"] [data-tile] [data-tile-head] { border-bottom-color: transparent !important; height: 28px !important; }
+[data-look="soft"] [data-el="chat-dock"] [data-el="chat-header"] { height: 28px; }
+[data-look="soft"] [data-el="tile-divider-line"] { border-radius: 2px; background: hsl(var(--muted-foreground) / 0.6); }
+[data-look="soft"] [data-el="tile-drop-preview"] { border-radius: var(--s-r-sheet); border-width: 0; background: hsl(var(--foreground) / 0.1); }
+
+/* ---- Lifted: menus, boxes and dialogs share one shape and one shadow ---- */
+[data-look="soft"] :is([role="menu"], .mention-picker, [data-el$="-menu"], [data-el$="-menu-list"], [data-el="settings-modal"] > div, [data-el="notes-modal"] > div, .shadow-xl, .shadow-2xl) {
+  border-color: transparent; border-radius: var(--s-r-box); background-color: hsl(var(--popover)); box-shadow: var(--s-lift);
+}
+[data-look="soft"] :is([role="menu"], [data-el$="-menu"]) { padding: 4px; }
+[data-look="soft"] [role="menu"] > button { border-radius: var(--s-r-row); padding: 5px 9px; }
+[data-look="soft"] :is([data-el="settings-modal"], [data-el="notes-modal"]) { background: hsl(var(--s-ground) / 0.72); }
+[data-look="soft"] :is([data-el="settings-modal"], [data-el="notes-modal"]) > div { border-radius: 14px; }
+
+/* ---- Rows, chips, controls: one corner each ---- */
+[data-look="soft"] :is(.rounded-sm, .mention-row) { border-radius: var(--s-r-row); }
+[data-look="soft"] button.rounded, [data-look="soft"] button.rounded-md { border-radius: var(--s-r-row); }
+[data-look="soft"] :is(.file-chip, .prose-md code, .prose-chat code) { border-radius: var(--s-r-chip); }
+
+/* On the desk, the row you are on is a slip of the sheet's own paper; inside a sheet it is a well. */
+[data-look="soft"] [data-el="file-tree"] .bg-accent { background: hsl(var(--background)); box-shadow: var(--s-sheet); }
+[data-look="soft"] [data-el="file-tree"] .hover\:bg-accent\/60:hover { background: hsl(var(--background) / 0.6); }
+
+/* ---- Your message is pressed into the page, not stamped on it ---- */
+[data-look="soft"] .prose-user { background: hsl(var(--s-well)); color: hsl(var(--foreground)); border-radius: 14px; }
+[data-look="soft"] .prose-user blockquote { border-color: hsl(var(--foreground) / 0.2); }
+[data-look="soft"] .prose-user :is(code, pre) { background: hsl(var(--foreground) / 0.07); }
+
+/* ---- The writing box ---- */
+[data-look="soft"] .rounded-2xl:has(> * .composer-input) {
+  border-color: transparent; background: hsl(var(--popover));
+  box-shadow: 0 0 0 1px hsl(var(--s-rim)), 0 1px 3px rgb(0 0 0 / 0.05), 0 6px 18px rgb(0 0 0 / 0.06);
+  transition: box-shadow 0.16s;
+}
+[data-look="soft"] [data-el="composer-send"]:disabled { background: hsl(var(--accent)); color: hsl(var(--muted-foreground)); opacity: 1; }
+
+/* ---- Reading: type makes the structure ---- */
+[data-look="soft"] .prose-md { font-size: 14.5px; line-height: 1.65; }
+[data-look="soft"] .prose-md h1 { font-size: 22px; line-height: 1.3; margin-bottom: 12px; }
+[data-look="soft"] .prose-md h2 { font-size: 17px; line-height: 1.4; margin: 28px 0 8px; letter-spacing: -0.01em; }
+[data-look="soft"] .prose-md h3 { font-size: 15px; line-height: 1.45; margin: 22px 0 6px; }
+[data-look="soft"] :is(.prose-md, .prose-chat, .cm-code-block) pre { border: 0; background: hsl(var(--s-well)); border-radius: 9px; }
+[data-look="soft"] :is(.prose-md, .prose-chat) blockquote { font-style: normal; border-left-width: 2px; border-color: hsl(var(--border)); }
+[data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) table { border-collapse: separate; border-spacing: 0; }
+[data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) :is(th, td) { border: 0; border-bottom: 1px solid hsl(var(--border)); padding: 6px 18px 6px 0; }
+[data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) th { background: none; font-weight: 500; color: hsl(var(--muted-foreground)); }
+[data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) tbody tr:last-child td { border-bottom: 0; }
+
+/* ---- Names are words, not paths ---- */
+[data-look="soft"] :is([data-tile-head], [data-el="file-tree"]) .font-mono { font-family: inherit; }
+[data-look="soft"] ::selection { background: hsl(var(--foreground) / 0.14); }
+
+/* ---- The chat: its text and its box share one edge ---- */
+[data-look="soft"] [data-el="chat-transcript"] > .overflow-auto { padding-inline: 18px; }
+[data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) th:not([align]):not([style*="text-align"]) { text-align: left; }
+
+/* ---- Code is on the same sheet as everything else ---- */
+[data-look="soft"] :is(.monaco-editor, .monaco-editor-background, .monaco-editor .margin) { background-color: hsl(var(--background)); --vscode-editor-background: hsl(var(--background)); }
+
+/* ---- Checkboxes: Carl's Soft (~/agent-work/school2/lists) ---- */
+html[data-look="soft"] :is(.prose-md input[type="checkbox"], .prose-chat input[type="checkbox"], .vc-checkbox) {
+  width: 16px; height: 16px; border: 1.5px solid hsl(var(--foreground) / 0.32); border-radius: 5px; background: transparent; vertical-align: -3px;
+}
+html[data-look="soft"] :is(.prose-md input[type="checkbox"], .prose-chat input[type="checkbox"], .vc-checkbox):checked { background: hsl(var(--foreground) / 0.88); border-color: transparent; background-clip: border-box; }
+html[data-look="soft"] :is(.prose-md input[type="checkbox"], .prose-chat input[type="checkbox"], .vc-checkbox)::after { left: 4.5px; top: 1px; width: 3.5px; height: 7.5px; border-color: hsl(var(--background)); }

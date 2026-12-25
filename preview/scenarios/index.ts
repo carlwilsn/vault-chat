@@ -428,6 +428,26 @@ export const scenarios: Scenario[] = [
     surfaces: ["desktop", "phone"],
   },
   {
+    id: "desk",
+    title: "Home with three tiles and the chat",
+    group: "Basics",
+    notes: "A working window: the writeup at the left, the README and train.py stacked at the right, a chat docked. For judging a look at real tile sizes.",
+    build: (c) => world(c, { places: true }),
+    activeConversation: "c-spectral",
+    open: [
+      ...deskOpen("projects/bitnet-160m/README.md", "c-spectral"),
+      {
+        run: async ({ vault }) => {
+          const { openAt, SPOTS } = await import(/* @vite-ignore */ "/src/tiles.ts" as string);
+          const { invoke } = await import("@tauri-apps/api/core");
+          for (const [f, spot] of [["notes/spectral-clustering.md", "top-right"], ["projects/bitnet-160m/train.py", "bottom-right"]] as const)
+            openAt({ file: `${vault}/${f}`, text: await invoke<string>("read_text_file", { path: `${vault}/${f}` }) }, SPOTS[spot]);
+        },
+      },
+      { sleep: 400 },
+    ],
+  },
+  {
     id: "light",
     title: "Home in the light theme",
     group: "Basics",
