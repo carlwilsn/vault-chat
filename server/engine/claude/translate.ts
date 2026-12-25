@@ -581,7 +581,8 @@ export class ClaudeTranslator {
 
   /** What this process saw of a task (null: it never saw it start, so it belongs to an earlier process). */
   taskView(id: string): TaskView {
-    return this.views.get(id) ?? null;
+    const v = this.views.get(id);
+    return v ? { ...v, children: [...this.running].filter((x) => this.parents.get(x) === id).length } : null;
   }
 
   /** Ids of workers (not shell commands) still running or waiting, with what each was asked to do. */

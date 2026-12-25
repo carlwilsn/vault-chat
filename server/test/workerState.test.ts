@@ -16,7 +16,8 @@ const call = (id: string, name: string, input: unknown) => ({ type: "tool_use", 
 const result = (id: string) => [{ type: "tool_result", tool_use_id: id, content: "ok" }];
 const lines = (...l: string[]) => l.join("\n") + "\n";
 
-const working = lines(user(0, "do the thing"), asst(5, [call("a", "Read", { file_path: "/x/a.ts" })]), user(6, result("a")), asst(9, [call("b", "Write", { file_path: "/x/out.ts" })]), user(10, result("b")));
+// (Claude Code writes a line per request, except in a forked worker's transcript.)
+const working = lines(user(0, "do the thing"), JSON.stringify({ type: "api-request", timestamp: iso(0) }), asst(5, [call("a", "Read", { file_path: "/x/a.ts" })]), user(6, result("a")), asst(9, [call("b", "Write", { file_path: "/x/out.ts" })]), user(10, result("b")));
 const pendingTool = working + asst(20, [call("c", "Bash", { command: "npm test" })]) + "\n";
 const finished = working + asst(30, [{ type: "text", text: "Done: shipped." }], "end_turn") + "\n";
 
@@ -54,6 +55,18 @@ describe("deriveState", () => {
   it("an interim notice is waiting on background work, never finished", () => {
     expect(deriveState(facts(finished), view("interim"), at(60))).toBe("waiting-background");
     expect(deriveState(facts(finished), view("interim"), at(20 * 60))).toBe("idle");
+  });
+  it("a worker whose own background work still runs is waiting on it, however long that takes; idle once none is left", () => {
+    const t = new ClaudeTranslator();
+    const sys = (m: Record<string, unknown>) => t.step({ type: "system", session_id: "s", uuid: "u", ...m } as any);
+    const tests = { task_id: "b1", task_type: "local_bash", description: "the tests", parent_task_id: "w1" };
+    sys({ subtype: "task_started", task_id: "w1", description: "Fix it", task_type: "local_agent" });
+    sys({ subtype: "task_started", ...tests });
+    sys({ subtype: "background_tasks_changed", tasks: [tests] });
+    sys({ subtype: "task_notification", task_id: "w1", status: "completed", summary: 'Agent "Fix it" is waiting on its own background work' });
+    expect(deriveState(facts(finished), t.taskView("w1"), at(40 * 60))).toBe("waiting-background");
+    sys({ subtype: "background_tasks_changed", tasks: [] });
+    expect(deriveState(facts(finished), t.taskView("w1"), at(40 * 60))).toBe("idle");
   });
   it("interrupted: stopped by a restart with no report", () => expect(deriveState(facts(pendingTool), view("stopped", "worker_restart"), at(60))).toBe("interrupted"));
   it("interrupted: a task this process never saw, quiet and unfinished (its process is gone)", () => {
@@ -148,6 +161,26 @@ describe("stallOf", () => {
     expect(stallOf({ view: v("completed"), children: 0, refused: { at: at(25), why: "Not on a live call" } }, f, at(30) + STALL_MS)).toMatch(/refused.*Not on a live call/);
     // A refusal long before its end is not why it stopped.
     expect(stallOf({ view: v("completed"), children: 0, refused: { at: at(25) - 20 * 60_000, why: "x" } }, f, at(30) + STALL_MS)).toBeNull();
+  });
+  it("a worker that made another call after the refusal went on past it: its end is not a block (12-25: 2 false alarms)", () => {
+    const part = (s: number, id: string, c: unknown) => JSON.stringify({ type: "assistant", timestamp: iso(s), message: { id, role: "assistant", stop_reason: "tool_use", content: [c] } }) + "\n";
+    const end = asst(30, [{ type: "text", text: "Done." }], "end_turn") + "\n";
+    const w = { view: v("completed"), children: 0, refused: { at: at(21), why: "wait in the background" } };
+    const refused = working + part(20, "m1", call("r", "Bash", {})) + user(21, result("r")) + "\n";
+    expect(stallOf(w, facts(refused + part(25, "m2", call("s", "Bash", {})) + user(26, result("s")) + "\n" + end), at(30) + STALL_MS)).toBeNull();
+    // A call of the same reply, written after the refusal came, is not going on.
+    expect(stallOf(w, facts(refused + part(22, "m1", call("s", "Read", {})) + user(23, result("s")) + "\n" + end), at(30) + STALL_MS)).toMatch(/refused/);
+  });
+  it("a forked worker's transcript has no request lines: thinking after a tool's answer is a model call, hung after 5 min (12-25: 9 false alarms)", () => {
+    const launch = asst(0, [call("l", "Agent", { subagent_type: "fork" })]) + "\n" + user(1, result("l")) + "\n";
+    const fork = launch + asst(5, [call("a", "Read", {})]) + "\n" + user(6, result("a")) + "\n";
+    for (const [raw, s] of [[launch, 1], [fork, 6]] as const) {
+      expect(stallOf({ view: v("running"), children: 0 }, facts(raw), at(s) + 4 * 60_000)).toBeNull();
+      expect(stallOf({ view: v("running"), children: 0 }, facts(raw), at(s) + 5 * 60_000)).toMatch(/model call/);
+    }
+    // One that ended its turn to wait, and whose work is over, is still dead after a minute.
+    const ended = facts(fork + asst(30, [{ type: "text", text: "Waiting." }], "end_turn") + "\n");
+    expect(stallOf({ view: v("interim"), children: 0 }, ended, at(30) + STALL_MS)).toMatch(/background work.*ended/);
   });
   it("a running worker: a long tool call is fine up to Bash's own cap, a model call up to 5 min, nothing open is idle at a minute", () => {
     expect(stallOf({ view: v("running"), children: 0 }, facts(pendingTool), at(20) + 9 * 60_000)).toBeNull();

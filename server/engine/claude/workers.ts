@@ -18,7 +18,8 @@ export type TranscriptFacts = {
   /** The newest entry's time (the file's mtime when no entry has one). */
   lastAt: number;
   toolCalls: number;
-  lastTool: { name: string; at: number; brief: string } | null;
+  /** `began`: when the reply that made it began (a reply's calls run while it is still written). */
+  lastTool: { name: string; at: number; brief: string; began: number } | null;
   /** A tool call made and not answered yet. */
   pending: { name: string; at: number; brief: string } | null;
   /** Files it wrote or edited (Write, Edit, NotebookEdit), newest last. */
@@ -27,7 +28,9 @@ export type TranscriptFacts = {
   lastSaid: string;
   /** Its last message is a finished reply: the model stopped (end_turn) with no tool call open. */
   endedClean: boolean;
-  /** A model call is in flight: its newest entry is the request (an api-request line), with no answer after it. */
+  /** A model call is in flight: its newest entry is the request (an api-request line), with no answer after it. A
+   *  forked worker's transcript has no such lines (Claude Code writes none, 12-25): there, what it was last told or
+   *  handed (a message, a tool's answer) is the request. */
   inferring: boolean;
   /** When its newest model call was written: its request, or the summary a compaction made (0: none). Not its answer:
    *  a compaction starts within milliseconds of the last one, too close to tell two processes' stamps apart. */
@@ -37,7 +40,7 @@ export type TranscriptFacts = {
 };
 
 /** What this process saw of the task: its notices, in order; null for a task it never saw start. */
-export type TaskView = { status: "running" | "interim" | "completed" | "failed" | "stopped"; at: number; reason?: string; /** Claude Code said in words that it finished, with nothing of its own running. */ final?: boolean } | null;
+export type TaskView = { status: "running" | "interim" | "completed" | "failed" | "stopped"; at: number; reason?: string; /** Claude Code said in words that it finished, with nothing of its own running. */ final?: boolean; /** Its own background tasks (shells, monitors, agents) live now. */ children?: number } | null;
 
 const clip = (s: string, n: number) => s.replace(/\s+/g, " ").trim().slice(0, n);
 
@@ -51,7 +54,9 @@ function brief(name: string, input: any): string {
 export function transcriptFacts(raw: string, mtimeMs: number): TranscriptFacts {
   const f: TranscriptFacts = { startedAt: 0, lastAt: 0, toolCalls: 0, lastTool: null, pending: null, files: [], lastSaid: "", endedClean: false, inferring: false, calledAt: 0, task: "" };
   const open = new Map<string, { name: string; at: number; brief: string }>();
+  let reply = { id: "", began: 0 };
   let last: "model" | "tool" | "other" = "other";
+  let requests = false, answers = false, asked = false; // request lines seen; answers seen; the newest entry is one the model answers
   for (const line of raw.split("\n")) {
     if (!line) continue;
     let e: any;
@@ -66,16 +71,19 @@ export function transcriptFacts(raw: string, mtimeMs: number): TranscriptFacts {
       if (at > f.lastAt) f.lastAt = at;
     }
     const content = Array.isArray(e?.message?.content) ? e.message.content : [];
-    if (e?.type === "api-request") f.inferring = true;
-    else if (e?.type === "assistant" || e?.type === "user") f.inferring = false;
+    if (e?.type === "api-request") f.inferring = requests = true;
+    else if (e?.type === "assistant" || e?.type === "user") (f.inferring = false), (asked = e.type === "user");
+    if (e?.type === "assistant") answers = true;
     if (at > f.calledAt && (e?.type === "api-request" || e?.subtype === "compact_boundary")) f.calledAt = at;
     if (e?.type === "assistant") {
       let called = false;
+      const id = String(e.message?.id ?? "");
+      if (!id || id !== reply.id) reply = { id, began: at };
       for (const b of content) {
         if (b?.type === "tool_use") {
           called = true;
           f.toolCalls += 1;
-          const t = { name: String(b.name ?? ""), at, brief: brief(String(b.name ?? ""), b.input) };
+          const t = { name: String(b.name ?? ""), at, brief: brief(String(b.name ?? ""), b.input), began: reply.began };
           f.lastTool = t;
           open.set(String(b.id ?? ""), t);
           const p = b.input?.file_path ?? b.input?.notebook_path;
@@ -100,6 +108,7 @@ export function transcriptFacts(raw: string, mtimeMs: number): TranscriptFacts {
   if (mtimeMs > f.lastAt) f.lastAt = mtimeMs;
   f.pending = [...open.values()].pop() ?? null;
   f.endedClean = last === "model" && !f.pending;
+  if (answers && !requests) f.inferring = asked && !f.pending;
   return f;
 }
 
@@ -112,7 +121,7 @@ export function transcriptFacts(raw: string, mtimeMs: number): TranscriptFacts {
  */
 export function deriveState(f: TranscriptFacts, task: TaskView, now: number, idleMs = IDLE_MS): WorkerState {
   if (task?.status === "failed") return "failed";
-  if (task?.status === "interim") return now - f.lastAt >= idleMs ? "idle" : "waiting-background";
+  if (task?.status === "interim") return !task.children && now - f.lastAt >= idleMs ? "idle" : "waiting-background";
   if (f.endedClean || task?.status === "completed") return "finished";
   if (task?.status === "stopped") return task.reason === "worker_restart" ? "interrupted" : "stopped";
   const quiet = now - f.lastAt;
@@ -142,7 +151,8 @@ export function modelCallOpen(f: TranscriptFacts, compacting?: number): boolean 
  * notice, how many of its own background tasks are live, a call vault-chat refused it) and its transcript:
  *  - it stopped to wait on its own background work (an interim notice), that work has ended, and it did not go on;
  *  - it stopped after vault-chat refused one of its calls (11-26, tilecomposer: blocked by the live-call hook, it
- *    stopped with "I didn't finish this" and sat 82 min);
+ *    stopped with "I didn't finish this" and sat 82 min). One that made another call after the refusal went on past
+ *    it (99 of the 102 turns that ended within 5 min of one, to 12-25): its end is its own;
  *  - it is at work, but nothing has moved: no tool call and no model call open for a minute, a tool call open past
  *    Bash's own 10-minute cap, or one model call open for 5 minutes.
  */
@@ -159,7 +169,7 @@ export function stallOf(
   if (st === "failed" || st === "stopped") return null;
   if (st === "completed") {
     // Its final report went to the chat; only a stop right after a refusal is a block the chat may not see as one.
-    if (!w.refused || w.refused.at < f.lastAt - 5 * 60_000 || busy) return null;
+    if (!w.refused || (f.lastTool?.began ?? 0) > w.refused.at || w.refused.at < f.lastAt - 5 * 60_000 || busy) return null;
     return `stopped after vault-chat refused one of its calls (${w.refused.why.replace(/\s+/g, " ").slice(0, 200)}), so it is likely blocked, not done`;
   }
   if (st === "interim" && !busy) {
