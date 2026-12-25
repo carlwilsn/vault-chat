@@ -168,3 +168,35 @@ it("a ship with no ask says which step failed, and a sample that did not change 
   b.ship("said", 400, 460);
   expect(b.numbers(kept).stale).toBeNull();
 });
+
+it("held behind the chat's other workers is not idle, a forked worker without request lines has its inference, and the clock counts once", () => {
+  const b = box();
+  b.chat("-v", "chat-1", [
+    carl(0, "two things"),
+    ...reply(0, 10, ["fork", "Agent", { prompt: "the first" }], ["side", "Agent", { prompt: "other" }]),
+    result(10, "fork"),
+    result(10, "side"),
+    ...reply(10, 12), // the chat's turn is over
+  ]);
+  const chunks = (from: number, to: number, ...calls: Parameters<typeof reply>[2][]) => reply(from, to, ...calls).slice(1);
+  b.worker("-v", "chat-1", "w1", "fork", [
+    note(12, "the first"),
+    ...chunks(12, 40, ["a", "Bash", bash("git worktree add -b agent/one /w/wt-one main")]),
+    result(45, "a"),
+    ...chunks(45, 60), // done, but nobody ships it
+    note(1000, "Ship it", "coordinator"),
+    ...chunks(1000, 1010, ["b", "Bash", bash('bin/submit /w/wt-one one "One"')]),
+    submitted(1011, "b", "one"),
+  ]);
+  // The chat's other worker is at something else, and is done at 700.
+  b.worker("-v", "chat-1", "w2", "side", [note(12, "other"), ...reply(12, 20, ["x", "Bash", bash("long job")]), result(690, "x"), ...reply(690, 700)]);
+  b.log(1011, "systemd[1]: Starting Run simple-ship for queued vault-chat ship requests...");
+  b.log(1101, "systemd[1]: Finished Run simple-ship for queued vault-chat ship requests.");
+  b.ship("one", 1100, 1100);
+  const n = b.numbers();
+  expect(seconds(row(n, "one"))).toEqual({ inference: 63, dispatch: 2, tools: 6, held: 640, idle: 300, gate: 89 });
+  expect(n.blue.actual.span_min).toBe(18.3);
+  expect(n.blue.split.held).toMatchObject({ total_min: 10.7, actual_min: 10.7 });
+  // As counted before: the fork's responses had no start, and held was idle.
+  expect(n.blue.old_definitions).toEqual({ total_pct: 1.1, idle_and_held_pct: 85.5 });
+});

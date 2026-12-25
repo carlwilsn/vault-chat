@@ -19,7 +19,8 @@ THE SPLIT. Every second of ask -> ready is in exactly one part, the first that h
   tools       a command of this ship runs, in the foreground or the background, and the model waits
   dispatch    before the work's first response, and from a worker's launch to its first request
   other_work  the agent that holds the ship is on something else
-  idle        its turn is over, or silent for over 3 minutes, and nothing runs (how much of it his next message ended
+  held        nobody works on the ship, and its chat or another of its workers is at something: it is behind that work
+  idle        its turn is over, or silent for over 3 minutes, and nothing in the chat runs (how much of it his next message ended
               is kept beside it: it may have waited for him, or lain forgotten; the transcript does not say)
   unattributed  the rest
 "Its" work: a call naming the ship's branch, worktree or name takes the transcript's focus; it stays until a call names
@@ -28,7 +29,7 @@ another's, or a message about something else comes in.
 import bisect, glob, json, os, re, subprocess
 from datetime import datetime
 
-PARTS = ["inference", "tools", "dispatch", "queue", "gate", "landing", "idle", "carl", "other_work", "unattributed"]
+PARTS = ["inference", "tools", "dispatch", "queue", "gate", "landing", "held", "idle", "carl", "other_work", "unattributed"]
 SILENT = 180  # an open turn with no request and no command for longer is a dead one, not overhead
 
 CARL = re.compile(r"^\[Carl, on [^\]\n]+\]", re.M)
@@ -124,6 +125,21 @@ class Transcript:
                 a = j["attachment"]
                 self.message(t, text_of(a.get("prompt")), a.get("origin"), ts(a["timestamp"]) if isinstance(a.get("timestamp"), str) else t)
         self.events.sort(key=lambda e: e[0])
+        self.no_requests = not any(k == "req" for _, k, _ in self.events)
+        if self.no_requests: self.add_requests()
+
+    def add_requests(self):
+        """A forked worker's transcript has no api-request lines (since 12-25 13:30): each response's request is put where
+        the transcript last moved before it. Where both are written they are 0.02 s apart (median of 6142, p95 0.26 s), and
+        inference counted this way came out 6% higher over 82 transcripts (median one 1%)."""
+        out, seen, last = [], set(), None
+        for e in self.events:
+            if e[1] == "asst" and e[2][0] not in seen:
+                seen.add(e[2][0])
+                if last is not None: out.append((last, "req", "placed"))
+            out.append(e)
+            if e[1] in ("res", "msg", "asst"): last = e[0]
+        self.events = out
 
     def call(self, t, x, msg):
         i = x.get("input") or {}
@@ -189,7 +205,7 @@ class Book:
     """Every transcript, the submits in them, and which names go together (a branch, its worktree, its ship)."""
     def __init__(self, transcripts, worktrees=None):
         self.all = transcripts
-        self.by_name, self.workers, self.read = {}, {}, {}
+        self.by_name, self.workers, self.read, self.at_work = {}, {}, {}, {}
         self.worktrees = {b: set(w) for b, w in (worktrees or {}).items()}  # branch -> folder names
         self.odd = set()  # worktree folders not called wt-…
         for tr in transcripts.values():
@@ -201,6 +217,13 @@ class Book:
                     self.worktrees.setdefault(branch, set()).add(folder)
         known = sorted(set(self.by_name) | self.odd, key=len, reverse=True)
         self.known = re.compile(r"(?<![\w-])(" + "|".join(map(re.escape, known)) + r")(?![\w-])") if known else None
+
+    def busy(self, tr):
+        """When a transcript had a turn open or a command running, whatever for."""
+        if tr.key not in self.at_work:
+            nothing = {"root": None, "ask": {"t": None}, "instruction": None, "lane": [], "names": set()}
+            self.at_work[tr.key] = merge(iv for ivs in activity(tr, nothing, self).values() for iv in ivs)
+        return self.at_work[tr.key]
 
     def named(self, text):
         """Every branch, worktree and ship a text names."""
@@ -251,11 +274,11 @@ class Book:
 
 # ---------------------------------------------------------------- the split
 
-def responses(tr):
-    """[start, end] per API response: its request to its last chunk."""
+def responses(tr, placed=True):
+    """[start, end] per API response: its request to its last chunk. placed=False: only requests the transcript wrote."""
     out, req = {}, None
     for t, kind, d in tr.events:
-        if kind == "req": req = t
+        if kind == "req": req = t if placed or d != "placed" else req
         elif kind == "asst" and d[0]: out[d[0]] = [out[d[0]][0] if d[0] in out else req if req is not None else t, t]
     return list(out.values())
 
@@ -360,6 +383,11 @@ def split(m, ready, accepted, gates, landing, book, trace=None):
         if c and first: waits.append([c["t"], first])
     take("dispatch", waits)
     take("other_work", acts[m["submitter"].key]["other"])
+    # Nobody has a turn open for it, but the chat's other workers go on (a command running, a turn open, on anything).
+    family = [m["root"]] + book.workers.get(m["root"].key, [])
+    rest, _ = cut(left, [[ask, ready]])
+    _, shut = cut(rest, every("open"))
+    take("held", cut(shut, [iv for x in family for iv in book.busy(x)])[0])
     # Nobody has a turn open.
     _, shut = cut(left, every("open"))
     said = [x["t"] for x in m["root"].messages if x["kind"] == "carl"]

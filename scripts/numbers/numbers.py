@@ -13,6 +13,8 @@
                  [ask, ready], in the transcript that submitted the ship and its chat, whatever else that chat did.
                  Reported as a total share (sum / sum) and the median ask's. A share alone can be gamed by a slow
                  model: read the minutes beside it.
+  actual         the clock over all those ships, overlaps counted once; old_definitions: the figures as counted before
+                 "held" and the forked workers' requests, side by side.
   split          the same [ask, ready] in parts that never overlap and always add up (ships.py). Its inference is
                  narrower than the blue share's: only this ship's work, and not while the gate already runs.
   tokens per ask median total tokens (in + out + cache read + cache write) per ask of Carl's: scoreboard.py (report 24).
@@ -65,7 +67,7 @@ def readies(ships, lo, hi, to):
 
 def blue(found, book, accepted, gates=(), landings=None):
     """The blue share, the coverage and (with landings) the split over the ships found."""
-    rows, skipped = [], []
+    rows, skipped, actual, spans = [], [], {}, []
     for name, x in sorted(found.items(), key=lambda kv: kv[1]["ready"]):
         m = book.match(name, x["ready"], accepted)
         if "skip" in m: skipped.append({"ship": name, "skip": m["skip"]}); continue
@@ -73,8 +75,13 @@ def blue(found, book, accepted, gates=(), landings=None):
         if ready <= ask: skipped.append({"ship": name, "skip": "ready before its ask"}); continue
         inf = S.length(S.cut([[ask, ready]], S.responses(m["submitter"]) + S.responses(m["root"]))[0])
         row = {"ship": name, "ask": round(ask, 3), "ready": ready, "via": m["via"], "chat": m["root"].key[:8], "span_min": round((ready - ask) / 60, 1), "inference_min": round(inf / 60, 1), "blue_pct": round(100 * inf / (ready - ask), 1)}
+        old = S.length(S.cut([[ask, ready]], S.responses(m["submitter"], False) + S.responses(m["root"], False))[0])
+        row["inference_written_min"] = round(old / 60, 1)
         if landings:
-            s = S.split(m, ready, x["accepted"], gates, landings.of(x["sha"], x["parts"], x["accepted"]) if x["sha"] else {}, book)
+            trace = []
+            s = S.split(m, ready, x["accepted"], gates, landings.of(x["sha"], x["parts"], x["accepted"]) if x["sha"] else {}, book, trace)
+            for k, ivs in trace: actual.setdefault(k, []).extend(ivs)
+            spans.append([ask, ready])
             row.update({"parts_min": {k: round(v / 60, 2) for k, v in s["parts"].items()}, "submits": s["submits"], "gate_runs": s["runs"], "behind_gate_min": round(s["behind_gate"] / 60, 1), "idle_until_his_message_min": round(s["until_him"] / 60, 1)})
         rows.append(row)
     med = lambda v: round(statistics.median(v), 1) if v else None
@@ -94,7 +101,14 @@ def blue(found, book, accepted, gates=(), landings=None):
         total = sum(sums.values())
         # Ask -> all of it is his to take: the ready time without the parts that were Carl's.
         out["median_less_carl_min"] = med([r["span_min"] - r["parts_min"]["carl"] for r in rows])
-        out["split"] = {k: {"median_min": med([r["parts_min"][k] for r in rows]), "total_min": round(sums[k], 1), "share_pct": round(100 * sums[k] / total, 1)} for k in sorted(S.PARTS, key=lambda k: -sums[k])}
+        out["split"] = {k: {"median_min": med([r["parts_min"][k] for r in rows]), "total_min": round(sums[k], 1), "share_pct": round(100 * sums[k] / total, 1), "actual_min": round(S.length(actual.get(k, [])) / 60, 1)} for k in sorted(S.PARTS, key=lambda k: -sums[k])}
+        # Ships that ran together each count the same hours above; here the clock counts once (a minute can still be in two
+        # parts, for two ships).
+        clock = S.length(spans)
+        out["actual"] = {"span_min": round(clock / 60, 1), "inference_pct": round(100 * S.length(actual.get("inference", [])) / clock, 1)}
+        # The same ships as they were counted before 12-25 15:30: "held" was in idle (or unattributed), and a forked
+        # worker's responses began at their first chunk. A change between these and the figures above is a label, not a speedup.
+        out["old_definitions"] = {"total_pct": round(100 * sum(r["inference_written_min"] for r in rows) / span, 1), "idle_and_held_pct": round(100 * (sums["idle"] + sums["held"]) / total, 1)}
     return {**out, "per_ship": rows}
 
 def stale(now, previous):
@@ -159,12 +173,14 @@ def main():
     out["stale"] = stale(out, previous)
     b, ba, f = out["blue"], out["blue_to_accepted"], out["failed_ships"] or {}
     c, top = b["coverage"], [f"{k} {v['share_pct']}%" for k, v in list((b.get("split") or {}).items())[:4]]
+    old = b.get("old_definitions")
+    before = f" (counted as before 12-25: blue {old['total_pct']}%, idle with held {old['idle_and_held_pct']}%)" if old else ""
     sp = out["log_span"] or {}
     over = f" (median of {out['asks']} asks, {sp['from'][5:16]} to {sp['to'][5:16]}, {sp['days']} days)" if sp else ""
     short = f"SHORT LOG (tokens/ask and limit cover {sp['days']} days: the turns log begins inside the window): " if sp.get("short") else ""
     out["line"] = (short + (f"STALE SAMPLE ({out['stale']['why']}): " if out["stale"] else "")
                    + f"{c['matched']}/{c['total']} landed ships tied to an ask; blue {b['total_pct']}% of ask->landed (median {b['median_pct']}%); "
-                   f"median minutes: ready {b['median_ready_min']} (less his own part {b.get('median_less_carl_min')}), inference {b['median_inference_min']}, the rest {b['median_overhead_min']}; most time: {', '.join(top) or None}; "
+                   f"median minutes: ready {b['median_ready_min']} (less his own part {b.get('median_less_carl_min')}), inference {b['median_inference_min']}, the rest {b['median_overhead_min']}; most time: {', '.join(top) or None}{before}; "
                    f"to accepted {ba['total_pct']}% over {ba['ships']}/{ba['coverage']['total']} (median {ba['median_pct']}%); "
                    f"tokens/ask {out['tokens_per_ask_median']}{over}; limit {out['limit_hours']} h; failed ships {f.get('failed')}/{f.get('runs')}")
     if a.json:
