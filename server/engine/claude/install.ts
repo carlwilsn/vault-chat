@@ -14,7 +14,8 @@
 // On the box the pinned binary can be dropped at <stateDir>/claude/cli/claude
 // and is preferred over whatever `claude` is on PATH — which is the last
 // resort, and whose version may not match the SDK's.
-import { chmodSync, existsSync, mkdirSync, openSync, readSync, closeSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, openSync, readSync, closeSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
@@ -113,8 +114,12 @@ export function wrapper(dir: string, name: string, argv: string[]): string {
   const path = join(dir, name);
   // `exec` so signals and the exit code are the CLI's own, and the host's job
   // control still sees one process where it expects one.
-  writeFileSync(path, `#!/bin/sh\nexec ${argv.map((a) => JSON.stringify(a)).join(" ")} "$@"\n`, { mode: 0o755 });
-  chmodSync(path, 0o755);
+  // Written beside it and swapped in: another server (a hand-over) or test may be running the old one right now, and
+  // writing into a running program fails (ETXTBSY) or gives it half a file.
+  const next = `${path}.${process.pid}.${randomUUID().slice(0, 8)}`;
+  writeFileSync(next, `#!/bin/sh\nexec ${argv.map((a) => JSON.stringify(a)).join(" ")} "$@"\n`, { mode: 0o755 });
+  chmodSync(next, 0o755);
+  renameSync(next, path);
   return path;
 }
 
