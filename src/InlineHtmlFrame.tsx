@@ -369,7 +369,7 @@ export const InlineHtmlFrame = memo(function InlineHtmlFrame({ src, alt, sizeHin
       {newest ? (
         <LiveInlineHtml src={src} alt={alt} sizeHint={sizeHint} {...choices} />
       ) : (
-        <button data-offer="app/chat-rows.scrollTo" type="button" onClick={() => newestEmbed(file)?.scrollIntoView({ block: "center", behavior: "smooth" })} className="flex items-center gap-1.5 my-2 px-2 py-1 rounded-md border border-border/60 bg-muted/40 text-[11.5px] text-muted-foreground hover:text-foreground max-w-full" data-el="chat-html-older" title="A newer copy of this page is further down: that one is live">
+        <button data-offer="app/chat-rows.scrollTo" type="button" onClick={() => ref.current && newestEmbed(file, ref.current)?.scrollIntoView({ block: "center", behavior: "smooth" })} className="flex items-center gap-1.5 my-2 px-2 py-1 rounded-md border border-border/60 bg-muted/40 text-[11.5px] text-muted-foreground hover:text-foreground max-w-full" data-el="chat-html-older" title="A newer copy of this page is further down: that one is live">
           <PanelRight className="h-3 w-3 shrink-0" /> <span className="truncate">{alt || name} · older version, go to the latest</span>
         </button>
       )}
