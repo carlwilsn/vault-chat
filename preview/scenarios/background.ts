@@ -1,10 +1,8 @@
 // Long work in the background, as Claude Code's background tasks (Carl, 2026-10-26: "I both could not speak to
 // the agent and didn't see it running"). Box mode, Main. Carl asks for a guided physics animation; the agent says
-// one line, hands it to a background Agent and its turn ENDS. A chip above the composer shows the task moving — its latest
-// step from the worker's own pi events, steps done, the time, a pulse. Carl asks for something else meanwhile and
-// is answered at once. He opens the chip: the task's row with Stop and Steer. The task ends: its row in the thread
-// ("Background task finished · …") and the agent tells him the result in its own words; the chip folds under the
-// reply that started it ("1 background task done").
+// one line, hands it to a background Agent and its turn ENDS. Carl asks for something else meanwhile and is answered
+// at once. Nothing on screen says what runs (Carl, 2026-12-25). The task ends, and the agent tells him the result in
+// its own words.
 import type { BoxStep } from "../runtime/backend/host";
 import type { Scenario, Step } from "./types";
 import * as P3 from "./phase3";
@@ -20,7 +18,7 @@ const task = (patch: Record<string, unknown>, id = "w-physics") => (b: Box) => {
   const all = (b.picture("main")?.meta.subagents ?? []) as Record<string, unknown>[];
   b.emit("main", { type: "meta", patch: { subagents: all.map((x) => (x.threadId === id ? { ...x, ...patch, activityAt: Date.now() } : x)) } });
 };
-/** A dev server the agent started earlier (StartJob): it rightly runs for hours, shown in the same one line. */
+/** A dev server the agent started earlier (StartJob): it rightly runs for hours. */
 const devServer = { threadId: "dev-1", kind: "job", title: "dev server", task: "npm run dev", state: "running", status: "running", background: true, activity: "ready on http://localhost:5173" };
 
 const steps: BoxStep[] = [
@@ -55,7 +53,7 @@ const steps: BoxStep[] = [
       b.endTurn("main");
     },
   },
-  // 8. The dev server is stopped: nothing runs, and the chip is gone.
+  // 8. The dev server is stopped: nothing runs.
   { log: task({ state: "stopped", status: "stopped", endedAt: Date.now(), activity: "stopped" }, "dev-1") },
 ];
 
@@ -64,11 +62,11 @@ const next: Step = { run: () => (window as any).__preview?.boxNext?.() };
 export const backgroundScenarios: Scenario[] = [
   {
     id: "bg-tasks",
-    title: "Long work runs in the background — talk to it meanwhile, watch it move",
+    title: "Long work runs in the background — talk to it meanwhile",
     group: "Chat · while it works",
     clock: "2026-10-26T00:25:00",
     notes:
-      "Box mode, Main. A dev server the agent started earlier runs. The agent hands a long job to a background Agent and its turn ends at once. One compact line above the composer shows the running tasks (the newest one's latest step, its time, a pulse); a click opens the list (Stop, Steer), a second click, Esc or a click elsewhere folds it. Carl asks something else and is answered at once. When the job ends it leaves the screen: the agent's own message carries the result (a failed task would be one quiet line). The dev server stays in the one line; once it stops, the line is gone.",
+      "Box mode, Main. A dev server the agent started earlier runs. The agent hands a long job to a background Agent and its turn ends at once; Carl keeps talking. No chip or pill says what runs, in the chat or the title bar. When the job ends the agent says so in its own words.",
     build: P3.build,
     host: () => ({
       sync: {
@@ -91,7 +89,6 @@ export const backgroundScenarios: Scenario[] = [
       { key: "Enter", target: COMPOSER },
       { sleep: 1200 },
       next,
-      { wait: "[data-el='tasks-chip']", timeout: 5000 },
       { sleep: 2200 },
       next,
       { sleep: 2200 },
@@ -102,8 +99,6 @@ export const backgroundScenarios: Scenario[] = [
       { sleep: 1200 },
       next,
       { sleep: 1800 },
-      { click: "[data-el='tasks-chip']" },
-      { sleep: 1500 },
       next,
       { sleep: 2200 },
       next,

@@ -339,7 +339,7 @@ const second = (o: Opts, choice: string) => o[choice] !== undefined && o[choice]
  *  what the stage shows on the scenario's options; `show` steps are for the
  *  narrated play only (the check never runs them). */
 function beatsA(o: Opts): Beat[][] {
-  const sa = second(o, "subagents"), co = second(o, "cost"), td = second(o, "todos"), vd = second(o, "verdict");
+  const co = second(o, "cost"), td = second(o, "todos"), vd = second(o, "verdict");
   return [
     // 0: open the conversation (the roll-over divider is at its top)
     [
@@ -366,13 +366,7 @@ function beatsA(o: Opts): Beat[][] {
         spot: td ? "[data-el='todos-pinned']" : "[data-el='todos'], [data-el='todos-done']",
         steps: [],
       },
-      {
-        title: "Two helper agents start in parallel",
-        text: sa ? "One subagent call starts two helpers — a compact strip above the composer, one chip each with its state." : "One subagent call starts two helpers — one card under the reply, a row each with its state.",
-        spot: "[data-el='subagents']",
-        steps: next(1),
-      },
-      { title: "One helper finishes", text: co ? "Its row turns done with what it cost ($0.09) and a one-line summary; the other is still reading." : "Its row turns done with a one-line summary; the other is still reading.", spot: "[data-el='subagent'][data-state='completed']", steps: next(1) },
+      { title: "Two helper agents work in parallel", text: "One subagent call starts two helpers; the chat goes on.", steps: next(2) },
     ],
     // 2: the reply streams whole (past 6,000 characters)
     [{ title: "The reply streams in", text: "The answer arrives live — over 6,000 characters with a table, code and math — while the plan moves to 2 of 4.", spot: "[data-el='stream']", steps: next(1, 1200) }],
@@ -552,7 +546,7 @@ function phoneDbC(db: any, now: number, ls: Record<string, string> = {}): void {
  *  box (one __vcPhoneNext() per box step), the way a checker
  *  plays it. Plain data — the phone page gets it as JSON. */
 function beatsC(o: Opts): Beat<PhoneStep>[] {
-  const sa = second(o, "subagents"), co = second(o, "cost"), td = second(o, "todos"), vd = second(o, "verdict");
+  const co = second(o, "cost"), td = second(o, "todos"), vd = second(o, "verdict");
   return [
     { title: "The same chat, on the phone", text: "The box conversation from the laptop, on the phone: every piece the laptop shows, sized for a thumb.", steps: [] },
     { title: "The conversation rolled over", text: "It continued in a fresh session — the “Earlier conversation summarized” line opens the recap.", spot: "[data-el='divider']", steps: [], show: [{ tap: "[data-el='divider'] .xh" }, { sleep: 500 }] },
@@ -563,8 +557,7 @@ function beatsC(o: Opts): Beat<PhoneStep>[] {
       spot: "[data-el='todos'], [data-el='todos-done']",
       steps: [{ next: 1 }],
     },
-    { title: "Two helper agents start in parallel", text: sa ? "Two helpers from one call — a compact strip above the composer, one chip each." : "Two helpers from one call — one card in the thread, a row each with its state.", spot: "[data-el='subagents']", steps: [{ next: 1 }] },
-    { title: "One helper finishes", text: co ? "Its row turns done with its cost ($0.09) and a one-line summary; the other is still reading." : "Its row turns done with a one-line summary; the other is still reading.", spot: "[data-el='subagent'][data-state='completed']", steps: [{ next: 1 }] },
+    { title: "Two helper agents work in parallel", text: "Two helpers from one call; the chat goes on.", steps: [{ next: 1 }, { next: 1 }] },
     { title: "The reply streams in", text: "Over 6,000 characters arrive live — a table, code, and math typeset as it streams.", spot: ".amsg.stream", steps: [{ next: 1 }] },
     { title: "The reply lands", text: "The plan reads 4/4. The reasoning is a collapsed “Thought” line on the reply — tap to read; the tool calls fold into “5 steps”.", spot: "[data-el='thinking']", steps: [{ next: 1 }] },
     ...(co ? [{ title: "What it cost", text: "Cost shows only as the conversation's total, in the header.", spot: "[data-el='total-cost']", steps: [] }] : []),
@@ -587,19 +580,17 @@ function beatsC(o: Opts): Beat<PhoneStep>[] {
 // ---- the scenarios ------------------------------------------------------------------
 
 const CHOICE_OPTIONS: Record<string, [string, string]> = {
-  subagents: ["inline", "strip"],
   cost: ["none", "total"],
   todos: ["inline", "pinned"],
   verdict: ["thread", "ongoing"],
 };
 const CHOICE_TEXT: Record<string, Record<string, string>> = {
-  subagents: { inline: "a card under the reply that spawned them", strip: "a compact strip above the composer" },
   cost: { none: "no cost in the chat at all (the default — Carl: \"I just don't need cost\")", total: "only the conversation's total, at the top right" },
   todos: { inline: "the plan card in the thread", pinned: "the plan pinned above the composer" },
   verdict: { thread: "a quiet line at the end of the thread", ongoing: "in the ongoing line above the composer" },
 };
 /** Where each choice is best seen: the stage the scenario stops after. */
-const CHOICE_STAGE: Record<string, number> = { subagents: 1, cost: 6, todos: 1, verdict: 6 };
+const CHOICE_STAGE: Record<string, number> = { cost: 6, todos: 1, verdict: 6 };
 
 const lsFor = (opts: Record<string, string>) => Object.fromEntries(Object.entries(opts).map(([k, v]) => [`vc_ui_${k}`, v]));
 const DEFAULTS = Object.fromEntries(Object.entries(CHOICE_OPTIONS).map(([k, [a1]]) => [k, a1]));

@@ -3,8 +3,6 @@
 // first option is the default. Read once per page load. Thinking is settled:
 // a collapsed quiet "Thought" line on the reply (Carl: no brain toggle).
 //
-//   subagents  "inline"  a card per spawn in the thread, under its reply
-//              "strip"   a compact strip above the composer
 //   cost       "none"    no cost in the chat at all (Carl: "I just don't need cost") —
 //                        the ledger, the Cost tool and Settings keep it
 //              "total"   only the conversation's total, at the top
@@ -15,7 +13,6 @@
 //              "ongoing" in the ongoing line above the composer
 
 export const UI_CHOICES = {
-  subagents: { key: "vc_ui_subagents", options: ["inline", "strip"] },
   cost: { key: "vc_ui_cost", options: ["none", "total", "reply"] },
   todos: { key: "vc_ui_todos", options: ["inline", "pinned"] },
   verdict: { key: "vc_ui_verdict", options: ["thread", "ongoing"] },

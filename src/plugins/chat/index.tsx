@@ -104,7 +104,7 @@ export function chatOffers() {
         read: () => paneScroll()?.state() ?? null,
       },
       tasks: {
-        description: "The background tasks running for the open chat, as the strip above the composer shows them: id, name, activity (its latest step), elapsedMs.",
+        description: "The background tasks running for the open chat: id, name, activity (its latest step), elapsedMs.",
         read: () => {
           const now = Date.now();
           return running().map((t) => ({ id: t.threadId, name: taskName(t), activity: taskActivity(t), elapsedMs: taskElapsed(t, now) }));
@@ -185,7 +185,7 @@ export function chatOffers() {
         },
       },
       openTask: {
-        description: "Open a running background task's own chat (as clicking it in the strip).",
+        description: "Open a running background task's own chat.",
         args: TASK,
         run: (a: Record<string, unknown>) => {
           const t = runningTask(a.id);
@@ -194,12 +194,12 @@ export function chatOffers() {
         },
       },
       stopTask: {
-        description: "Stop a running background task (the strip's Stop).",
+        description: "Stop a running background task.",
         args: TASK,
         run: (a: Record<string, unknown>) => control(a.id, "stop"),
       },
       steerTask: {
-        description: "Send a running background task a message (the strip's Steer).",
+        description: "Send a running background task a message.",
         args: { type: "object", properties: { id: { type: "string", description: "The task's id (tasks: id)." }, text: { type: "string" } }, required: ["id", "text"], additionalProperties: false },
         run: (a: Record<string, unknown>) => control(a.id, "steer", String(a.text ?? "")),
       },

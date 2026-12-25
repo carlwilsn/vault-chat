@@ -2,23 +2,22 @@
 // around the rows, moved here from src/ChatPane.tsx unchanged. While the box starts or there is no box, a screen that
 // says so (no box: a way to Settings → Box); otherwise the header slot, the messages (only the newest CHAT_WINDOW drawn;
 // older ones join as Carl scrolls up or the agent asks), "new messages" when he has scrolled away mid-reply, the live
-// tail, and above the composer the background-task strip, the plan, the ongoing-work line and the composer slot.
+// tail, and above the composer the plan, the ongoing-work line and the composer slot.
 // The rows themselves are app/chat-rows' renderers; the composer is app/composer; the header is this plugin's own.
 //
 // src/ChatPane.tsx mounts it (./index.tsx `transcript`) through the plugin host; while the records are not known yet, or the plugin is off, this same component is
 // drawn in the app's own tree. Speed: it reads the store per field, and the history is a memoized list, so a keystroke
 // in the composer (its own root) or a streaming reply never re-walks the history.
-import { useShallow } from "zustand/react/shallow";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { planCards, currentPlan, type PlanCard } from "../../planPlace";
 import { isCompactionDivider } from "../../chatContext";
 import { useStore, type ChatMessage, type LiveTool } from "../../store";
 import { Button } from "../../ui";
-import { BOX_UNREACHABLE, NO_BOX, STARTING, boxRetry, boxSubagent } from "../../boxChat";
-import { Subagents, VerdictLine, subagentsOfMessage, type SubagentRec } from "../../chatExtras";
+import { BOX_UNREACHABLE, NO_BOX, STARTING, boxRetry } from "../../boxChat";
+import { VerdictLine } from "../../chatExtras";
 import { uiChoice } from "../../uiChoices";
-import { taskState } from "../../backgroundTasks";
+import { taskState, type TaskRec } from "../../backgroundTasks";
 import { OngoingLine } from "../../OngoingLine";
 import { useChatGate } from "../../chatGate";
 import { ComposerSlot } from "../../ComposerPanel";
@@ -38,7 +37,7 @@ import { RowChat } from "../../rowOpen";
 import { gateReply, useDrawn } from "../../voiceGate";
 import { captionReply } from "../../voiceCaptions";
 
-const NO_SUBAGENTS: SubagentRec[] = [];
+const NO_SUBAGENTS: TaskRec[] = [];
 const NO_LIVE_TOOLS: LiveTool[] = [];
 const isDivider = isCompactionDivider as (m: unknown) => boolean;
 
@@ -59,7 +58,7 @@ export function openBoxSettings() {
 }
 
 /** The chat pane's transcript and what sits with it (the box starting / no-box screens, the header slot, the window of
- *  messages, jump-to-latest, the background-task strip, the plan, the ongoing-work line, the composer slot). */
+ *  messages, jump-to-latest, the plan, the ongoing-work line, the composer slot). */
 export function Transcript() {
   // Per-field selectors so the pane only re-renders when the field it
   // actually reads changes. Destructuring the whole store was causing
@@ -87,7 +86,6 @@ export function Transcript() {
   // Hooks must live above the early returns below (the box starting, no box): React's
   // Rules of Hooks require the same hook-call order on every render.
   const conversations = useStore((s) => s.conversations);
-  const openableThreadIds = useStore(useShallow((s) => s.conversations.map((c) => c.id)));
   const activeConversationId = useScopedStore((s) => s.activeConversationId);
   const activeConv = conversations.find((c) => c.id === activeConversationId);
   // A page reading the reply aloud: its blocks show here no earlier than the page draws them (src/voiceGate.ts).
@@ -104,9 +102,6 @@ export function Transcript() {
   // What the thread shows beside the text (chatExtras.tsx; uiChoices.ts picks
   // where each goes while Carl decides). Stable props, so the bubbles' memo
   // holds while a reply streams.
-  // Background tasks (backgroundTasks.ts), as Claude Code shows them: while any runs, one compact chip above the
-  // composer; it opens only on a click. A finished task leaves the screen (Carl: "when the tasks are done, I don't
-  // think I care to see them"): the agent's reply carries the result; a failed one is one quiet line in the thread.
   const subagents = activeConv?.subagents ?? NO_SUBAGENTS;
   const parentConv = conversations.find((c) => c.subagents?.some((s) => s.kind !== "job" && s.threadId === activeConversationId));
   // A worker (or Back to the parent) opens where this view is: the docked panel switches to it, a chat tile shows it.
@@ -114,19 +109,9 @@ export function Transcript() {
     if (scopeRef.current && openChatInTileOf(scopeRef.current, id)) return;
     useStore.getState().selectConversation(id);
   }, []);
-  // Worker progress must not invalidate historical bubbles with no worker links.
-  // Keep live worker rows current; share the existing empty-list sentinel elsewhere.
-  const messageSubagents = useMemo(() => messages.map((m) => {
-    const spawns = subagentsOfMessage(m, subagents);
-    return spawns.length ? spawns : NO_SUBAGENTS;
-  }), [messages, subagents]);
   const runningTasks = useMemo(() => subagents.filter((s) => taskState(s) === "running"), [subagents]);
   const retryTurn = useCallback(() => {
     void boxRetry(convNow());
-  }, []);
-  const controlSubagent = useCallback((sid: string, op: "steer" | "stop", text?: string) => {
-    const id = convNow();
-    return id ? boxSubagent(id, sid, op, text) : Promise.resolve<string | null>("No conversation.");
   }, []);
   const scrollRef = useRef<HTMLDivElement>(null);
   // Track whether the user is pinned near the bottom. If they scroll up
@@ -349,7 +334,7 @@ export function Transcript() {
     });
   }, [foreign]);
 
-  // The background-task strip, for the offers' tasksChanged (only when the running set changes).
+  // The running background tasks, for the offers' tasksChanged (only when the running set changes).
   const taskKey = runningTasks.map((t) => t.threadId).join(" ");
   const firstTasks = useRef(true);
   useEffect(() => {
@@ -366,8 +351,8 @@ export function Transcript() {
   // included, unless a plugin draws the live tool calls or the reasoning its own way (then the tail has them).
   const rowsV = useSyncExternalStore(subscribeRows, rowsVersion, rowsVersion);
   const items = useMemo(
-    () => rowItems(shown.messages, isDivider, (i) => !!messageSubagents[i]?.length || plans.some((p) => p.index === i && planShowsInline(p.todos))),
-    [shown.messages, messageSubagents, plans, rowsV],
+    () => rowItems(shown.messages, isDivider, (i) => plans.some((p) => p.index === i && planShowsInline(p.todos))),
+    [shown.messages, plans, rowsV],
   );
   const inRun = useMemo(() => {
     const own = (k: string) => groupsSteps() && rowChain(k)[0]?.id === `builtin:${k}`;
@@ -460,10 +445,6 @@ export function Transcript() {
           items={items}
           live={liveSteps}
           windowStart={windowStart}
-          messageSubagents={messageSubagents}
-          openableThreadIds={openableThreadIds}
-          onOpenSubagent={openSubagent}
-          onSubagent={controlSubagent}
           onRetry={retryTurn}
           plans={plans}
           scoped={foreign}
@@ -497,7 +478,6 @@ export function Transcript() {
         )}
 
         <div className="group/composer p-3 max-w-[820px] mx-auto w-full">
-          {runningTasks.length > 0 && <Subagents list={runningTasks} variant="strip" onControl={controlSubagent} />}
           {/* The plan above the composer, when the plan renderer places it there (its placement option). */}
           <PinnedPlan todos={todos} busy={busy} />
           {activeConv && (
@@ -522,7 +502,7 @@ export function Transcript() {
  * (its own root) never re-walks the history: only a new message, the window or the
  * run state redraws it. */
 const HistoryList = memo(function HistoryList({
-  messages, items, live, windowStart, messageSubagents, openableThreadIds, onOpenSubagent, onSubagent, onRetry, plans, scoped,
+  messages, items, live, windowStart, onRetry, plans, scoped,
 }: {
   scoped?: boolean;
   messages: ChatMessage[];
@@ -530,10 +510,6 @@ const HistoryList = memo(function HistoryList({
   /** The steps still under way (null: none): they join the newest run, or start one. */
   live: LiveSteps | null;
   windowStart: number;
-  messageSubagents: SubagentRec[][];
-  openableThreadIds: string[];
-  onOpenSubagent: (id: string) => void;
-  onSubagent: (sid: string, op: "steer" | "stop", text?: string) => Promise<string | null>;
   onRetry: () => void;
   /** Each plan's card under the reply that wrote it; the plan renderer decides whether it shows there (PlanRow). */
   plans: PlanCard[];
@@ -545,7 +521,7 @@ const HistoryList = memo(function HistoryList({
   while (end > 0 && (messages[end - 1]!.waiting || messages[end - 1]!.hidden)) end--;
   const drawn = items.filter((it) => (it.steps ? it.of[it.of.length - 1]! : it.index) >= windowStart);
   const last = live ? drawn.filter((it) => it.index < end).pop() : undefined;
-  const joins = last?.steps && last.of[last.of.length - 1] === end - 1 && !messageSubagents[end - 1]?.length && !plans.some((p) => p.index === end - 1 && planShowsInline(p.todos)) ? last : null;
+  const joins = last?.steps && last.of[last.of.length - 1] === end - 1 && !plans.some((p) => p.index === end - 1 && planShowsInline(p.todos)) ? last : null;
   const steps = (it: { index: number; of: number[] }, l: LiveSteps | null) => <StepsRow key={`steps-${it.index}`} index={it.index} of={it.of} messages={it.of.map((i) => messages[i]!)} live={l ?? undefined} />;
   const alone = live && !joins ? steps({ index: end, of: [] }, live) : null;
   // One list, so a run under way keeps its place (and its element) when its steps land in the log.
@@ -554,25 +530,18 @@ const HistoryList = memo(function HistoryList({
   for (const it of drawn) {
     const i = it.steps ? it.of[it.of.length - 1]! : it.index;
     const m = messages[i]!;
-    const spawns = messageSubagents[i];
     if (!placed && it.index >= end) {
       placed = true;
       out.push(alone);
     }
     if (it.steps) {
       out.push(steps(it, it === joins ? live : null));
-      // The workers a run started stay in view under it.
-      if (spawns?.length) out.push(<Subagents key={`workers-${i}`} list={spawns} variant="inline" onControl={onSubagent} onOpen={onOpenSubagent} openableThreadIds={openableThreadIds} />);
     } else
       out.push(
         <MessageBubble
           key={m.mid ?? i}
           message={m}
           index={i}
-          spawns={spawns}
-          onOpenSubagent={onOpenSubagent}
-          openableThreadIds={openableThreadIds}
-          onSubagent={onSubagent}
           onRetry={onRetry}
           voiceCont={!!m.voice && i > 0 && !!messages[i - 1]?.voice && !messages[i - 1]?.hidden}
         />,

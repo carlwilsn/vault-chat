@@ -1,8 +1,6 @@
-// Background tasks on the laptop, as Claude Code shows them (src/backgroundTasks.ts, chatExtras.tsx Subagents):
-// one compact chip ("2 background tasks: 1 running, 1 done") with the running task's latest step, a list with
-// each task's name, status, elapsed time and what it is doing, plus Stop and Steer; a finished task's report is
-// the agent's next message, never shown raw. The report's turn is one quiet row. Clear leaves a blank view: no
-// finished tasks, no plan; a task still running stays reachable in the chip.
+// Background tasks on the laptop (src/backgroundTasks.ts): the chat draws none of them (Carl, 2026-12-25); the agent
+// reads each one's latest step and time. A finished task's report is the agent's next message, never shown raw, and
+// its turn is one quiet row. A new chat starts with none; a task still running stays known to its own chat.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createElement } from "react";
@@ -34,7 +32,6 @@ fake.setHandler("box_get_json", ({ url, timeoutMs }) => fetchVia(url, { method: 
 fake.setHandler("box_post_json", ({ url, body }) => fetchVia(url, { method: "POST", body, headers: { "content-type": "application/json" } }, 20000));
 
 const bt = await import("../../src/backgroundTasks.ts");
-const { Subagents } = await import("../../src/chatExtras.tsx");
 const { makeChatView, taskEndOf } = await import("../../src/convlog/view.ts");
 const { fold } = await import("../../src/convlog/reduce.ts");
 const { useStore } = await import("../../src/store.ts");
@@ -43,50 +40,18 @@ const chat = await import("../../src/chat-controller.ts");
 const S = () => useStore.getState();
 const main = () => S().conversations.find((c) => c.id === "main")!;
 
+const runningNow = () => (main().subagents ?? []).filter((t) => bt.taskState(t as any) === "running").length;
+
 const now = Date.now();
 const running = { threadId: "w1", title: "physics animation", task: "build a guided physics animation", state: "running", startedAt: now - 151_000, activity: "writing physics.html", steps: 3, toolCallId: "c1", background: true };
 const done = { threadId: "w2", title: "pull the lecture notes", task: "pull them", state: "completed", startedAt: now - 300_000, endedAt: now - 120_000, steps: 7, summary: "## Completed\nall pulled", toolCallId: "c2" };
-const failed = { threadId: "w3", title: "a build", state: "killed", startedAt: now - 60_000, endedAt: now - 10_000, toolCallId: "c3" };
 
-test("the chip's words, a task's activity and elapsed time", () => {
-  assert.equal(bt.tasksSummary([running as any]), "1 background task running");
-  assert.equal(bt.tasksSummary([running, done] as any), "2 background tasks: 1 running, 1 done");
-  assert.equal(bt.tasksSummary([done, { ...done, threadId: "x" }, { ...done, threadId: "y" }, { ...done, threadId: "z" }] as any), "4 background tasks done");
-  assert.equal(bt.tasksSummary([running, done, failed] as any), "3 background tasks: 1 running, 1 done, 1 failed");
+test("a task's activity and elapsed time", () => {
   assert.equal(bt.taskActivity(running as any), "writing physics.html · 3 steps");
   assert.equal(bt.taskActivity({ ...running, activity: undefined, steps: 0 } as any), "starting");
   assert.equal(bt.taskActivity(done as any), "done · 7 steps");
-  assert.equal(bt.elapsedText(bt.taskElapsed(running as any, now)), "2:31");
-  assert.equal(bt.elapsedText(bt.taskElapsed(done as any, now)), "3:00");
-  assert.equal(bt.elapsedText(3_725_000), "1:02:05");
-  assert.equal(bt.runningTaskCount([{ subagents: [running, done] }, { subagents: [{ ...running, threadId: "w9" }] }, {}] as any), 2);
-});
-
-test("the chip: collapsed, it names the tasks and the running one's latest step, with a live pulse; never a raw report", () => {
-  const html = renderToStaticMarkup(createElement(Subagents, { list: [running, done] as any, variant: "inline" }));
-  assert.match(html, /data-el="tasks-summary"[^>]*>2 background tasks: 1 running, 1 done</);
-  assert.match(html, /data-el="tasks-lead"[^>]*>· writing physics\.html · 3 steps · 2:3\d</);
-  assert.match(html, /data-el="task-pulse"/);
-  assert.doesNotMatch(html, /data-el="task"/, "the list is closed");
-  assert.doesNotMatch(html, /## Completed|all pulled/);
-  assert.doesNotMatch(html, /tokens/);
-});
-
-test("the list: each task's name, status, elapsed and what it is doing; Stop and Steer only on the running one", () => {
-  const html = renderToStaticMarkup(createElement(Subagents, { list: [running, done, failed] as any, variant: "strip", onControl: async () => null, defaultOpen: true }));
-  const rows = html.split('data-el="task"').slice(1);
-  assert.equal(rows.length, 3);
-  assert.match(rows[0]!, /data-state="running"/);
-  assert.match(rows[0]!, /physics animation/);
-  assert.match(rows[0]!, /data-el="task-elapsed"[^>]*>2:3\d</);
-  assert.match(rows[0]!, /data-el="task-activity"[^>]*>writing physics\.html · 3 steps</);
-  assert.match(rows[0]!, /data-el="task-stop"/);
-  assert.match(rows[0]!, /data-el="task-steer"/);
-  assert.match(rows[1]!, /data-state="done"/);
-  assert.match(rows[1]!, />done · 7 steps</);
-  assert.doesNotMatch(rows[1]!, /task-stop|task-steer/);
-  assert.match(rows[2]!, /data-state="failed"/);
-  assert.doesNotMatch(html, /## Completed|all pulled/);
+  assert.equal(bt.taskElapsed(running as any, now), 151_000);
+  assert.equal(bt.taskElapsed(done as any, now), 180_000);
 });
 
 test("a report's turn is one quiet row (the agent's next message tells the result)", () => {
@@ -150,18 +115,18 @@ test("a new chat starts empty, and the one he left keeps its tasks and its plan"
   await waitFor("back in Main", () => S().activeConversationId === "main", 2000);
 });
 
-test("a task still running stays reachable, and its end leaves the thread; the next plan shows", async () => {
+test("a task still running stays known, and its end leaves the thread; the next plan shows", async () => {
   box.emit("main", { type: "meta", patch: { subagents: [...(box.picture("main").meta.subagents as any[]), { threadId: "r1", title: "still going", state: "running", startedAt: Date.now(), activity: "writing a.html", toolCallId: "d1" }] } });
   await waitFor("the running one", () => (main().subagents ?? []).some((s) => s.threadId === "r1"));
   // Its live step reaches the laptop as it changes.
   box.emit("main", { type: "meta", patch: { subagents: (box.picture("main").meta.subagents as any[]).map((s) => (s.threadId === "r1" ? { ...s, activity: "running a check", steps: 2 } : s)) } });
   await waitFor("moved", () => (main().subagents ?? []).some((s: any) => s.activity === "running a check"));
-  assert.equal(bt.runningTaskCount(S().conversations), 1);
+  assert.equal(runningNow(), 1);
   // It ends: nothing is running any more, and its result is the agent's message
   // (the thread shows no row for a task that finished — see the bubble test).
   box.emit("main", { type: "meta", patch: { subagents: (box.picture("main").meta.subagents as any[]).map((s) => (s.threadId === "r1" ? { ...s, state: "completed", endedAt: Date.now() } : s)) } });
   await waitFor("finished", () => (main().subagents ?? []).some((s: any) => s.threadId === "r1" && s.state === "completed"));
-  assert.equal(bt.runningTaskCount(S().conversations), 0);
+  assert.equal(runningNow(), 0);
   // A new plan shows.
   box.startTurn("main");
   box.user("main", "u2", "next");

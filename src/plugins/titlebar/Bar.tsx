@@ -1,6 +1,6 @@
 // The title bar (src/plugins/titlebar, app/titlebar): the panel toggles, the vault picker (its own plugin, app/vaults),
 // the tree's refresh and Hidden files, Notes, the mic, plugins' items (src/titlebarItems.ts),
-// the sync chip, background tasks, the chat toggle and pop-out, the terminal, Settings and the window controls (core,
+// the sync chip, the chat toggle and pop-out, the terminal, Settings and the window controls (core,
 // src/WindowControls.tsx). Mounted through the plugin host by src/Titlebar.tsx; off or failing, a minimal built-in bar
 // stands in there. Ctrl+B / Ctrl+Shift+B are App.tsx's (they work with the bar off too).
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -9,7 +9,6 @@ import { Settings, PanelLeft, PanelRight, ExternalLink, Eye, Terminal, RefreshCw
 import { useStore } from "../../store";
 import { NOTES_PLUGIN_ID } from "../../appPlugins";
 import { usePluginDesired } from "../../pluginSupervisorApp";
-import { runningTaskCount } from "../../backgroundTasks";
 import { applyLayoutOps } from "../../layoutOps";
 import { isSecondWindow } from "../../windowKind";
 import { VoiceCockpit, VoiceMicGroup } from "../../voiceParts";
@@ -21,30 +20,13 @@ import { subscribeTitlebarItems, titlebarItems, type TitlebarItem, type Titlebar
 import { closeHidden, openHidden, openTailscaleNow, refreshTree, setSyncOpen, toggleSelected, unhide, useBar } from "./model";
 import { shortcutHint } from "../../shortcuts";
 
-/** With the chat closed: "1 running" while the agent's background tasks work; a click opens the chat. */
-function TasksRunning({ hidden, onOpen }: { hidden: boolean; onOpen: () => void }) {
-  const n = useStore((s) => runningTaskCount(s.conversations));
-  if (hidden || !n) return null;
-  return (
-    <button data-offer="app/chat.openTask" onClick={onOpen} data-el="titlebar-tasks" title="Background tasks running — open the chat" className="h-6 mr-2 px-2 flex items-center gap-1.5 rounded-full border border-border/60 text-[11px] text-titlebar-muted hover:text-titlebar-foreground hover:bg-titlebar-hover">
-      <span className="relative inline-flex h-1.5 w-1.5">
-        <span className="absolute inset-0 rounded-full bg-primary opacity-60 animate-ping" />
-        <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-primary" />
-      </span>
-      <span className="tabular-nums">{n} running</span>
-    </button>
-  );
-}
-
 export function Bar() {
   const vaultPath = useStore((s) => s.vaultPath);
   const setShowSettings = useStore((s) => s.setShowSettings);
   const showSettings = useStore((s) => s.showSettings);
   const leftCollapsed = useStore((s) => s.leftCollapsed);
   const rightCollapsed = useStore((s) => s.rightCollapsed);
-  const popoutOpen = useStore((s) => s.popoutOpen);
   const toggleLeft = useStore((s) => s.toggleLeft);
-  const toggleRight = useStore((s) => s.toggleRight);
   // The right button shows or hides the docked chat panel (Ctrl+Shift+B), as before tiles.
   const setShowNotesPanel = useStore((s) => s.setShowNotesPanel);
   const showNotesPanel = useStore((s) => s.showNotesPanel);
@@ -126,8 +108,6 @@ export function Bar() {
       <TitlebarItems side="right" />
 
       <SyncChip />
-
-      <TasksRunning hidden={!rightCollapsed || popoutOpen} onOpen={toggleRight} />
 
       <div className="flex items-center">
         <button data-offer="box:workspace.openRightPanel"

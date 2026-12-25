@@ -24,7 +24,7 @@ export const CARLS_OFFERS: readonly string[] = [
   "app/titlebar.acceptReady", "app/titlebar.laterReady", "app/titlebar.installUpdate", "app/titlebar.dismissUpdate",
   "app/composer.send", "app/composer.sendQueuedNow", "app/composer.editQueued", "app/composer.cancelQueued", "app/composer.attach", "app/composer.detach",
   "app/ask.type", "app/ask.submit", "app/ask.accept", "app/ask.sendToChat",
-  "app/notes.discuss", "app/chat.steerTask", "app/chat.retry",
+  "app/notes.discuss", "app/chat.retry",
   "app/voice.start", "app/voice.move", "app/voice.say",
 ];
 /** Shortcuts that lead there. */

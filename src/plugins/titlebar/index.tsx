@@ -21,7 +21,6 @@ import type { PluginApi } from "../../mountHost";
 import { useStore } from "../../store";
 import { NOTES_PLUGIN_ID } from "../../appPlugins";
 import { pluginDesiredNow, subscribePluginDesired } from "../../pluginSupervisorApp";
-import { runningTaskCount } from "../../backgroundTasks";
 import { openTerminal } from "../../terminal";
 import { subscribeBoxSync, type BoxSyncState } from "../../vaultSync";
 import { subscribeTitlebarItems, titlebarItemNamed, titlebarItems, type TitlebarItem } from "../../titlebarItems";
@@ -99,13 +98,11 @@ export function titlebarOffers(_api: Pick<PluginApi, "host">, sync: () => BoxSyn
         read: panels,
       },
       status: {
-        description: "The bar's indicators: runningTasks (the agent's background tasks), sync (the attention chip's kind, text and level, its details open, what they say, whether Open Tailscale shows, its last error; or null), hiddenFiles (the Hidden files list open, and its lines), refreshing, terminals (the terminals opened from the bar this session: where, at; a laptop one's id and open while the shell follows it; the box's own sessions: box:links terminals), crashed (app parts that failed and show Reload: part, error), diagnostics (the last bundle written: path, at).",
+        description: "The bar's indicators: sync (the attention chip's kind, text and level, its details open, what they say, whether Open Tailscale shows, its last error; or null), hiddenFiles (the Hidden files list open, and its lines), refreshing, terminals (the terminals opened from the bar this session: where, at; a laptop one's id and open while the shell follows it; the box's own sessions: box:links terminals), crashed (app parts that failed and show Reload: part, error), diagnostics (the last bundle written: path, at).",
         read: () => {
-          const s = useStore.getState();
           const b = useBar.getState();
           const att = sync()?.attention ?? null;
           return {
-            runningTasks: runningTaskCount(s.conversations),
             sync: att ? { kind: att.kind, level: att.level, text: att.text, since: att.since, open: b.syncOpen, detail: b.syncOpen ? att.detail : undefined, canOpenTailscale: att.kind === "tailscale" && !!sync()?.tailscale?.canOpen, ...(b.tailscaleError ? { tailscaleError: b.tailscaleError } : {}) } : null,
             hiddenFiles: { open: b.hiddenOpen, lines: b.hiddenOpen ? b.hiddenLines : undefined },
             refreshing: b.refreshing,

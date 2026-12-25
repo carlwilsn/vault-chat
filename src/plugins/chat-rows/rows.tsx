@@ -26,7 +26,7 @@ import { COMPACTION_DIVIDER_TEXT, isCompactionDivider, dividerSummary } from "..
 import { useStore, type ChatMessage, type LiveTool, type TodoItem } from "../../store";
 import { cn } from "../../lib/utils";
 import { boxLinkFor, fetchBoxFile } from "../../boxChat";
-import { ReplyCost, Subagents, Thought, isLegacySubagentRecord, type SubagentRec } from "../../chatExtras";
+import { ReplyCost, Thought, isLegacySubagentRecord } from "../../chatExtras";
 import { chainFor, kindOf, noteRowFailure, registerBuiltin, registerRowOptions, rowChain, rowOption, rowsVersion, subscribeRows, toolChain, type RowData, type RowRenderer } from "../../chatRows";
 import { inlineHtmlOptionDefs, planOptionDefs, type InlinePlacement, type PlanDone, type PlanPlacement } from "./options";
 
@@ -318,11 +318,6 @@ export type RowProps = {
   onRetry?: () => void;
   /** A voice line right after another: the same voice turn (no marker of its own). */
   voiceCont?: boolean;
-  /** The subagents this reply's `subagent` call spawned (inline option). */
-  spawns?: SubagentRec[];
-  onOpenSubagent?: (id: string) => void;
-  openableThreadIds?: readonly string[];
-  onSubagent?: (sid: string, op: "steer" | "stop", text?: string) => Promise<string | null>;
 };
 
 /** The row's own attribute (on its outer element): its index, for the agent's scrollTo. */
@@ -457,7 +452,7 @@ function UserBubble({ message, index }: RowProps) {
   );
 }
 
-function AssistantBubble({ message, index, spawns, onOpenSubagent, openableThreadIds, onSubagent }: RowProps) {
+function AssistantBubble({ message, index }: RowProps) {
   const calls = (message.toolCalls ?? []).filter((t) => !isLegacySubagentRecord(t));
   return (
     <div className="flex flex-col gap-1.5" data-message-id={message.mid} {...(message.waiting ? { "data-el": "waiting-message" } : {})} {...rowAttr(index)}>
@@ -493,7 +488,6 @@ function AssistantBubble({ message, index, spawns, onOpenSubagent, openableThrea
               </div>
             </OpenRow>
           )}
-          {spawns && spawns.length > 0 && <Subagents list={spawns} variant="inline" onControl={onSubagent} onOpen={onOpenSubagent} openableThreadIds={openableThreadIds} />}
           <ReplyCost m={message} />
         </div>
     </div>

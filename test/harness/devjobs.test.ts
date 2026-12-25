@@ -1,5 +1,5 @@
-// A dev server the agent started (StartJob) and the video it recorded, on the laptop and the phone: a job is a row of
-// the background-tasks chip with Stop and no Steer (there is no one to steer); it is not work the voice waits on; a
+// A dev server the agent started (StartJob) and the video it recorded, on the laptop and the phone: a job is
+// not work the voice waits on; a
 // `.webm` / `.mp4` in a reply plays inline (gesture-started, with controls) where an image would show.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -7,32 +7,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createPhoneMarkdown } from "../../phone/src/markdown.ts";
 import { waitInputs } from "../../src/voiceWaitLine.ts";
-import { tasksSummary, taskActivity } from "../../src/backgroundTasks.ts";
-
-const { Subagents } = await import("../../src/chatExtras.tsx");
 
 const now = Date.now();
 const job = { threadId: "vite-mh2k1", kind: "job", title: "vite", task: "npm run dev", state: "running", status: "running", startedAt: now - 65_000, background: true, activity: "serving localhost:5173" };
 const worker = { threadId: "w1", title: "study guide", state: "running", status: "running", startedAt: now - 5_000, background: true, activity: "writing guide.md" };
-
-test("laptop chip: a job row has Stop and no Steer; a worker keeps both", () => {
-  const html = renderToStaticMarkup(createElement(Subagents, { list: [job, worker] as any, variant: "strip", onControl: async () => null, defaultOpen: true }));
-  const rows = html.split('data-el="task"').slice(1);
-  assert.equal(rows.length, 2);
-  assert.match(rows[0]!, /data-sid="vite-mh2k1"/);
-  assert.match(rows[0]!, /serving localhost:5173/);
-  assert.match(rows[0]!, /data-el="task-stop"/);
-  assert.doesNotMatch(rows[0]!, /data-el="task-steer"/);
-  assert.match(rows[1]!, /data-el="task-steer"/);
-  assert.equal(tasksSummary([job, worker] as any), "2 background tasks running");
-  assert.equal(taskActivity(job as any), "serving localhost:5173");
-});
-
-test("a stopped job is a finished row (no buttons)", () => {
-  const html = renderToStaticMarkup(createElement(Subagents, { list: [{ ...job, state: "stopped", status: "stopped", endedAt: now }] as any, variant: "inline", onControl: async () => null, defaultOpen: true }));
-  assert.match(html, /1 background task stopped/);
-  assert.doesNotMatch(html, /task-stop/);
-});
 
 test("the voice's waiting line never waits on a dev server", () => {
   const r = waitInputs({ running: false, tools: [], subagents: [job, worker] as any, now });

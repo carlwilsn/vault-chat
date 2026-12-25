@@ -133,7 +133,6 @@ test("read: the window, the vault and file, the panels, no items yet", async () 
   assert.equal(r.state.panels.chat, true);
   assert.equal(r.state.panels.settings, false);
   assert.deepEqual(r.state.items, []);
-  assert.equal(r.state.status.runningTasks, 0);
   assert.deepEqual(r.state.status.hiddenFiles, { open: false });
 });
 

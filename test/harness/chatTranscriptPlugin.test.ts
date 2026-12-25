@@ -70,9 +70,9 @@ test("the pane mounts the transcript as app/chat's part; the transcript's code l
   const pane = fs.readFileSync("src/ChatPane.tsx", "utf8");
   assert.match(pane, /<PlaceMount\s+place="chat\.transcript"/);
   assert.match(pane, /placeModule\(CHAT_PLUGIN, \(\) => chatPlugin\.transcript, "transcript"\)/);
-  for (const moved of [/CHAT_WINDOW/, /HistoryList/, /box-starting/, /no-box/, /showJumpToLatest/, /<Subagents\b/, /<OngoingLine\b/]) assert.doesNotMatch(pane, moved, String(moved));
+  for (const moved of [/CHAT_WINDOW/, /HistoryList/, /box-starting/, /no-box/, /showJumpToLatest/, /<OngoingLine\b/]) assert.doesNotMatch(pane, moved, String(moved));
   const t = fs.readFileSync("src/plugins/chat/Transcript.tsx", "utf8");
-  for (const here of [/const CHAT_WINDOW = 60/, /const HistoryList = memo\(/, /data-el="box-starting"/, /data-el="no-box"/, /<Subagents list=\{runningTasks\} variant="strip"/, /<OngoingLine\b/, /<ComposerSlot \/>/]) assert.match(t, here, String(here));
+  for (const here of [/const CHAT_WINDOW = 60/, /const HistoryList = memo\(/, /data-el="box-starting"/, /data-el="no-box"/, /<OngoingLine\b/, /<ComposerSlot \/>/]) assert.match(t, here, String(here));
   assert.equal(typeof chat.transcript.mount, "function");
 });
 
@@ -138,9 +138,8 @@ test("mounted through the host: the window of messages, the scroll and the offer
 test("tasks and the ongoing line: read, open, stop (a plain error without the box); tasksChanged is told", async () => {
   const task = { threadId: "w1", title: "Build the page", state: "running", startedAt: Date.now() - 5000, activity: "writing", steps: 3 };
   useStore.setState({ conversations: [conv("main", { subagents: [task] }), conv("w1")] } as any);
-  await waitFor("the strip", () => html(host).includes('data-el="subagents"'));
-  assert.match(html(host), /data-variant="strip"/);
   await waitFor("tasksChanged", () => events.includes("tasksChanged"));
+  assert.doesNotMatch(html(host), /Build the page|1 running|background task/, "the chat shows nothing of it");
   let r = await readOffers("app/chat", "tasks");
   assert.equal(r.ok, true, r.error);
   assert.equal(r.state.tasks.length, 1);
