@@ -109,6 +109,11 @@ export function voiced(bits: number, loud: boolean): { bits: number; voice: bool
 export const RECONNECT_EVERY_MS = 60_000;
 export const RECONNECT_MS = 10_000;
 
+/** A move the box has not answered: asked again after MOVE_TRY_MS, a MOVE_GAP_MS apart, for MOVE_MS in all. */
+export const MOVE_TRY_MS = 1_500;
+export const MOVE_GAP_MS = 300;
+export const MOVE_MS = 6_000;
+
 /** Pure: the call's mode from what the levels did and when. */
 export function brainMode(s: { now: number; lastPlaying: number; lastSpeech: number; speechSince: number | null; thinkingSince: number | null }): BrainMode {
   if (s.now - s.lastPlaying < SPEAKING_HANG_MS) return "speaking";
@@ -140,6 +145,8 @@ export class BrainConversation {
   private speechSince: number | null = null;
   private thinkingSince: number | null = null;
   private muted = false;
+  /** Moves asked for so far: the newest one counts. */
+  private moves = 0;
   private volume = 1;
   /** The reply is silenced here because Carl started talking over it (local barge-in). */
   private ducked = false;
@@ -627,11 +634,33 @@ export class BrainConversation {
     return this.mic;
   }
 
-  /** The call speaks another chat from now on, on the same connection (server/voiceBrain.ts moveCall). False: the box
-   *  did not move it. */
+  /** The call speaks `convId` from now on, on the same connection. True: the box moved it. False: it cannot (it no longer
+   *  has this call, or an older box): the call has to start again there. A request that is lost, slow or meets a box
+   *  mid-restart is asked again for MOVE_MS and then throws: the call itself goes on. Each move has a number, so one that
+   *  arrives twice or late changes nothing. */
   async move(convId: string): Promise<boolean> {
-    if (this.ended) return false;
-    return this.o.post(`/api/v1/brain/call/${encodeURIComponent(this.callId)}/move`, { convId }).then(() => true, () => false);
+    const n = ++this.moves;
+    const until = Date.now() + MOVE_MS;
+    for (;;) {
+      if (this.ended) return false;
+      if (n !== this.moves) return true; // a newer move has it
+      let late: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          this.o.post(`/api/v1/brain/call/${encodeURIComponent(this.callId)}/move`, { convId, n }),
+          new Promise((_, no) => (late = setTimeout(() => no(new Error("no answer yet")), MOVE_TRY_MS))),
+        ]);
+        return true;
+      } catch (e) {
+        const status = (e as { status?: number }).status;
+        if (status && status >= 400 && status < 500) return false;
+        this.o.log?.("voice move again", { to: convId, n, error: String((e as Error)?.message ?? e).slice(0, 120) });
+        if (Date.now() + MOVE_GAP_MS >= until) throw e;
+      } finally {
+        clearTimeout(late);
+      }
+      await new Promise((r) => setTimeout(r, MOVE_GAP_MS));
+    }
   }
 
   /** End the call here and on the box. */

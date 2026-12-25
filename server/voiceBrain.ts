@@ -235,6 +235,8 @@ type Call = {
   spoken: string;
   /** He cut the voice off: what he heard of that reply, for his next line's context. */
   cutNote: string | null;
+  /** The newest move his device asked for (moveCall). */
+  moveN: number;
   /** His device silenced the voice because he started talking over it (its local barge-in): a page's blocks hold still
    *  too (cues reached meanwhile wait in `heldCues`) until the device gives the sound back or the box takes the interruption. */
   ducked: number | null;
@@ -374,6 +376,7 @@ export async function startCall(d: BrainDeps, b: { convId?: unknown; device?: un
     openerFrom: null,
     unsent: null,
     seam: null,
+    moveN: 0,
   };
   engine.setTalker(convId, { model: call.model, rules: voiceCallRules(device), thinking });
   call.untap = engine.tap(convId, (ev) => onPi(d, call, ev));
@@ -434,9 +437,14 @@ export function followCall(vault: string, convId: string, from?: string): boolea
 
 /** Carl moved voice to another chat (its dim bars, or app/voice move): the live call, by id, speaks that chat from now
  *  on, with no new connection (as followCall). False: no such call. */
-export function moveCall(id: string, convId: string): boolean {
+export function moveCall(id: string, convId: string, n?: number): boolean {
   const c = calls.get(id);
   if (!c || !/^[A-Za-z0-9_-]{1,80}$/.test(convId)) return false;
+  // His device numbers its moves and asks again when no answer comes: an older one arriving late changes nothing.
+  if (typeof n === "number") {
+    if (n < c.moveN) return true;
+    c.moveN = n;
+  }
   retarget(c, convId, "call.move");
   return true;
 }
@@ -1399,8 +1407,9 @@ export async function brainRoute(
   // Voice moves to another chat (src/voiceCall.ts moveVoiceTo): any authorised client, like /end; the call is named by id.
   const mv = /^\/api\/v1\/brain\/call\/([^/]+)\/move$/.exec(path);
   if (mv && method === "POST") {
-    const convId = String((await readJson())?.convId ?? "");
-    const ok = moveCall(decodeURIComponent(mv[1]!), convId);
+    const b = await readJson();
+    const convId = String(b?.convId ?? "");
+    const ok = moveCall(decodeURIComponent(mv[1]!), convId, b?.n);
     json(res, ok ? 200 : 404, ok ? { ok, convId } : { error: "no such call" });
     return true;
   }

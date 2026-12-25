@@ -237,3 +237,44 @@ test("a barge-in ducks the reply and tells the box; one the box never takes give
   assert.equal(stretch?.data.capped, 1);
   assert.equal(stretch?.data.ducks, 1);
 });
+
+test("a move: a dropped or slow request is asked again and the call goes on; only a box without the call says no; no answer at all throws, the call alive", async () => {
+  const f = fakes({ t: 1 });
+  const ended: string[] = [];
+  let answer: (n: number) => Promise<unknown> = async () => ({ ok: true });
+  const moves: any[] = [];
+  const post = async (path: string, body: Record<string, unknown>) => (path.endsWith("/move") ? (moves.push(body), answer(moves.length)) : f.post(path, body));
+  const c = await BrainConversation.start({ post, convId: "main", device: "laptop", deps: f.deps, onDisconnect: (d) => ended.push(d.reason) });
+  const fresh = () => void (moves.length = 0);
+
+  answer = async (k) => { if (k === 1) throw new Error("connection reset"); return { ok: true }; };
+  assert.equal(await c.move("c-a"), true, "a dropped request");
+  assert.deepEqual(moves, [{ convId: "c-a", n: 1 }, { convId: "c-a", n: 1 }], "the same move, asked twice");
+
+  fresh();
+  answer = async (k) => (k === 1 ? new Promise(() => {}) : { ok: true });
+  assert.equal(await c.move("c-b"), true, "a slow one");
+  assert.deepEqual(moves.map((m) => m.n), [2, 2]);
+
+  fresh();
+  answer = async () => { throw Object.assign(new Error("no such call"), { status: 404 }); };
+  assert.equal(await c.move("c-a"), false, "the box lost the call");
+  assert.equal(moves.length, 1, "asked once");
+
+  fresh();
+  answer = async () => { throw new Error("connection refused"); };
+  const old = c.move("c-a");
+  await new Promise((r) => setTimeout(r, 50));
+  answer = async () => ({ ok: true });
+  assert.equal(await c.move("c-b"), true);
+  assert.equal(await old, true, "a newer move has it");
+  assert.equal(moves.at(-1).convId, "c-b", "the old one is not asked again");
+
+  answer = async () => { throw new Error("connection refused"); };
+  const t0 = Date.now();
+  await assert.rejects(c.move("c-a"), /refused/);
+  assert.ok(Date.now() - t0 < 8_000, "bounded");
+  assert.deepEqual(ended, []);
+  assert.equal(f.pcs[0]!.closed, false, "the call is alive");
+  await c.endSession();
+});

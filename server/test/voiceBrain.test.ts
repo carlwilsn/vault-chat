@@ -547,6 +547,10 @@ describe("voice with one brain", () => {
     expect(await r.json()).toMatchObject({ ok: true, convId: "c-two" });
     expect(vb.liveCalls()).toHaveLength(1);
     expect(vb.liveCalls()[0]).toMatchObject({ id: c.id, convId: "c-two" });
+    // A move asked again (its answer was lost) is the same move; an older one arriving late changes nothing.
+    expect([vb.moveCall(c.id, "c-three", 2), vb.moveCall(c.id, "c-three", 2), vb.moveCall(c.id, "c-old", 1)]).toEqual([true, true, true]);
+    expect(vb.liveCalls()[0]).toMatchObject({ convId: "c-three" });
+    expect(vb.moveCall(c.id, "c-two", 3)).toBe(true);
     const p = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: "what is on page two" }] }) });
     await until(() => eng.messages.length);
     expect(eng.messages[0]).toMatchObject({ convId: "c-two", text: "what is on page two" });

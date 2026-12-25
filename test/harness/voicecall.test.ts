@@ -257,6 +257,11 @@ test("one press rule: where voice is ends the call, anywhere else moves it; open
 });
 
 test("this laptop holds the sign-in: the call does not wait for the box's slow health", async () => {
+  BrainConversation.start = async (o) => {
+    starts.push(o);
+    o.onConnect?.();
+    return { setMicMuted() {}, endSession: async () => { ended++; } } as unknown as BrainConversation;
+  };
   ready = true;
   reread();
   starts = [];
@@ -268,10 +273,11 @@ test("this laptop holds the sign-in: the call does not wait for the box's slow h
   gets.length = posts.length = 0;
   const keys = useStore.getState().serviceKeys;
   let answer = () => {};
+  let slow = true;
   fake.setHandler("box_get_json", async ({ url }) => {
     gets.push(url);
     if (new URL(url).pathname === "/api/v1/health") {
-      await new Promise<void>((r) => (answer = r));
+      if (slow) await new Promise<void>((r) => (answer = r));
       return { status: 200, body: JSON.stringify({ engine: { engines: { default: "claude", claude: { signedIn: true, version: "2.1.0" } } } }) };
     }
     return { status: 200, body: JSON.stringify({ engine: "new", pipeline: true, error: null }) };
@@ -361,4 +367,25 @@ test("cancelled while it waits for a busy box, or reads the devices: no micropho
     if (had) Object.defineProperty(navigator, "mediaDevices", had);
     else delete (navigator as any).mediaDevices;
   }
+});
+
+test("a move the box never answered keeps the call, back where it was, and says so", async () => {
+  starts = [];
+  const moves: string[] = [];
+  BrainConversation.start = async (o) => {
+    starts.push(o);
+    o.onConnect?.();
+    return { setMicMuted() {}, endSession: async () => { ended++; }, move: async (c: string) => { moves.push(c); throw new Error("no answer yet"); } } as unknown as BrainConversation;
+  };
+  useStore.setState({ voiceMode: true, voiceConnecting: false });
+  await voice.startVoiceCall("main");
+  const before = ended;
+  await voice.moveVoiceTo("c-a");
+  assert.equal(useStore.getState().voiceChatId, "main");
+  assert.ok(useStore.getState().voiceNotice);
+  assert.ok(voice.isVoiceSessionActive());
+  assert.equal(ended, before, "not ended");
+  assert.equal(starts.length, 1, "not restarted");
+  assert.deepEqual(moves, ["c-a", "main"]);
+  await voice.endVoiceCall();
 });

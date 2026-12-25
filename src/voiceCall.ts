@@ -149,7 +149,7 @@ export async function startVoiceCall(convId?: string): Promise<void> {
     // No call opens on the box for a cancelled start (it would replace the one started after it).
     if (path === "/api/v1/brain/call" && cancelled()) throw new Error("cancelled");
     const r = await boxPost(link, path, body);
-    if (!r.ok) throw new Error(r.error ?? "the box did not answer");
+    if (!r.ok) throw Object.assign(new Error(r.error ?? "the box did not answer"), { status: r.status });
     return r.data;
   };
   try {
@@ -325,9 +325,16 @@ export async function moveVoiceTo(convId: string, by = "move voice here"): Promi
   vlog("voice move", { from: s.voiceChatId, to: convId, by });
   // Shown at once, so a press right after goes by where he just put it.
   useStore.setState({ voiceChatId: convId });
-  const moved = (await conv.move?.(convId).catch(() => false)) ?? false;
+  const moved = await (conv.move?.(convId) ?? Promise.resolve(false)).catch(() => null);
   if (moved || active !== conv || useStore.getState().voiceChatId !== convId) return;
-  // The box did not move it (an older box): the same call again, on that chat.
+  if (moved === null) {
+    // No answer in time: the call goes on where it was, never cut for it. (If the box did hear it, this takes it back.)
+    vlog("voice move gave up", { to: convId, back: s.voiceChatId });
+    useStore.setState({ voiceChatId: s.voiceChatId, voiceNotice: "The box did not answer, so the voice stayed where it was." });
+    if (s.voiceChatId) void conv.move?.(s.voiceChatId).catch(() => {});
+    return;
+  }
+  // The box cannot move it (it no longer has this call, or an older box): the same call again, on that chat.
   vlog("voice move by restart", { to: convId });
   await endVoiceCall(by);
   toggleVoice(by, convId);
