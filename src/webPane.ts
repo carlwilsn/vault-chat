@@ -11,7 +11,7 @@
 // Forward, Reload, Open in browser) as one action the layout op `webPage` and the pane's own title row both call.
 import { useStore } from "./store";
 import { placeInPane, type PaneSide } from "./paneLayout";
-import { fileTilesInPlace, sideOfPane, tileAtSide } from "./tiles";
+import { fileTilesInPlace, leaveApp, sideOfPane, tileAtSide } from "./tiles";
 import { publicWebUrl } from "./inlineWeb";
 import type { Look } from "./pageSnap";
 import { pickOf, RUN_MAX, stepText, webStepOf, webStepsOf, WEB_STEP_DO, type DriveOp, type Spot, type WebStep } from "./webDrive";
@@ -441,6 +441,7 @@ export function openTyped(typed: string, paneId?: string | null): string | null 
   const to = addressFor(typed);
   if (!to) return null;
   if (paneId && !useStore.getState().panes.some((p) => p.id === paneId)) return null;
+  leaveApp(paneId ?? null, to);
   navigateWebPane(paneId ?? null, to);
   return `opened ${to} in its tile`;
 }

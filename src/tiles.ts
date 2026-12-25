@@ -13,6 +13,7 @@
 //  - The actions below change the spots and the store together (the UI and the agent's box:workspace call the same
 //    ones, src/layoutOps.ts); changes the store makes on its own (a click in the file tree, a file deleted) are reconciled into the spots.
 import { create } from "zustand";
+import { appByName } from "./apps/client";
 import { appName } from "./apps/model";
 import { useStore, type Pane } from "./store";
 import type { Draft } from "./plugins/composer/draft";
@@ -532,6 +533,13 @@ export function addressAppTile(a: { id: string; url: string; bar?: boolean }): s
 export function ownTile(id: string, a: { id: string; bar?: boolean }): void {
   useTiles.setState((t) => ({ slots: t.slots.map((s) => (s.id === id && s.app !== a.id ? { ...s, app: a.id, barHidden: a.bar ? false : undefined } : s)) }));
 }
+/** Sent to another site (the agent, a typed address), an address app's tile is that site's and not the app any more; an
+ *  app made to go anywhere (Browser) stays itself. */
+export function leaveApp(paneId: string | null, to: string): void {
+  const s = slots().find((x) => x.content?.type === "file" && x.content.paneId === paneId), a = s?.app ? appByName(s.app) : null;
+  if (!s || !a?.url || a.bar || new URL(a.url).origin === new URL(to).origin) return;
+  useTiles.setState((t) => ({ slots: t.slots.map((x) => (x.id === s.id ? { ...x, app: undefined } : x)) }));
+}
 /** The cursor into a web tile's address bar, once it is drawn (src/plugins/viewer/WebPane.tsx AddressBar). */
 export const useAddressAsk = create<{ tile: string | null }>(() => ({ tile: null }));
 
@@ -855,7 +863,8 @@ export function tileTitle(c: TileContent): string {
   const s = useStore.getState();
   if (c.type === "chat") return c.chatId === "main" ? "Main" : s.conversations.find((x) => x.id === c.chatId)?.title || "New chat";
   const file = c.paneId ? s.panes.find((p) => p.id === c.paneId)?.file : s.currentFile;
-  return appName(file) ?? ((file ?? "").split(/[\\/]/).pop() || "Empty");
+  // (an address app: its name, never its address)
+  return appName(useTiles.getState().slots.find((x) => x.content === c)?.app) ?? appName(file) ?? ((file ?? "").split(/[\\/]/).pop() || "Empty");
 }
 
 // ------------------------------------------------------------------ reconcile: the store changed by another path

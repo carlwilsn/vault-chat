@@ -1,17 +1,17 @@
 // A program the box runs, in its tile (server/apps/process.ts): asked for while this is on screen, ended a few seconds
 // after it is not. The page it serves has an origin of its own, so it reaches nothing of vault-chat's.
 import { useEffect, useRef, useState } from "react";
+import { AppDown, appButton } from "./AppRow";
 import type { AppInfo } from "./client";
 import { appLiveHost } from "../liveBridgeApp";
 import { usePageDrive } from "../pageDrive";
 
 type Run = { state: "starting" | "up" | "ended"; port?: number; path?: string; at?: string; log?: string; why?: string; version?: { id: string } | null };
 
-const button = "rounded-md border border-border px-3 py-1 text-[13px] text-foreground hover:bg-accent/50";
 const MIN_WIDTH = 500;
 
 export function ProcessFrame({ app, file }: { app: AppInfo; file: string }) {
-  const [r, setR] = useState<Run | null>(null), [error, setError] = useState("");
+  const [r, setR] = useState<Run | null>(null), [error, setError] = useState(false);
   const say = useRef<(o: Record<string, unknown>) => void>(() => {});
   useEffect(() => {
     let on = true, t = 0;
@@ -23,11 +23,11 @@ export function ProcessFrame({ app, file }: { app: AppInfo; file: string }) {
         if (!on) return;
         if (a.status !== 200) throw new Error(String(a.json?.error ?? a.status));
         const v = a.json as Run;
-        setError("");
+        setError(false);
         // (the same answer keeps the same object, so the page in the frame is not touched)
         setR((had) => (JSON.stringify({ ...had, log: 0 }) === JSON.stringify({ ...v, log: 0 }) && had?.log === v.log ? had : v));
         if (v.state === "starting") next = 400;
-      } catch (e) { if (on) setError(String((e as Error).message)); }
+      } catch { if (on) setError(true); }
       if (on) t = window.setTimeout(() => void ask(), next);
     };
     say.current = (o) => void ask(o);
@@ -52,16 +52,9 @@ export function ProcessFrame({ app, file }: { app: AppInfo; file: string }) {
         {page && shown === page ? null : !error && (!r || r.state === "starting" || r.state === "up") ? (
           <div data-el="program-starting" className="absolute inset-0 flex items-center justify-center bg-background text-muted-foreground">{`Starting ${app.name}…`}</div>
         ) : (
-          <div className="mx-auto max-w-[460px] px-6 pt-[14vh] text-muted-foreground">
-            {error ? <p>{error}</p> : r?.state === "ended" ? (
-              <>
-                <p className="mb-2 text-[15px] font-medium text-foreground">{app.name} is not running</p>
-                <p className="mb-2">{r.why}</p>
-                {r.log ? <pre className="mb-3 max-h-48 overflow-auto rounded border border-border/60 px-2.5 py-1.5 text-[11.5px] whitespace-pre-wrap">{r.log}</pre> : null}
-                <button type="button" data-offer="box:apps.run" className={button} onClick={() => say.current({ again: true })}>Start it again</button>
-              </>
-            ) : null}
-          </div>
+          <AppDown name={app.name} stopped={!!shown && !error}>
+            {!error && <button type="button" data-offer="box:apps.run" className={appButton} onClick={() => say.current({ again: true })}>Try again</button>}
+          </AppDown>
         )}
       </div>
     </div>

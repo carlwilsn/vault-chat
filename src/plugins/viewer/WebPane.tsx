@@ -31,6 +31,7 @@ import { lookAtView, viewPicture } from "../../viewPicture";
 import { TileHeadActions, useFileTile } from "../../TileTitle";
 import { useAddressAsk, useTiles, webBarHidden } from "../../tiles";
 import { TileBar } from "../../TileBar";
+import { AppDown, appButton, AppRow, useTileApp } from "../../apps/AppRow";
 
 const iconBtn = "inline-flex items-center gap-1 hover:text-foreground disabled:opacity-40";
 
@@ -66,6 +67,7 @@ function PaneShell(p: { paneId?: string; url: string; failed: string | null; loa
   const tile = useFileTile(paneId);
   const activePaneId = useStore((s) => s.activePaneId);
   const inSplit = useStore((s) => s.panes.length > 0);
+  const app = useTileApp(tile);
   const title = useStore((s) => s.webTitles[url] ?? null);
   const isActive = paneId ? paneId === activePaneId : true;
   const close = () => {
@@ -88,7 +90,9 @@ function PaneShell(p: { paneId?: string; url: string; failed: string | null; loa
       data-active={isActive ? "true" : "false"}
       data-embed-id={p.embedId}
     >
-      {tile ? (
+      {tile && app ? (
+        <AppRow tile={tile} native={!!p.embedId} {...app} />
+      ) : tile ? (
         <TileBar tile={tile} native={!!p.embedId}>
           <div className="order-1 flex-1 min-w-0 flex items-center gap-2.5">
             <button data-offer="box:workspace.webPage" type="button" className={iconBtn} onClick={() => void act("back")} title="Back" data-el="web-pane-back"><ArrowLeft className="h-3.5 w-3.5" /></button>
@@ -127,7 +131,7 @@ function PaneShell(p: { paneId?: string; url: string; failed: string | null; loa
       )}
       {note && !failed && (
         <div className="flex items-center gap-2 px-4 py-0.5 border-b border-border/60 text-[11px] text-muted-foreground shrink-0" data-el="web-pane-note">
-          <span className="truncate flex-1">{note.url ? `${note.text}: ${note.url}` : note.text}</span>
+          <span className="truncate flex-1">{note.url && !app ? `${note.text}: ${note.url}` : note.text}</span>
           {note.url ? <button data-offer="box:workspace.webPage" type="button" className={iconBtn} onClick={() => void act("browser", note.url)}>Open in browser</button> : null}
         </div>
       )}
@@ -166,6 +170,12 @@ function FrameWebPane({ paneId, url }: { paneId?: string; url: string }) {
   const [src] = useState(url);
   const [loading, setLoading] = useState(true);
   const setAddress = useSetAddress(paneId, viewUrl);
+  // An app's tile: covered until its page says it is there (its script speaks as it starts to load), so neither a failed
+  // load's page nor the box's own word for it is ever seen; then it says so, and tries again by itself.
+  const app = useTileApp(useFileTile(paneId));
+  const spoke = useRef(false);
+  const [up, setUp] = useState(false);
+  const [missed, setMissed] = useState(0);
   /** Steps asked of the page's script and not answered yet, by id. */
   const asked = useRef(new Map<string, (answer: unknown) => void>());
 
@@ -208,6 +218,9 @@ function FrameWebPane({ paneId, url }: { paneId?: string; url: string }) {
         if (input) useStore.getState().setWebInput(d.url, input);
         return;
       }
+      spoke.current = true;
+      setUp(true);
+      setMissed(0);
       hist.current = frameArrived(hist.current, d.url, sent.current);
       sent.current = false;
       setAddress(d.url);
@@ -223,6 +236,12 @@ function FrameWebPane({ paneId, url }: { paneId?: string; url: string }) {
     hist.current = frameArrived(hist.current, url);
     go(url);
   }, [url, go]);
+
+  useEffect(() => {
+    if (!app || up) return;
+    const t = setTimeout(() => (missed ? go(viewUrl.current) : setMissed(1)), missed ? 5000 : 45_000);
+    return () => clearTimeout(t);
+  }, [!app, up, missed, go]);
 
   const act = useCallback(
     async (what: WebPageDo, other?: string) => {
@@ -277,7 +296,7 @@ function FrameWebPane({ paneId, url }: { paneId?: string; url: string }) {
         <iframe
           ref={frame}
           src={src}
-          title={displayHost(url)}
+          title={app?.name ?? displayHost(url)}
           data-el="web-pane-frame"
           className="absolute inset-0 w-full h-full border-0"
           // Its own origin's scripts, storage and forms; it can't navigate the app or open windows.
@@ -285,10 +304,20 @@ function FrameWebPane({ paneId, url }: { paneId?: string; url: string }) {
           allow="clipboard-read; clipboard-write; fullscreen"
           onLoad={() => {
             setLoading(false);
+            const here = spoke.current;
+            spoke.current = false;
+            if (!here) (setUp(false), setTimeout(() => !spoke.current && setMissed((n) => n + 1), 500));
             // A page with no script (not HTML) never reports: the next load is Carl's own.
             setTimeout(() => { sent.current = false; }, 500);
           }}
         />
+        {app && !up ? (
+          missed ? (
+            <AppDown name={app.name}>
+              <button type="button" data-offer="box:workspace.webPage" className={appButton} onClick={() => go(viewUrl.current)}>Try again</button>
+            </AppDown>
+          ) : <div className="absolute inset-0 bg-background" data-el="app-loading" />
+        ) : null}
       </div>
     </PaneShell>
   );
@@ -342,6 +371,9 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
   const key = paneKey(paneId);
   // Why there is no live view: decided by the address up front, or the shell's refusal of this address.
   const [runErr, setRunErr] = useState<{ url: string; why: string } | null>(null);
+  const app = useTileApp(useFileTile(paneId));
+  const isApp = useRef(false);
+  isApp.current = !!app;
   const failed = noViewWhy(url) ?? (runErr && runErr.url === url ? runErr.why : null);
   // A page shown again from the background (src/webBackground.ts): this pane takes its live view, loaded already.
   const idRef = useRef<string | null>(null);
@@ -434,6 +466,8 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
     }
     const a = await drive({ op: "read" });
     if (a.error) throw new Error(String(a.error));
+    // The browser's own page for a load that failed: an app says it did not open instead.
+    if (isApp.current && /^chrome-error:/i.test(String(a.url))) return setRunErr({ url: viewUrl.current, why: "it did not load" });
     const at = typeof a.url === "string" && /^https?:\/\//i.test(a.url) ? a.url : viewUrl.current;
     if (at !== viewUrl.current) setAddress(at);
     useStore.getState().setWebPage(at, seenOf(a));
@@ -561,14 +595,18 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
     <PaneShell paneId={paneId} url={url} failed={failed} loading={loading} note={note} act={act} picking={picking} embedId={failed ? undefined : id}>
       {/* The native view sits exactly over this element; what shows here is only seen while it loads, or as the link. */}
       <div ref={body} className="relative flex-1 min-h-0 bg-background" data-el="web-pane-body" data-native-view={failed ? undefined : id}>
-        {failed ? (
+        {failed && app ? (
+          <AppDown name={app.name}>
+            <button type="button" data-offer="box:workspace.webPage" className={appButton} onClick={() => setRunErr(null)}>Try again</button>
+          </AppDown>
+        ) : failed ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center text-[12px] text-muted-foreground" data-el="web-pane-link">
             <Globe className="h-7 w-7 opacity-30" />
             <a data-offer="box:workspace.webPage" href={url} onClick={(e) => { e.preventDefault(); void act("browser"); }} className="underline underline-offset-2 hover:text-foreground break-all">{url}</a>
             <span data-el="web-pane-why">Opens in the browser: {failed}.</span>
           </div>
         ) : (
-          <div className="absolute inset-0 flex items-center justify-center text-[12px] text-muted-foreground italic" data-el="web-pane-under">{moving ? displayHost(url) : `Loading ${displayHost(url)}…`}</div>
+          <div className="absolute inset-0 flex items-center justify-center text-[12px] text-muted-foreground italic" data-el="web-pane-under">{app ? null : moving ? displayHost(url) : `Loading ${displayHost(url)}…`}</div>
         )}
       </div>
     </PaneShell>

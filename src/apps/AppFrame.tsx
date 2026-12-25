@@ -6,8 +6,10 @@ import { appPageTheme, PAGE_FRAME_ALLOW, PAGE_FRAME_ATTR } from "../pageTheme";
 import { useStore } from "../store";
 import { useAppMode } from "../useAppMode";
 import { appShell } from "./base";
+import { AppDown } from "./AppRow";
 import { APP_ATTR } from "./bridge";
 import { appsNow, subscribeApps } from "./client";
+import { appName } from "./model";
 import { relOf } from "./open";
 import { ProcessFrame } from "./ProcessFrame";
 import { sealFrames } from "./seal";
@@ -49,7 +51,7 @@ export function AppView({ page }: { page: string }) {
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-background">
       <div className="flex-1 relative overflow-hidden">
-        {ready !== true ? (ready && <p className="px-5 pt-[14vh] text-center text-[13px] text-muted-foreground">Apps run with the box, and {ready}.</p>) : a?.kind === "process" ? <ProcessFrame app={a} file={page} /> : <Frame key={rel} page={rel} file={page} />}
+        {ready !== true ? (ready && <AppDown name={a?.name ?? appName(rel) ?? "The app"} />) : a?.kind === "process" ? <ProcessFrame app={a} file={page} /> : <Frame key={rel} page={rel} file={page} />}
       </div>
     </div>
   );

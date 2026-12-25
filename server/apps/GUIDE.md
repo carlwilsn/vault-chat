@@ -25,7 +25,9 @@ view((s, ui) => html`<h1>Today</h1><p class="n">${s.days[day()] ?? 0}</p>
 
 **Declaration.** `name`, `about`, `icon` (one 24×24 line path), `state` (a file name beside the page: .json gives the value, .csv .svg .txt and the like give `{text}`; or `box:workers`, `box:apps`, what the box knows; those only read). Optional: `uses` (["To do"]: other apps it may read and call; no others), `files` (names beside the page read as bytes), `background` ({"clock":[{"every":"10m","do":"drink","about":"…"}],"follow":[{"app":"To do","do":"…"}]}: runs while closed once Carl switches it on), `process` ({"command","path","reads"}: a program that serves HTTP on 127.0.0.1:$PORT; then no scripts. With "versions", a git repository, $TREE is one of its worktrees, first the branch in "version". It has no network, reads its folder and `reads`, writes only its `data` folder, $DATA (in the vault: kept in its history and synced, so only what is worth keeping), and $CACHE (on the box, kept between runs: build caches, downloads)), `web` (true: `app.web`, the web pages in his tiles).
 
-**An address app** is the simplest kind: the declaration with `url` (http or https) and nothing else, no scripts. Opening it opens that address in one web tile, and opening it again focuses that tile. `"bar": true` shows the tile's address bar with the cursor in it (a browser); left out, the bar is hidden (a site, a dev server).
+**An address app** is the simplest kind: the declaration with `url` (http or https) and nothing else, no scripts. Opening it opens that address in one web tile, and opening it again focuses that tile. `"bar": true` shows the tile's address bar with the cursor in it (a browser); left out, the bar is hidden (a site, a dev server) and Carl never sees the address.
+
+To Carl an app is an app: its name and icon, never an address, a port, a server, a log or that something runs behind it. Keep those out of `about` and of every text on the page too.
 
 Nothing asks Carl: an app has what its declaration names, and anything else is refused. A page opens a web address, asks the agent or turns another app's switch only on a click or a key in it, his or yours.
 

@@ -268,7 +268,8 @@ export function proxyServer(target: { host: string; port: number }, auth: (req: 
     });
     up.on("error", (e) => {
       if (!res.headersSent) res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end(`The dev server on port ${target.port} did not answer (${e.message}). Is it still running?`);
+      // (in an app's program the tile says it, in plain words)
+      res.end(program ? "" : `The dev server on port ${target.port} did not answer (${e.message}). Is it still running?`);
     });
     req.pipe(up);
   });

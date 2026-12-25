@@ -38,7 +38,8 @@ import { WebPane } from "./WebPane";
 import { NotePageEmbed } from "../../InlineHtmlFrame";
 import { isHtmlSrc } from "../../inlineHtml";
 import { appName } from "../../apps/model";
-import { TileBar } from "../../TileBar";
+import { AppRow } from "../../apps/AppRow";
+import { appsNow } from "../../apps/client";
 
 function resolveRelative(baseFile: string, rel: string): string {
   const sep = baseFile.includes("\\") ? "\\" : "/";
@@ -726,10 +727,7 @@ function FilePane({ paneId }: Props) {
           zoom, source toggle) keeps the generic header out, so there's only one bar across the top. */}
       {/* An app has its whole tile: its row is out of the way, as a web page's. */}
       {tile && app && !editing ? (
-        <TileBar tile={tile} native={false}>
-          <span className="order-1 min-w-0 flex-1 truncate text-center select-none" data-el="tile-head-name">{app}</span>
-          <TileHeadActions right={8} />
-        </TileBar>
+        <AppRow tile={tile} native={false} name={app} icon={appsNow().find((a) => a.name === app)?.icon} />
       ) : !(!editing && top?.ownHeader?.(mode)) && (
       <div
         data-look-skip
