@@ -8,7 +8,7 @@
 // crash, an imported older conversation) this module appends pi-format entries
 // itself, each a child of the file's last entry, as pi would.
 import { constants as bufferConstants } from "node:buffer";
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, writeFileSync } from "node:fs";
 import { lines, alignStart, MAX_RECOVERY_BYTES, checkpointRequired } from "./reader";
 import { dirname } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -112,9 +112,50 @@ export function newSessionFile(file: string, cwd: string, id = randomUUID()): st
   return file;
 }
 
-function lastId(file: string): string | null {
+/** The last entry's id by the whole file: what lastId answers, whatever the file holds. */
+function lastIdFull(file: string): string | null {
   const es = readEntries(file);
   return es.length ? es[es.length - 1]!.id : null;
+}
+
+const TAIL_BYTES = 64 * 1024;
+/** The id of a session's last entry, from the end of the file (every added line asks: reading a long chat whole each
+ *  time stopped the server for a fifth of a second a line). Nothing is kept: another writer's lines are always seen.
+ *  It judges only whole lines, as readEntries does (a torn last one is not read), and leaves anything else than plain
+ *  JSON lines to the full read. */
+function lastId(file: string): string | null {
+  let fd: number | null = null;
+  try {
+    fd = openSync(file, "r");
+    const size = fstatSync(fd).size;
+    // Only a file this big can hold a record the full read refuses.
+    if (size > MAX_NATIVE_RECORD_BYTES) return lastIdFull(file);
+    for (let want = TAIL_BYTES; ; want *= 4) {
+      const start = Math.max(0, size - want), buf = Buffer.allocUnsafe(size - start);
+      for (let at = 0; at < buf.length; ) {
+        const n = readSync(fd, buf, at, buf.length - at, start + at);
+        if (!n) return lastIdFull(file); // cut shorter meanwhile
+        at += n;
+      }
+      // Newest line first: each is the bytes between two newlines (or from the file's own start).
+      let end = buf.lastIndexOf(10);
+      while (end >= 0) {
+        const nl = end ? buf.lastIndexOf(10, end - 1) : -1;
+        if (nl < 0 && start) break; // this line began before the window
+        const text = buf.toString("utf8", nl + 1, end);
+        if (text.trim()) {
+          let v: any;
+          try { v = JSON.parse(text); } catch { return lastIdFull(file); }
+          if (v && typeof v.id === "string" && v.type !== "session") return v.id;
+        }
+        end = nl;
+      }
+      if (!start) return null;
+    }
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    return null;
+  } finally { if (fd !== null) closeSync(fd); }
 }
 
 /** Append entries to a session no pi process has open, each the child of the one before (pi's tree). */
