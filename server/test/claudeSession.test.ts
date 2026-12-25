@@ -52,7 +52,7 @@ afterAll(async () => {
 
 type Run = { session: ClaudeSession; messages: any[]; results: any[]; waitForResult: (n: number) => Promise<void>; waitForReply: (text: string) => Promise<void> };
 
-function open(o: { cwd: string; configDir: string; effort?: "low" | "medium" | "high"; resume?: string; mcp?: boolean; onCompacted?: () => Promise<string>; onToolUse?: (tool: string, input: Record<string, unknown>) => Promise<string | null>; builtins?: string[] }): Run {
+function open(o: { cwd: string; configDir: string; effort?: "low" | "medium" | "high"; resume?: string; mcp?: boolean; onCompacted?: () => Promise<string>; onToolUse?: (tool: string, input: Record<string, unknown>) => Promise<string | null>; onWrote?: ConstructorParameters<typeof ClaudeSession>[0]["onWrote"]; builtins?: string[] }): Run {
   const messages: any[] = [];
   const results: any[] = [];
   const session = new ClaudeSession({
@@ -65,6 +65,7 @@ function open(o: { cwd: string; configDir: string; effort?: "low" | "medium" | "
     ...(o.mcp ? { mcpServers: { vault_chat: blocker() }, allowedTools: ["mcp__vault_chat__block", "mcp__vault_chat__slow"] } : {}),
     ...(o.onCompacted ? { onCompacted: o.onCompacted } : {}),
     ...(o.onToolUse ? { onToolUse: o.onToolUse } : {}),
+    ...(o.onWrote ? { onWrote: o.onWrote } : {}),
     ...(o.builtins ? { disallowedTools: BUILTIN_TOOL_NAMES.filter((t) => !o.builtins!.includes(t)) } : {}),
     env: {
       PATH: process.env.PATH ?? "",
@@ -368,4 +369,23 @@ describe("the slash commands the host uses", () => {
       cleanup(cwd);
     }
   }, 180_000);
+
+  it("hands a finished shell command to the host with how long it ran, and the host's words to the model (checksBeside.ts)", async () => {
+    const cwd = join(root, "wrote");
+    const cfg = join(root, "wrote-cfg");
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(cfg, { recursive: true });
+    const wrote: { tool: string; command?: string; ms?: number }[] = [];
+    const run = open({ cwd, configDir: cfg, builtins: ["Bash"], onWrote: async (w) => (wrote.push(w), "a check spoke") });
+    try {
+      run.session.send({ text: 'CALL Bash {"command":"sleep 1; touch a.ts","description":"edit"}' });
+      await run.waitForResult(1);
+      expect(wrote).toHaveLength(1);
+      expect(wrote[0]).toMatchObject({ tool: "Bash", command: "sleep 1; touch a.ts" });
+      expect(wrote[0]!.ms).toBeGreaterThan(900);
+      expect(JSON.stringify(api.requests.at(-1))).toContain("a check spoke");
+    } finally {
+      run.session.close();
+    }
+  }, 100_000);
 });

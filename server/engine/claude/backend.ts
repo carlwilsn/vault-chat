@@ -56,7 +56,7 @@ import { memoryUpdate, writeClaudeMd, type MemoryMark } from "./memory";
 import { ClaudeTranslator, type Emit, type TranslatorSnapshot } from "./translate";
 import type { EndedCommand, RelayHost } from "./relay";
 import { previewBeside } from "../../previewBeside";
-import { checkedBeside } from "../../checksBeside";
+import { checkedBeside, wroteFiles } from "../../checksBeside";
 import { notePlanLimit, refreshPlanUsage } from "../../planUsage";
 import { sandboxedCli, type ClaudeInstall } from "./install";
 import type { ClaudePaths } from "./paths";
@@ -1246,8 +1246,10 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         await this.live.get(threadId)?.refreshTools?.();
         // The typecheck of the tree it edits runs beside it: what it has not seen yet comes back with this call.
         // And the box's standing preview opens the tree it edits, so its proof finds a warm page.
-        const o = { who: `${threadId}/${w.agentId ?? ""}`, cwd: w.cwd ?? t.cwd, ...(w.file ? { file: w.file } : {}) };
-        const [checked, preview] = await Promise.all([checkedBeside(o).catch(() => ""), previewBeside(o).catch(() => "")]);
+        const cwd = w.cwd ?? t.cwd;
+        const files = w.file ? [w.file] : w.command ? await wroteFiles(w.command, cwd, w.ms ?? 0) : [];
+        const who = `${threadId}/${w.agentId ?? ""}`;
+        const [checked, preview] = await Promise.all([checkedBeside({ who, cwd, files, commit: /\bgit\b[^\n]*\bcommit\b/.test(w.command ?? "") }).catch(() => ""), previewBeside({ who, cwd, ...(w.file ? { file: w.file } : {}) }).catch(() => "")]);
         return [checked, preview].filter(Boolean).join("\n");
       },
       // A ship request queued by this chat or one of its workers: the box waits for its result (engine.ts ship wakes).

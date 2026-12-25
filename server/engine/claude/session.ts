@@ -90,7 +90,7 @@ export type SessionOptions = {
    * returns is context for the model's next step (the typecheck that ran beside
    * the edit, server/checksBeside.ts).
    */
-  onWrote?: (w: { tool: string; file?: string; cwd?: string; agentId?: string }) => Promise<string | void>;
+  onWrote?: (w: { tool: string; file?: string; command?: string; ms?: number; cwd?: string; agentId?: string }) => Promise<string | void>;
   /** After a Bash call (the chat's or a worker's, `agentId`): text to hand back to the caller (additionalContext), or null. */
   onToolDone?: (tool: string, input: Record<string, unknown>, response: unknown, agentId?: string) => string | null;
   /** A Bash call failed: what the host knows about why, for the model. */
@@ -387,9 +387,10 @@ export class ClaudeSession {
           matcher: "Bash|Write|Edit|MultiEdit|NotebookEdit",
           hooks: [
             async (input) => {
-              const { tool_name: tool, tool_input: args, tool_response: response, cwd, agent_id: agentId } = input as { tool_name?: string; tool_input?: Record<string, unknown>; tool_response?: unknown; cwd?: string; agent_id?: string };
+              const { tool_name: tool, tool_input: args, tool_response: response, cwd, agent_id: agentId, duration_ms: ms } = input as { tool_name?: string; tool_input?: Record<string, unknown>; tool_response?: unknown; duration_ms?: number; cwd?: string; agent_id?: string };
               const file = typeof args?.file_path === "string" ? args.file_path : undefined;
-              const wrote = (await this.o.onWrote?.({ tool: String(tool ?? ""), ...(file ? { file } : {}), ...(cwd ? { cwd } : {}), ...(agentId ? { agentId } : {}) }).catch(() => undefined)) || "";
+              const command = tool === "Bash" && typeof args?.command === "string" ? args.command : undefined;
+              const wrote = (await this.o.onWrote?.({ tool: String(tool ?? ""), ...(file ? { file } : {}), ...(command ? { command, ms: ms ?? 0 } : {}), ...(cwd ? { cwd } : {}), ...(agentId ? { agentId } : {}) }).catch(() => undefined)) || "";
               let done: string | null = null;
               try {
                 done = this.o.onToolDone?.(String(tool ?? ""), args ?? {}, response, agentId) ?? null;
