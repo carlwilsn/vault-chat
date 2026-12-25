@@ -592,6 +592,11 @@ if a[0] == "kill":
         cut = self.state / "stopped-running"
         self.assertEqual(cut.read_text() if cut.exists() else "", "")
         self.assertFalse([c for c in calls if c[1] == "restart"])
+        # The one stop is the old server's slot, after it was asked to hand over: never another unit (the sessions'
+        # slice holds the running workers), which the fake does not know as running.
+        stops = [c for c in calls if c[1] == "stop"]
+        self.assertEqual([c[2:] for c in stops], [["vault-chat-server@8851.service"]])
+        self.assertGreater(stops[0][0], max(c[0] for c in calls if c[1] == "kill"))
 
     def front_fixture(self, busy):
         f = Fixture("front")
