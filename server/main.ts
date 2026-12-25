@@ -596,6 +596,14 @@ async function main(): Promise<void> {
     serverRev: (await import("./config")).SERVER_REV,
   });
   if (landing) setTimeout(landing.tick, 5_000).unref();
+  // A ship that changed the server is swapped in as it is accepted (server/updateNow.ts). Only the server systemd runs in
+  // the box's own slot asks: a test's or a preview's server must never start the live updater.
+  if (cfg.backend && !process.env.VC_TEST_CGROUP_FS && runsAsOwnUnit(cfg.port))
+    (await import("./updateNow")).startUpdateNow({
+      repo: (await import("./coreBundles")).coreRepo(),
+      stateDir: cfg.stateDir,
+      serverRev: (await import("./config")).SERVER_REV,
+    });
 
   // Ship results are not delivered to project-vault-chat one by one (every lane's result woke that long chat:
   // ~650k tokens each). The session that submitted waits for its own result in the background (Claude Code wakes it
