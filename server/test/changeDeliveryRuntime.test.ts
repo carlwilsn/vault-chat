@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { IncomingMessage } from "node:http";
-import { configureChangeDelivery, deliveryChallenge, laptopTransportIdentity, observeChangeDelivery, reportLaptopHealth } from "../changeDelivery";
+import { configureChangeDelivery, currentDeliveryHealth, deliveryChallenge, laptopTransportIdentity, observeChangeDelivery, reportLaptopHealth } from "../changeDelivery";
 import { acceptedChanges, followAcceptedRelease, prepareAcceptanceLocked, updateShippingJournal, type AcceptedChange } from "../changeShipping";
 import { withRepoLock } from "../git";
 import { registerFolder } from "../projectFolders";
@@ -49,6 +49,19 @@ describe("durable delivery observations, not synchronized card authority", () =>
     expect(health).toMatchObject({ status: "pending", laptop: "pending" });
     expect(f.rollback).not.toHaveBeenCalled();
     expect(existsSync(join(f.vault, ".vault-chat/shipments"))).toBe(false);
+  });
+  it("answers release health while the repo is locked, and sees each saved result", async () => {
+    const f = await fixture(); await observeChangeDelivery(f.repo);
+    const health = () => currentDeliveryHealth(f.release.version, f.release.revision);
+    let release!: () => void;
+    const held = withRepoLock(f.repo, () => new Promise<void>(done => { release = done; }));
+    try {
+      const late = new Promise<string>(done => setTimeout(() => done("waited for the lock"), 3000));
+      expect(await Promise.race([health(), late])).toEqual({ failed: false });
+    } finally { release(); await held; }
+    await report(f, { updaterReady: false });
+    expect(await health()).toEqual({ failed: true });
+    expect(await currentDeliveryHealth(f.release.version, "f".repeat(40))).toEqual({ failed: false });
   });
   it("binds one-use challenges to device, published version and source; persists across fresh reads", async () => {
     const f = await fixture(), now = Date.now();

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import type { IncomingMessage } from "node:http";
 import { isLoopbackAddr, tailnetLoginOk } from "./auth";
-import { updateShippingJournal, type AcceptedChange, type ShippingJournal } from "./changeShipping";
+import { readShippingJournal, updateShippingJournal, type AcceptedChange, type ShippingJournal } from "./changeShipping";
 import { evaluateReleaseHealth, type BoxReleaseHealth, type LaptopReleaseHealth, type ReleaseHealthResult, type ReleaseTarget } from "./releaseHealth";
 import type { LaptopHealthReport, ReleaseHealthChallenge } from "../src/shippingProtocol";
 import { activeFolders } from "./projectFolders";
@@ -116,15 +116,15 @@ export async function observeChangeDelivery(repo: string): Promise<void> {
 }
 export function deliveryRepos(vaultPath: string): string[] { return activeFolders(vaultPath).filter(f => existsSync(join(f.abs, ".git"))).map(f => f.abs); }
 
-/** Read-only health detail for the updater. Offline laptop pending never turns box readiness into failure. */
+/** Read-only health detail for the updater. Offline laptop pending never turns box readiness into failure.
+ * Never waits for the shipping or repo lock: every health request (gate, updater, laptop) runs this, and queueing
+ * behind git sync and each other made health take up to 44 s on a server that was answering (2026-12-25). */
 export async function currentDeliveryHealth(version: string, revision: string): Promise<{ failed: boolean }> {
   if (!adapters) return { failed: false };
-  let failed = false;
-  for (const v of adapters.vaults()) for (const repo of deliveryRepos(v.path)) {
-    const matching = await updateShippingJournal(repo, j => Object.values(state(j).releases).filter(r => r.target.version === version && r.target.revision === revision));
-    for (const r of matching) {
-      if (r.result?.status === "failed") failed = true;
-    }
+  // One project is often in several vaults: read its repo once.
+  for (const repo of new Set(adapters.vaults().flatMap(v => deliveryRepos(v.path)))) {
+    const releases = Object.values((await readShippingJournal(repo)).delivery?.releases ?? {});
+    if (releases.some(r => r.target.version === version && r.target.revision === revision && r.result?.status === "failed")) return { failed: true };
   }
-  return { failed };
+  return { failed: false };
 }

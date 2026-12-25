@@ -1,5 +1,5 @@
 /** Minimal durable accepted ranges and post-release health, in the private git directory. */
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -39,6 +39,23 @@ function save(path: string, j: Journal): void {
     const dir = openSync(directory, "r");
     try { fsyncSync(dir); } finally { closeSync(dir); }
   }
+}
+
+const journalPaths = new Map<string, string>();
+const journalReads = new Map<string, { stamp: string; journal: Journal }>();
+/** The journal as last saved, for a reader that changes nothing: no lock, no child process, parsed once per save.
+ * save() renames a whole file into place, so a read is always one complete journal. Shared: never mutate it. */
+export async function readShippingJournal(repo: string): Promise<Readonly<ShippingJournal>> {
+  let path = journalPaths.get(repo);
+  if (!path) journalPaths.set(repo, path = await journalPath(repo));
+  const st = statSync(path, { throwIfNoEntry: false });
+  const stamp = st ? `${st.ino}:${st.size}:${st.mtimeMs}` : "none";
+  const known = journalReads.get(path);
+  if (known?.stamp === stamp) return known.journal;
+  // Stamped before the read: a save in between only costs one more parse next time.
+  const journal = read(path);
+  journalReads.set(path, { stamp, journal });
+  return journal;
 }
 
 /** The standalone script and running service share one native lock for the existing journal.
