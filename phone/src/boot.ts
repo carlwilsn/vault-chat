@@ -126,7 +126,7 @@ export function boot(): void {
   // it read); a swipe either way archives it (hides it from the list: the alerts noun's hide).
   let alerts: any[] = [];
   let openAlert: string | null = null;
-  const alertText = (n) => String(n.body || n.summary || (n.deliberation && (n.deliberation.askLong || n.deliberation.ask)) || "");
+  const alertText = (n) => String(n.body || n.summary || "");
   async function loadAlerts() {
     const box = $("alScroll");
     try {

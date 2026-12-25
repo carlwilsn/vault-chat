@@ -8,7 +8,7 @@ describe("presence", () => {
     expect(inputSurface("POST", "/v1/chat/completions")).toBe("voice");
     expect(inputSurface("POST", "/api/v2/intent")).toBe("typed");
     expect(inputSurface("POST", "/api/v2/intent", "phone")).toBe("phone");
-    expect(inputSurface("POST", "/answer", "phone")).toBe("phone");
+    expect(inputSurface("POST", "/message", "phone")).toBe("phone");
     expect(inputSurface("POST", "/notes")).toBe("app");
     // Not input: reads, long polls, logs, telemetry, pushes, git, alerts.
     for (const [m, p] of [["POST", "/api/v1/boards/board-oct-21"], ["GET", "/poll"], ["POST", "/api/v1/board/log"], ["POST", "/client-event"], ["POST", "/push/subscribe"], ["POST", "/api/v1/alert"], ["POST", "/api/v1/activity"], ["POST", "/vault.git/git-receive-pack"]] as const) {

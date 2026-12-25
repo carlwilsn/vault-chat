@@ -164,11 +164,11 @@ function seqErrorAsk(log: Log) {
   const feed = log.sim.open();
   feed.expect({ kind: "prompt", text: "Pick a fruit.", shown: "Pick a fruit.", via: "chat", clientId: log.id("u1") });
   log.sim.play([...userMsg("Pick a fruit."), ...assistant([{ toolCall: { id: ask, name: "AskUser", arguments: { question: "Apple or pear?", options: ["apple", "pear"] } } }]), toolStart(ask, "AskUser", { question: "Apple or pear?", options: ["apple", "pear"] })]);
-  // The engine parks the turn on the question; Carl answers under his client's id.
-  log.meta({ asking: { question: "Apple or pear?", options: ["apple", "pear"], at: log.at }, state: "waiting_user" });
-  feed.answered(log.id("ans1"));
-  log.meta({ asking: null, state: "running" });
+  // As the engine wrote it until 12-25: the turn parked on the question, then Carl's answer under his client's id.
+  log.meta({ asking: { question: "Apple or pear?", options: ["apple", "pear"], at: log.at }, state: "waiting_user" } as any);
+  log.meta({ asking: null, state: "running" } as any);
   log.sim.play([toolEnd(ask, "AskUser", "Carl answered: pear"), ...assistant([], { stopReason: "error", errorMessage: "upstream 529 overloaded" })]);
+  for (const r of log.recs) if (r.type === "entry" && r.entry.message?.role === "toolResult") r.clientId = log.id("ans1");
   log.sim.play([{ type: "auto_retry_start", attempt: 1, maxAttempts: 3, errorMessage: "529 overloaded" }, { type: "auto_retry_end", success: false, attempt: 3, finalError: "529 overloaded" }]);
   log.sim.close();
   log.meta({ running: null, pending: null, state: "idle" });
@@ -307,16 +307,14 @@ test("a crash mid-stream: what was shown stays (the feed kept pi's live events),
   );
 });
 
-test("AskUser and an error: the question waits, Carl's answer is his line under his id; the provider's error is said once", () => {
+test("an old AskUser and an error: the question and its options are plain text, Carl's answer is his line under his id; the provider's error is said once", () => {
   const log = new Log();
   const feed = seqErrorAsk(log);
   assert.equal(feed.lastError, "upstream 529 overloaded");
   const p = fold(log.recs, C);
-  assert.deepEqual(view(log.recs), ["user:Pick a fruit.", "tools:AskUser=Carl answered: pear", "assistant:**❓ Apple or pear?**\n\n1. apple\n2. pear", "user:pear", "system:Couldn't get a reply: upstream 529 overloaded"]);
+  assert.deepEqual(view(log.recs), ["user:Pick a fruit.", "tools:AskUser=Carl answered: pear", "assistant:Apple or pear?\n\n1. apple\n2. pear", "user:pear", "system:Couldn't get a reply: upstream 529 overloaded"]);
   const ans = p.items.find((x) => x.id === "ans1")!;
   assert.deepEqual([ans.kind, ans.via, ans.text], ["user", "answer", "pear"]);
-  const mid = fold(log.recs.slice(0, log.recs.findIndex((r) => r.type === "meta" && r.patch.asking === null)), C);
-  assert.equal(makeChatView()(mid).waiting, true, "parked on the question: waiting, not running");
   assert.equal(p.items.filter((x) => x.kind === "notice").length, 1);
   assert.ok(!shown(p).some(isOpen));
 });

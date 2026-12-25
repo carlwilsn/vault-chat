@@ -38,7 +38,7 @@ import { brainRoute, type BrainDeps } from "./voiceBrain";
 import { relay } from "./bus";
 import { globalFeed, ownerVault, signal } from "./convlog/log";
 import { conversationsSummary, conversationDetail, notificationsFeed, notesFeed, withinVault, mimeFor } from "./phoneData";
-import { notificationAppend, vapidPublicKey } from "./commands/phone";
+import { vapidPublicKey } from "./commands/phone";
 import { isGitPath, handleGitHttp } from "./gitHttp";
 import { isLfsPath, handleLfs } from "./lfs";
 import { validVaultName, syncNow } from "./sync";
@@ -96,7 +96,6 @@ export type ServerHooks = {
     /** POST /api/v1/conversations/<id>/model {model, effort}: the composer's picker, for one chat. */
     chatModel?: (v: VaultScope, convId: string | null, b: { model?: unknown; effort?: unknown }) => Promise<Record<string, unknown>>;
     message: (v: VaultScope, b: any, viewerRoot?: string) => Promise<Record<string, unknown> | null>;
-    answer: (v: VaultScope, b: any) => Promise<Record<string, unknown> | null>;
     kill: (v: VaultScope, b: any) => Promise<Record<string, unknown> | null>;
     subagent: (v: VaultScope, convId: string, sid: string, op: "steer" | "stop", b: any) => Promise<Record<string, unknown>>;
     /** POST /api/v2/intent: every client intent (src/convlog/protocol.ts Intent). */
@@ -249,7 +248,6 @@ function jsonBody(req: IncomingMessage, limit?: number): Promise<any> {
  *  request names; one that names none (a new conversation) goes to the main vault. */
 const CONVERSATION_ROUTES = new Set([
   "/message",
-  "/answer",
   "/kill",
   "/surface",
   "/conversation",
@@ -848,17 +846,6 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
         logIntent(cfg.stateDir, scope.name, req, { ...b, type: b.queue ? "queue" : "message", clientId: b.clientMsgId }, out, Date.now() - t0),
       );
     }
-    case "POST /answer": {
-      const b = await jsonBody(req);
-      return engineRoute(res, scope, hooks.engine?.answer, b, "phone:answer", 15_000, "app not answering — is a vault open?", () => {
-        // The alert card's decision record, as the old /answer wrote it.
-        if (typeof b.notifId === "string" && b.notifId) {
-          const answer = b.defer ? "Not now" : String(b.text ?? "");
-          notificationAppend(vault, JSON.stringify({ type: "answered", id: b.notifId, answer: [...answer].slice(0, 160).join(""), ts: Date.now() }));
-          tagged({ type: "notif" });
-        }
-      });
-    }
     case "POST /kill":
       return engineRoute(res, scope, hooks.engine?.kill, await jsonBody(req), "phone:kill", 10_000, "app not answering");
     case "GET /push/preferences":
@@ -918,7 +905,7 @@ function logIntent(stateDir: string, vault: string, req: IncomingMessage, b: any
   const client = typeof b?.client === "string" && b.client ? b.client.slice(0, 20) : /iPad|iPhone|Android/.test(ua) ? "phone" : null;
   // Carl's chat link from that device is up (server/deviceLink.ts: tools say it beside a control link that is down).
   if (!out?.error) chatSeen(client);
-  const result = out && typeof out === "object" ? ["steered", "queued", "answered", "duplicate", "unqueued"].filter((k) => out[k]) : [];
+  const result = out && typeof out === "object" ? ["steered", "queued", "duplicate", "unqueued"].filter((k) => out[k]) : [];
   boxLogs(stateDir).turns.append({
     at: new Date().toISOString(),
     ev: "intent",
@@ -933,7 +920,7 @@ function logIntent(stateDir: string, vault: string, req: IncomingMessage, b: any
     ...(out?.error ? { error: String(out.error).slice(0, 300) } : {}),
   });
   // Carl's typed line: a frustration signal when it looks like one (server/signal.ts).
-  if (["send", "steer", "queue", "message", "answer"].includes(String(b?.type)) && typeof b?.text === "string" && b.text.trim() && !out?.error && !out?.duplicate)
+  if (["send", "steer", "queue", "message"].includes(String(b?.type)) && typeof b?.text === "string" && b.text.trim() && !out?.error && !out?.duplicate)
     noteUserLine({ stateDir, vault, conv: (typeof b?.convId === "string" && b.convId) || (typeof out?.convId === "string" ? out.convId : null), via: client ?? "typed", text: b.text });
 }
 

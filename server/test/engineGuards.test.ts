@@ -196,20 +196,6 @@ describe("engine guards", () => {
     delete (backend as any).workerReport;
   });
 
-  it("native parallel questions cannot replace each other and SDK cancellation clears only its own question", async () => {
-    const before = backend.turns.length;
-    const r = await engine.message({ convId: "question-cancel", text: "Choose one." });
-    await until(() => backend.turns.length === before + 1);
-    const tid = backend.turns[before].threadId;
-    const abort = new AbortController();
-    const first = backend.h.toolCall(tid, "AskUser", { question: "First?" }, abort.signal);
-    const second = await backend.h.toolCall(tid, "AskUser", { question: "Second?" });
-    expect(second.text).toContain("already waiting");
-    abort.abort();
-    expect((await first).ok).toBe(false);
-    await until(async () => !(await readConv(vault, r.convId))?.asking);
-    backend.ev(tid, { kind: "turnCompleted", status: "completed" });
-  });
   it("Notify push is explicit per invocation and bound to a host-owned user turn", async () => {
     const before = backend.turns.length;
     const r = await engine.message({ convId: "synthetic-explicit-push", text: "Write the synthetic result; ping me when it is done." });

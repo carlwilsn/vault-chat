@@ -14,10 +14,10 @@ beforeEach(() => { vault = mkdtempSync(join(tmpdir(), "vc-push-opt-in-")); });
 afterEach(() => { resetAttention(); rmSync(vault, { recursive: true, force: true }); });
 
 describe("push opt-in", () => {
-  it("missing preference is off for finishes, questions, failures and sync alerts", async () => {
+  it("missing preference is off for finishes, failures and sync alerts", async () => {
     const send = vi.fn(async () => 1);
     const g = new PushGate({ send, log: () => {} });
-    for (const extra of [{}, { why: "ask", trigger: "AskUser" }, { why: "failed" }, { why: "failed", trigger: "box sync", convId: null }] as Partial<PushOffer>[]) {
+    for (const extra of [{}, { why: "failed" }, { why: "failed", trigger: "box sync", convId: null }] as Partial<PushOffer>[]) {
       expect((await g.offer(offer(extra))).act).toBe("drop");
     }
     expect(send).not.toHaveBeenCalled();
@@ -31,7 +31,7 @@ describe("push opt-in", () => {
     expect((await g.offer(requested)).act).toBe("drop");
     expect((await g.offer({ ...requested, title: "Same event, new preview" })).act).toBe("drop");
     expect((await g.offer({ ...requested, eventId: "repeated-invocation" })).act).toBe("drop");
-    for (const why of ["ask", "failed", "finished"] as const) await g.offer(offer({ why, title: "Unrelated later alert" }));
+    for (const why of ["failed", "finished"] as const) await g.offer(offer({ why, title: "Unrelated later alert" }));
     expect(send).toHaveBeenCalledTimes(1);
   });
   it("an explicit requested failure waits for away once; explicit finish while looking is seen there", async () => {
@@ -47,10 +47,10 @@ describe("push opt-in", () => {
       expect(g.pending()).toHaveLength(0);
     } finally { g.stop(); }
   });
-  it("explicit argument alone cannot authorize questions, unbound or background callers", async () => {
+  it("explicit argument alone cannot authorize unbound or background callers", async () => {
     const send = vi.fn(async () => 1);
     const g = new PushGate({ send, log: () => {} });
-    for (const extra of [{}, { byCarl: false, workId: "background" }, { why: "ask", workId: "user-turn" }, { trigger: "turn end", workId: "user-turn" }]) {
+    for (const extra of [{}, { byCarl: false, workId: "background" }, { trigger: "turn end", workId: "user-turn" }]) {
       await g.offer(offer({ explicitPush: true, eventId: "event-1", ...extra } as Partial<PushOffer>));
     }
     expect(send).not.toHaveBeenCalled();
@@ -66,7 +66,7 @@ describe("push opt-in", () => {
     expect(send).not.toHaveBeenCalled();
     expect(g.pending()).toHaveLength(0);
     legacy = true;
-    expect((await g.offer(offer({ why: "ask", trigger: "AskUser" }))).sent).toBe(1);
+    expect((await g.offer(offer({ why: "failed", title: "Failed: later" }))).sent).toBe(1);
   });
   it("explicit scoped Notify reaches the existing transport once without muting the in-app feed", async () => {
     const sendPush = vi.fn(async () => 1);
@@ -84,7 +84,7 @@ describe("push opt-in", () => {
     const feed: string[] = [];
     const notify = engineNotify({ vault, sendPush, notificationAppend: (_v: string, line: string) => feed.push(line) } as any);
     await notify({ kind: "info", convId: "synthetic", title: "Done", body: "Saved", why: "finished", byCarl: true, trigger: "Notify" });
-    await notify({ kind: "ask", convId: "synthetic", title: "Question", body: "Which?" });
+    await notify({ kind: "info", convId: "synthetic", title: "Needs you", body: "Which?", why: "failed" });
     expect(feed).toHaveLength(2);
     expect(sendPush).not.toHaveBeenCalled();
   });

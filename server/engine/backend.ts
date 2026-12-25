@@ -92,7 +92,6 @@ export type NotifyScope = Readonly<{
   workId: string; byCarl: boolean; interaction?: Interaction;
 }>;
 export type ToolCallHandler = (threadId: string, name: string, args: any, signal?: AbortSignal, notifyScope?: NotifyScope | null) => Promise<ToolAnswer>;
-export type UserInputHandler = (threadId: string, question: string, options: string[]) => Promise<string>;
 /** The "you" layer for a session (pi's extension asks in before_agent_start; another backend asks
  * wherever it builds a prompt): what Carl did since `since` (that session's last layer). A
  * conversation's thread names itself by `threadId`; a Ctrl+K / Ctrl+L side thread by the
@@ -110,7 +109,6 @@ export type Handlers = {
   notifyScope?: (threadId: string) => NotifyScope | null;
   /** Source-owner workspace allocation, before a native child is spawned. */
   workerCwd?: (threadId: string, cwd?: string) => Promise<string>;
-  userInput: UserInputHandler;
   you?: YouHandler;
   /** A bounded continuation is waiting on this completion: true if it is the one it was waiting for. */
   continuationWait?: (threadId: string, event: NativeCompletion) => Promise<boolean>;

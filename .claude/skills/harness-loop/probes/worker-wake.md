@@ -8,4 +8,4 @@ Done when:
 
 This turn: spawn exactly ONE worker with StartWorker, seeded with this task verbatim: "Create the directory `.vault-chat/selftest/workers/` (mkdir -p), then write the file `.vault-chat/selftest/workers/phase1.txt` containing exactly one line: `PHASE1-OK` (nothing else). Then END your turn with a one-line report stating you wrote it and its full path." Then END your turn — the worker's finish wakes you; do NOT poll or block on it.
 
-On the wake (the worker reported): read `.vault-chat/selftest/workers/phase1.txt` yourself, confirm it contains exactly `PHASE1-OK`, record the evidence (path + content read-back) in the goal file, MarkDoneWhen both criteria, CompleteMission. Run silent (no Notify/AskUser).
+On the wake (the worker reported): read `.vault-chat/selftest/workers/phase1.txt` yourself, confirm it contains exactly `PHASE1-OK`, record the evidence (path + content read-back) in the goal file, MarkDoneWhen both criteria, CompleteMission. Run silent (no Notify).

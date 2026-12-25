@@ -108,12 +108,6 @@ export type ChatMessage = {
   // NATURAL — they're a conversation, not reasoning — so the cleaner leaves them
   // as prose instead of chopping them into a thought-chain timeline.
   direct?: boolean;
-  // A FORMAL user decision — a tapped AskUser option or a committed free-form
-  // answer arriving via the phone's /answer route. Distinct from an ordinary
-  // typed message so the cockpit renders it as a decision chip ("Your call —
-  // …") and the record of WHICH way the user decided survives in the thread,
-  // deterministically, instead of as loose prose.
-  decision?: boolean;
   // This assistant turn ended in an error (model/SDK failure or a thrown
   // exception), not a clean finish. The completion path reads this so a crashed
   // worker reports "FAILED" instead of a false "done — completed its task".
@@ -138,12 +132,6 @@ export type ChatMessage = {
   voiceAsk?: { request: string; result: string; failed: boolean; act?: boolean; running?: boolean; startedAt?: number; tools?: string[]; ms?: number };
   /** A background job that ended (src/convlog/view.ts jobEndOf): one quiet row. */
   job?: import("./convlog/view").JobEnd;
-  // [ask redesign] A fresh option set the ask agent proposed mid-conversation
-  // (via its ProposeOptions tool). The phone renders these as tappable cards
-  // that STACK under the exchange — the original options at the top of the ask
-  // are never replaced. Tapping one relays it as the tagged answer to the
-  // waiting mission. Only ever set on assistant turns in source:"ask" threads.
-  askOptions?: { answer: string; title: string; body: string; primary?: boolean }[];
   // [box mode] Shown by this client only (src/boxChat.ts): `boxPending`, its
   // own message on its way to the box (the box's log confirms it in place, by
   // `mid`); `boxLocal`, a line the box never got (unreachable, refused).

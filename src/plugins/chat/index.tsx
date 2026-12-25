@@ -111,7 +111,7 @@ export function chatOffers() {
         },
       },
       ongoing: {
-        description: "The ongoing-work line above the composer (a chat waiting on its own schedule, waiting for Carl, blocked, or done with the verifier's verdict): tone (waiting, you, blocked, done) and text; null when it is not shown.",
+        description: "The ongoing-work line above the composer (a chat waiting on its own schedule, blocked, or done with the verifier's verdict): tone (waiting, you, blocked, done) and text; null when it is not shown.",
         read: () => {
           const c = active();
           if (!c) return null;

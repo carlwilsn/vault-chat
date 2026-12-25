@@ -73,8 +73,8 @@ globalThis.fetch=(input,init)=>{
       expect(provider.calls).toHaveLength(2);
       for (const call of provider.calls) {
         expect(chatText(call).split(canary).length - 1).toBe(1);
-        const ask = call.tools.find((t: any) => t.name === "mcp__vault_chat__AskUser");
-        expect(Object.keys(ask.input_schema.properties).sort()).toEqual(["options", "question"]);
+        const notify = call.tools.find((t: any) => t.name === "mcp__vault_chat__Notify");
+        expect(Object.keys(notify.input_schema.properties).sort()).toEqual(["body", "needsYou", "push", "title"]);
       }
       const feed = await (await fetch(base + "/poll?after=0")).json();
       expect(JSON.stringify(feed.events)).not.toContain(canary);

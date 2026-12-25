@@ -189,7 +189,6 @@ async function chat(base, conv, title, project) {
   }
   const known = new Set((pic?.items ?? []).map((i) => i.id));
   let working = !!pic?.meta?.running;
-  let question = pic?.meta?.asking ?? null;
   let midLine = false;
   let streamed = "";
   let end = null;
@@ -210,10 +209,6 @@ async function chat(base, conv, title, project) {
   const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: "> " });
   const out = (s) => { process.stdout.write(s); midLine = !s.endsWith("\n"); };
   const line = (s) => { if (midLine) out("\n"); out(`${s}\n`); };
-  const showQuestion = () => {
-    line(`\n${bold("It asks: ")}${plain(question.question)}`);
-    (question.options ?? []).forEach((o, i) => line(`  ${i + 1}. ${plain(o)}`));
-  };
   const idle = () => {
     if (midLine) out("\n");
     if (!end) rl.prompt(true);
@@ -244,8 +239,7 @@ async function chat(base, conv, title, project) {
     if (t === "/quit") return leave("quit");
     const id = randomUUID();
     known.add(id);
-    const answer = question && { type: "answer", text: question.options?.[Number(t) - 1] ?? t };
-    const body = { ...(answer || { type: "send", text: t, ...(pic || !project ? {} : { project }) }), convId: conv, clientId: id, rid: id, client: "terminal" };
+    const body = { type: "send", text: t, ...(pic || !project ? {} : { project }), convId: conv, clientId: id, rid: id, client: "terminal" };
     // The same id again after a dropped connection is the same message (server/intentDedupe.ts), never a second one.
     for (let i = 0; ; i++) {
       try {
@@ -298,14 +292,11 @@ async function chat(base, conv, title, project) {
     } else if (r.type === "meta") {
       const p = r.patch ?? {};
       if (p.running) working = true;
-      if (p.asking) { question = p.asking; showQuestion(); idle(); }
-      else if (p.asking === null) question = null;
       if (p.running === null) return true;
     }
     return false;
   }
 
-  if (question) showQuestion();
   if (working) line(dim("It is working now; a message you send waits for it."));
   rl.prompt();
   while (!end) {

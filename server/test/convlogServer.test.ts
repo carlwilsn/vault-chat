@@ -3,7 +3,7 @@
 // file in pi's format (the clients read it unchanged); what a client sees is
 // the feed: /poll?after=N answers exactly the records after N at every N, a
 // conversation's own records and its checkpoint are the same fold, a client's
-// id comes back on its message, steer / queue / stop / answer are server
+// id comes back on its message, steer / queue / stop are server
 // operations mapped to pi's own, and a restart in the middle of a turn leaves
 // the feed intact: a client resumes from its cursor with no gap, and what
 // streamed before the kill is still shown.
@@ -202,25 +202,6 @@ describe("the feed over HTTP", () => {
     expect(stopped(p)).toHaveLength(1);
     expect(p.items.some((x) => x.id === "c-queue-2")).toBe(false);
     expect(shown(p).some(isOpen)).toBe(false);
-  });
-
-  it("AskUser: the question waits; the answer is Carl's line under his client's id; the turn goes on", async () => {
-    const h0 = await head();
-    or.script.push({ toolCall: { name: "AskUser", args: { question: "Apple or pear?", options: ["apple", "pear"] } } }, { text: "Pear it is." });
-    await intent({ type: "send", convId: conv, clientId: "c-ask-1", text: "Pick a fruit with me." });
-    await waitFor(async () => !!fold(await recsOf(conv), conv).meta.asking, 30_000);
-    const asking = fold(await recsOf(conv), conv).meta.asking!;
-    expect(asking).toMatchObject({ question: "Apple or pear?", options: ["apple", "pear"] });
-    const a = await intent({ type: "answer", convId: conv, clientId: "c-ans-1", text: "pear" });
-    expect(a.answered).toBe(true);
-    await waitFor(() => endedSince(conv, h0), 30_000);
-    const p = fold(await recsOf(conv), conv);
-    expect(p.meta.asking).toBeUndefined();
-    const ask = p.items.find((x) => x.kind === "tool" && x.name === "AskUser")!;
-    expect(ask).toMatchObject({ status: "done", result: "Carl answered: pear" });
-    const at = p.items.indexOf(ask);
-    expect(p.items.slice(at + 1).find((x) => x.kind === "user")).toMatchObject({ id: "c-ans-1", via: "answer", text: "pear" });
-    expect(p.items.filter((x) => x.kind === "assistant").at(-1)?.text).toBe("Pear it is.");
   });
 
   it("a dropped connection the runtime recovers from: the reply arrives and nothing of the failure is shown", async () => {

@@ -263,7 +263,7 @@ function onEntry(d: Draft, r: Extract<LogRecord, { type: "entry" }>): void {
       if (!patchItem(d, m.toolCallId, { result: res, status: m.isError ? "error" : "done", partial: undefined })) {
         d.items.push({ id: m.toolCallId, kind: "tool", status: m.isError ? "error" : "done", name: hostToolName(m.toolName) || "tool", args: {}, result: res, at: r.at });
       }
-      // Carl's answer to a question: his line, under the id his client sent it with.
+      // Carl's answer to an old question (AskUser): his line, under the id his client sent it with.
       const ans = answerOf(m.toolName, textOf(m.content));
       if (ans !== null) {
         place(d, [{ id: r.clientId ?? `${m.toolCallId}:answer`, kind: "user", status: "done", text: ans, via: "answer", at: r.at }]);
@@ -648,7 +648,6 @@ export function rowOf(p: Picture): ConvRow {
     ...(typeof m.kind === "string" && m.kind ? { kind: m.kind } : {}),
     ...(m.clearing ? { clearing: true } : {}),
     running: !!m.running && !m.clearing,
-    asking: !!m.asking,
     seq: p.seq,
   };
 }
@@ -686,12 +685,11 @@ export function reduceRow(row: RowState, r: LogRecord): RowState {
     ...(row.kind ? { kind: row.kind } : {}),
     ...(row.clearing ? { clearing: true } : {}),
     ...(row.running ? { running: { turn: "?", kind: "?", startedAt: 0 } } : {}),
-    ...(row.asking ? { asking: { question: "", options: [], at: 0 } } : {}),
   };
   // Only what changes a row: its fields, its activity and title (Carl's and the agent's messages).
   if (r.type === "live" || r.type === "signal" || (r.type === "entry" && row.clearing)) return { ...row, seq: r.seq };
   if (r.type === "entry") {
-    // Carl's answer to a question (the AskUser result): his line, so activity.
+    // Carl's answer to a question (an old AskUser result): his line, so activity.
     const m = r.entry.message;
     if (r.entry.type === "message" && m?.role === "toolResult" && answerOf(m.toolName, textOf(m.content)) !== null) {
       return { ...row, seq: r.seq, lastActivityAt: Math.max(row.lastActivityAt, r.at) };

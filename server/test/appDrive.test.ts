@@ -219,8 +219,8 @@ describe("what is Carl's alone is marked at its source", () => {
     const anywhere = src.map(([, s]) => s).join("\n");
     expect(CARLS_OFFERS.filter((o) => !anywhere.includes(`data-offer="${o}"`))).toEqual([]);
   });
-  it("an AskUser answer, a key and the sign-in carry data-carl-only", () => {
-    const bare = src.flatMap(([f, s]) => [...s.matchAll(/(.{0,16})data-offer-exempt="(?:an AskUser|Keys:|the Claude sign-in|pushes this laptop's keys)/g)].filter((m) => !m[1]!.endsWith("data-carl-only ")).map(() => f));
+  it("a key and the sign-in carry data-carl-only", () => {
+    const bare = src.flatMap(([f, s]) => [...s.matchAll(/(.{0,16})data-offer-exempt="(?:Keys:|the Claude sign-in|pushes this laptop's keys)/g)].filter((m) => !m[1]!.endsWith("data-carl-only ")).map(() => f));
     expect(bare).toEqual([]);
   });
 });

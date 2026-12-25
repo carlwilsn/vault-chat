@@ -5,7 +5,7 @@
 // from text.
 import type { Conversation } from "./conversations";
 
-export type OngoingTone = "running" | "waiting" | "you" | "blocked" | "done";
+export type OngoingTone = "running" | "waiting" | "blocked" | "done";
 export type Ongoing = { tone: OngoingTone; label: string; next?: string; cost?: string };
 
 /** "3:40" today, "Tue 9:00" within a week, else "Oct 14". */
@@ -65,8 +65,6 @@ export function ongoingWork(
       const next = c.nextWakeAt && c.nextWakeAt > now - 60_000 ? `next ${formatWake(c.nextWakeAt, now)}` : undefined;
       return { tone: "waiting", label: why ? lower(why) : "Waiting", next, cost };
     }
-    case "waiting_user":
-      return { tone: "you", label: "Waiting for you", cost };
     case "blocked":
       return { tone: "blocked", label: "Blocked", cost };
     default:

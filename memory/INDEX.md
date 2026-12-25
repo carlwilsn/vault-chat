@@ -17,7 +17,7 @@ Carl’s instructions live in AGENTS.md.
 - Phone push defaults off in `server/pushGate.ts`, independently of device permission/subscriptions.
   `Notify(push:true)` is one requested event, bound to its originating turn (captured before a worker queues);
   the explicit `vc_push_legacy_automatic=true` server preference alone restores automatic delivery.
-  The phone subscribes only on a user tap. In-app alerts and AskUser answers are not push-gated.
+  The phone subscribes only on a user tap. In-app alerts are not push-gated.
   `/api/v1/alert` is a legacy automatic producer: its encrypted push/tag integration fixture must
   explicitly enable `/push/preferences`, after proving a subscription alone leaves that route silent.
 

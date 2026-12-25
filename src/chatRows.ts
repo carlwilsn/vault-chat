@@ -311,7 +311,7 @@ export const CHAT_REVEAL_EVENT = "vc-chat-reveal";
 
 type Msg = {
   role?: string; content?: string; display?: string; mid?: string; hidden?: boolean; system?: boolean; working?: unknown;
-  job?: { failed?: boolean; status?: string }; voice?: unknown;  voiceAsk?: unknown; toolCalls?: { name?: string }[]; waiting?: boolean; attachments?: unknown[]; askOptions?: unknown[]; dividerSummary?: unknown; thinking?: string;
+  job?: { failed?: boolean; status?: string }; voice?: unknown;  voiceAsk?: unknown; toolCalls?: { name?: string }[]; waiting?: boolean; attachments?: unknown[]; dividerSummary?: unknown; thinking?: string;
 };
 
 /** A message's row kind (the order the transcript always used: the divider first, then a job's end, ...). */
@@ -328,7 +328,7 @@ export function kindOf(m: Msg, isDivider: (m: unknown) => boolean): RowKind {
 /** A thought or tool calls with nothing else to see: what a run of steps is made of. */
 function isStep(m: Msg, isDivider: (m: unknown) => boolean): boolean {
   if (kindOf(m, isDivider) !== "assistant" || m.waiting) return false;
-  if (String(m.display ?? m.content ?? "").trim() || m.attachments?.length || m.askOptions?.length) return false;
+  if (String(m.display ?? m.content ?? "").trim() || m.attachments?.length) return false;
   return !!m.thinking?.trim() || !!m.toolCalls?.length;
 }
 /** Draws nothing: a job that finished (the reply after it tells), so the steps around it are not broken by it. */

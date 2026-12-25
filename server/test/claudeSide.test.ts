@@ -71,7 +71,6 @@ beforeAll(async () => {
   handlers = {
     toolCatalog: async () => READ_ONLY,
     toolCall: async () => ({ ok: false, text: "not here" }),
-    userInput: async () => "",
     sideTool: async (convId, name, args) => {
       toolCalls.push(`${name}@${convId ?? "none"}`);
       if (name === "PdfPages") return pdfPages(args);

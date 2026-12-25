@@ -5,7 +5,7 @@ import { globalCutover } from '../convlog/globalCutover';
 // The transcript is pi's own session file; the vault's feed (server/convlog,
 // src/convlog/protocol.ts) points into it as pi writes it and carries pi's live
 // events for the message in flight (piFeed.ts). What only vault-chat knows
-// (the turn running, steers pi has not delivered, an open question, cost,
+// (the turn running, steers pi has not delivered, cost,
 // subagents, the next wake) is the conversation's fields in the same feed; its own
 // lines (a notice) are pi custom entries
 // (`vc-note`), written by pi while it has the session. Every client folds the
@@ -15,7 +15,7 @@ import { vaultPath } from "../vaultPath";
 import { conversationRoot } from "../context/config";
 import { chatVaults, convLog, ownerVault } from "../convlog/log";
 import { all, folded, watchDir } from "../model/watch";
-import { appendFileSync, existsSync, readFileSync, statSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, mkdirSync, writeFileSync } from "node:fs";
 import { LIVE_LIMITS, allowRate, liveAskText } from "../../src/liveBridge";
 import { holdRun, registerRun, unregisterRun } from "../../src/runRegistry";
 import type { BackendEvent, CutWork, EngineBackend, ToolSpec, HostLoadout, Interaction } from "./backend";
@@ -71,7 +71,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { projectFolderOf, reviveFolder } from "../projectFolders";
 import { deleteFolder, folderOpsWalls } from "../folderOps";
-import { answerReview, cloneDirOf, ensureClone, isGatedProject, pendingReview } from "../projectChanges";
+import { cloneDirOf, ensureClone, isGatedProject } from "../projectChanges";
 import { WRITE_TOOLS, writtenPath } from "../liveEdits";
 import { layoutTool } from "../layoutTool";
 import { appendActivity, contextImage, youLayer } from "../activity";
@@ -130,20 +130,16 @@ export type EngineDeps = {
   wakeTickMs?: number;
 };
 
-/** What the engine raises: a question (kind "ask") or a line for Carl (kind "info"), with what the
- * push gate needs to decide whether the phone buzzes (server/pushGate.ts). */
+/** What the engine raises: a line for Carl, with what the push gate needs to decide whether the phone buzzes (server/pushGate.ts). */
 export type EngineNotice = {
-  kind: "info" | "ask";
+  kind: "info";
   title: string;
   body: string;
   convId: string;
-  options?: string[];
-  /** Why the phone would buzz: a question, a finish, a failure he must act on. Default: ask for an ask, else finished. */
-  why?: "ask" | "finished" | "failed";
+  /** Why the phone would buzz: a finish (the default), a failure or a blocker he must act on. */
+  why?: "finished" | "failed";
   /** Carl started what finished (his message, or a wake or job his own turn set). */
   byCarl?: boolean;
-  /** Still needs him (an ask: not answered yet). */
-  stillNeeded?: () => boolean;
   /** What raised it, for the push log. */
   trigger?: string;
   /** Only the buzz: no feed card (a turn's own end: the chat already shows it). */
@@ -166,8 +162,6 @@ type Live = {
   feed: PiFeed;
   /** pi's events → the turn's log line. */
   rec: TurnRecorder;
-  ask: { resolve: (answer: string) => void; question: string; itemId: string } | null;
-  asks: number;
   /** Tool calls in flight (started, no result yet): a write tool's path is reported when it ends. */
   open: Map<string, { name: string; input: any; at?: number }>;
   cut: boolean;
@@ -309,22 +303,14 @@ export function engineShuttingDown(on = true): void {
   shuttingDown = on;
 }
 
+/** Added to a resume whose turn a restart cut while it waited on an AskUser card (the tool is gone since 12-25). */
+const openQuestionText = (question: string, options: string[]) =>
+  `You were waiting on Carl's answer to: "${question}"${options.length ? ` (options: ${options.join("; ")})` : ""}. He has not answered, and there is no AskUser tool any more. If it truly needs him, ask it in plain words in your reply and end the turn; otherwise go on with your best guess and say what it is.`;
+
 const newTurnId = () => `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 
 
 export const ENGINE_TOOL_SPECS = [
-  {
-    type: "function",
-    name: "AskUser",
-    description:
-      "Ask Carl a question and wait for his answer (he gets a push on his phone). Only when stuck, for anything irreversible or that spends money, for matters of taste, or when he asked to be consulted. Give 2-4 short options when they help.",
-    inputSchema: {
-      type: "object",
-      properties: { question: { type: "string" }, options: { type: "array", items: { type: "string" } } },
-      required: ["question"],
-      additionalProperties: false,
-    },
-  },
   {
     type: "function",
     name: "ScheduleWake",
@@ -341,7 +327,7 @@ export const ENGINE_TOOL_SPECS = [
     type: "function",
     name: "Notify",
     description:
-      "Tell Carl that something he asked for finished, or that something needs him (a failure he must act on). It always lands in his in-app alerts. Phone push is OFF by default. Set push:true ONLY when Carl explicitly asked to be pinged for THIS work (e.g. 'Ping me when it is done', 'notify me if it fails'), and only on that requested finish/failure, not progress or unrelated later work. One invocation requests one event push, not future alerts. A worker must use only the request passed into its original task, never a later parent request. Omit push otherwise. Push still respects away/seen/dedup rules; an optional user Settings preference restores legacy automatic pushes. The title says plainly what finished or what is needed (\"Done: …\", \"Needs you: …\"). Not for progress, not for background work he did not ask about, not for questions (AskUser).",
+      "Tell Carl that something he asked for finished, or that something needs him (a failure he must act on). It always lands in his in-app alerts. Phone push is OFF by default. Set push:true ONLY when Carl explicitly asked to be pinged for THIS work (e.g. 'Ping me when it is done', 'notify me if it fails'), and only on that requested finish/failure, not progress or unrelated later work. One invocation requests one event push, not future alerts. A worker must use only the request passed into its original task, never a later parent request. Omit push otherwise. Push still respects away/seen/dedup rules; an optional user Settings preference restores legacy automatic pushes. The title says plainly what finished or what is needed (\"Done: …\", \"Needs you: …\"). Not for progress, not for background work he did not ask about, not for questions (ask those in your reply; needsYou only when the work is blocked on him and he is away).",
     inputSchema: {
       type: "object",
       properties: { title: { type: "string" }, body: { type: "string" }, push: { type: "boolean", description: "One event only: true exclusively for an explicit user request to push the finish/failure of this work. Missing/false means in-app only unless legacy automatic pushes are enabled." }, needsYou: { type: "boolean", description: "true when Carl must act (a failure, something blocked on him); false or absent for a finish." } },
@@ -449,8 +435,8 @@ export const handoffSpec = {
     additionalProperties: false,
   },
 };
-/** The agent's tools a side thread can't use: they belong to a turn (its question, plan, job, wake). */
-const TURN_ONLY_TOOLS = new Set(["AskUser", "StartJob", "ScheduleWake"]);
+/** The agent's tools a side thread can't use: they belong to a turn (its job, its wake). */
+const TURN_ONLY_TOOLS = new Set(["StartJob", "ScheduleWake"]);
 /** Voice's Ask (server/voice.ts), a side thread: a question has the read-only tools and Show; an action every tool a
  *  side thread can use (Show, the notes …), with pi's own file tools (sideStart). */
 export function voiceSideToolSpecs(act: boolean): ToolSpec[] {
@@ -502,7 +488,7 @@ export class Engine {
   private chains = new Map<string, Promise<unknown>>();
   /** Notify calls per conversation in the last hour (the agent's pings are capped). */
   private pings = new Map<string, number[]>();
-  private resumeQueue = new Set<string>();
+  private resumeQueue = new Map<string, string>();
   private firstUp = true;
   private timers: NodeJS.Timeout[] = [];
   private firing = new Set<string>();
@@ -530,7 +516,7 @@ export class Engine {
     // Everything this engine does runs scoped to its vault (CONTEXT reads that
     // vault's projects and rules): the public entry points here, the backend's
     // events, handlers and timers in start().
-    for (const k of ["message", "answerRoute", "subagent", "kill", "intent", "sideStart", "once"] as const) {
+    for (const k of ["message", "subagent", "kill", "intent", "sideStart", "once"] as const) {
       const f = (this as any)[k].bind(this);
       (this as any)[k] = (...a: unknown[]) => this.scoped(() => f(...a));
     }
@@ -700,7 +686,6 @@ export class Engine {
           return toolAnswer(r);
         });
       },
-      userInput: (threadId, question, options) => this.scoped(() => this.waitForAnswer(threadId, question, options)),
       continuationWait: (threadId, event) => this.scoped(async () => {
         const convId = this.byThread.get(threadId);
         if (!convId || this.live.get(convId)?.threadId !== threadId) return false;
@@ -859,7 +844,7 @@ export class Engine {
       [this.d.backend.name]: own,
       ...(engines && typeof engines === "object" ? { engines } : {}),
       backend: this.d.backend.name,
-      liveTurns: [...this.live.values()].map((l) => ({ convId: l.convId, kind: l.kind, waitingUser: !!l.ask, sinceMs: Date.now() - l.startedAt })),
+      liveTurns: [...this.live.values()].map((l) => ({ convId: l.convId, kind: l.kind, sinceMs: Date.now() - l.startedAt })),
       wakes: readWakes(this.d.vault).length,
       log: { latest: logOf(this.d.vault).latest(), epoch: logOf(this.d.vault).epoch },
     };
@@ -923,16 +908,14 @@ export class Engine {
   }
 
   isRunning(convId: string): boolean {
-    const l = this.live.get(convId);
-    return !!l && !l.ask;
+    return this.live.has(convId);
   }
 
   private async onUp(): Promise<void> {
     if (this.firstUp) {
       this.firstUp = false;
       // A turn a crash or a restart of the whole server cut: still open in the log.
-      // It ends here as cut (with a line saying so), then it is resumed — unless it
-      // was waiting on Carl, whose answer starts the next turn.
+      // It ends here as cut (with a line saying so), then it is resumed.
       const log = logOf(this.d.vault);
       for (const r of log.rows()) {
         if (this.live.has(r.id)) continue;
@@ -943,7 +926,7 @@ export class Engine {
         if (r.legacy) {
           // An older file that says a turn was running (a restart during the upgrade): resume it once.
           if (r.state !== "running") continue;
-        } else if (!r.running) continue;
+        } else if (!r.running && r.state !== "waiting_user") continue;
         const p = this.picture(r.id);
         if (!p) continue;
         if (p.meta.running) {
@@ -954,14 +937,17 @@ export class Engine {
           this.emit(r.id, { type: "meta", patch: { running: null, pending: null } });
           appendNotes(this.d.vault, r.id, [{ kind: "notice", text: INTERRUPTED_TEXT, level: "error" }]);
         }
-        if (p.meta.asking) continue;
-        if (p.meta.threadId) this.resumeQueue.add(r.id);
+        // A question from before AskUser was removed (12-25), still open: the chat stops waiting on it, and its agent
+        // takes it from there. The question stays in the chat as text.
+        const asked = (p.meta as { asking?: { question?: string; options?: string[] } | null }).asking;
+        if (asked || r.state === "waiting_user") this.emit(r.id, { type: "meta", patch: { asking: null, state: "idle" } });
+        if (p.meta.threadId) this.resumeQueue.set(r.id, asked?.question ? `${RESUME_TEXT}\n\n${openQuestionText(asked.question, asked.options ?? [])}` : RESUME_TEXT);
       }
       this.reapLostWorkers();
     }
     const q = [...this.resumeQueue];
     this.resumeQueue.clear();
-    for (const id of q) void this.run(id, RESUME_TEXT, "resume", { shown: RESUME_SHOWN }).catch((e) => this.log(`resume ${id} failed: ${e}`));
+    for (const [id, input] of q) void this.run(id, input, "resume", { shown: RESUME_SHOWN }).catch((e) => this.log(`resume ${id} failed: ${e}`));
   }
 
   // ---------------------------------------------------------------- inbound
@@ -992,8 +978,6 @@ export class Engine {
         return this.sendNow(String(b.convId ?? ""), String(b.id ?? ""));
       case "stop":
         return (await this.kill({ convId: b.convId })) ?? { error: "legacy conversation" };
-      case "answer":
-        return (await this.answerRoute({ convId: b.convId, text: b.text, defer: b.defer, clientMsgId: b.clientId })) ?? { error: "legacy conversation" };
       case "lines": {
         // Lines a client brings into a chat as they are (a Ctrl+K exchange, a note opened for
         // discussion): written as its items, under the client's ids; no turn runs. No conversation: Main.
@@ -1181,11 +1165,6 @@ export class Engine {
     if (this.saying.has(id) && !body.continues) this.said(id, { end: "cut" });
     // Typed on a live call: the call's voice stops now (a spoken line has stopped it already).
     if (body.source !== "voice" && this.talkers.has(id) && this.taps.has(id)) this.tapEmit(id, { type: "vc_hush" });
-    // An open question: this message is the answer.
-    if (this.live.get(id)?.ask || conv.pendingAsk) {
-      await this.answer(id, shown, clientId);
-      return { ok: true, convId: id, answered: true, ...(itemImages.length ? { images: itemImages.length } : {}) };
-    }
     // A loaded thread can accept native steer/follow_up even while prompt
     // preflight compacts. Do not poll a second "started" state for 60 seconds:
     // pi owns the queue and delivers input when its native run is ready.
@@ -1352,27 +1331,6 @@ export class Engine {
 
     }
     return { paths, itemImages, empty };
-  }
-
-  /** /answer. null → legacy path. */
-  async answerRoute(body: { convId?: string; text?: string; defer?: boolean; clientMsgId?: string }): Promise<Record<string, unknown> | null> {
-    const id = String(body?.convId ?? "");
-    if (!id) return null;
-    const conv = await readConv(this.d.vault, id);
-    if (!conv) return null;
-    if (LEGACY_SOURCES.has(conv.source)) return { error: ARCHIVED };
-    const t = body.defer
-      ? "Not now — I'm not picking an option. Take the default you named if there is a safe one; otherwise hold, and don't do anything irreversible or that spends money."
-      : String(body?.text ?? "").trim();
-    if (!t) return { error: "answer needs a convId and non-empty text" };
-    if (!this.live.get(id)?.ask && !conv.pendingAsk) {
-      // No open question (already answered elsewhere): a plain message.
-      return (await this.message({ convId: id, text: t, clientMsgId: body.clientMsgId })) ?? { ok: true, convId: id };
-    }
-    const clientId = typeof body.clientMsgId === "string" && body.clientMsgId.trim() ? body.clientMsgId.trim().slice(0, 80) : newMessageId();
-    if (this.picture(id)?.items.some((x) => x.id === clientId)) return { ok: true, convId: id, duplicate: true };
-    await this.answer(id, t, clientId);
-    return { ok: true, convId: id, answered: true };
   }
 
   /** GET /api/v1/models: what a chat can run on, by name (the runtime's list). */
@@ -2385,14 +2343,6 @@ export class Engine {
         return !!conv?.threadId && !!(await this.d.backend.cancelContinuation?.(conv.threadId));
       });
     }
-    if (l.ask) {
-      // Parked on a question: release the call so the turn can close.
-      l.stopped = true;
-      const a = l.ask;
-      l.ask = null;
-      this.emit(convId, { type: "meta", patch: { asking: null } });
-      a.resolve("Carl stopped this turn instead of answering. End the turn now; do nothing else.");
-    }
     l.stopped = byUser || l.stopped;
     // Native preflight (including compaction) is abortable before acceptance.
     try {
@@ -2455,7 +2405,7 @@ export class Engine {
           void this.turnEnd(convId).then(() => this.run(convId, input, kind, opts)).catch((e) => this.log(`after-turn input on ${convId}: ${e}`));
           return;
         }
-        if (existing.started && !existing.ask) {
+        if (existing.started) {
           const b = this.d.backend;
           if (kind === "user") {
             // Ordinary input racing startup still waits for its own native follow-up.
@@ -2546,8 +2496,6 @@ export class Engine {
         startedAt,
         feed,
         rec,
-        ask: null,
-        asks: 0,
         open: new Map(),
         cut: false,
         stopped: false,
@@ -3018,15 +2966,6 @@ export class Engine {
   }
 
   private onThreadLost(l: Live): void {
-    if (l.ask) {
-      // Parked on a question: the answer starts the next turn (the question stays open).
-      l.finished = true;
-      this.live.delete(l.convId);
-      unregisterRun(l.convId, l.controller);
-      l.feed.dispose();
-      this.emit(l.convId, { type: "meta", patch: { running: null } });
-      return;
-    }
     l.cut = true;
     // A session that dies on every request would otherwise be resumed for ever.
     const prev = this.resumes.get(l.convId);
@@ -3114,7 +3053,7 @@ export class Engine {
     const conv0 = await readConv(vault, l.convId);
     const wakeAt = nextWakeFor(vault, l.convId);
     // The final state, decided once.
-    const state: EngineConv["state"] = conv0?.pendingAsk ? "waiting_user" : wakeAt ? "sleeping" : "idle";
+    const state: EngineConv["state"] = wakeAt ? "sleeping" : "idle";
     // Stop/failure drops undelivered input. Send now transfers the existing
     // native inputs: keep them pending until their exact entries are delivered.
     // What the runtime still holds for its next turn (sent as this one ended, or
@@ -3136,7 +3075,7 @@ export class Engine {
     this.log(`turn ${l.kind} on ${l.convId} ${status}${l.cut ? " (cut)" : ""} → ${state}`);
     const outcome = l.cut ? "cut" : l.stopped ? "stopped" : held ? "held" : retryAt ? "retrying" : status === "completed" ? "ok" : status;
     this.turnLine(l.rec, { status, outcome, state, error: errStr || null });
-    this.offerTurnPush(l, outcome, state, errStr, conv?.title ?? conv0?.title ?? "");
+    this.offerTurnPush(l, outcome, errStr, conv?.title ?? conv0?.title ?? "");
     this.d.onTurnEnded?.(l.convId);
     if (status === "completed") void this.autoTitle(l.convId);
     for (const w of this.turnWaiters.get(l.convId)?.splice(0) ?? []) w();
@@ -3144,8 +3083,8 @@ export class Engine {
   }
 
   /** A turn Carl started ended: offered to the push gate (server/pushGate.ts), which buzzes only if he is away from every screen. */
-  private offerTurnPush(l: Live, outcome: string, state: string, errStr: string, title: string): void {
-    if (!l.byCarl || state === "waiting_user") return; // a question pushes on its own (AskUser)
+  private offerTurnPush(l: Live, outcome: string, errStr: string, title: string): void {
+    if (!l.byCarl) return;
     const name = title && title !== "New chat" ? title : "your chat";
     let why: "finished" | "failed";
     let head: string;
@@ -3415,11 +3354,6 @@ export class Engine {
       p.signal?.throwIfAborted();
       if (name === HANDOFF_TOOL && side) return text(await this.handoff(side.convId, a, p.signal));
       switch (name) {
-        case "AskUser": {
-          const opts = Array.isArray(a.options) ? a.options.map(String).filter(Boolean).slice(0, 6) : [];
-          const ans = await this.waitForAnswer(p.threadId, String(a.question ?? "").trim() || "?", opts, p.signal);
-          return text(`Carl answered: ${ans}`);
-        }
         case "ScheduleWake": {
           const reason = String(a.reason ?? "").trim() || "scheduled check";
           let at = a.at ? Date.parse(String(a.at)) : NaN;
@@ -3514,101 +3448,6 @@ export class Engine {
     }
   }
 
-  /** Park the turn on a question until Carl answers (via /message, /answer or an answer intent). */
-  private async waitForAnswer(threadId: string, question: string, options: string[], signal?: AbortSignal): Promise<string> {
-    signal?.throwIfAborted();
-    const convId = this.byThread.get(threadId) ?? this.childOf.get(threadId);
-    const l = convId ? this.live.get(convId) : undefined;
-    if (!convId || !l) return "No one is available to answer right now. Continue with your best judgement and say what you assumed.";
-    if (l.ask) return "A question is already waiting for Carl. Do not ask another concurrently.";
-    const vault = this.d.vault;
-    l.asks++;
-    const itemId = `${l.turnId}:ask:${l.asks}`;
-    const p = new Promise<string>((resolve) => {
-      l.ask = { resolve, question, itemId };
-    });
-    this.emit(convId, { type: "meta", patch: { asking: { question, options, at: Date.now() }, state: "waiting_user" } });
-    const cancel = () => {
-      if (l.ask?.itemId !== itemId) return;
-      l.ask.resolve("");
-      l.ask = null;
-      this.emit(convId, { type: "meta", patch: { asking: null, state: "running" } });
-    };
-    signal?.addEventListener("abort", cancel, { once: true });
-    if (signal?.aborted) cancel();
-    try {
-      const conv = await readConv(vault, convId);
-      signal?.throwIfAborted();
-      // Buzz only while this exact question is still open.
-      await this.d.notify({ kind: "ask", title: (conv?.title ? `Needs your answer: ${conv.title}` : "Needs your answer").slice(0, 90), body: question, convId, options, why: "ask", trigger: "AskUser", stillNeeded: () => this.live.get(convId)?.ask?.itemId === itemId });
-      const answer = await p;
-      signal?.throwIfAborted();
-      return answer;
-    } finally { signal?.removeEventListener("abort", cancel); }
-  }
-
-  /** Carl's answer: his message (under his client's id), the question closed, the turn resumed (or a new one). */
-  private async answer(convId: string, answer: string, clientId: string = newMessageId()): Promise<void> {
-    const l = this.live.get(convId);
-    const ask = this.picture(convId)?.meta.asking ?? null;
-    // His line is the question's result pi writes ("Carl answered: …"), under his client's id.
-    if (l?.ask) l.feed.answered(clientId);
-    this.emit(convId, { type: "meta", patch: { asking: null, state: l?.ask ? "running" : "idle" } });
-    // The question's card in the phone feed is answered too, however the answer came in.
-    if (this.markAsksAnswered(convId, answer)) this.d.broadcast?.({ type: "notif" });
-    if (l?.ask) {
-      const a = l.ask;
-      l.ask = null;
-      a.resolve(answer);
-      return;
-    }
-    // The turn that asked is gone (a restart): a new turn carries the answer. A proof card's answer is acted on
-    // here first (Keep is the server's merge, never the agent's), and the new turn says what was done.
-    const q = ask?.question;
-    const review = pendingReview(this.d.vault, convId);
-    if (review) {
-      const out = await answerReview(this.d.vault, review, answer);
-      void this.run(convId, `Carl's answer to your hand-over of ${review.branch}: ${answer}. ${out.text}`, "user", { clientId, shown: answer, via: "answer" });
-      return;
-    }
-    void this.run(convId, q ? `Carl's answer to your question "${q}": ${answer}` : answer, "user", { clientId, shown: answer, via: "answer" });
-  }
-
-  /** Write an "answered" record for each of the conversation's unanswered ask notifications. Returns how many. */
-  private markAsksAnswered(convId: string, answer: string): number {
-    const p = join(this.d.vault, ".vault-chat", "notifications.jsonl");
-    let raw = "";
-    try {
-      raw = readFileSync(p, "utf8");
-    } catch {
-      return 0;
-    }
-    const asks: string[] = [];
-    const done = new Set<string>();
-    for (const line of raw.split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const v = JSON.parse(line);
-        if (typeof v?.id !== "string") continue;
-        if (v.type === "answered") done.add(v.id);
-        else if (!v.type && v.kind === "ask" && v.convId === convId) asks.push(v.id);
-      } catch {
-        /* partial line */
-      }
-    }
-    const open = [...new Set(asks)].filter((id) => !done.has(id));
-    if (!open.length) return 0;
-    const ts = Date.now();
-    try {
-      appendFileSync(p, open.map((id) => JSON.stringify({ type: "answered", id, answer: [...answer].slice(0, 160).join(""), ts }) + "\n").join(""));
-    } catch (e) {
-      this.log(`notifications: ${(e as Error).message}`);
-      return 0;
-    }
-    return open.length;
-  }
-
-
   // ---------------------------------------------------------------- wakes and jobs
 
   private async tickWakes(): Promise<void> {
@@ -3629,7 +3468,6 @@ export class Engine {
     for (const w of due) {
       if (w.ship && w.at > now && w.ship.agent && !this.shipReady(w)) continue;
       const l = this.live.get(w.conv);
-      if (l?.ask) continue; // waiting on Carl: the wake waits too
       // Held for the limit, and a turn is running (Carl wrote after the reset): that turn has it all.
       // A retry, the same: a turn running now is taking it up (or failing, and its own end says what then).
       if ((w.limit || w.retry) && l && !l.finished) continue;

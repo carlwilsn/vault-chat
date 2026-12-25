@@ -152,9 +152,9 @@ test("tasks and the ongoing line: read, open, stop (a plain error without the bo
   assert.equal(r.ok, false, "no box here");
   assert.match(r.error ?? "", /box/);
   assert.equal((await readOffers("app/chat", "ongoing")).state.ongoing, null);
-  useStore.setState({ conversations: [conv("main", { subagents: [task], state: "waiting_user" }), conv("w1")] } as any);
-  await waitFor("the ongoing line", () => html(host).includes('data-ongoing="you"'));
-  assert.deepEqual((await readOffers("app/chat", "ongoing")).state.ongoing, { tone: "you", text: "Waiting for you" });
+  useStore.setState({ conversations: [conv("main", { subagents: [task], state: "blocked" }), conv("w1")] } as any);
+  await waitFor("the ongoing line", () => html(host).includes('data-ongoing="blocked"'));
+  assert.deepEqual((await readOffers("app/chat", "ongoing")).state.ongoing, { tone: "blocked", text: "Blocked" });
   r = await actOffers("app/chat", "openTask", { id: "w1" });
   assert.equal(r.ok, true, r.error);
   assert.equal(S().activeConversationId, "w1");

@@ -2,8 +2,7 @@
 //  B  Stop cancels the conversation's wakes;
 //  C  one restart → one interrupted marker, one resume (the dying server does nothing);
 //  E  a conversation the voice agent starts is tagged "voice";
-//  F  answering an AskUser marks its ask notification answered (no notifId needed);
-//  G  the AskUser call is stored once, with its answer on it.
+//  F  a question from the removed AskUser card, still open at a restart: plain text, and the chat goes on.
 import { piOf } from "./fakePi";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { EventEmitter } from "node:events";
@@ -168,56 +167,6 @@ describe("B: Stop cancels the wakes", () => {
   });
 });
 
-describe("F + G: one AskUser entry, and its notification answered", () => {
-  it("the answer lands on the asking message's AskUser entry; the ask card is answered without a notifId", async () => {
-    const { convId, tid, turnId } = await startTurn(engine, backend, "Pick a fruit with me.");
-    backend.ev(tid, { kind: "textDelta", itemId: `${turnId}:1:0`, delta: "Let me ask." });
-    backend.ev(tid, { kind: "tool", itemId: "c-ask", name: "AskUser", input: { question: "apple or pear?", options: ["apple", "pear"] } });
-    const asked = backend.h.toolCall(tid, "AskUser", { question: "apple or pear?", options: ["apple", "pear"] });
-    await until(async () => !!(await readConv(vault, convId))?.pendingAsk);
-    const askId = readFileSync(notifs, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((v) => v.kind === "ask" && v.convId === convId).pop()?.id;
-    expect(askId).toBeTruthy();
-    // A plain /message answers the open question (no notifId).
-    const r = await engine.message({ convId, text: "pear" });
-    expect(r.answered).toBe(true);
-    expect(text(await asked)).toBe("Carl answered: pear");
-    const rows = readFileSync(notifs, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    expect(rows.filter((v) => v.type === "answered" && v.id === askId)).toHaveLength(1);
-    const { notificationsFeed } = await import("../phoneData");
-    const card = (notificationsFeed(vault) as any).notifications.find((n: any) => n.id === askId);
-    expect(card.answeredWith).toBe("pear");
-    // pi reports the call's end (no input), then the turn goes on and ends.
-    backend.ev(tid, { kind: "tool", itemId: "c-ask", name: "AskUser", input: undefined, result: "Carl answered: pear" });
-    backend.ev(tid, { kind: "textDelta", itemId: `${turnId}:2:0`, delta: "Pear it is." });
-    backend.ev(tid, { kind: "turnCompleted", turnId, status: "completed", error: null });
-    await until(async () => (await readConv(vault, convId))?.state === "idle");
-    await sleep(200);
-    const c = await readConv(vault, convId);
-    const calls = c.messages.flatMap((m: any) => (m.toolCalls ?? []).filter((t: any) => t.name === "AskUser"));
-    expect(calls).toHaveLength(1);
-    expect(calls[0].input).toEqual({ question: "apple or pear?", options: ["apple", "pear"] });
-    expect(calls[0].result).toBe("Carl answered: pear");
-    // The question is an item of its own (its options as cards), answered by Carl's message right after it.
-    const at = c.messages.findIndex((m: any) => /apple or pear/.test(m.content ?? "") && m.askOptions);
-    expect(c.messages[at].askOptions.map((o: any) => o.answer)).toEqual(["apple", "pear"]);
-    expect(c.messages[at + 1]).toMatchObject({ role: "user", content: "pear", decision: true });
-    expect(c.messages.filter((m: any) => m.askOptions)).toHaveLength(1);
-  });
-
-  it("an answer after a restart (no live ask) marks the card too", async () => {
-    const { convId, tid } = await startTurn(engine, backend, "Ask me later.");
-    void backend.h.toolCall(tid, "AskUser", { question: "now or later?" });
-    await until(async () => !!(await readConv(vault, convId))?.pendingAsk);
-    const askId = readFileSync(notifs, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((v) => v.kind === "ask" && v.convId === convId).pop()?.id;
-    // The parked turn is gone (as after a restart); the conversation still has its pendingAsk.
-    (engine as any).live.delete(convId);
-    const r = await engine.answerRoute({ convId, text: "later" });
-    expect(r.answered).toBe(true);
-    const rows = readFileSync(notifs, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    expect(rows.some((v) => v.type === "answered" && v.id === askId && v.answer === "later")).toBe(true);
-  });
-});
-
 describe("E: the voice agent's conversations", () => {
   it("a conversation started with source voice is tagged voice; a phone one stays phone", async () => {
     const before = backend.turns.length;
@@ -344,5 +293,36 @@ describe("C: one restart, one resume", () => {
     expect(c.messages.filter((m: any) => /Interrupted by a restart/.test(m.content ?? ""))).toHaveLength(2);
     expect(third.backend.turns.filter((t) => t.threadId === c.threadId)).toHaveLength(1);
     third.engine.stop();
+  });
+});
+
+describe("F: an AskUser question left open by the server before", () => {
+  it("the chat is not left waiting: the question is plain text, its agent is told, and Carl's next line is an ordinary message", async () => {
+    const old = makeEngine("ask");
+    const { convId, tid, turnId } = await startTurn(old.engine, old.backend, "Pick a fruit with me.");
+    old.backend.ev(tid, { kind: "tool", itemId: "c-ask", name: "AskUser", input: { question: "Apple or pear?", options: ["apple", "pear"] } });
+    old.backend.ev(tid, { kind: "textDelta", itemId: `${turnId}:1:0`, delta: "" });
+    // As the server before the removal left it.
+    old.engine.emit(convId, { type: "meta", patch: { asking: { question: "Apple or pear?", options: ["apple", "pear"], at: Date.now() }, state: "waiting_user" } });
+    engineShuttingDown();
+    old.engine.stop();
+    engineShuttingDown(false);
+
+    const next = makeEngine("ask2");
+    next.engine.start();
+    next.backend.emit("up");
+    await until(() => next.backend.turns.some((t) => t.threadId === tid), 8_000);
+    const turns = next.backend.turns.filter((t) => t.threadId === tid);
+    expect(turns).toHaveLength(1);
+    expect(JSON.stringify(turns[0])).toMatch(/waiting on Carl's answer to: .*Apple or pear\?.*options: apple; pear.*no AskUser tool any more/);
+    const c = await readConv(vault, convId);
+    expect(c.asking).toBeFalsy();
+    expect(c.state).toBe("running");
+    expect(c.messages.filter((m: any) => m.content === "Apple or pear?\n\n1. apple\n2. pear")).toHaveLength(1);
+    next.backend.ev(tid, { kind: "turnCompleted", status: "completed", error: null });
+    await until(async () => (await readConv(vault, convId)).state === "idle");
+    const r = await next.engine.message({ convId, text: "pear" });
+    expect(r.answered).toBeUndefined();
+    await until(() => next.backend.turns.filter((t) => t.threadId === tid).length === 2);
   });
 });

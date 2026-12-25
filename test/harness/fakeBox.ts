@@ -203,14 +203,6 @@ export class FakeBox {
     this.user(conv, id, p.text, p.kind);
   }
 
-  /** AskUser: pi's call, running; the question waits for Carl. */
-  ask(conv: string, question: string, options: string[]): string {
-    const id = `${this.turnOf(conv)}:ask:1`;
-    this.tool(conv, id, "AskUser", { question, options });
-    this.meta(conv, { asking: { question, options, toolCallId: id, at: Date.now() } });
-    return id;
-  }
-
   endTurn(conv: string, _status: "completed" | "stopped" | "cut" = "completed"): void {
     this.meta(conv, { running: null, pending: null });
   }
@@ -380,13 +372,6 @@ export class FakeBox {
           this.note(conv, `${turn}:stopped`, { kind: "notice", text: "Stopped." });
         }
         return { ok: true };
-      case "answer": {
-        const ask = p?.meta.asking;
-        if (ask?.toolCallId) this.toolDone(conv, ask.toolCallId, `Carl answered: ${String(b.text ?? "")}`, b.clientId);
-        else this.user(conv, b.clientId, String(b.text ?? ""), "answer");
-        if (ask) this.meta(conv, { asking: null });
-        return { ok: true, convId: conv, answered: true };
-      }
       case "lines":
         if (!exists) this.create(conv);
         (b.lines ?? []).forEach((l: any, i: number) => {

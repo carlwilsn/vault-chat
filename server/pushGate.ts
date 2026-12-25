@@ -5,7 +5,7 @@
 // The optional legacy preference restores the following old attention rule.
 //   A push goes out only when
 //     • something Carl started finished while he was not looking at any surface, or
-//     • something needs him (a question, a failure he must act on) — and he is not looking;
+//     • something needs him (a failure he must act on, a blocker) — and he is not looking;
 //       while he is, it waits, and goes out when he leaves (if it still needs him).
 //   Never for: background work he did not start, anything while he is looking at a
 //   surface (laptop, phone) or in a voice call, a thing he already saw, or a duplicate.
@@ -23,11 +23,9 @@ const DEVICES: Device[] = ["laptop", "phone"];
 
 /** Why a push is offered. */
 export type PushWhy =
-  /** A question waits on Carl's answer. */
-  | "ask"
   /** Something finished. */
   | "finished"
-  /** A failure he must act on. */
+  /** A failure he must act on, or a blocker that needs him. */
   | "failed";
 
 export type PushOffer = {
@@ -45,11 +43,11 @@ export type PushOffer = {
   /** The Web Push tag: a newer push with the same tag replaces the older one on the phone. */
   tag: string;
   convId?: string | null;
-  /** What raised it (the log's `trigger=`): AskUser, Notify, turn end, sync, alert … */
+  /** What raised it (the log's `trigger=`): Notify, turn end, sync, alert … */
   trigger: string;
   /** Carl started it: his own message, or a wake/job his own turn set. A finish he did not start never buzzes. */
   byCarl?: boolean;
-  /** Still needs him (an ask: not yet answered). Asked again for a held push before it goes out. */
+  /** Still needs him (a sync still failing). Asked again for a held push before it goes out. */
   stillNeeded?: () => boolean;
 };
 
@@ -72,7 +70,7 @@ export function decide(o: { why: PushWhy; byCarl?: boolean; attention: Attention
   if (!o.stillNeeded) return { act: "drop", reason: "no longer needed" };
   if (o.why === "finished" && !o.byCarl) return { act: "drop", reason: "background work Carl did not start" };
   if (o.attention.looking) {
-    // A finish he was there for is seen; a question or a failure still needs him once he leaves.
+    // A finish he was there for is seen; a failure still needs him once he leaves.
     if (o.why === "finished") return { act: "drop", reason: `Carl is looking (${o.attention.where})` };
     if ((o.heldMs ?? 0) > HOLD_MAX_MS) return { act: "drop", reason: "held too long" };
     return { act: "hold", reason: `Carl is looking (${o.attention.where}); goes out when he leaves` };
@@ -184,7 +182,7 @@ export class PushGate {
   }
 
   private authorized(o: PushOffer): boolean {
-    return this.d.legacyEnabled?.() === true || (o.explicitPush === true && o.trigger === "Notify" && o.why !== "ask" && o.byCarl === true && !!o.workId && !!o.eventId);
+    return this.d.legacyEnabled?.() === true || (o.explicitPush === true && o.trigger === "Notify" && o.byCarl === true && !!o.workId && !!o.eventId);
   }
 
   private keyOf(o: PushOffer): string {

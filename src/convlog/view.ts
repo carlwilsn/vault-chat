@@ -7,7 +7,7 @@
 // "N tool calls" fold). So the screen shows exactly the log's order.
 import type { PendingInput, Todo } from "./protocol";
 import { isOpen, pendingOf, planOf, shown, type Item, type Picture } from "./reduce";
-import { ASK_TOOLS } from "../review";
+import { isPastAsk } from "../review";
 import { hostToolName } from "../mcpNames";
 import { boxInputOf } from "./boxInputs";
 import { hasTranslators, registerBuiltinTranslator, translate, translatorChain, translatorsVersion } from "./translators";
@@ -22,7 +22,6 @@ export type ViewMessage = {
   system?: boolean;
   hidden?: boolean;
   direct?: boolean;
-  decision?: boolean;
   failed?: boolean;
   thinking?: string;
   /** Text beside a tool call folded under Thought: what the agent said (a page reads it aloud), not its reasoning. */
@@ -30,7 +29,6 @@ export type ViewMessage = {
   costUsd?: number;
   toolCalls?: { id?: string; name: string; input: any; result?: string; subagents?: string[] }[];
   attachments?: { imageDataUrl: string; capturedFilePath?: string; sourcePath?: string }[];
-  askOptions?: { answer: string; title: string; body: string; primary?: boolean }[];
   compaction?: { summary: string; at?: number; before?: number; after?: number };
   rollover?: { at?: number; recap?: string };
   /** The items this message shows (in order). */
@@ -63,8 +61,6 @@ export type ChatView = {
    *  chat shows it: what a page that follows the chat reads aloud (src/pageChat.ts). */
   live: { text: string; reasoning: string; tools: ViewTool[]; items: string[]; said: string };
   running: boolean;
-  /** Waiting on Carl's answer to a question. */
-  waiting: boolean;
   startedAt: number | null;
   todos: Todo[] | null;
   pending: PendingInput[];
@@ -154,7 +150,6 @@ registerBuiltinTranslator("user", ({ item: it }) => [
     content: it.text ?? "",
     mid: it.id,
     direct: true,
-    ...(it.via === "answer" ? { decision: true } : {}),
     ...(it.via === "voice" ? { voice: true } : {}),
     ...(it.images?.length ? { attachments: it.images.map((i) => ({ imageDataUrl: i.dataUrl ?? "", capturedFilePath: i.path })) } : {}),
   },
@@ -251,17 +246,15 @@ function voiceAskMessage(it: Item): ViewMessage {
   };
 }
 
-/** Ordinary AskUser questions; historical answers are separate user items. */
-function askMessages(it: Item): ViewMessage[] {
+/** A question an old chat asked with AskUser, as plain text: the question, then its options as a list. */
+function pastAskMessage(it: Item): ViewMessage {
   const a = argsOf(it);
   const options: string[] = Array.isArray(a?.options) ? a.options.map(String) : [];
-  const q: ViewMessage = {
+  return {
     role: "assistant",
-    content: `**❓ ${String(a?.question ?? "")}**${options.length ? `\n\n${options.map((o, i) => `${i + 1}. ${o}`).join("\n")}` : ""}`,
+    content: [String(a?.question ?? ""), options.map((o, i) => `${i + 1}. ${o}`).join("\n")].filter(Boolean).join("\n\n"),
     mid: it.id,
-    ...(options.length ? { askOptions: options.map((o) => ({ answer: o, title: o, body: "" })) } : {}),
   };
-  return [q];
 }
 
 /** Where the live tail starts: trailing streaming text/thinking, or a trailing run of tool calls of which one is still open. */
@@ -273,7 +266,7 @@ export function liveStart(items: Item[]): number {
     else break;
   }
   let j = k;
-  while (j > 0 && items[j - 1]!.kind === "tool" && !ASK_TOOLS.has(String(items[j - 1]!.name)) && items[j - 1]!.name !== VOICE_ASK) j--;
+  while (j > 0 && items[j - 1]!.kind === "tool" && !isPastAsk(items[j - 1]!.name) && items[j - 1]!.name !== VOICE_ASK) j--;
   if (j < k && items.slice(j, k).some(isOpen)) k = j;
   return k;
 }
@@ -323,7 +316,7 @@ export function makeChatView(): (p: Picture, opts?: { split?: boolean }) => Chat
         const group: Item[] = [];
         while (i < cut && items[i]!.kind === "tool" && items[i]!.name !== VOICE_ASK) {
           group.push(items[i++]!);
-          if (ASK_TOOLS.has(String(group[group.length - 1]!.name))) break;
+          if (isPastAsk(group[group.length - 1]!.name)) break;
         }
         const extra = group.map((t) => spawnsOf(t.id).join(",")).join("|");
         use(`t:${group[0]!.id}`, group, extra, () => [
@@ -343,9 +336,9 @@ export function makeChatView(): (p: Picture, opts?: { split?: boolean }) => Chat
             }),
           },
         ]);
-        // A question: its card after the call (Carl's answer is his own line after that).
+        // An old question: its words after the call (Carl's answer is his own line after that).
         const last = group[group.length - 1]!;
-        if (ASK_TOOLS.has(String(last.name))) use(`ask:${last.id}`, [last], "", () => askMessages(last));
+        if (isPastAsk(last.name)) use(`ask:${last.id}`, [last], "", () => [pastAskMessage(last)]);
         continue;
       }
       // A turn that ended on a failed request, and nothing since: its line offers Try again.
@@ -379,12 +372,10 @@ export function makeChatView(): (p: Picture, opts?: { split?: boolean }) => Chat
         startedAt: x.at,
         ...(x.args === undefined && x.argsText ? { inputChars: x.argsText.length } : {}),
       }));
-    const asking = !!p.meta.asking;
     return {
       messages,
       live: { text, reasoning, tools, items: tail.map((x) => x.id), said: tail.filter((x) => x.kind === "assistant" || (x.kind === "thinking" && commentary.has(x.id))).map((x) => x.text ?? "").filter((s) => s.trim()).join("\n\n") },
-      running: !!p.meta.running && !asking && !p.meta.clearing,
-      waiting: asking,
+      running: !!p.meta.running && !p.meta.clearing,
       startedAt: p.meta.running?.startedAt ?? null,
       todos: planOf(p),
       pending: pendingOf(p),

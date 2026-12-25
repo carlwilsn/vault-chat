@@ -1,7 +1,7 @@
 import { globalCutover } from "../convlog/globalCutover";
 // Boot the engine: install/locate the pinned pi, write its agent dir and
 // extension, build the sandbox, and hand the HTTP layer the routes it takes
-// over (/message, /answer, /kill). Everything runtime-neutral (conversations,
+// over (/message, /kill). Everything runtime-neutral (conversations,
 // wakes, jobs, resume, tools, ledger, CONTEXT, /poll) is
 // engine.ts; pi itself is pi/backend.ts.
 import { existsSync, mkdirSync, statSync } from "node:fs";
@@ -138,12 +138,6 @@ export function engineNotify(b: EngineBoot, v?: VaultRef) {
     const id = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
     if (!n.pushOnly) {
       const rec: Record<string, unknown> = { id, ts: Date.now(), kind: n.kind, title: n.title.slice(0, 90), body: n.body.slice(0, 2000), convId: n.convId };
-      if (n.kind === "ask") {
-        rec.deliberation = {
-          ask: n.body.slice(0, 600),
-          options: (n.options ?? []).slice(0, 6).map((o) => ({ answer: o.slice(0, 200), title: o.slice(0, 120), body: "" })),
-        };
-      }
       try {
         b.notificationAppend(vault, JSON.stringify(rec));
       } catch {
@@ -158,15 +152,14 @@ export function engineNotify(b: EngineBoot, v?: VaultRef) {
         eventId: id,
         explicitPush: n.explicitPush,
         workId: n.workId,
-        why: n.why ?? (n.kind === "ask" ? "ask" : "finished"),
+        why: n.why ?? "finished",
         title: n.title.slice(0, 90),
         body: n.body.slice(0, 180),
         url: `/phone?conv=${encodeURIComponent(n.convId)}${q}`,
         tag: n.convId,
         convId: n.convId,
-        trigger: n.trigger ?? (n.kind === "ask" ? "AskUser" : "Notify"),
+        trigger: n.trigger ?? "Notify",
         byCarl: n.byCarl,
-        stillNeeded: n.stillNeeded,
       })
       .catch(() => null);
     // The card's id when there is one (the feed), else whether the phone was sent it.

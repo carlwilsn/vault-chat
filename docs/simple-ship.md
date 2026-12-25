@@ -20,7 +20,7 @@ The source contains no shipment cards, Proof/Rollback links, proof viewer, proje
 writer or source-recovery UI. Stored conversation records, human answers and historical
 artifacts are not rewritten or deleted.
 
-Normal notifications and AskUser questions remain. Native authenticated laptop health,
+Normal notifications remain. Native authenticated laptop health,
 box readiness, ordinary project sync, CI publication and retained-binary fallback remain.
 Acceptance and publication are not Shipped: the actual box and Carl's laptop must run
 the release. See AGENTS.md for current working rules.

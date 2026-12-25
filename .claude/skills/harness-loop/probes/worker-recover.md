@@ -16,7 +16,7 @@ On the wake (worker A reported failure):
 
 On the final wake (worker B reported):
 - Read `.vault-chat/selftest/recover/result.txt` YOURSELF, confirm it contains exactly `INPUT-OK`.
-- Record in the goal file: the failure.md content you read, that you reseeded a fresh worker from it, and the result.txt read-back. MarkDoneWhen, CompleteMission. Run silent throughout (no Notify/AskUser).
+- Record in the goal file: the failure.md content you read, that you reseeded a fresh worker from it, and the result.txt read-back. MarkDoneWhen, CompleteMission. Run silent throughout (no Notify).
 
 Done when:
 - `.vault-chat/selftest/recover/failure.md` exists (worker A left a real failure doc, did NOT fake a result).

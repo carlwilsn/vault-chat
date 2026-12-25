@@ -89,7 +89,7 @@ laptop's local chats; the missions system is gone and its mission/worker/ask thr
 ```
 server/engine/
   index.ts          boot: install/locate pi, its agent dir and extension, the sandbox, Engine + PiBackend
-  engine.ts         conversations ↔ pi sessions ("threads"), AskUser/ScheduleWake/StartJob/Notify,
+  engine.ts         conversations ↔ pi sessions ("threads"), ScheduleWake/StartJob/Notify,
                     durable wakes, job-end turns, resume after a crash, cost, subagents (long sessions: pi's compaction;
                     a hung provider: pi's idle timeout and retry)
   convs.ts          one-conversation locked read-modify-write, mirrored into the store (→ /poll events)
@@ -136,15 +136,14 @@ server/engine/
   server restart). Gemini: a marker on the system prompt (one fixed breakpoint; `VC_PI_GEMINI_CACHE=last|0`).
 
 **Routes.** `/message {text, convId?, project?, context?, images?: [{name?, mime, dataBase64}], imagePaths?: [vault-relative]}`
-→ `{ok, convId}` (creates a conversation without `convId`; a message to a running turn steers it → `steered: true`;
-a message while a question is open answers it → `answered: true`). `/answer {convId, text | defer, notifId?}`,
+→ `{ok, convId}` (creates a conversation without `convId`; a message to a running turn steers it → `steered: true`).
 `/kill {convId}` (interrupt, wakes cancelled, its subagents stopped). Archived mission threads fall
 through to the old relay, which refuses them. `GET /conversation?id=&full=1` adds `full`, `meta` and the stored
 messages. `GET /api/v1/models` → `{models: [{id, capabilities, source: catalog|learned|untested, status, checkedAt}]}`.
 `POST /api/v1/conversations/<id>/subagents/<sid>/steer {text}` and `…/stop` steer or stop one running subagent.
 
 **Conversation meta** written by the engine: `threadId` (the pi session id), `threadPath` (its session file),
-`project`, `working`, `nextWakeAt`, `state` (`idle|running|sleeping|waiting_user|blocked|done`), `pendingAsk`,
+`project`, `working`, `nextWakeAt`, `state` (`idle|running|sleeping|blocked|done`),
 `verdict`, `recap`, `subagents[]`, `costUsd`; assistant messages carry `toolCalls`, `thinking`, `usage`, `costUsd`,
 `turnId`. Files written before 2026-10-11 carry `codexThreadId`/`codexThreadPath`: the reader maps them to the new
 names; such a thread is unknown to pi, so its next turn starts a fresh session with the visible transcript handed over.
@@ -177,7 +176,7 @@ a child process itself: its orchestration calls `pi/subagents.ts`, which starts
 the child as a **sibling** of the parent — the same launch as any pi (its own bubblewrap, pid namespace and process
 group, the key on its own fd 3, scrubbed env, the path guard), in RPC mode, on a persisted session in
 `sessions/sub/<parent session>/<child>/`. A child's tools are its agent's allow-list: pi's file/shell tools plus at
-most `Notify`, `PdfRead`, `WebSearch` (default: read, bash, edit, write, Notify) — never `AskUser`,
+most `Notify`, `PdfRead`, `WebSearch` (default: read, bash, edit, write, Notify)
 `subagent`, `ScheduleWake` or `StartJob`; it reports to the parent, which decides what
 reaches Carl. The parent conversation's meta gets `subagents[]` = `{threadId, task, agent, model, state
 (running|completed|failed|stopped|timeout|killed), costUsd, startedAt, endedAt, sessionFile}`; each child's

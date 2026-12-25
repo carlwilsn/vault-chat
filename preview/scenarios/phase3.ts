@@ -76,18 +76,16 @@ export function convs(now: number): W.Conv[] {
       createdAt: now - 50 * MIN,
       lastActivityAt: now - 6 * MIN,
       project: "coursework",
-      state: "waiting_user",
+      state: "idle",
       costUsd: 0.08,
-      pendingAsk: { question: "Davis–Kahan or Weyl for part (b)?", options: ["Davis–Kahan", "Weyl"], at: now - 6 * MIN },
       messages: [
         u("Draft PS3 problem 5. Ask me before picking the bound for part (b)."),
-        a("Part (a) is drafted in `coursework/ps3.md`. For part (b) there are two clean routes — which do you want?", {
-          askOptions: [
-            { answer: "Davis–Kahan", title: "Davis–Kahan", body: "Bounds the eigenvector perturbation directly; matches lecture 9's notation." },
-            { answer: "Weyl", title: "Weyl", body: "Only eigenvalues — shorter, but part (c) then needs an extra step." },
-          ],
+        // An old chat: asked with the AskUser card (removed 12-25), answered.
+        a("Part (a) is drafted in `coursework/ps3.md`. For part (b) there are two clean routes.", {
+          toolCalls: [{ id: "call_ps3_ask", name: "AskUser", input: { question: "Davis–Kahan or Weyl for part (b)?", options: ["Davis–Kahan", "Weyl"] }, result: "Carl answered: Davis–Kahan" }],
           costUsd: 0.08,
         }),
+        a("Part (b) is written with Davis–Kahan, in lecture 9's notation."),
       ],
     },
     {
@@ -137,7 +135,7 @@ export function convs(now: number): W.Conv[] {
 
 export function notifications(now: number): string[] {
   const out = [
-    { id: "e-ask", ts: now - 6 * MIN, kind: "ask", title: "Needs you: PS3 problem 5 — which bound to use", body: "Davis–Kahan or Weyl for part (b)?", convId: "p-ps3", deliberation: { ask: "Davis–Kahan or Weyl for part (b)?", options: [{ answer: "Davis–Kahan", title: "Davis–Kahan", body: "" }, { answer: "Weyl", title: "Weyl", body: "" }] } },
+    { id: "e-ask", ts: now - 6 * MIN, kind: "ask", title: "Needs you: PS3 problem 5 — which bound to use", body: "Davis–Kahan or Weyl for part (b)?", convId: "p-ps3" },
     { id: "e-blocked", ts: now - 2 * HOUR, kind: "info", title: "Blocked: Render the thesis figures", body: "`make figures` needs latexmk, which isn't installed on the box.", convId: "p-figure" },
     { id: "e-done", ts: now - 22 * HOUR, kind: "info", title: "Done: Eval table for the writeup", body: "Three-seed table in writeup.md (mean 1.5588 ± 0.0010).\nVerifier: pass", convId: "p-evaltable" },
   ];
@@ -273,6 +271,15 @@ export const phase3Scenarios: Scenario[] = [
     open: [...open("p-evaltable"), pause(), tryClick(CHIP), pause(1200), tryClick("button", /^New chat in BitNet 160M/), pause(2000)],
   },
   {
+    id: "p3-old-question",
+    title: "An old chat that asked with the removed question card",
+    group: "P3 · Chat",
+    notes: "The question, its options and Carl's answer read as plain text; nothing to press.",
+    build,
+    activeConversation: "p-ps3",
+    open: open("p-ps3"),
+  },
+  {
     id: "p3-chat-row-project",
     title: "Projects — a chat's folder action in the Chats panel",
     group: "P3 · Chat",
@@ -332,7 +339,7 @@ export const phase3Scenarios: Scenario[] = [
     id: "p3-phone-alerts",
     title: "Phone — notifications open their conversation",
     group: "P3 · Phone",
-    notes: "Plays: Alerts, then the question card's chat icon. After: Alerts is the one list — the question card (options answer in the conversation), Blocked and Done cards — and every card opens its conversation (here PS3 problem 5). Before: the chat icon opened a separate deliberation sheet with its own ask thread.",
+    notes: "Plays: Alerts, then the first alert's chat icon. After: Alerts is the one list — an old question, Blocked and Done cards — and every card opens its conversation (here PS3 problem 5). Before: the chat icon opened a separate deliberation sheet with its own ask thread.",
     build,
     surfaces: ["phone"],
     phone: { page: "alerts", clicks: [".row.al"], db: phoneDb },

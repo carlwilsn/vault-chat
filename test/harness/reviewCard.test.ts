@@ -1,8 +1,6 @@
 // Historical test identities retained; assertions now prove no Keep/proof UI and preserved answers.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 
 const review = await import("../../src/review.ts");
 const { fold } = await import("../../src/convlog/reduce.ts");
@@ -12,7 +10,7 @@ const args = { title: "Bigger heading", branch: "agent/bigger-heading", what: "T
 
 test("the card: title and branch, what, why, the tests, the screenshots in the vault, Keep and Send back", () => {
   assert.equal("reviewCard" in review, false, "no proof/Keep renderer remains");
-  assert.equal(review.ASK_TOOLS.has("ReadyForReview"), false);
+  assert.equal(review.isPastAsk("ReadyForReview"), false);
 });
 
 test("Carl's answer is his line alone: what the server did after the separator is not his", () => {
@@ -21,7 +19,7 @@ test("Carl's answer is his line alone: what the server did after the separator i
   assert.equal(review.answerOf("Bash", "Carl answered: no"), null);
 });
 
-test("the thread's view: the call folds into the card with its options; the answer is Carl's line after it", () => {
+test("the thread's view: the call is an ordinary folded tool call; the answer is Carl's line after it", () => {
   const at = 1_700_000_000_000;
   const rec = (seq: number, entry: any) => ({ type: "entry", conv: "project-site", seq, at: at + seq, file: "f", entry: { id: `e${seq}`, parentId: null, timestamp: new Date(at + seq).toISOString(), ...entry } });
   const records = [
@@ -32,20 +30,9 @@ test("the thread's view: the call folds into the card with its options; the answ
   ];
   const p = fold(records as any, "project-site");
   const msgs = makeChatView()(p).messages;
-  assert.ok(!msgs.some((m: any) => m.askOptions?.length));
   assert.ok(msgs.some((m: any) => m.toolCalls?.some((t: any) => t.name === "ReadyForReview")), "original tool history remains a normal folded tool call");
   assert.ok(msgs.some((m: any) => m.role === "user" && m.content === "Make the heading bigger."));
   assert.ok(msgs.some((m: any) => m.role === "user" && m.content === "Make it 3em"));
   assert.ok(!msgs.some((m: any) => /Ready to keep|Sent back/.test(m.content)));
   assert.equal(records[2].entry.message.content[0].name, "ReadyForReview", "stored original untouched");
-});
-
-test("the laptop's card: Keep and Send back as its options", async () => {
-  const { AskOptions } = await import("../../src/chatExtras.tsx");
-  const options = makeChatView()(fold([{ type: "entry", conv: "old", seq: 1, at: 1,
-    entry: { id: "review", type: "custom", customType: "vc-note", data: { kind: "tool", name: "ReadyForReview", args, result: "Carl answered: Keep" } } }] as any, "old")).messages.flatMap(m => m.askOptions ?? []);
-  const html = renderToStaticMarkup(createElement(AskOptions, { options, live: true, chosen: "", onPick: () => {} }));
-  assert.doesNotMatch(html, /Keep/);
-  assert.doesNotMatch(html, /Send back/);
-  assert.doesNotMatch(html, /<button/);
 });

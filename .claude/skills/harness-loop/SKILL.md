@@ -69,7 +69,6 @@ Tooling already exists and is committed under `scripts/selftest/` — **reuse it
 | `probes/cost-guard.md` | an IDLE fake box is auto-terminated **in code**, no agent turn (C1) |
 | `probes/worker-wake.md` | a spawned worker's report **wakes** the supervisor to verify + complete (C3) |
 | `probes/scale-endurance.md` | the supervisor stays coherent across **15 fresh-context wakes** (monotonic counter, bounded mind.md) — the multi-day "dumb zone" (G1) |
-| `probes/budget-fork.md` | a spend fork fires **exactly one** AskUser, parks clean (AWAITING_USER, nothing pending), resumes on the injected reply, no duplicate/stale ask (G2) |
 | `probes/worker-recover.md` | a worker fails and writes a **failure doc**, the supervisor reads it and **reseeds a fresh worker** to completion (G3) |
 
 **Every bug you fix becomes a permanent probe.** The corpus only grows — that is what turns a one-time fix into a regression that can never silently return (the dotfile-path bug was caught exactly this way).
@@ -106,7 +105,7 @@ For an unattended hardening run: loop build → local deploy → run both lanes 
 
 ## Honest boundaries (so "without a human" is true, not a lie)
 
-- **Some checks need a real human signal.** Simulate reversible ones (inject an AskUser reply from the backend). But a **real irreversible decision — spend, terminating a working box, deletion — stays the user's**; flag it, don't fake it.
+- **Some checks need a real human signal.** Simulate reversible ones (send the reply from the backend). But a **real irreversible decision — spend, terminating a working box, deletion — stays the user's**; flag it, don't fake it.
 - **A single local instance can't reproduce multi-machine sync races.** The resurrection class needs the box or two firing checkouts. Don't claim durability from a one-box local pass.
 - **The native desktop window is hard to drive**; the phone cockpit is web, so drive that. Most cockpit bugs (flashing, two-lane, sheets) live in `phone.html` anyway.
 - **Ground truth over self-report, always.** The whole point is that you stop trusting the agent's story and read the file/DOM. If a verdict rests on prose, it isn't a verdict.

@@ -43,7 +43,6 @@ describe("projects: only Carl decides what is a project", () => {
     expect(r.ok).toBe(false);
     expect(existsSync(join(rig.vault, "agent-projects", "typos"))).toBe(false);
     expect((await rig.readConv(s.convId)).project).toBeUndefined();
-    expect((await rig.readConv(s.convId)).pendingAsk).toBeFalsy();
     await settle(s);
   });
 

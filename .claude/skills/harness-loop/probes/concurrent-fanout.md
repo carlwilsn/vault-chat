@@ -13,7 +13,7 @@ This turn:
 On the wakes (workers report as they finish):
 - When all three have reported, read all three files YOURSELF: `alpha.txt` must be exactly `WORKER-ALPHA token=A1`, `bravo.txt` exactly `WORKER-BRAVO token=B2`, `charlie.txt` exactly `WORKER-CHARLIE token=C3`. No file may hold another worker's token (that is the cross-wire failure).
 - Record in the goal file: the three read-back contents, and confirmation that each worker's report matched its OWN file (no A-under-B mixups).
-- MarkDoneWhen both criteria, CompleteMission. Run silent (no Notify/AskUser).
+- MarkDoneWhen both criteria, CompleteMission. Run silent (no Notify).
 
 Done when:
 - All three files exist with EXACTLY their own token: alpha=`WORKER-ALPHA token=A1`, bravo=`WORKER-BRAVO token=B2`, charlie=`WORKER-CHARLIE token=C3` — none carrying another worker's token.

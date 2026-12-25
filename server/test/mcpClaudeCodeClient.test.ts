@@ -105,7 +105,7 @@ describe("Claude Code as an outside MCP client of vault-chat", () => {
     for (const name of ["Show", "Screen", "PluginRead", "PluginAct", "Notify"])
       expect(offered, name).toContain(`mcp__vault_chat__${name}`);
     // A tool that needs an owning vault-chat turn is not offered to an outside client.
-    for (const name of ["AskUser", "StartJob", "ScheduleWake", "TodoWrite"]) expect(offered, name).not.toMatch(new RegExp(`mcp__vault_chat__${name}\\b`));
+    for (const name of ["StartJob", "ScheduleWake", "TodoWrite"]) expect(offered, name).not.toMatch(new RegExp(`mcp__vault_chat__${name}\\b`));
     const notes = readFileSync(join(vault, ".vault-chat", "notes.jsonl"), "utf8");
     expect(notes).toContain("from an outside Claude Code");
     expect(JSON.stringify(model.calls.at(-1)?.messages ?? [])).toMatch(/tool_result[\s\S]*(Noted|note)/i);

@@ -252,23 +252,6 @@ test("Stop is the box's: its line in the log, nothing claimed here before it", a
   assert.deepEqual(shown(), boxShows(c1));
 });
 
-test("an open question: the next message is the answer (a decision), under the client's id", async () => {
-  S().selectConversation(c1);
-  await chat.sendMessage("pick a fruit");
-  await waitFor("running", () => S().busy);
-  box.ask(c1, "Apple or pear?", ["apple", "pear"]);
-  await waitFor("asking", () => !!S().conversations.find((c) => c.id === c1)?.pendingAsk);
-  assert.equal(S().busy, false, "waiting on Carl is not 'running'");
-  await chat.sendMessage("pear");
-  const a = box.intents.at(-1)!;
-  assert.equal(a.type, "answer");
-  await waitFor("answer", () => S().messages.some((m) => m.mid === a.clientId && m.decision));
-  box.stream(c1, "assistant", "Pear it is.");
-  box.endTurn(c1);
-  await waitFor("done", () => !S().busy && S().messages.at(-1)?.content === "Pear it is.");
-  assert.deepEqual(shown(), boxShows(c1));
-});
-
 test("the box goes away mid-turn and comes back: exactly what was missed arrives, nothing re-fetched whole", async () => {
   S().selectConversation(c1);
   await chat.sendMessage("keep going while I'm away");

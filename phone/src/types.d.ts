@@ -75,24 +75,7 @@ interface ScheduleItem {
   quietUnlessAlert?: boolean;
 }
 
-interface DeliberationOption {
-  answer: string;
-  title?: string;
-  body?: string;
-  primary?: boolean;
-}
-
-/** The redesigned AskUser: a decision + verbose option cards picked inline,
-    plus an optional sample exchange for "talk it through". */
-interface Deliberation {
-  mission?: string;
-  ask?: string;
-  askLong?: string;
-  options?: DeliberationOption[];
-  exchange?: { role: string; text: string }[];
-}
-
-/** A feed item from /notifications — kind "ask" needs a reply, "info" is FYI. */
+/** A feed item from /notifications. */
 interface NotifItem {
   id: string;
   ts?: number;
@@ -107,9 +90,6 @@ interface NotifItem {
   read?: boolean;
   answeredWith?: string;
   answeredAt?: number;
-  deliberation?: Deliberation;
-  /** the ask's own conversation (mock) */
-  askConvId?: string;
   readAt?: number;
   followupConvId?: string;
 }
@@ -140,10 +120,6 @@ interface ThreadMsg {
   timeline?: { steps: TimelineStep[]; reply?: string };
   /** direct reply to a user-typed message — rendered as prose, never the thought-chain */
   direct?: boolean;
-  /** an ask's recorded decision reply (the /answer path) */
-  decision?: boolean;
-  /** an ask turn's inline options */
-  askOptions?: DeliberationOption[];
   hidden?: boolean;
   system?: boolean;
   /** server/phoneData.ts phoneExtras */
@@ -162,9 +138,6 @@ interface ChatThread {
   title?: string;
   source?: string;
   status?: string;
-  /** an ask thread: the mission it asks for, and its notification */
-  askOf?: string;
-  askNotifId?: string;
   messages: ThreadMsg[];
 }
 
@@ -192,9 +165,6 @@ interface PollEvent {
   content?: string;
   tools?: string[];
   title?: string;
-  /** message events: an ask turn's inline options and decision flag */
-  askOptions?: DeliberationOption[];
-  decision?: boolean;
   /** message events: a system line, the reply's thinking and cost, a
       summarized-earlier divider's summary, the subagents it spawned, images */
   system?: boolean;

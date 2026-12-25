@@ -4,9 +4,11 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { git, runGit, withRepoLock } from "./git";
-import type { Review } from "./projectChanges";
 
 export type PublishedChangeRelease = { id: string; version: string; revision: string; tag: string; publishedAt: string };
+/** The change an accepted record holds. */
+export type Review = { convId: string; slug: string; folder: string; clone: string; base: string; branch: string; sha: string; title: string; at: string; proofId?: string; toolCallId?: string };
+
 export type AcceptedChange = {
   id: string; source: { base: string; head: string; tree: string; branch: string }; review: Review; proofDir: string;
   /** Historical evidence directory is optional display context, never acceptance authority. */

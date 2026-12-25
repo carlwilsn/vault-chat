@@ -16,7 +16,7 @@ function Dot({ tone }: { tone: OngoingTone }) {
       </span>
     );
   }
-  const color = tone === "blocked" ? "bg-destructive" : tone === "you" ? "bg-primary" : tone === "done" ? "bg-emerald-600" : "bg-muted-foreground/50";
+  const color = tone === "blocked" ? "bg-destructive" : tone === "done" ? "bg-emerald-600" : "bg-muted-foreground/50";
   return <span className={cn("inline-flex h-1.5 w-1.5 rounded-full shrink-0", color)} />;
 }
 

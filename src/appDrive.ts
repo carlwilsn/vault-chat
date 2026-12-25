@@ -11,8 +11,8 @@
 // window loses focus to the frame, or the frame says so: HAND_JS). A public page is the shell's own view: its click is
 // seen by the focus leaving this window's document, not here (src/plugins/viewer/WebPane.tsx says it, within a second).
 //
-// Not the agent's to touch (refuse): what is Carl's word (the Ready card, Install & restart, a permission, an answer to
-// AskUser), what is said as him (the composer, Ask's and voice's boxes, steering a task), and his keys and sign-in.
+// Not the agent's to touch (refuse): what is Carl's word (the Ready card, Install & restart, a permission),
+// what is said as him (the composer, Ask's and voice's boxes, steering a task), and his keys and sign-in.
 import type { EditorView } from "@codemirror/view";
 import { hit, type ShortcutId } from "./shortcuts";
 import { APP_ELEMENTS_MAX, driverJs, routeJs, seenOf, type DriveOp } from "./webDrive";
@@ -29,7 +29,7 @@ export const CARLS_OFFERS: readonly string[] = [
 ];
 /** Shortcuts that lead there. */
 const CARLS_KEYS: readonly ShortcutId[] = ["voice.toggle"];
-/** A control with no offer that is his too (an AskUser answer, a key, the sign-in) carries this at its source. */
+/** A control with no offer that is his too (a key, the sign-in) carries this at its source. */
 export const CARL_ONLY = "data-carl-only";
 const COMPOSER = '[data-el="composer"],[data-el="composer-fallback"]';
 

@@ -59,7 +59,8 @@ test("compact writes survive frozen prepared SERVER; mixed legacy and delta repl
     assert.ok(Buffer.byteLength(raw) < Buffer.byteLength(legacy) / 10, "changed-row savings, not a total log size cap");
     const old = new OldConvLog(dir);
     assert.deepEqual(old.picture(C), log.picture(C), `frozen old SERVER ${PREPARED_READER} picture`);
-    assert.deepEqual(old.rows(), log.rows());
+    // The old row also said whether a question waited (AskUser, removed 12-25).
+    assert.deepEqual(old.rows().map(({ asking: _a, ...r }: any) => r), log.rows());
     assert.equal(JSON.stringify(old.eventsOf(C)), JSON.stringify(wire));
     assert.equal(JSON.stringify(page(old)), JSON.stringify(wire));
     for (const cut of [0, 1, 2, 19, 51, 100, 102]) {

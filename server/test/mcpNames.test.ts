@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hostToolName } from "../../src/mcpNames";
-import { answerOf, ASK_TOOLS } from "../../src/review";
+import { answerOf, isPastAsk } from "../../src/review";
 import { toolName } from "../../src/convlog/view";
 
 describe("native MCP names and explicit proof identity", () => {
@@ -13,8 +13,7 @@ describe("native MCP names and explicit proof identity", () => {
   });
   it("new proof cards are independent of model call IDs; historical cards remain readable", () => {
     const args = { title: "Change", proofId: "independent-proof-123", images: ["after.png", "demo.webm"] };
-    expect(ASK_TOOLS.has("ReadyForReview")).toBe(false);
+    expect(isPastAsk("ReadyForReview")).toBe(false);
     expect(answerOf("mcp__vault_chat__ReadyForReview", "Carl answered: Keep")).toBe("Keep");
-    expect(ASK_TOOLS.has("ReadyForReview")).toBe(false);
   });
 });

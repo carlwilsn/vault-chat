@@ -13,15 +13,12 @@
 //              "pinned"  pinned above the composer
 //   verdict    "thread"  a line at the end of the thread
 //              "ongoing" in the ongoing line above the composer
-//   ask        "cards"   option cards (the phone's language, desktop style)
-//              "buttons" numbered buttons under the question
 
 export const UI_CHOICES = {
   subagents: { key: "vc_ui_subagents", options: ["inline", "strip"] },
   cost: { key: "vc_ui_cost", options: ["none", "total", "reply"] },
   todos: { key: "vc_ui_todos", options: ["inline", "pinned"] },
   verdict: { key: "vc_ui_verdict", options: ["thread", "ongoing"] },
-  ask: { key: "vc_ui_ask", options: ["cards", "buttons"] },
 } as const;
 
 export type UiChoice = keyof typeof UI_CHOICES;

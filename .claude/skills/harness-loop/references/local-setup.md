@@ -20,7 +20,7 @@ Read this the first time you set up the fast loop, or when the scratch vault nee
   ("|| goto :error" IndentationError) — write watcher/reader scripts to real .py files.
 - **VITE_COCKPIT_PORT** (dev-gated in phoneVoice.ts) gives the rig its own cockpit (e.g.
   8850). Token: `strings "$SCRATCH/.webview2/.../Local Storage/leveldb/"*.log | grep -oE
-  '[0-9a-f]{36}'`. POST /message and /answer bodies via `--data-binary @file.json` — inline
+  '[0-9a-f]{36}'`. POST /message bodies via `--data-binary @file.json` — inline
   `-d '{...}'` with punctuation got mangled to `{"error":"empty message"}` once.
 - **Evidence-lane debugging**: the `mission.markdone.evidence` vlog line in the scratch
   vault's `.vault-chat/app-log.txt` prints per-section evidence sizes (goal/files/thread/

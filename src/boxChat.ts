@@ -955,8 +955,7 @@ class BoxChatSession {
         // it summarizes the conversation) is waiting, not running: that line is what is under way.
         const held = new Set((view?.pending ?? (p ? pendingOf(p) : [])).map((x) => x.id));
         const sending = (this.outgoing.get(id) ?? []).some((o) => !o.failed && (o.role ?? "user") === "user" && !o.line && (!o.steer || !!o.now) && !held.has(o.id));
-        const running = (view ? view.running : row.running && !row.asking) || sending;
-        const ask = p?.meta.asking ?? (row.asking && prev?.pendingAsk ? prev.pendingAsk : undefined);
+        const running = (view ? view.running : row.running) || sending;
         const next = {
           ...(prev ?? { unread: false }),
           id,
@@ -975,7 +974,6 @@ class BoxChatSession {
           nextWakeAt: row.nextWakeAt,
           costUsd: row.costUsd,
           queued: (view?.pending ?? []).map((x) => ({ id: x.id, text: x.text, kind: x.kind })),
-          pendingAsk: ask ? { question: ask.question ?? "", options: ask.options ?? [], at: ask.at } : undefined,
           ...(p
             ? { todos: view?.todos ?? undefined, subagents: (p.meta.subagents ?? []) as Conversation["subagents"], contextWindow: view?.window ?? prev?.contextWindow, contextUsed: view ? (view.context ?? 0) : prev?.contextUsed, threadId: p.meta.threadId, model: p.meta.model as Conversation["model"], effort: p.meta.effort as Conversation["effort"], voiceCall: p.meta.voiceCall === true, voiceCue: (p.meta.voiceCue ?? undefined) as Conversation["voiceCue"], saying: (p.meta.saying ?? undefined) as Conversation["saying"] }
             : {}),
@@ -1312,7 +1310,7 @@ async function intent(sess: BoxChatSession, body: Record<string, unknown>, link:
     cmid: body.clientId ?? body.id ?? null,
     ok: r.ok,
     ms: Date.now() - t0,
-    ...(r.ok ? { outcome: ["steered", "queued", "answered", "duplicate", "unqueued"].filter((k) => d[k]).join(",") || "ok" } : { error: r.error, network: !!r.network }),
+    ...(r.ok ? { outcome: ["steered", "queued", "duplicate", "unqueued"].filter((k) => d[k]).join(",") || "ok" } : { error: r.error, network: !!r.network }),
   });
   return r;
 }
@@ -1335,7 +1333,7 @@ function logRecord(r: LogRecord): void {
  * Send one chat turn to the box. Returns false when this isn't box mode (the
  * caller then runs its own path). While a turn runs it goes into it (pi's steer,
  * at the agent's next step — or at the turn's end if no step comes), shown at
- * once as sent; an open question takes it as the answer. `uploads`: files from
+ * once as sent. `uploads`: files from
  * outside the vault — their bytes go to the box first (boxUploadFile), and the
  * message names them by their path there.
  */
@@ -1392,7 +1390,7 @@ export async function boxSend(opts: { text: string; contextPreamble?: string; at
   }
   const row = sess.row(convId);
   const conv = useStore.getState().conversations.find((c) => c.id === convId);
-  const kind: "answer" | "steer" | "send" = row?.asking ? "answer" : row?.running || conv?.status === "running" ? "steer" : "send";
+  const kind: "steer" | "send" = row?.running || conv?.status === "running" ? "steer" : "send";
   // Shown at once, under the id the box echoes back; a message into a running turn waits for the agent's next step.
   sess.addOutgoing(convId, { id: clientId, text: shown, attachments: opts.attachments, ...(kind === "steer" ? { steer: true } : {}) });
   const refused = (r: { network?: boolean; error?: string }, what: string) =>
@@ -1439,7 +1437,7 @@ export async function boxSend(opts: { text: string; contextPreamble?: string; at
   }
   const r = await intent(sess, { ...base, type: kind }, requestLink);
   if (!r.ok) {
-    sess.failOutgoing(convId, clientId, refused(r, kind === "answer" ? "answer" : "message"));
+    sess.failOutgoing(convId, clientId, refused(r, "message"));
     if (r.network) sess.kick();
   } else if (behind) sess.notice(convId, `⚠️ Message sent. ${behind}`);
   return true;
@@ -1524,17 +1522,6 @@ export async function boxRetry(conv: string | null): Promise<boolean> {
     sess.notice(convId, `⚠️ Couldn't try again: ${r.error}`);
     if (r.network) sess.kick();
   }
-  return true;
-}
-
-/** Answer a question the box's agent asked (AskUser). False = not box mode. */
-export async function boxAnswer(convId: string, text: string): Promise<boolean> {
-  if (!boxChatOn() || !session || agentActs()) return false;
-  const sess = session;
-  const clientId = newClientId();
-  sess.addOutgoing(convId, { id: clientId, text });
-  const r = await intent(sess, { type: "answer", convId, clientId, text });
-  if (!r.ok) sess.failOutgoing(convId, clientId, `⚠️ Couldn't send the answer to the box: ${r.error}`);
   return true;
 }
 

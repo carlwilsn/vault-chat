@@ -39,7 +39,6 @@ test("historical review tools retire without hiding original asks and answers", 
     const msgs = messagesOf(fold(records as any, "old"));
     assert.ok(msgs.some(m => m.content === "Original ask about shipping"));
     assert.ok(msgs.some(m => m.role === "user" && m.content === "Keep"));
-    assert.ok(!msgs.some(m => m.askOptions?.length));
     assert.ok(msgs.some(m => m.toolCalls?.some(t => t.name === "ReadyForReview")), "keep original tools as ordinary folded history");
     assert.ok(!msgs.some(m => /Ready to keep|Old machine outcome/.test(m.content)));
   }
@@ -70,7 +69,7 @@ test("other tools, user-authored JSON and ordinary questions are never hidden by
   const msgs = messagesOf(fold(records as any, "old"));
   assert.ok(msgs.some(m => m.role === "user" && m.content === json));
   assert.ok(msgs.some(m => m.toolCalls?.some(t => t.name === "mcp__other__ReadyForReview")));
-  assert.ok(msgs.some(m => m.askOptions?.length === 2));
+  assert.ok(msgs.some(m => m.content === "Which shipping notes?\n\n1. A\n2. B"));
   assert.ok(msgs.some(m => m.role === "user" && m.content === "A"));
 });
 
@@ -90,7 +89,7 @@ test("retired review presentation disappears across updates without mutating ans
     const messages = messagesOf(picture);
     assert.equal(messages.filter(m => m.role === "user" && m.content === originalAnswer).length, 1);
     assert.ok(messages.some(m => m.toolCalls?.some(t => t.name === "Notify")));
-    assert.ok(messages.some(m => m.askOptions?.length === 2));
+    assert.ok(messages.some(m => m.content === "Keep these notes?\n\n1. Keep\n2. Send back"));
     assert.ok(messages.some(m => m.content === "A user-visible source recovery note, not a typed machine event"));
     assert.ok(messages.some(m => m.toolCalls?.some(t => t.name === "ReadyForReview")));
     assert.equal(JSON.stringify(picture), canonical, "projection never rewrites canonical items");
@@ -107,7 +106,6 @@ test("a completed native review result preserves a multiline human answer withou
   const before = JSON.stringify(records);
   const messages = messagesOf(fold(records as any, "old"));
   assert.deepEqual(messages.filter(m => m.role === "user").map(m => m.content), [answer]);
-  assert.ok(!messages.some(m => m.askOptions?.length));
   assert.ok(messages.some(m => m.toolCalls?.length), "raw tool history remains readable");
   assert.equal(JSON.stringify(records), before);
 });

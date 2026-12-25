@@ -131,7 +131,7 @@ export type BoxChatScript = {
   steps?: BoxStep[];
   /** /api/v1/models (Settings' box model checks). */
   models?: unknown;
-  /** Record what the laptop sends (/message, /answer, subagent steer/stop) on
+  /** Record what the laptop sends (/message, subagent steer/stop) on
    *  the box like the engine does: the turn appended, its poll events queued.
    *  The reply itself stays the script's (boxNext). */
   live?: boolean;

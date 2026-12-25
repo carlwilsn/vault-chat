@@ -27,7 +27,6 @@ export type FixtureMessage = {
   images?: string[];
   compaction?: { summary: string };
   rollover?: { recap?: string };
-  askOptions?: { answer: string }[];
   costUsd?: number;
   usage?: { context?: number };
 };
@@ -224,7 +223,7 @@ export class MemoryBox {
   private fixtureN = 0;
   /** Messages added to a conversation, as pi's entries. `withoutText`: the text is already a streamed message. */
   append(conv: string, messages: FixtureMessage[], o: { withoutText?: boolean } = {}): void {
-    messages.forEach((m, n) => {
+    messages.forEach((m) => {
       const base = m.mid ?? `${conv}-f${++this.fixtureN}`;
       const images: ItemImage[] = [...(m.attachments ?? []).map((a) => ({ path: a.capturedFilePath ?? "", ...(a.imageDataUrl ? { dataUrl: a.imageDataUrl } : {}) })), ...(m.images ?? []).map((u) => (/^data:/.test(u) ? { path: "", dataUrl: u } : { path: u }))];
       if (m.role === "user") {
@@ -241,20 +240,13 @@ export class MemoryBox {
       }
       const content: PiBlock[] = [];
       if (m.thinking?.trim()) content.push({ type: "thinking", thinking: m.thinking });
-      const asking = !!m.askOptions?.length;
-      if ((m.content ?? "").trim() && !o.withoutText && !asking) content.push({ type: "text", text: m.content ?? "" });
+      if ((m.content ?? "").trim() && !o.withoutText) content.push({ type: "text", text: m.content ?? "" });
       const calls = (m.toolCalls ?? []).map((t, j) => ({ id: t.id ?? `${base}:tool:${j}`, t }));
       for (const { id, t } of calls) content.push({ type: "toolCall", id, name: t.name, arguments: t.input ?? {} });
-      const askId = `${base}:ask`;
-      if (asking) content.push({ type: "toolCall", id: askId, name: "AskUser", arguments: { question: m.content ?? "", options: m.askOptions!.map((x) => x.answer) } });
       const ctx = Number(m.usage?.context ?? 0);
-      if (content.length) this.entry(conv, { type: "message", message: { role: "assistant", content, stopReason: calls.length || asking ? "toolUse" : "stop", timestamp: this.stamp(), ...(ctx > 0 ? { usage: { input: ctx } } : {}) } as PiMessage });
+      if (content.length) this.entry(conv, { type: "message", message: { role: "assistant", content, stopReason: calls.length ? "toolUse" : "stop", timestamp: this.stamp(), ...(ctx > 0 ? { usage: { input: ctx } } : {}) } as PiMessage });
       for (const { id, t } of calls) if (t.result !== undefined) this.toolResult(conv, id, t.name, t.result);
       for (const { id, t } of calls) if (t.subagents?.length) this.applyMeta(conv, { subagents: t.subagents.map((s) => ({ threadId: s, toolCallId: id })) });
-      if (asking) {
-        if (n === messages.length - 1) this.meta(conv, { asking: { question: m.content ?? "", options: m.askOptions!.map((x) => x.answer), toolCallId: askId, at: this.now() } });
-        else this.toolResult(conv, askId, "AskUser", "");
-      }
       if (typeof m.costUsd === "number") this.applyMeta(conv, { costUsd: m.costUsd });
     });
   }
@@ -418,7 +410,6 @@ export class MemoryBox {
       case "send": {
         if (p && (shown(p).some((x) => x.id === b.clientId) || pendingOf(p).some((x) => x.id === b.clientId))) return { ok: true, convId: conv, duplicate: true };
         if (!p) this.create(conv, conv === "main" ? { title: "Main", source: "main", kind: "main" } : { kind: "separate", ...(b.project ? { project: String(b.project) } : {}) });
-        if (p?.meta.asking) return this.intent({ ...b, type: "answer", convId: conv });
         if (p?.meta.running) return this.intent({ ...b, type: "steer", convId: conv });
         if (this.compactingConvs.has(conv)) {
           this.setPending(conv, { id: b.clientId, kind: "queue", text: String(b.text ?? ""), at: this.now() });
@@ -455,13 +446,6 @@ export class MemoryBox {
           this.note(conv, `${p.meta.running.turn}:stopped`, { kind: "notice", text: "Stopped." });
         }
         return { ok: true, result: p?.meta.running ? "Stopped." : "Nothing running on that thread." };
-      case "answer": {
-        const ask = p?.meta.asking;
-        if (ask?.toolCallId) this.toolResult(conv, ask.toolCallId, "AskUser", `Carl answered: ${String(b.text ?? "")}`, b.clientId);
-        else this.userLine(conv, b.clientId, String(b.text ?? ""), "answer");
-        if (ask) this.meta(conv, { asking: null });
-        return { ok: true, convId: conv, answered: true };
-      }
       case "compact":
         // The engine answers at once and the thread says the rest (the line now, the divider when it lands).
         if (!p || !shown(p).length) return { ok: true, convId: conv, compacted: false, note: "nothing to compact yet" };

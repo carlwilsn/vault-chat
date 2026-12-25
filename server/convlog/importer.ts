@@ -41,6 +41,7 @@ export function legacyTranscript(c: any): { meta: Record<string, unknown>; lines
     const v = c[k] ?? (k === "threadId" ? c.codexThreadId : k === "threadPath" ? c.codexThreadPath : undefined);
     if (v !== undefined && v !== null && v !== "") meta[k] = v;
   }
+  if (meta.state === "waiting_user") meta.state = "idle";
   // The total: the file's own, else what its messages carried.
   const perMsg = (Array.isArray(c.messages) ? c.messages : []).reduce((t: number, m: any) => t + (num(m?.costUsd) ?? num(m?.usage?.costUsd) ?? 0), 0);
   const total = num(c.costUsd) ?? (perMsg ? Math.round(perMsg * 1e7) / 1e7 : undefined);
@@ -98,12 +99,11 @@ export function legacyTranscript(c: any): { meta: Record<string, unknown>; lines
     lines.push({ entry: { type: "message", message: { role: "assistant", content, stopReason: results.length ? "toolUse" : "stop", timestamp: ts } } });
     lines.push(...results);
   });
-  // An open question survives as the question it was (answered, it starts a new turn).
+  // An open question (the AskUser card, removed 12-25) stays in the chat as the question it was; nothing waits on it.
   if (c.pendingAsk && typeof c.pendingAsk.question === "string") {
     const options = Array.isArray(c.pendingAsk.options) ? c.pendingAsk.options.map(String) : [];
     ts++;
     lines.push({ entry: { type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "imp_ask", name: "AskUser", arguments: { question: c.pendingAsk.question, options } }], stopReason: "toolUse", timestamp: ts } } });
-    meta.asking = { question: c.pendingAsk.question, options, toolCallId: "imp_ask", at: num(c.pendingAsk.at) ?? ts };
   }
   return { meta, lines };
 }
@@ -139,11 +139,10 @@ function rowOfLegacy(c: any): RowState {
   r.createdAt = num(c.createdAt) ?? 0;
   r.lastActivityAt = num(c.lastActivityAt) ?? r.createdAt;
   if (str(c.project)) r.project = c.project;
-  if (str(c.state)) r.state = c.state;
+  if (str(c.state)) r.state = c.state === "waiting_user" ? "idle" : c.state;
   if (c.working === true) r.working = true;
   if (num(c.nextWakeAt)) r.nextWakeAt = c.nextWakeAt;
   if (num(c.costUsd)) r.costUsd = c.costUsd;
-  r.asking = !!c.pendingAsk;
   r.legacy = true;
   return r;
 }

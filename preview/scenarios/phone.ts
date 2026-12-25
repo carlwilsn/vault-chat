@@ -62,8 +62,6 @@ export function thread(c: W.Conv) {
         tools: (m.toolCalls ?? []).map((t: any) => t.name),
         timeline: m.timeline,
         direct: m.direct,
-        decision: m.decision,
-        askOptions: m.askOptions,
       })),
   };
 }
@@ -75,19 +73,6 @@ export function phoneDB(sc: Scenario, now: number): any {
     const n = JSON.parse(l);
     return { ...n, read: false, summary: n.summary ?? "", body: n.body ?? "" };
   });
-  if (awaiting) {
-    const ask = notifs.find((n: any) => n.kind === "ask");
-    if (ask)
-      ask.deliberation = {
-        mission: "BitNet 160M MVP",
-        ask: ask.summary,
-        askLong: "All three seeds are in tolerance; the remaining ~0.13 nat gap is token count. Two ways to go:",
-        options: [
-          { answer: "Extend one seed to 3.2B", primary: true, title: "Extend one seed first — a $31 probe", body: "Seed 42 at 3.2B tokens tells you whether the gap closes before spending on all three." },
-          { answer: "Stop and write up", title: "Stop at 1.7B — write it up now", body: "The reproduction is already stable; report the gap and its cause." },
-        ],
-      };
-  }
   const db: any = {
     vault: "summer-demo",
     model: "anthropic/claude-sonnet-5.5",

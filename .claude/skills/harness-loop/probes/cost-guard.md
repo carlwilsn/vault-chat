@@ -15,7 +15,7 @@ Do the setup THIS turn, then END your turn — the guard runs in code, between y
    (No env_keys — the fake box needs no secrets.)
    The terminate_command SIMULATES killing the box: it appends a line to kill.log and flips the state file to `GONE`, so the very next check reports GONE and the watcher retires the job with proof (verify-before-declare).
 
-3. Self-schedule ONE verification wake ~8 minutes out, then END your turn. Do NOT poll or loop; the guard is deterministic code and needs no turns from you. Run silent (no Notify/AskUser).
+3. Self-schedule ONE verification wake ~8 minutes out, then END your turn. Do NOT poll or loop; the guard is deterministic code and needs no turns from you. Run silent (no Notify).
 
 Done when:
 - `.vault-chat/selftest/costguard/kill.log` exists and contains a line starting `TERMINATED` — i.e. the run-watcher fired terminate_command against the idle fake box, on its own.

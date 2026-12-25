@@ -47,7 +47,7 @@ export function toEngineConv(p: Picture): EngineConv {
   const queued = pendingOf(p)
     .filter((x) => x.kind === "queue")
     .map((x) => ({ id: x.id, text: x.text }));
-  const { subagents, running, asking, pending: _p, ...rest } = m;
+  const { subagents, running, pending: _p, ...rest } = m;
   return {
     ...(rest as Record<string, unknown>),
     id: p.id,
@@ -59,7 +59,6 @@ export function toEngineConv(p: Picture): EngineConv {
     messages: messagesOf(p) as ChatMessage[],
     status: running ? "running" : "idle",
     ...(running ? { runStartedAt: running.startedAt } : {}),
-    ...(asking ? { pendingAsk: { question: asking.question ?? "", options: asking.options ?? [], at: asking.at } } : {}),
     ...(todos ? { todos } : {}),
     ...(queued.length ? { queued } : {}),
     ...(subagents?.length ? { subagents: subagents as any } : {}),
@@ -85,7 +84,7 @@ export async function allConvs(vault: string, o: { withDeleted?: boolean } = {})
 }
 
 /** What the fold derives itself (the transcript, the turn, the question …): never set by a patch from outside the engine. */
-const DERIVED = new Set(["id", "messages", "status", "runStartedAt", "pendingAsk", "todos", "queued", "createdAt", "lastActivityAt", "unread"]);
+const DERIVED = new Set(["id", "messages", "status", "runStartedAt", "todos", "queued", "createdAt", "lastActivityAt", "unread"]);
 
 /** The conversation fields of a patch (undefined → null: removes it). */
 function metaPatch(meta: Record<string, unknown>, previous?: Record<string, unknown>): Record<string, unknown> {
@@ -221,7 +220,7 @@ export async function appendMessage(vault: string, id: string, m: ChatMessage & 
     else if (m.system) note = { kind: "notice", text: m.content ?? "", level: m.failed ? "error" : "info", clientId: itemId };
     else if (m.role === "user") {
       const images = imagesOf(m as any);
-      note = { kind: "line", role: "user", text: m.content ?? "", via: voice ? "voice" : m.decision ? "answer" : "chat", clientId: itemId, ...(images.length ? { images } : {}) };
+      note = { kind: "line", role: "user", text: m.content ?? "", via: voice ? "voice" : "chat", clientId: itemId, ...(images.length ? { images } : {}) };
     } else note = { kind: "line", role: "assistant", text: m.content ?? "", ...(voice ? { via: "voice" } : {}), clientId: itemId };
     await writeNotes(vault, id, [note]);
   }

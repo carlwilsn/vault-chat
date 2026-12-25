@@ -13,6 +13,7 @@ export const DEFAULT_PROMPT_HISTORY: Record<string, readonly string[]> = {
     "9874185af6ecf57a1a95a09b63ff5b56bf1881408a61ae8cad4f6480bdcc5691",
     "9afd585dcef71bdd78ecbc6b352476536d846746829c334759ec33b5d218e6b5",
     "9d79a9bd686279b3aace70a16f0dfc79dc485483a74bee38f4d99c63cae1fd5e",
+    "b2391cc4814b7ce431d109d80da2a5d9d0a7bf547db25af0cd45b690cda1bee4",
     "c251822fb8ffe20d97f2ed9c7d4e724411110ec6a6e731fefb77918036f50f09"
   ],
   "voice.md": [
@@ -27,6 +28,7 @@ export const DEFAULT_PROMPT_HISTORY: Record<string, readonly string[]> = {
     "148f237467d0cb678ab37ceccc233316448c1d4d10b9e816308545f08f0b319a",
     "1e514476d76a99ffc858cffe8651162d70f150b4b4d3dc0ecdcb668e6b8ed7b6",
     "32f87408a2546e0c00738ea743f0471a0a340bf392a3138ac01f7d5d3f6d7e48",
+    "3773aa837cdf513a1871e24cbdc8be55661509cc2ecfcb389193233587fc01da",
     "443be41db445f64b4597328e7c83410fcb67ef1c1bb60ba629a86892769fbec7",
     "46c01acb9a80f909d94751cf9eb90df269de0f62b104341d477acc060eab6e18",
     "4b77317dc02f4e3d77be88ae79a2b14b34cbcedb115fc68fe7340be4c5a4f6da",

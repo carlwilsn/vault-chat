@@ -1,5 +1,5 @@
 // A gated project on the real engine/fake pi provider, real temporary git: the agent ships with bin/submit (D2 step 3).
-// Historical cards remain settleable; no new native ReadyForReview or mandatory Keep wait.
+// No native ReadyForReview or mandatory Keep wait.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { tmp, cleanup, makeVault, makeKeyStore, startServer, waitFor, type Running } from "./helpers";
 import { fakeAnthropic, type FakeApi } from "./claudeFakeApi";
 import { fold } from "../../src/convlog/reduce";
-import { answerReview } from "../projectChanges";
 import { setFolderWalls } from "../projectFolders";
 import { agentToolSpecs } from "../engine/engine";
 
@@ -34,7 +33,6 @@ async function picture(id: string) {
   return fold(out.filter((r) => r.conv === id), id);
 }
 const CONV = "project-site";
-const asking = async () => !!(await picture(CONV)).meta.asking;
 const mainSha = () => git(repo, "rev-parse", "main");
 
 beforeAll(async () => {
@@ -107,15 +105,6 @@ describe("a git project: service proof owns main; legacy cards remain readable",
     const names = or.calls.flatMap((c: any) => (c.tools ?? []).map((t: any) => t.function?.name ?? t.name));
     expect(names).not.toContain("mcp__vault_chat__SubmitChange");
     expect(names).not.toContain("mcp__vault_chat__ReadyForReview");
-    expect(await asking()).toBe(false);
-  });
-
-  it("historical review settlement cannot move main or revive Keep", async () => {
-    const answer = await answerReview(vault, { convId: CONV, slug: "site", folder: repo, clone: work, base: "main", branch: "agent/bigger-heading", sha: git(work, "rev-parse", "HEAD"), title: "Historical change", at: "" }, "Keep");
-    expect(answer.kept).toBe(false);
-    expect(answer.text).toContain("main is unchanged");
-    expect(mainSha()).toBe(start);
-    expect(git(work, "branch", "--show-current")).toBe("agent/bigger-heading");
   });
 
 });

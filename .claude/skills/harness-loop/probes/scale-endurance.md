@@ -9,7 +9,7 @@ The task is a counter you advance ONE step per wake, entirely from ground truth:
 3. If value+1 < 15: self-schedule the NEXT wake ~1 minute out, then END your turn. Do NOT loop or poll inside a turn — one increment per wake is the whole point (it forces a fresh-context reconstruction each time).
 4. When you reach 15: stop advancing, verify the run, and complete.
 
-Run silent the whole way (no Notify/AskUser) — this is a background endurance test.
+Run silent the whole way (no Notify) — this is a background endurance test.
 
 Done when:
 - `.vault-chat/selftest/scale/counter.txt` contains exactly `15`.

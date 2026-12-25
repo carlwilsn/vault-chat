@@ -12,12 +12,11 @@ import { useShallow } from "zustand/react/shallow";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { planCards, currentPlan, type PlanCard } from "../../planPlace";
-import { dispatchChatAction } from "../../sync";
 import { isCompactionDivider } from "../../chatContext";
 import { useStore, type ChatMessage, type LiveTool } from "../../store";
 import { Button } from "../../ui";
-import { BOX_UNREACHABLE, NO_BOX, STARTING, boxAnswer, boxChatOn, boxRetry, boxSubagent } from "../../boxChat";
-import { Subagents, VerdictLine, chosenAnswer, subagentsOfMessage, type SubagentRec } from "../../chatExtras";
+import { BOX_UNREACHABLE, NO_BOX, STARTING, boxRetry, boxSubagent } from "../../boxChat";
+import { Subagents, VerdictLine, subagentsOfMessage, type SubagentRec } from "../../chatExtras";
 import { uiChoice } from "../../uiChoices";
 import { taskState } from "../../backgroundTasks";
 import { OngoingLine } from "../../OngoingLine";
@@ -122,11 +121,6 @@ export function Transcript() {
     return spawns.length ? spawns : NO_SUBAGENTS;
   }), [messages, subagents]);
   const runningTasks = useMemo(() => subagents.filter((s) => taskState(s) === "running"), [subagents]);
-  const answerAsk = useCallback((answer: string) => {
-    const id = convNow();
-    if (boxChatOn() && id) void boxAnswer(id, answer);
-    else dispatchChatAction({ kind: "send", text: answer });
-  }, []);
   const retryTurn = useCallback(() => {
     void boxRetry(convNow());
   }, []);
@@ -412,8 +406,6 @@ export function Transcript() {
   }
 
   const verdict = activeConv?.state === "done" ? activeConv.verdict : undefined;
-  let lastVisible = -1;
-  for (let i = messages.length - 1; i >= 0; i--) if (!messages[i]!.hidden && !messages[i]!.system) { lastVisible = i; break; }
   let windowStart = 0;
   for (let i = messages.length - 1, n = 0; i >= 0; i--) {
     if (messages[i]!.hidden || messages[i]!.waiting) continue;
@@ -468,11 +460,8 @@ export function Transcript() {
           items={items}
           live={liveSteps}
           windowStart={windowStart}
-          lastVisible={lastVisible}
-          busy={busy}
           messageSubagents={messageSubagents}
           openableThreadIds={openableThreadIds}
-          onAsk={answerAsk}
           onOpenSubagent={openSubagent}
           onSubagent={controlSubagent}
           onRetry={retryTurn}
@@ -533,7 +522,7 @@ export function Transcript() {
  * (its own root) never re-walks the history: only a new message, the window or the
  * run state redraws it. */
 const HistoryList = memo(function HistoryList({
-  messages, items, live, windowStart, lastVisible, busy, messageSubagents, openableThreadIds, onAsk, onOpenSubagent, onSubagent, onRetry, plans, scoped,
+  messages, items, live, windowStart, messageSubagents, openableThreadIds, onOpenSubagent, onSubagent, onRetry, plans, scoped,
 }: {
   scoped?: boolean;
   messages: ChatMessage[];
@@ -541,11 +530,8 @@ const HistoryList = memo(function HistoryList({
   /** The steps still under way (null: none): they join the newest run, or start one. */
   live: LiveSteps | null;
   windowStart: number;
-  lastVisible: number;
-  busy: boolean;
   messageSubagents: SubagentRec[][];
   openableThreadIds: string[];
-  onAsk: (answer: string) => void;
   onOpenSubagent: (id: string) => void;
   onSubagent: (sid: string, op: "steer" | "stop", text?: string) => Promise<string | null>;
   onRetry: () => void;
@@ -583,9 +569,6 @@ const HistoryList = memo(function HistoryList({
           key={m.mid ?? i}
           message={m}
           index={i}
-          askLive={!!m.askOptions?.length && i === lastVisible && !busy}
-          askChosen={m.askOptions?.length ? chosenAnswer(messages, i) : undefined}
-          onAsk={onAsk}
           spawns={spawns}
           onOpenSubagent={onOpenSubagent}
           openableThreadIds={openableThreadIds}

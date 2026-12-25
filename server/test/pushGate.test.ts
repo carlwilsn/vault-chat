@@ -22,15 +22,15 @@ describe("decide: the rule", () => {
   it("a finish while he looks at a surface: seen there, never buzzes", () => {
     expect(decide({ why: "finished", byCarl: true, attention: here, duplicate: false, stillNeeded: true }).act).toBe("drop");
   });
-  it("a question or a failure while he looks: held until he leaves", () => {
-    expect(decide({ why: "ask", attention: here, duplicate: false, stillNeeded: true }).act).toBe("hold");
+  it("a failure or a blocker while he looks: held until he leaves", () => {
+    expect(decide({ why: "failed", attention: here, duplicate: false, stillNeeded: true }).act).toBe("hold");
     expect(decide({ why: "failed", attention: { looking: true, where: "a voice call" }, duplicate: false, stillNeeded: true }).act).toBe("hold");
-    expect(decide({ why: "ask", attention: away, duplicate: false, stillNeeded: true }).act).toBe("push");
+    expect(decide({ why: "failed", attention: away, duplicate: false, stillNeeded: true }).act).toBe("push");
   });
-  it("answered, duplicate or held too long: dropped", () => {
-    expect(decide({ why: "ask", attention: away, duplicate: false, stillNeeded: false }).act).toBe("drop");
+  it("settled, duplicate or held too long: dropped", () => {
+    expect(decide({ why: "failed", attention: away, duplicate: false, stillNeeded: false }).act).toBe("drop");
     expect(decide({ why: "failed", attention: away, duplicate: true, stillNeeded: true }).act).toBe("drop");
-    expect(decide({ why: "ask", attention: here, duplicate: false, stillNeeded: true, heldMs: HOLD_MAX_MS + 1 }).act).toBe("drop");
+    expect(decide({ why: "failed", attention: here, duplicate: false, stillNeeded: true, heldMs: HOLD_MAX_MS + 1 }).act).toBe("drop");
   });
 });
 
@@ -84,19 +84,19 @@ describe("PushGate", () => {
     expect(sent).toHaveLength(0);
   });
 
-  it("at the laptop: a finish is seen there; a question in the thread he has open is asked there", async () => {
+  it("at the laptop: a finish is seen there; a blocker in the thread he has open is seen there", async () => {
     const g = gate();
     noteAttention(vault, "laptop", true, "main", t);
     expect((await g.offer(offer({}))).act).toBe("drop");
-    expect((await g.offer(offer({ why: "ask", title: "Needs your answer: Main", body: "Problem 3(b) or 4?", trigger: "AskUser" }))).reason).toBe("Carl has it open");
+    expect((await g.offer(offer({ why: "failed", title: "Needs you: Main", body: "Problem 3(b) or 4?", trigger: "Notify" }))).reason).toBe("Carl has it open");
     expect(sent).toHaveLength(0);
   });
 
-  it("at the laptop on Main: a project's question waits, and goes out when he leaves", async () => {
+  it("at the laptop on Main: a project's blocker waits, and goes out when he leaves", async () => {
     const g = gate();
     noteAttention(vault, "laptop", true, "main", t);
     let open = true;
-    expect((await g.offer(offer({ why: "ask", title: "Needs your answer: Proof", body: "Problem 3(b) or 4?", convId: "project-proof", tag: "project-proof", trigger: "AskUser", stillNeeded: () => open }))).act).toBe("hold");
+    expect((await g.offer(offer({ why: "failed", title: "Needs you: Proof", body: "Problem 3(b) or 4?", convId: "project-proof", tag: "project-proof", trigger: "Notify", stillNeeded: () => open }))).act).toBe("hold");
     expect(sent).toHaveLength(0);
     // Still there 30 s later (a beat): still held.
     t += 30_000;
@@ -107,7 +107,7 @@ describe("PushGate", () => {
     t += 5_000;
     noteAttention(vault, "laptop", false, "main", t);
     await g.tick();
-    expect(sent.map((s) => s.title)).toEqual(["Needs your answer: Proof"]);
+    expect(sent.map((s) => s.title)).toEqual(["Needs you: Proof"]);
     expect(g.pending()).toHaveLength(0);
     open = false;
   });
@@ -115,17 +115,17 @@ describe("PushGate", () => {
   it("a surface that stops beating (the phone locked, the laptop asleep) counts as gone", async () => {
     const g = gate();
     noteAttention(vault, "phone", true, null, t);
-    await g.offer(offer({ why: "ask", title: "Needs your answer: Main", body: "?", trigger: "AskUser" }));
+    await g.offer(offer({ why: "failed", title: "Needs you: Main", body: "?", trigger: "Notify" }));
     t += BEAT_MS + 1;
     await g.tick();
     expect(sent).toHaveLength(1);
   });
 
-  it("answered while held, or the conversation opened since: never goes out", async () => {
+  it("settled while held, or the conversation opened since: never goes out", async () => {
     const g = gate();
     noteAttention(vault, "phone", true, null, t);
     let open = true;
-    await g.offer(offer({ why: "ask", title: "Needs your answer: Main", body: "?", trigger: "AskUser", stillNeeded: () => open }));
+    await g.offer(offer({ why: "failed", title: "Needs you: Main", body: "?", trigger: "Notify", stillNeeded: () => open }));
     await g.offer(offer({ why: "failed", title: "Failed: Proj", body: "the turn failed — open it to retry.", convId: "project-x", tag: "project-x" }));
     open = false;
     t += 20_000;
@@ -141,10 +141,10 @@ describe("PushGate", () => {
     const g = gate();
     voice = true;
     expect((await g.offer(offer({ trigger: "turn end" }))).act).toBe("drop");
-    expect((await g.offer(offer({ why: "ask", title: "Needs your answer: Main", body: "?" }))).act).toBe("hold");
+    expect((await g.offer(offer({ why: "failed", title: "Needs you: Main", body: "?" }))).act).toBe("hold");
     voice = false;
     await g.tick();
-    expect(sent.map((s) => s.title)).toEqual(["Needs your answer: Main"]);
+    expect(sent.map((s) => s.title)).toEqual(["Needs you: Main"]);
   });
 
   it("an alert resolved before he left (the laptop's sync recovered) never goes out", async () => {
@@ -179,10 +179,10 @@ describe("engineNotify: the feed always, the buzz by the rule", () => {
       notificationAppend: (_v, line) => feed.push(line),
     } as any);
     noteAttention(dir, "laptop", true, "main");
-    const id = await notify({ kind: "ask", title: "Needs your answer: Proof", body: "Problem 3(b) or 4?", convId: "project-proof", why: "ask", trigger: "AskUser" });
+    const id = await notify({ kind: "info", title: "Needs you: Proof", body: "Problem 3(b) or 4?", convId: "project-proof", why: "failed", trigger: "Notify" });
     expect(id).toBeTruthy();
     expect(feed).toHaveLength(1);
-    expect(JSON.parse(feed[0]!)).toMatchObject({ kind: "ask", title: "Needs your answer: Proof", convId: "project-proof" });
+    expect(JSON.parse(feed[0]!)).toMatchObject({ kind: "info", title: "Needs you: Proof", convId: "project-proof" });
     expect(pushes).toHaveLength(0);
     // A turn's own end: the buzz only, never a feed card (the chat shows the reply).
     noteAttention(dir, "laptop", false, null);

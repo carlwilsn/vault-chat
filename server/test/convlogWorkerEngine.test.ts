@@ -46,7 +46,7 @@ it("engine writes changed rows readable by frozen prepared SERVER, retaining rep
     const OldConvLog = await frozenConvLog(PREPARED_READER);
     const old = new OldConvLog(rig.vault);
     expect(old.picture(convId)).toEqual(after);
-    expect(old.rows()).toEqual(log.rows());
+    expect(old.rows().map(({ asking: _a, ...r }: any) => r)).toEqual(log.rows());
     const events = log.eventsOf(convId);
     expect(JSON.stringify(old.eventsOf(convId))).toEqual(JSON.stringify(events));
     expect(old.checkpointOf(convId)).toEqual(log.checkpointOf(convId));

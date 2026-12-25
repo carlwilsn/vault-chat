@@ -99,7 +99,7 @@ export const APP_ONLY_TOOLS: readonly string[] = [
 export const OWN_TOOLS: readonly string[] = CLAUDE_BUILTINS_OFF.filter((n) => !APP_ONLY_TOOLS.includes(n));
 
 /** Conversation tools a worker never gets: they belong to the turn that started it. */
-const NOT_FOR_WORKERS = new Set(["AskUser", "ScheduleWake"]);
+const NOT_FOR_WORKERS = new Set(["ScheduleWake"]);
 
 /** A background worker (background()): its own Claude Code session, run to one result. */
 type Worker = {
@@ -174,7 +174,7 @@ export type ClaudeBackendOptions = {
   mcp?: McpRuntime;
   /** The file tools the binding offers (vault-chat's, which enforce its path policy). */
   fileTools?: string[];
-  /** A tool call's wall-clock cap. AskUser and StartJob wait on Carl, so it is generous. */
+  /** A tool call's wall-clock cap. A recording or a read of a slow page takes minutes, so it is generous. */
   toolTimeoutMs?: number;
   /**
    * The outer sandbox a session runs in (bubblewrap argv ending with "--"), read
@@ -1119,7 +1119,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
           headers: { Authorization: scope.bootstrap.authorization },
           // Not deferred behind tool search: vault-chat's tools ARE the agent's hands.
           alwaysLoad: true,
-          // AskUser and StartJob wait on Carl, so a call is not a few seconds.
+          // A call can take minutes (RecordUI), not a few seconds.
           timeout: this.o.toolTimeoutMs ?? 6 * 3_600_000,
         },
         ...extra,

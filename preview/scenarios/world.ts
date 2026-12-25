@@ -221,8 +221,7 @@ export function missions(now: number, opts: { awaiting?: boolean } = {}): Conv[]
         ...(opts.awaiting
           ? [
               a(
-                "All three seeds are in tolerance (spread 0.0025 nat). The remaining gap to the paper is ~0.13 nat, almost all token count. Extending to 3.2B tokens costs ~$31 more and ~28 GPU-hours. I've asked you whether to extend.",
-                { toolCalls: [tc("AskUser", { question: "Extend to 3.2B tokens (~$31, ~28 GPU-h) or stop at 1.7B and write up?" }, "asked")] },
+                "All three seeds are in tolerance (spread 0.0025 nat). The remaining gap to the paper is ~0.13 nat, almost all token count. Extending to 3.2B tokens costs ~$31 more and ~28 GPU-hours. Extend, or stop here and write up?",
               ),
             ]
           : []),

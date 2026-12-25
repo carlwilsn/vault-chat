@@ -1,16 +1,10 @@
 // Agents publish branches; the separately installed box script alone promotes main.
-// Legacy review answer decoding does not create presentation or proof artifacts.
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { runGit } from "./git";
 import { agentWorkDir } from "./workArea";
 import { wallsOf } from "./projectFolders";
-import { writeAtomic } from "./atomic";
 import { syncedWithoutRemote } from "./master";
-
-// Historical answer compatibility shared with the conversation reducer.
-import { KEEP, OUTCOME_SEP, REVIEW_TOOL, SEND_BACK } from "../src/review";
-export { KEEP, OUTCOME_SEP, REVIEW_TOOL, SEND_BACK };
 
 const AGENT_NAME = "vault-chat agent";
 const AGENT_EMAIL = "agent@vault-chat.local";
@@ -71,44 +65,4 @@ export async function ensureClone(vault: string, slug: string, folder: string): 
     if (remote.ok && remote.out) await git(clone, ["remote", "add", "publish", remote.out]);
   }
   return { clone, base };
-}
-
-// ---------------------------------------------------------------- the reviews waiting for Carl
-
-export type Review = { convId: string; slug: string; folder: string; clone: string; base: string; branch: string; sha: string; title: string; at: string; proofId?: string; toolCallId?: string };
-
-function reviewsFile(vault: string): string {
-  return join(vault, ".vault-chat", "local", "reviews.json");
-}
-
-function readReviews(vault: string): Record<string, Review> {
-  try {
-    const r = JSON.parse(readFileSync(reviewsFile(vault), "utf8"));
-    return r && typeof r === "object" ? r : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeReviews(vault: string, r: Record<string, Review>): void {
-  mkdirSync(join(vault, ".vault-chat", "local"), { recursive: true });
-  writeAtomic(reviewsFile(vault), JSON.stringify(r, null, 2) + "\n");
-}
-
-/** The change waiting for Carl on this conversation, if any. */
-export function pendingReview(vault: string, convId: string): Review | null {
-  return readReviews(vault)[convId] ?? null;
-}
-
-function settle(vault: string, convId: string): void {
-  const r = readReviews(vault);
-  if (!r[convId]) return;
-  delete r[convId];
-  writeReviews(vault, r);
-}
-
-/** Compatibility for historical pending cards only: never revive Keep as an acceptance route. */
-export async function answerReview(vault: string, r: Review, _answer: string): Promise<{ kept: boolean; text: string }> {
-  settle(vault, r.convId);
-  return { kept: false, text: "Historical review closed. Publish an agent branch and use the installed box shipping script; main is unchanged." };
 }

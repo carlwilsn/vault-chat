@@ -452,7 +452,7 @@ async function main(): Promise<void> {
         vault: v.name,
         model: engineModel(),
         version: SERVER_VERSION,
-        runs: (h.liveTurns ?? []).filter((l: any) => !l.waitingUser).map((l: any) => ({ convId: l.convId, source: "phone" })),
+        runs: (h.liveTurns ?? []).map((l: any) => ({ convId: l.convId, source: "phone" })),
         schedules: [],
       };
     },
@@ -477,7 +477,6 @@ async function main(): Promise<void> {
           defaultEffort: () => engineEffort(),
           chatModel: async (v, convId, body) => (await engineOf(v)).setChatModel(convId, body),
           message: async (v, b, viewerRoot) => (await engineOf(v)).message(b, viewerRoot),
-          answer: async (v, b) => (await engineOf(v)).answerRoute(b),
           kill: async (v, b) => (await engineOf(v)).kill(b),
           subagent: async (v, c, sid, op, b) => (await engineOf(v)).subagent(c, sid, op, b),
           // A chat is in the log of the vault that holds it, which is not always the open one (the list is the whole

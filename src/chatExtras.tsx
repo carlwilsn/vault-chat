@@ -1,5 +1,5 @@
 // The parts of a box-run (or local) conversation the chat shows beside the
-// text: the model's thinking, AskUser options, the subagents a turn spawned,
+// text: the model's thinking, the subagents a turn spawned,
 // the Done verifier's verdict and what a reply cost. Quiet, in the chat's own
 // vocabulary (the tool-call summary line, the plan card, the system line).
 // Where Carl has a presentation choice to make, uiChoices.ts picks the option.
@@ -30,91 +30,6 @@ export function Thought({ text, index }: { text: string; index?: number }) {
       <div className="mt-1.5 pl-4 border-l border-border text-[11.5px] leading-relaxed text-muted-foreground/80 whitespace-pre-wrap max-h-60 overflow-auto">{text}</div>
     </OpenRow>
   );
-}
-
-// ---------------------------------------------------------------- AskUser
-
-export type AskOption = NonNullable<ChatMessage["askOptions"]>[number];
-
-/** The question's options. `live`: still the open fork (nothing answered after
- *  it); `chosen`: the answer given, shown as the pick. */
-export function AskOptions({ options, live, chosen, onPick }: { options: AskOption[]; live: boolean; chosen: string; onPick: (answer: string) => void }) {
-  const [picked, setPicked] = useState("");
-  const pick = chosen || picked;
-  const open = live && !pick;
-  const shown = pick ? options.filter((o) => o.answer === pick) : options;
-  const go = (o: AskOption) => {
-    if (!open) return;
-    setPicked(o.answer);
-    onPick(o.answer);
-  };
-  if (uiChoice("ask") === "buttons") {
-    return (
-      <div className="flex flex-wrap gap-1.5" data-el="ask-options" data-live={open ? "1" : "0"}>
-        {shown.map((o) => (
-          <button data-carl-only data-offer-exempt="an AskUser answer card (left out of report 28: the agent's own question back to Carl)"
-            key={o.answer}
-            onClick={() => go(o)}
-            disabled={!open}
-            data-el="ask-option"
-            title={o.body || o.title}
-            className={cn(
-              "h-7 px-2.5 rounded-lg border text-[12px] transition-colors",
-              pick === o.answer ? "border-ring/50 bg-accent text-foreground" : "border-border text-foreground/90 hover:bg-accent/60",
-              !open && pick !== o.answer && "opacity-60",
-            )}
-          >
-            <span className="text-muted-foreground tabular-nums mr-1.5">{options.indexOf(o) + 1}</span>
-            {o.title || o.answer}
-            {pick === o.answer && <span className="ml-1.5 text-muted-foreground">✓</span>}
-          </button>
-        ))}
-      </div>
-    );
-  }
-  return (
-    <div className="space-y-1.5" data-el="ask-options" data-live={open ? "1" : "0"}>
-      {shown.map((o) => (
-        <button data-carl-only data-offer-exempt="an AskUser answer card (left out of report 28: the agent's own question back to Carl)"
-          key={o.answer}
-          onClick={() => go(o)}
-          disabled={!open}
-          data-el="ask-option"
-          className={cn(
-            "block w-full text-left rounded-lg border px-3 py-2 transition-colors",
-            pick === o.answer ? "border-ring/50 bg-accent/60" : o.primary ? "border-ring/30" : "border-border",
-            open && "hover:bg-accent/60 cursor-pointer",
-            !open && pick !== o.answer && "opacity-60",
-          )}
-        >
-          <div className="flex items-center gap-2 text-[12.5px] font-medium text-foreground">
-            <span className="min-w-0 flex-1">{o.title || o.answer}</span>
-            <span className="shrink-0 text-[10.5px] font-normal text-muted-foreground">{pick === o.answer ? "✓ your call" : open ? "choose →" : ""}</span>
-          </div>
-          {o.body && <div className="mt-0.5 text-[11.5px] leading-relaxed text-muted-foreground">{o.body}</div>}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** The box writes an AskUser's options into the text too ("1. …\n2. …", for
- *  clients that don't draw them); where they are drawn, that list goes. */
-export function withoutOptionList(content: string, options: AskOption[]): string {
-  const list = options.map((o, i) => `${i + 1}. ${o.answer}`).join("\n");
-  return content.endsWith(list) ? content.slice(0, -list.length).trimEnd() : content;
-}
-
-/** The answer a later user turn gave to the options at `i` (verbatim option text), or "". */
-export function chosenAnswer(messages: ChatMessage[], i: number): string {
-  const opts = messages[i]?.askOptions ?? [];
-  for (let j = i + 1; j < messages.length; j++) {
-    const m = messages[j]!;
-    if (m.role !== "user" || m.hidden) continue;
-    const t = (m.content ?? "").trim();
-    if (opts.some((o) => o.answer === t)) return t;
-  }
-  return "";
 }
 
 // ---------------------------------------------------------------- background tasks

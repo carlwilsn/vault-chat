@@ -26,7 +26,7 @@ import { COMPACTION_DIVIDER_TEXT, isCompactionDivider, dividerSummary } from "..
 import { useStore, type ChatMessage, type LiveTool, type TodoItem } from "../../store";
 import { cn } from "../../lib/utils";
 import { boxLinkFor, fetchBoxFile } from "../../boxChat";
-import { AskOptions, ReplyCost, Subagents, Thought, isLegacySubagentRecord, withoutOptionList, type SubagentRec } from "../../chatExtras";
+import { ReplyCost, Subagents, Thought, isLegacySubagentRecord, type SubagentRec } from "../../chatExtras";
 import { chainFor, kindOf, noteRowFailure, registerBuiltin, registerRowOptions, rowChain, rowOption, rowsVersion, subscribeRows, toolChain, type RowData, type RowRenderer } from "../../chatRows";
 import { inlineHtmlOptionDefs, planOptionDefs, type InlinePlacement, type PlanDone, type PlanPlacement } from "./options";
 
@@ -318,10 +318,6 @@ export type RowProps = {
   onRetry?: () => void;
   /** A voice line right after another: the same voice turn (no marker of its own). */
   voiceCont?: boolean;
-  /** AskUser options on this reply: still the open fork, and the answer given. */
-  askLive?: boolean;
-  askChosen?: string;
-  onAsk?: (answer: string) => void;
   /** The subagents this reply's `subagent` call spawned (inline option). */
   spawns?: SubagentRec[];
   onOpenSubagent?: (id: string) => void;
@@ -461,7 +457,7 @@ function UserBubble({ message, index }: RowProps) {
   );
 }
 
-function AssistantBubble({ message, index, askLive = false, askChosen = "", onAsk, spawns, onOpenSubagent, openableThreadIds, onSubagent }: RowProps) {
+function AssistantBubble({ message, index, spawns, onOpenSubagent, openableThreadIds, onSubagent }: RowProps) {
   const calls = (message.toolCalls ?? []).filter((t) => !isLegacySubagentRecord(t));
   return (
     <div className="flex flex-col gap-1.5" data-message-id={message.mid} {...(message.waiting ? { "data-el": "waiting-message" } : {})} {...rowAttr(index)}>
@@ -477,13 +473,12 @@ function AssistantBubble({ message, index, askLive = false, askChosen = "", onAs
           {(message.display ?? message.content).trim() && (
             <div className="prose-chat text-foreground/95">
               <Markdown
-                source={message.askOptions?.length ? withoutOptionList(message.content, message.askOptions) : (message.display ?? message.content)}
+                source={message.display ?? message.content}
                 profile="chat"
                 components={chatComponents}
               />
             </div>
           )}
-          {onAsk && message.askOptions && message.askOptions.length > 0 && <AskOptions options={message.askOptions} live={askLive} chosen={askChosen} onPick={onAsk} />}
           {calls.length > 0 && (
             <OpenRow index={index} part="tools" className="group" attrs={{ "data-el": "tool-calls" }}>
               <summary className="flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer hover:text-foreground list-none select-none">

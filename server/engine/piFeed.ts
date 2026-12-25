@@ -19,8 +19,6 @@
 // and legacy/internal inputs, never guesses an unrelated recovered identity.
 import type { EventBody, ItemImage, PiEntry } from "../../src/convlog/protocol";
 import { VC_NOTE, VC_VOICE } from "../../src/convlog/protocol";
-import { ASK_TOOLS } from "../../src/review";
-import { hostToolName } from "../../src/mcpNames";
 import { SessionTail, shownEntry } from "../convlog/piSession";
 import { replyTextOf } from "../../src/convlog/commentary";
 
@@ -80,7 +78,6 @@ export const FIRST_CHARS = 120;
 export class PiFeed {
   private tail: SessionTail;
   private expected: Expected[] = [];
-  private answers: string[] = [];
   /** Entries read but not pointed to yet (a message whose events are still coming). */
   private held: PiEntry[] = [];
   /** The assistant messages whose message_end came (their timestamps). */
@@ -112,11 +109,6 @@ export class PiFeed {
   /** Taken back before pi delivered it (unqueue, a stop): no longer expected. */
   forget(clientId: string): void {
     this.expected = this.expected.filter((e) => e.clientId !== clientId);
-  }
-
-  /** Carl answered the open question under this client id: the AskUser result pi writes next carries it. */
-  answered(clientId: string): void {
-    this.answers.push(clientId);
   }
 
   /** Carl's messages pi has not delivered. */
@@ -159,9 +151,6 @@ export class PiFeed {
       const reply = replyTextOf(m);
       if (reply.trim()) this.replies.push(reply);
       this.lastError = m.stopReason === "error" && m.errorMessage ? String(m.errorMessage).slice(0, 500) : null;
-    }
-    if (e.type === "message" && m?.role === "toolResult" && ASK_TOOLS.has(hostToolName(m.toolName)) && this.answers.length) {
-      return this.o.emit({ type: "entry", file: this.o.file, entry: e, clientId: this.answers.shift()! });
     }
     if (e.type === "custom" && e.customType === VC_NOTE && typeof e.data?.clientId === "string") {
       return this.o.emit({ type: "entry", file: this.o.file, entry: e, clientId: e.data.clientId });

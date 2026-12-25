@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest";
 import { agentToolSpecs } from "../engine/engine";
 
 /** The agent's tool count after the model's nouns (report 24 §4), Claude Code's own TodoWrite (D) and the work list's
- *  Ledger, WaitFor and SubmitChange left (D2 step 3). Lower it when a tool goes; never raise it. */
-const CEILING = 14;
+ *  Ledger, WaitFor and SubmitChange left (D2 step 3), and AskUser (12-25: it asks in its reply). Lower it when a tool goes; never raise it. */
+const CEILING = 13;
 
 describe("the tool count only goes down", () => {
   it(`the agent has at most ${CEILING} tools`, () => {
@@ -19,7 +19,7 @@ describe("the tool count only goes down", () => {
   });
   it("waiting is Claude Code's own: no work list, no box-side waits, no SubmitChange (ScheduleWake stays: restart-safe)", () => {
     const names = agentToolSpecs().map((t) => t.name);
-    for (const n of ["Ledger", "WaitFor", "SubmitChange"]) expect(names).not.toContain(n);
+    for (const n of ["Ledger", "WaitFor", "SubmitChange", "AskUser"]) expect(names).not.toContain(n);
     expect(names).toContain("ScheduleWake");
   });
 });

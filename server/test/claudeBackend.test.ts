@@ -297,9 +297,11 @@ describe("a conversation on Claude Code", () => {
     // What the MODEL was given, which is the thing that matters: vault-chat's
     // tools, not deferred behind tool search.
     const offered: string[] = (turnRequest("CALL mcp__vault_chat__PluginRead").tools ?? []).map((x: any) => x.name);
-    for (const want of ["AskUser", "Notify", "StartJob", "PluginRead", "PluginAct"]) {
+    for (const want of ["Notify", "StartJob", "PluginRead", "PluginAct"]) {
       expect(offered).toContain(`mcp__vault_chat__${want}`);
     }
+    // Questions are asked in the reply: neither vault-chat's old question tool nor Claude Code's own.
+    expect(offered.filter((n) => /AskUser/.test(n))).toEqual([]);
     // Of Claude Code's own: everything (Carl: "no bounds on the agent") but the
     // tools that only work inside Anthropic's own apps and the few vault-chat
     // has its own of (APP_ONLY_TOOLS). The shell and subagents above all.

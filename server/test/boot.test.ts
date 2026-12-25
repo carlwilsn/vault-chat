@@ -132,28 +132,6 @@ describe("boot + phone routes", () => {
     expect(conv.messages.some((m: any) => String(m.content).includes("Acknowledged"))).toBe(true);
   });
 
-  it("/answer sends the answer as the next message in the conversation", async () => {
-    await waitFor(async () => (await (await get("/api/v1/health")).json()).busy.runs === 0, 60_000);
-    const before = or.calls.length;
-    or.reply = "Thanks, going with option A.";
-    const r = await post("/answer", { convId: missionId, text: "Option A", clientMsgId: "ans-1" });
-    expect(r.status).toBe(200);
-    const j = await r.json();
-    expect(j.ok).toBe(true);
-    expect(j.convId).toBe(missionId);
-    await waitFor(() => or.calls.length > before, 30_000);
-    const conv = await waitFor(async () => {
-      const c = await (await get(`/conversation?id=${missionId}`)).json();
-      return c.messages.some((m: any) => String(m.content).includes("going with option A")) ? c : null;
-    }, 60_000);
-    expect(conv.messages.some((m: any) => m.role === "user" && String(m.content).includes("Option A"))).toBe(true);
-  });
-
-  it("/answer without text is refused like the desktop", async () => {
-    const j = await (await post("/answer", { convId: missionId })).json();
-    expect(j.error).toMatch(/convId and non-empty text/);
-  });
-
   // What `tailscale serve` adds for a tailnet user (the laptop / the phone).
   const viaServe = {
     "content-type": "application/json",
@@ -162,13 +140,13 @@ describe("boot + phone routes", () => {
     "tailscale-user-login": "carwilson0929@gmail.com",
   };
 
-  it("/message and /answer work through serve with the identity header and no token", async () => {
+  it("/message works through serve with the identity header and no token", async () => {
     const r = await fetch(srv.base + "/message", { method: "POST", headers: viaServe, body: JSON.stringify({ text: "Say hi." }) });
     expect(r.status).toBe(200);
     const j = await r.json();
     expect(j.ok).toBe(true);
     await waitFor(async () => (await (await get("/api/v1/health")).json()).busy.runs === 0, 60_000);
-    const a = await fetch(srv.base + "/answer", { method: "POST", headers: viaServe, body: JSON.stringify({ convId: j.convId, text: "go" }) });
+    const a = await fetch(srv.base + "/message", { method: "POST", headers: viaServe, body: JSON.stringify({ convId: j.convId, text: "go" }) });
     expect(a.status).toBe(200);
     expect((await a.json()).ok).toBe(true);
     // Its turn ends here, not under the next test (busy counts a turn from when it is accepted).

@@ -42,7 +42,7 @@ export type TurnLine = {
   stop: string | null;
   status: string;
   outcome: string;
-  /** The conversation's state after it (idle, sleeping, waiting_user, done, blocked). */
+  /** The conversation's state after it (idle, sleeping, done, blocked). */
   state: string | null;
   error: string | null;
   retries: number;

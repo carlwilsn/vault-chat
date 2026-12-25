@@ -14,18 +14,13 @@ export type ConversationSource =
   // Created deterministically when the user approves a proposed mission (no
   // agent mints one); it lives on the Activity surface, not the chats list.
   | "mission"
-  // [ask redesign] A notification's OWN conversation — minted when an AskUser
-  // fires (and lazily for an info alert the user follows up on). Isolated from
-  // the mission thread by construction (the spillover fix): the user talks to a
-  // dedicated ask agent here; option cards relay the decision to the waiting
-  // mission via the tagged /answer path. Lives behind the alert card, not the
-  // chats list.
+  // Archived: a mission question's own conversation (nothing makes these now).
   | "ask";
 export type ConversationStatus = "idle" | "running";
 
 // [harness v2] Explicit mission lifecycle, replacing the old implicit
 // (derived-from-fields) state. Transitions are stamped in code at the choke
-// points: mint→RUNNING, AskUser(money/irreversible fork)→AWAITING_USER (sticky
+// points: mint→RUNNING, a question to the user→AWAITING_USER (sticky
 // until a genuine user reply), CompleteMission→DONE, StopMission→KILLED. Gated
 // behind harnessV2Enabled(); legacy readers ignore an unknown field harmlessly.
 // (No VERIFYING state: verification gates run synchronously inside
@@ -126,35 +121,15 @@ export type Conversation = {
   // the user to see, never blocking — MarkDoneWhen checks a criterion off and
   // CompleteMission completes (with evidence) whatever the auditor says.
   audits?: MissionAudit[];
-  // [ask redesign] Set on source "ask" threads only. `askOf` points at the
-  // conversation the notification came FROM (the mission whose supervisor is
-  // waiting — the deterministic relay target); `askNotifId` is the notification
-  // this thread belongs to. Once the user commits a decision, `askDecided` +
-  // `askDecidedAt` record WHAT was decided and when — the receipt for the
-  // Archive card. [unified ask] The thread stays TALKABLE after (deciding
-  // records the call, it does not close the conversation).
-  askOf?: string;
-  askNotifId?: string;
-  askDecided?: string;
-  askDecidedAt?: number;
-  // [ask-object] Auto-defer (Stage 4b): the declared fallback + stakes + the
-  // deadline after which an UNANSWERED low-stakes ask self-defers ("Not now" on
-  // the user's behalf, resuming the mission on its onDefer branch). Only set
-  // when the ask opted in with a timeout; a high-stakes ask never carries a live
-  // deadline (only the user may end it).
-  askStakes?: "low" | "high";
-  askOnDefer?: string;
-  askDeadlineAt?: number;
   // [engine, Phase 2] The box's engine (pi): the thread behind this
-  // conversation, its project, keep-going mode, wake and lifecycle state, an
-  // open question, the Done verifier's verdict and a roll-over recap.
+  // conversation, its project, keep-going mode, wake and lifecycle state,
+  // the Done verifier's verdict and a roll-over recap.
   threadId?: string;
   threadPath?: string;
   project?: string;
   working?: boolean;
   nextWakeAt?: number;
-  state?: "idle" | "running" | "sleeping" | "waiting_user" | "blocked" | "done";
-  pendingAsk?: { question: string; options?: string[]; at: number; notifId?: string };
+  state?: "idle" | "running" | "sleeping" | "blocked" | "done";
   // [box] Messages Carl sent while a turn ran, not delivered by pi yet (the log's pending): a steer, or queued.
   queued?: { id: string; text: string; kind?: "steer" | "queue" }[];
   verdict?: { verdict: "pass" | "fail" | "unsure"; notes: string[]; at: number; summary?: string };

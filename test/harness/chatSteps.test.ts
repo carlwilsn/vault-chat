@@ -28,10 +28,10 @@ const html = (messages: any[], of: number[], live?: any) => renderToStaticMarkup
 test("every unbroken run of thoughts and tool calls is one row; what must stay visible ends it", () => {
   const ms = [text("a"), calls("Bash", "Read"), thought(), calls("Edit"), text("b"), thought(), text("c"), calls("Bash")];
   assert.deepEqual(shape(ms), [0, [1, 2, 3], 4, [5], 6, [7]]);
-  const card = { role: "assistant", content: "**Apple or pear?**", askOptions: [{ answer: "pear" }] };
+  const asked = { role: "assistant", content: "Apple or pear?" };
   const error = { role: "assistant", system: true, content: "Couldn't get a reply", failed: true };
   const image = { role: "assistant", content: "", attachments: [{}] };
-  assert.deepEqual(shape([calls("AskUser"), card, thought(), error, thought(), image, thought()]), [[0], 1, [2], 3, [4], 5, [6]]);
+  assert.deepEqual(shape([calls("AskUser"), asked, thought(), error, thought(), image, thought()]), [[0], 1, [2], 3, [4], 5, [6]]);
   assert.deepEqual(shape([calls("Agent"), thought(), calls("Bash")], (i) => i === 0), [[0], [1, 2]], "a worker's row under the first ends its run");
   assert.deepEqual(shape([calls("Bash"), { role: "user", content: "x", hidden: true }, thought()]), [[0, 2]]);
   const undo = rows.registerRow("assistant", () => {}, "a plugin");

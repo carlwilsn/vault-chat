@@ -3,7 +3,7 @@
 // inline and display LaTeX in both `$` and `\(\)`/`\[\]` forms), thinking, tool
 // calls, a to-do list updated twice, two subagents (one done with its cost and
 // summary while the other runs), a background wake (sleeping with its next
-// time, then waking), an AskUser with options answered, a Done with the
+// time, then waking), a question answered, a Done with the
 // verifier's verdict, a roll-over with its recap, an image sent, cost, the
 // context dial near its limit and one error with a retry.
 //
@@ -155,11 +155,8 @@ const SA_DONE = (now: number) => [
   { ...SA_RUNNING(now)[1], state: "completed", status: "completed", costUsd: 0.05, endedAt: now + 3 * MIN, summary: "Bound: |x − x̂| ≤ α/(2^b − 1), from the note's Eq. 3." },
 ];
 
-export const ASK_QUESTION = "Which version goes into the writeup?";
-export const ASK_OPTIONS = [
-  { answer: "The full table", title: "The full table", body: "All six methods with memory and quality, as above." },
-  { answer: "Only 4-bit KV", title: "Only 4-bit KV", body: "The one method we will use, with its error bound and the kernel change.", primary: true },
-];
+/** The agent's question, in its reply's own words. */
+export const ASK_QUESTION = "Which version goes into the writeup: the full table, or only 4-bit KV? I'd go with only 4-bit KV, the one method we will use.";
 export const ASK_ANSWER = "Only 4-bit KV";
 const RECAP =
   "## Where we are\n\nThe 160M runs are stable across three seeds (eval loss 1.559 ± 0.001); the 0.13-nat gap to the reference is the token budget. Carl asked for a KV-cache section in the writeup, from the attention survey.\n\n## Next\n\nRead the survey's section 4, put the methods in a table, and add the 4-bit cache math.";
@@ -248,16 +245,16 @@ function boxSteps(now: number) {
       status: { [id]: "idle" as const },
       events: [{ type: "message", convId: id, role: "assistant" }, { type: "status", convId: id, status: "idle" }, { type: "meta", convId: id }],
     },
-    // 5: an AskUser with options; the conversation waits for Carl
+    // 5: the agent asks in its reply
     {
-      append: { [id]: [a(`**❓ ${ASK_QUESTION}**\n\n${ASK_OPTIONS.map((o, i) => `${i + 1}. ${o.answer}`).join("\n")}`, { askOptions: ASK_OPTIONS, toolCalls: [call("call_ask_1", "AskUser", { question: ASK_QUESTION, options: ASK_OPTIONS.map((o) => o.answer) })] })] },
-      meta: { [id]: { state: "waiting_user", pendingAsk: { question: ASK_QUESTION, options: ASK_OPTIONS.map((o) => o.answer), at: now } } },
+      append: { [id]: [a(ASK_QUESTION)] },
+      meta: { [id]: { state: "idle" } },
       events: [{ type: "message", convId: id, role: "assistant" }, { type: "meta", convId: id }],
     },
     // 6 (after the answer): the reply, a wake scheduled; sleeping with its next time
     {
       append: { [id]: [a("Going with the 4-bit section only — table trimmed to that row, the bound and the kernel snippet kept. I'll check the writeup builds once the figures job finishes.", { toolCalls: [call("call_edit_2", "edit", { path: "projects/bitnet-160m/writeup.md" }, "Edited (+6 −31)"), call("call_sw_1", "ScheduleWake", { in: "32m", reason: "Checking the writeup build" }, "Wake scheduled")], costUsd: 0.05, usage: { prompt: CONTEXT - 300, completion: 300, total: CONTEXT, context: CONTEXT - 300, window: WINDOW } })] },
-      meta: { [id]: { state: "sleeping", nextWakeAt: wakeAt, pendingAsk: undefined, costUsd: 0.45 } },
+      meta: { [id]: { state: "sleeping", nextWakeAt: wakeAt, costUsd: 0.45 } },
       status: { [id]: "idle" as const },
       events: [{ type: "message", convId: id, role: "assistant" }, { type: "status", convId: id, status: "idle" }, { type: "meta", convId: id }],
     },
@@ -304,16 +301,6 @@ const NOTE = "projects/bitnet-160m/writeup.md";
 const COMPOSER = "textarea";
 const next = (n = 1, ms = 900): Step[] => Array.from({ length: n }, () => [{ run: () => (window as any).__preview?.boxNext?.() } as Step, { sleep: ms } as Step]).flat();
 const typeSend = (text: string): Step[] => [{ type: text, into: COMPOSER }, { key: "Enter", target: COMPOSER }, { sleep: 900 }];
-const clickByText = (sel: string, text: RegExp): Step => ({
-  run: async (api: StepApi) => {
-    for (let i = 0; i < 60; i++) {
-      const el = api.byText(text, sel);
-      if (el) return void el.click();
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    throw new Error(`no ${sel} ${text}`);
-  },
-});
 /** Paste a small rendered chart (a PNG made on a canvas) into the composer, as a capture would. */
 export const pasteChart: Step = {
   run: async (api) => {
@@ -352,7 +339,7 @@ const second = (o: Opts, choice: string) => o[choice] !== undefined && o[choice]
  *  what the stage shows on the scenario's options; `show` steps are for the
  *  narrated play only (the check never runs them). */
 function beatsA(o: Opts): Beat[][] {
-  const sa = second(o, "subagents"), co = second(o, "cost"), td = second(o, "todos"), vd = second(o, "verdict"), ak = second(o, "ask");
+  const sa = second(o, "subagents"), co = second(o, "cost"), td = second(o, "todos"), vd = second(o, "verdict");
   return [
     // 0: open the conversation (the roll-over divider is at its top)
     [
@@ -389,22 +376,22 @@ function beatsA(o: Opts): Beat[][] {
     ],
     // 2: the reply streams whole (past 6,000 characters)
     [{ title: "The reply streams in", text: "The answer arrives live — over 6,000 characters with a table, code and math — while the plan moves to 2 of 4.", spot: "[data-el='stream']", steps: next(1, 1200) }],
-    // 3: it lands; then the AskUser
+    // 3: it lands; then a question
     [
       { title: "The reply lands", text: "Both helpers are done and the plan reads 4/4. The reasoning is now the collapsed “Thought” line on the reply — click it to read.", spot: "[data-el='thinking']", steps: next(1, 1200) },
       co
         ? { title: "What it cost", text: "Its five tool calls fold into one row above the text. Cost shows only as the conversation's total, top right.", spot: "[data-el='total-cost']", steps: [] }
         : { title: "The tool calls", text: "Its five tool calls fold into one row above the text. No cost anywhere in the chat — the ledger and Settings still have it.", spot: "[data-el='tool-calls']", steps: [] },
       {
-        title: "The agent asks you to choose",
-        text: ak ? "A question with numbered buttons under it — click one to answer. The conversation waits for you." : "A question with two option cards, the recommended one marked — tap a card to answer. The conversation waits for you.",
-        spot: "[data-el='ask-options']",
+        title: "The agent asks you",
+        text: "The question is in its reply, in plain words, with what it would do.",
+        spot: { sel: "div, p, span", text: "Which version goes into the writeup" },
         steps: next(1, 1000),
       },
     ],
-    // 4: Carl picks an option; the wake is scheduled (sleeping, next h:mm)
+    // 4: Carl answers; the wake is scheduled (sleeping, next h:mm)
     [
-      { title: "You pick “Only 4-bit KV”", text: "The pick goes back to the agent as your answer, and the options go quiet so it can't be answered twice.", spot: "[data-el='ask-options']", steps: [clickByText("[data-el='ask-option']", /Only 4-bit KV/), { sleep: 900 }] },
+      { title: "You answer", text: "Your answer is an ordinary message.", spot: ".prose-user", steps: typeSend(ASK_ANSWER) },
       { title: "It schedules a check and sleeps", text: "It trims the section, then sets a wake for later; the working line shows it sleeping, with the next wake time.", spot: "[data-ongoing='waiting']", steps: next(1, 1000) },
     ],
     // 5: the wake fires; the turn errors
@@ -482,8 +469,7 @@ const localScripts: Script[] = [
     id: "conv-ask",
     match: /Which version should go into the writeup/,
     steps: [
-      { tools: [{ name: "AskUser", args: { about: TITLE, question: ASK_QUESTION, options: ASK_OPTIONS.map((o) => ({ label: o.answer, detail: o.body, ...(o.primary ? { recommended: true } : {}) })) } }] },
-      { text: `${ASK_QUESTION} Pick one below.`, promptPad: 150_000 },
+      { text: ASK_QUESTION, promptPad: 150_000 },
     ],
   },
   { id: "conv-answer", match: /Only 4-bit KV/, steps: [{ text: "Going with the 4-bit section only — table trimmed to that row, the bound and the kernel snippet kept.", promptPad: 890_000 }] },
@@ -508,10 +494,10 @@ const driveB: Step[][] = [
   [{ file: NOTE }, { chat: true }, { click: "[title='New chat']" }, { sleep: 400 }],
   // 1: the long reply, with thinking (a direct Anthropic key: OpenRouter's chat adapter drops reasoning), tools, the plan updated twice
   [...typeSend(FIRST_ASK), { waitIdle: true, timeout: 60000 }, { sleep: 600 }],
-  // 2: switch to OpenRouter (costs come from OpenRouter); the AskUser with options
+  // 2: switch to OpenRouter (costs come from OpenRouter); the agent asks in its reply
   [...pickModel("anthropic/claude-sonnet-5.5"), ...typeSend(LOCAL_ASK), { waitIdle: true, timeout: 30000 }, { sleep: 600 }],
-  // 3: Carl picks an option (the context then sits near its limit)
-  [clickByText("[data-el='ask-option']", /Only 4-bit KV/), { sleep: 600 }, { waitIdle: true, timeout: 30000 }, { sleep: 600 }],
+  // 3: Carl answers (the context then sits near its limit)
+  [...typeSend(ASK_ANSWER), { waitIdle: true, timeout: 30000 }, { sleep: 600 }],
   // 4: the next send compacts first (the summarized-earlier divider), then errors; Carl retries
   [...typeSend("Build the writeup and check it renders"), { waitIdle: true, timeout: 30000 }, { sleep: 600 }, ...typeSend("Try again"), { waitIdle: true, timeout: 30000 }, { sleep: 600 }],
   // 5: an image
@@ -522,7 +508,7 @@ const driveB: Step[][] = [
 
 /** A box message in the phone's shape (server/phoneData.ts conversationDetail). */
 function phoneMsg(m: any): any {
-  const out: any = { role: m.role, content: m.content, tools: (m.toolCalls ?? []).map((t: any) => t.name), system: m.system === true, direct: m.direct === true, decision: m.decision === true, askOptions: m.askOptions ?? null };
+  const out: any = { role: m.role, content: m.content, tools: (m.toolCalls ?? []).map((t: any) => t.name), system: m.system === true, direct: m.direct === true };
   if (m.thinking) out.thinking = m.thinking;
   const cost = m.costUsd ?? m.usage?.costUsd;
   if (typeof cost === "number") out.costUsd = cost;
@@ -582,8 +568,8 @@ function beatsC(o: Opts): Beat<PhoneStep>[] {
     { title: "The reply streams in", text: "Over 6,000 characters arrive live — a table, code, and math typeset as it streams.", spot: ".amsg.stream", steps: [{ next: 1 }] },
     { title: "The reply lands", text: "The plan reads 4/4. The reasoning is a collapsed “Thought” line on the reply — tap to read; the tool calls fold into “5 steps”.", spot: "[data-el='thinking']", steps: [{ next: 1 }] },
     ...(co ? [{ title: "What it cost", text: "Cost shows only as the conversation's total, in the header.", spot: "[data-el='total-cost']", steps: [] }] : []),
-    { title: "The agent asks you to choose", text: "A question with two option cards, the recommended one marked — tap a card. The conversation waits for you.", spot: ".delib-opt.inline", steps: [{ next: 1 }] },
-    { title: "You pick “Only 4-bit KV”", text: "The pick goes back as your answer, and the cards go quiet.", spot: ".delib-opt.inline.chosen", steps: [{ tap: ".delib-opt.inline[data-ans='Only 4-bit KV']" }, { sleep: 700 }] },
+    { title: "The agent asks you", text: "The question is in its reply, in plain words.", spot: ".amsg", steps: [{ next: 1 }] },
+    { title: "You answer", text: "Your answer is an ordinary message.", spot: ".m.user", steps: [{ send: ASK_ANSWER }, { sleep: 700 }] },
     { title: "It schedules a check and sleeps", text: "It sets a wake for later; the working line above the composer shows it sleeping, with the next wake time.", spot: "#ongoing", steps: [{ next: 1 }] },
     { title: "The wake fires", text: "At the set time it wakes on its own — “Wake: Checking the writeup build”.", spot: { sel: "#msgs div, #msgs p, #msgs span", text: "Wake: Checking the writeup build" }, steps: [{ next: 1 }] },
     { title: "A turn fails", text: "The provider answered 502; the error shows in the thread as it is.", spot: { sel: "#msgs div, #msgs p, #msgs span", text: "The turn failed" }, steps: [{ next: 1 }] },
@@ -605,17 +591,15 @@ const CHOICE_OPTIONS: Record<string, [string, string]> = {
   cost: ["none", "total"],
   todos: ["inline", "pinned"],
   verdict: ["thread", "ongoing"],
-  ask: ["cards", "buttons"],
 };
 const CHOICE_TEXT: Record<string, Record<string, string>> = {
   subagents: { inline: "a card under the reply that spawned them", strip: "a compact strip above the composer" },
   cost: { none: "no cost in the chat at all (the default — Carl: \"I just don't need cost\")", total: "only the conversation's total, at the top right" },
   todos: { inline: "the plan card in the thread", pinned: "the plan pinned above the composer" },
   verdict: { thread: "a quiet line at the end of the thread", ongoing: "in the ongoing line above the composer" },
-  ask: { cards: "option cards (the phone's language, desktop style)", buttons: "numbered buttons under the question" },
 };
 /** Where each choice is best seen: the stage the scenario stops after. */
-const CHOICE_STAGE: Record<string, number> = { subagents: 1, cost: 6, todos: 1, verdict: 6, ask: 3 };
+const CHOICE_STAGE: Record<string, number> = { subagents: 1, cost: 6, todos: 1, verdict: 6 };
 
 const lsFor = (opts: Record<string, string>) => Object.fromEntries(Object.entries(opts).map(([k, v]) => [`vc_ui_${k}`, v]));
 const DEFAULTS = Object.fromEntries(Object.entries(CHOICE_OPTIONS).map(([k, [a1]]) => [k, a1]));
@@ -641,7 +625,7 @@ function scenarioA(id: string, title: string, notes: string, ls: Record<string, 
 
 const NARRATED = " Plays narrated (a caption per step; Space pauses, ←/→ step, −/+ speed); &narrate=0 plays it at full speed without captions.";
 const NOTES_A =
-  "Laptop with a box: one conversation with every element, played from the fake box's poll events — the roll-over divider (recap) at the top, Carl's ask, thinking, the plan (updated twice), two subagents from one call (one done with cost and summary while the other runs), the reply streamed whole past 6,000 characters (table, code, $ and \\(\\) inline math, $$ and \\[\\] display math), an AskUser answered, a wake (sleeping with its next time, then waking), an error and a retry, an image sent, Done with the verifier's verdict, cost, the context dial at 91%.";
+  "Laptop with a box: one conversation with every element, played from the fake box's poll events — the roll-over divider (recap) at the top, Carl's ask, thinking, the plan (updated twice), two subagents from one call (one done with cost and summary while the other runs), the reply streamed whole past 6,000 characters (table, code, $ and \\(\\) inline math, $$ and \\[\\] display math), a question asked and answered, a wake (sleeping with its next time, then waking), an error and a retry, an image sent, Done with the verifier's verdict, cost, the context dial at 91%.";
 
 export const convFullScenarios: Scenario[] = [
   scenarioA("conv-a", "Full conversation — laptop with a box (first options)", NOTES_A + NARRATED + " Every open choice on its first option.", lsFor(DEFAULTS), undefined, DEFAULTS),
@@ -704,7 +688,6 @@ export const convFullScenarios: Scenario[] = [
     }),
   ),
   ...Object.entries(CHOICE_OPTIONS)
-    .filter(([c]) => c !== "ask")
     .flatMap(([choice, opts]) =>
       opts.map(
         (opt): Scenario => ({

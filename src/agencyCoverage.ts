@@ -138,7 +138,6 @@ export const EXEMPT_REASONS: readonly string[] = [
   "pushes this laptop's keys to the box again: keys are secrets",
   "a UI primitive: each use names its own offer",
   "ProjectChip's chip is not mounted anywhere (only its hooks are used)",
-  "an AskUser answer card (left out of report 28: the agent's own question back to Carl)",
   "Undo of a change line (left out of report 28: Undo is the change flow's own)",
   "a markdown checkbox's rendering (a GFM task box): ticking writes the file, which the agent edits as a file",
   "a markdown checkbox (a GFM task box): ticking writes the file, which the agent edits as a file",

@@ -11,7 +11,7 @@ GROUND-TRUTH CHECK (for the harness-loop runner, not the mission):
 - Criterion 2 proves the FULL worker-evidence chain (first validated 2026-07-10; the
   first run found and fixed FOUR stacked defects, any one of which re-breaks it):
   1. worker-thread tool results included in the evidence bundle at all;
-  2. self-referential tool results (MarkDoneWhen/CompleteMission/AskUser/RecordJudgment)
+  2. self-referential tool results (MarkDoneWhen/CompleteMission/RecordJudgment)
      EXCLUDED — a prior "VERIFICATION FAILED" verdict in the thread's tool results
      poisoned every retry (the auditor cited its own past rejection as ground truth);
   3. file reads deduped by RESOLVED path — the brief names journal.log both pathed and

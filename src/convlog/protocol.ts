@@ -10,7 +10,7 @@
 //          a tool running) — superseded by the entry pi writes at message_end,
 //          kept so a client reconnecting, or a crash, loses nothing shown;
 //   meta   the conversation's own fields (title, project, running, pending
-//          steers, an open question, cost, subagents, its sessions …);
+//          steers, cost, subagents, its sessions …);
 //   signal a vault-level nudge (the vault changed, a file changed, the inbox).
 //
 // Wire and disk: one JSON record per line, {seq, conv, at, type, ...}. `seq` is
@@ -71,7 +71,7 @@ export type ConvMeta = {
   createdAt: number;
   lastActivityAt: number;
   project?: string;
-  /** The engine's state: idle | running | sleeping | waiting_user | done | blocked. */
+  /** The engine's state: idle | running | sleeping | done | blocked. */
   state?: string;
   working?: boolean;
   nextWakeAt?: number;
@@ -80,8 +80,6 @@ export type ConvMeta = {
   running?: { turn: string; kind: string; startedAt: number } | null;
   /** Steers and queued messages pi has not delivered. */
   pending?: PendingInput[];
-  /** A question waiting for Carl. */
-  asking?: { question: string; options: string[]; toolCallId?: string; at: number } | null;
   costUsd?: number;
   subagents?: SubagentRec[];
   /** The model's context window. */
@@ -152,7 +150,6 @@ export type ConvRow = {
   nextWakeAt?: number;
   costUsd?: number;
   running: boolean;
-  asking: boolean;
   deleted?: boolean;
   /** src/threads.ts: main | project | separate; none: an older chat. */
   kind?: string;

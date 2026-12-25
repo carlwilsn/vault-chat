@@ -46,7 +46,7 @@ export function claudeCliEnv(i: CliEnvInput): NodeJS.ProcessEnv {
         ? { CLAUDE_CODE_OAUTH_TOKEN: i.token }
         : {}),
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-    // An MCP call that waits on Carl (AskUser) is not idle.
+    // An MCP call that says nothing for minutes (RecordUI) is not idle.
     CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: "0",
     // A deployment pointing the CLI at another endpoint names it and its key together.
     ...(i.processEnv.ANTHROPIC_BASE_URL ? { ANTHROPIC_BASE_URL: i.processEnv.ANTHROPIC_BASE_URL } : {}),
