@@ -106,7 +106,6 @@ export const SHORTCUTS = [
       "src/PdfView.tsx",
       "src/HtmlView.tsx",
       "src/ImageView.tsx",
-      "src/chatExtras.tsx",
       "src/TileArea.tsx",
       "src/tileDrag.ts",
       "src/ui.tsx",
