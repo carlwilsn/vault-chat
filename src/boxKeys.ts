@@ -45,6 +45,8 @@ export function keysLoaded(ms = 20_000): Promise<boolean> {
       stop();
       resolve(false);
     }, ms);
+    // Under node (the harness tests) waiting for keys does not keep a finished process open; the app's timers are numbers.
+    (timer as { unref?: () => void }).unref?.();
     const stop = useStore.subscribe((s) => {
       if (!s.keysLoaded) return;
       clearTimeout(timer);

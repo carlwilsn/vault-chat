@@ -76,7 +76,37 @@ test("a push waits until this machine's keys have loaded, so it can never wipe t
 test("keys that never load are never pushed: an empty set would remove them from the box", async () => {
   const { keysLoaded } = await import("../../src/boxKeys.ts");
   useStore.setState({ keysLoaded: false } as never);
-  assert.equal(await keysLoaded(30), false);
+  const open = setInterval(() => {}, 1_000); // the wait alone does not keep node running
+  try {
+    assert.equal(await keysLoaded(30), false);
+  } finally {
+    clearInterval(open);
+  }
+  useStore.setState({ keysLoaded: true } as never);
+});
+
+test("a push gives the keys 20 s to load, then says so and sends nothing; the wait holds no finished process open", async (t) => {
+  const { keysLoaded } = await import("../../src/boxKeys.ts");
+  useStore.setState({ keysLoaded: false } as never);
+  const held = () => process.getActiveResourcesInfo().filter((x) => x === "Timeout").length;
+  const before = held();
+  const waiting = keysLoaded();
+  assert.equal(held(), before, "the wait keeps the process open");
+  useStore.setState({ keysLoaded: true } as never);
+  assert.equal(await waiting, true);
+
+  useStore.setState({ keysLoaded: false } as never);
+  posted.length = 0;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let said: string | null | undefined;
+  const push = pushKeysToBox("http://box.example:8848").then((r) => (said = r));
+  t.mock.timers.tick(19_999);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(said, undefined, "still waiting just before 20 s");
+  t.mock.timers.tick(1);
+  assert.match(String(await push), /keys have not loaded/);
+  assert.equal(posted.length, 0);
+  t.mock.timers.reset();
   useStore.setState({ keysLoaded: true } as never);
 });
 
