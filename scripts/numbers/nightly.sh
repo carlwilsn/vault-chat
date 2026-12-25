@@ -2,8 +2,9 @@
 # The nightly numbers (Practice.md "Landing is inference"; report 35 gap 5: the scoreboard and the bench ran only by
 # hand). Run by vc-numbers-nightly.timer (server/deploy), after the nightly ship run. On a quiet box (no chat turn for
 # 10 minutes, at most 2 h of waiting; the ship lock held while the bench runs, so no ship runs beside it):
-#   1. numbers.py over the last 7 days: blue share of ask -> landed (and -> accepted), tokens per ask, limit hours,
-#      failed ships;
+#   1. numbers.py over the last 7 days: how many landed ships it could tie to an ask, their blue share of ask -> landed
+#      (and -> accepted) and where the time went, tokens per ask, limit hours, failed ships; a sample that did not
+#      change since the last night says so;
 #   2. the agent bench (bench.mjs, asks.mjs: ~26 asks against a safe copy of the box data, the box's running server
 #      build) when the prompt or tool text changed on main since its last run, or its last run is 7 days old;
 # and writes ~/agent-work/vault-chat/numbers/<date>.json, latest.json and <date>.result (one line). The agent reads
@@ -30,7 +31,7 @@ for _ in $(seq 1 24); do
   sleep 300
 done
 
-python3 -I "$HERE/numbers.py" --json "$OUT/$day.json"
+python3 -I "$HERE/numbers.py" --json "$OUT/$day.json" --previous "$OUT/latest.json"
 rc=$?
 
 # The bench when what the agent is told changed (the prompt, the context, the tools' text) since its last run.

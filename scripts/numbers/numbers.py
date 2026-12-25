@@ -1,29 +1,38 @@
 #!/usr/bin/env python3
 """The four numbers of Practice.md "Landing is inference", for a window (default: the last 7 days). READ-ONLY.
 
-  python3 -I numbers.py [--days 7] [--json out.json]
+  python3 -I numbers.py [--days 7] [--json out.json] [--previous last.json]
 
+  coverage       the ships of the window that were tied to an ask / all of them; the rest are named with why not. Every
+                 other number here is over the tied ones only, so read it first. With --previous (the last night's
+                 file): `stale` says since when the sample is the same ships.
   blue share     model inference time / ask -> ready, over the ships that LANDED in the window (ship-results/<name>.landed,
-                 server/landing.ts: every part the change touched runs it). Per ship: the transcript that ran
-                 `bin/submit <wt> <name>` and the chat session it belongs to; ask = Carl's last message in that session
-                 before the submitting transcript began; ready = the .landed time; inference = the union of each API
-                 response's time (api-request line -> its last assistant chunk, report 36 agent-split.py's rule) in
-                 those transcripts inside [ask, ready]. Reported as a total share (sum / sum) and the median ask's.
+                 server/landing.ts: every part the change touched runs it). ask = Carl's message the ship answers
+                 (ships.py: how it is found); ready = the .landed time; inference = the union of each API response's
+                 time (api-request line -> its last assistant chunk, report 36 agent-split.py's rule) inside
+                 [ask, ready], in the transcript that submitted the ship and its chat, whatever else that chat did.
+                 Reported as a total share (sum / sum) and the median ask's. A share alone can be gamed by a slow
+                 model: read the minutes beside it.
+  split          the same [ask, ready] in parts that never overlap and always add up (ships.py). Its inference is
+                 narrower than the blue share's: only this ship's work, and not while the gate already runs.
   tokens per ask median total tokens (in + out + cache read + cache write) per ask of Carl's: scoreboard.py (report 24).
   limit hours    hours a turn was held by the usage limit: scoreboard.py's time_split_hours.limit.
   failed ships   ship results in the window that did not exit 0, and their share: scoreboard.py's ships.
 Ships accepted before landing was first followed (12-09) have no .landed and are not in the blue share.
 """
-import argparse, bisect, glob, json, os, re, statistics, subprocess, sys, time
+import argparse, glob, json, os, statistics, subprocess, sys, time
 from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.append(HERE)  # python3 -I leaves it out; last, or numbers.py would stand in for the standard module
+sys.dont_write_bytecode = True  # nothing written in the checkout it runs from
+import ships as S
+
 HOME = "/home/carlwilsn"
 SHIPS = f"{HOME}/agent-work/vault-chat/ship-results"
-PROJECTS = f"{HOME}/.local/state/vault-chat-server/claude/config/projects"
-
-def ts(s):
-    return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+STATE = f"{HOME}/.local/state/vault-chat-server"
+PROJECTS = f"{STATE}/claude/config/projects"
+REPO = f"{HOME}/vc/projects/vault-chat"
 
 def kv(path):
     out = {}
@@ -33,92 +42,74 @@ def kv(path):
             out.setdefault(k, v)
     return out
 
-def events(f):
-    """(t, kind) per line: req (api-request), asst (msg id), carl (a message of Carl's)."""
-    ev = []
-    for l in open(f, errors="replace"):
-        if '"type":"api-request"' not in l and '"type":"assistant"' not in l and '"type":"user"' not in l: continue
-        try: j = json.loads(l)
-        except Exception: continue
-        t = j.get("timestamp")
-        if not t: continue
-        t = ts(t); ty = j.get("type")
-        if ty == "api-request": ev.append((t, "req", None))
-        elif ty == "assistant": ev.append((t, "asst", (j.get("message") or {}).get("id")))
-        elif ty == "user":
-            c = (j.get("message") or {}).get("content")
-            text = c if isinstance(c, str) else " ".join(x.get("text", "") for x in (c or []) if isinstance(x, dict) and x.get("type") == "text")
-            if text.startswith("[Carl,"): ev.append((t, "carl", None))
-    return ev
-
-def inference(ev):
-    """[(start, end)] per API response: its request to its last chunk."""
-    out = {}; req = None
-    for t, k, d in ev:
-        if k == "req": req = t
-        elif k == "asst" and d:
-            s, _ = out.get(d, (req if req is not None else t, t))
-            out[d] = (s, t)
-    return list(out.values())
-
-def union(ivs, lo, hi):
-    tot = 0.0; cur = None
-    for a, b in sorted((max(a, lo), min(b, hi)) for a, b in ivs if b > lo and a < hi):
-        if cur and a <= cur[1]: cur[1] = max(cur[1], b)
-        else:
-            if cur: tot += cur[1] - cur[0]
-            cur = [a, b]
-    if cur: tot += cur[1] - cur[0]
-    return tot
-
-def submitter(name, since):
-    """The transcript that ran `bin/submit <wt> <name>`, newest first among those written since `since`."""
-    pat = re.compile(r"bin/submit\s+\S+\s+" + re.escape(name) + r"[\s\"']")
-    best = None
-    for f in glob.glob(f"{PROJECTS}/*/*.jsonl") + glob.glob(f"{PROJECTS}/*/*/subagents/*.jsonl"):
-        try:
-            if os.path.getmtime(f) < since: continue
-            with open(f, errors="replace") as h:
-                if not any("bin/submit" in l and pat.search(l) for l in h): continue
-        except OSError:
-            continue
-        if not best or os.path.getmtime(f) > os.path.getmtime(best): best = f
-    return best
-
-def readies(lo, hi, to):
-    """(ship name, ready time): to="landed": the .landed files; to="accepted": accepted .result files (their mtime)."""
-    for p in glob.glob(f"{SHIPS}/*.{'landed' if to == 'landed' else 'result'}"):
+def readies(ships, lo, hi, to):
+    """{name: {ready, accepted, branch, sha, parts}}: to="landed": the .landed files; to="accepted": accepted .result files (their mtime)."""
+    out = {}
+    for p in glob.glob(f"{ships}/*.{'landed' if to == 'landed' else 'result'}"):
+        name = os.path.basename(p).rsplit(".", 1)[0]
+        if name.startswith("nightly-") or os.path.getmtime(p) < lo: continue
+        res = f"{ships}/{name}.result"
+        r = kv(res) if os.path.exists(res) else {}
+        accepted = os.path.getmtime(res) if r.get("exit") == "0" else None
+        body = open(p, errors="replace").read()
         if to == "landed":
-            try: ready = ts(kv(p)["landed"])
+            try: ready = S.ts(kv(p)["landed"])
             except Exception: continue
         else:
-            if os.path.basename(p).startswith("nightly-") or "Accepted " not in open(p, errors="replace").read(): continue
-            ready = os.path.getmtime(p)
-        if lo <= ready < hi: yield os.path.basename(p).rsplit(".", 1)[0], ready
+            if "Accepted " not in body or accepted is None: continue
+            ready = accepted
+        if lo <= ready < hi: out[name] = {"ready": ready, "accepted": min(accepted or ready, ready), "branch": r.get("branch"), "sha": kv(p).get("sha"), "parts": body if to == "landed" else ""}
+    return out
 
-def blue(lo, hi, to="landed"):
-    rows = []
-    for name, ready in readies(lo, hi, to):
-        sub = submitter(name, lo - 3 * 86400)
-        if not sub: rows.append({"ship": name, "skip": "no submitting transcript"}); continue
-        root = sub.split("/subagents/")[0] + ".jsonl" if "/subagents/" in sub else sub
-        sev = events(sub); rev = events(root) if root != sub else sev
-        began = sev[0][0] if sev else ready
-        carl = [t for t, k, _ in rev if k == "carl" and t <= began + 1]
-        if not carl: rows.append({"ship": name, "skip": "no message of Carl's before it"}); continue
-        ask = carl[-1]
-        span = ready - ask
-        inf = union(inference(sev) + (inference(rev) if root != sub else []), ask, ready)
-        rows.append({"ship": name, "ask": ask, "ready": ready, "span_min": round(span / 60, 1), "inference_min": round(inf / 60, 1), "blue_pct": round(100 * inf / span, 1) if span > 0 else None})
-    ok = [r for r in rows if r.get("blue_pct") is not None]
-    return {
-        "ships": len(ok),
-        "skipped": [r for r in rows if "skip" in r],
-        "total_pct": round(100 * sum(r["inference_min"] for r in ok) / sum(r["span_min"] for r in ok), 1) if ok and sum(r["span_min"] for r in ok) > 0 else None,
-        "median_pct": round(statistics.median(r["blue_pct"] for r in ok), 1) if ok else None,
-        "median_ready_min": round(statistics.median(r["span_min"] for r in ok), 1) if ok else None,
-        "per_ship": ok,
+def blue(found, book, accepted, gates=(), landings=None):
+    """The blue share, the coverage and (with landings) the split over the ships found."""
+    rows, skipped = [], []
+    for name, x in sorted(found.items(), key=lambda kv: kv[1]["ready"]):
+        m = book.match(name, x["ready"], accepted)
+        if "skip" in m: skipped.append({"ship": name, "skip": m["skip"]}); continue
+        ask, ready = m["ask"]["sent"], x["ready"]
+        if ready <= ask: skipped.append({"ship": name, "skip": "ready before its ask"}); continue
+        inf = S.length(S.cut([[ask, ready]], S.responses(m["submitter"]) + S.responses(m["root"]))[0])
+        row = {"ship": name, "ask": round(ask, 3), "ready": ready, "via": m["via"], "chat": m["root"].key[:8], "span_min": round((ready - ask) / 60, 1), "inference_min": round(inf / 60, 1), "blue_pct": round(100 * inf / (ready - ask), 1)}
+        if landings:
+            s = S.split(m, ready, x["accepted"], gates, landings.of(x["sha"], x["parts"], x["accepted"]) if x["sha"] else {}, book)
+            row.update({"parts_min": {k: round(v / 60, 2) for k, v in s["parts"].items()}, "submits": s["submits"], "gate_runs": s["runs"], "behind_gate_min": round(s["behind_gate"] / 60, 1), "idle_until_his_message_min": round(s["until_him"] / 60, 1)})
+        rows.append(row)
+    med = lambda v: round(statistics.median(v), 1) if v else None
+    span = sum(r["span_min"] for r in rows)
+    out = {
+        "ships": len(rows),
+        "coverage": {"matched": len(rows), "total": len(found), "pct": round(100 * len(rows) / len(found), 1) if found else None},
+        "skipped": skipped,
+        "total_pct": round(100 * sum(r["inference_min"] for r in rows) / span, 1) if span else None,
+        "median_pct": med([r["blue_pct"] for r in rows]),
+        "median_ready_min": med([r["span_min"] for r in rows]),
+        "median_inference_min": med([r["inference_min"] for r in rows]),
+        "median_overhead_min": med([r["span_min"] - r["inference_min"] for r in rows]),
     }
+    if landings and rows:
+        sums = {k: sum(r["parts_min"][k] for r in rows) for k in S.PARTS}
+        total = sum(sums.values())
+        # Ask -> all of it is his to take: the ready time without the parts that were Carl's.
+        out["median_less_carl_min"] = med([r["span_min"] - r["parts_min"]["carl"] for r in rows])
+        out["split"] = {k: {"median_min": med([r["parts_min"][k] for r in rows]), "total_min": round(sums[k], 1), "share_pct": round(100 * sums[k] / total, 1)} for k in sorted(S.PARTS, key=lambda k: -sums[k])}
+    return {**out, "per_ship": rows}
+
+def stale(now, previous):
+    """{since, why} when the sample is the same ships as the last file's: tonight's numbers say nothing new."""
+    key = lambda d: sorted((r["ship"], round(r["ready"])) for r in (d.get("blue") or {}).get("per_ship") or [])
+    if not previous or not now["blue"]["coverage"]["total"] or key(now) != key(previous): return None
+    since = (previous.get("stale") or {}).get("since") or str(previous.get("at"))[:10]
+    n = len(now["blue"]["skipped"])
+    return {"since": since, "why": f"the same {now['blue']['ships']} ships since {since}" + (f", and {n} landed ships are not tied to an ask" if n else ", no other ship landed")}
+
+def worktrees(repo):
+    """{branch: {folder name}} of the repo's worktrees now."""
+    out, at = {}, None
+    for l in subprocess.run(["git", "-C", repo, "worktree", "list", "--porcelain"], capture_output=True, text=True).stdout.splitlines():
+        if l.startswith("worktree "): at = os.path.basename(l[9:])
+        elif l.startswith("branch refs/heads/agent/") and at: out.setdefault(l[18:], set()).add(at)
+    return out
 
 def scoreboard(lo, hi):
     since = datetime.fromtimestamp(lo + 86400).strftime("%Y-%m-%d"); until = datetime.fromtimestamp(hi + 86400).strftime("%Y-%m-%d")
@@ -134,15 +125,25 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--days", type=float, default=7)
     ap.add_argument("--json")
+    ap.add_argument("--previous", help="the last night's file: flags a sample that did not change")
+    # Other places to read (tests).
+    ap.add_argument("--now", type=float, default=time.time())
+    ap.add_argument("--ships", default=SHIPS); ap.add_argument("--projects", default=PROJECTS); ap.add_argument("--repo", default=REPO)
+    ap.add_argument("--journal"); ap.add_argument("--builds", default=f"{STATE}/logs/host-builds.jsonl"); ap.add_argument("--no-scoreboard", action="store_true")
     a = ap.parse_args()
-    hi = time.time(); lo = hi - a.days * 86400
-    sb = scoreboard(lo, hi)
+    hi = a.now; lo = hi - a.days * 86400
+    sb = {} if a.no_scoreboard else scoreboard(lo, hi)
+    book = S.Book(S.load(a.projects, lo - 3 * 86400), worktrees(a.repo))
+    log = S.journal(lo - 3 * 86400, a.journal)
+    accepted = readies(a.ships, lo - 30 * 86400, hi, "accepted")
+    landings = S.Landings(log, [f"{a.builds}.1", a.builds], a.repo)
+    gates = S.gate_runs(log, [x["accepted"] for x in accepted.values()])
     out = {
         "at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "days": a.days,
-        "blue": blue(lo, hi),
+        "blue": blue(readies(a.ships, lo, hi, "landed"), book, accepted, gates, landings),
         # The same, to acceptance (report 36's ask -> commit / accepted), for every accepted ship: comparable before landing was followed.
-        "blue_to_accepted": {k: v for k, v in blue(lo, hi, "accepted").items() if k != "per_ship"},
+        "blue_to_accepted": {k: v for k, v in blue({n: x for n, x in accepted.items() if x["ready"] >= lo}, book, accepted).items() if k != "per_ship"},
         "tokens_per_ask_median": sb.get("tokens_per_ask_median"),
         "limit_hours": sb.get("limit_hours"),
         "asks": sb.get("asks"),
@@ -150,9 +151,15 @@ def main():
         "window": sb.get("window"),
         **({"scoreboard_error": sb["error"]} if "error" in sb else {}),
     }
+    try: previous = json.load(open(a.previous)) if a.previous else None
+    except Exception: previous = None
+    out["stale"] = stale(out, previous)
     b, ba, f = out["blue"], out["blue_to_accepted"], out["failed_ships"] or {}
-    out["line"] = (f"blue {b['total_pct']}% of ask->landed over {b['ships']} ships (median {b['median_pct']}%, ready {b['median_ready_min']} min); "
-                   f"to accepted {ba['total_pct']}% over {ba['ships']} (median {ba['median_pct']}%); "
+    c, top = b["coverage"], [f"{k} {v['share_pct']}%" for k, v in list((b.get("split") or {}).items())[:4]]
+    out["line"] = ((f"STALE SAMPLE ({out['stale']['why']}): " if out["stale"] else "")
+                   + f"{c['matched']}/{c['total']} landed ships tied to an ask; blue {b['total_pct']}% of ask->landed (median {b['median_pct']}%); "
+                   f"median minutes: ready {b['median_ready_min']} (less his own part {b.get('median_less_carl_min')}), inference {b['median_inference_min']}, the rest {b['median_overhead_min']}; most time: {', '.join(top) or None}; "
+                   f"to accepted {ba['total_pct']}% over {ba['ships']}/{ba['coverage']['total']} (median {ba['median_pct']}%); "
                    f"tokens/ask {out['tokens_per_ask_median']}; limit {out['limit_hours']} h; failed ships {f.get('failed')}/{f.get('runs')}")
     if a.json:
         with open(a.json, "w") as h: json.dump(out, h, indent=1)
