@@ -4,9 +4,11 @@ import assert from "node:assert/strict";
 import { Chord, type ChordKey } from "../../src/dictation/chord.ts";
 import { change, readBack } from "../../src/dictation/composerText.ts";
 import { spaced } from "../../src/dictation/target.ts";
-import { after, dictationBlocked } from "../../src/dictation/session.ts";
 import { registerPlace } from "../../src/dictation/target.ts";
-import { useStore } from "../../src/store.ts";
+
+(globalThis as { localStorage?: unknown }).localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
+const { after, dictationBlocked } = await import("../../src/dictation/session.ts");
+const { useStore } = await import("../../src/store.ts");
 
 /** "W+ A+ 600 A- W-": keys down and up, a number waits. */
 function run(seq: string, c = new Chord(), can = true): string[] {

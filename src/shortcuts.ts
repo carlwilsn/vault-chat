@@ -61,6 +61,7 @@ export const SHORTCUTS = [
   { id: "voice.mute", keys: ["Ctrl+Shift+M"], label: "Mute / unmute", group: "Voice", where: "during a call", files: ["src/App.tsx"] },
 
   { id: "voice.dictate", keys: ["Win+Alt"], label: "Dictate", group: "Voice", where: "a note being edited, a chat's composer (hold, or tap on and off)", files: ["src/dictation/chord.ts"] },
+  { id: "voice.dictateUndo", keys: ["Mod+Z"], label: "Undo the dictated sentence", group: "Voice", where: "a chat's composer, right after dictating (a note's own undo does it there)", files: ["src/plugins/composer/Composer.tsx"] },
 
   // ---- Views & windows
   { id: "view.files", keys: ["Mod+B"], label: "Files panel", group: "Views & windows", where: "anywhere", files: ["src/App.tsx", "src/ChatWindow.tsx"] },
