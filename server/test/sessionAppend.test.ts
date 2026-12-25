@@ -13,7 +13,7 @@ vi.mock("node:crypto", async (orig) => {
   const m = await orig<typeof import("node:crypto")>();
   return { ...m, randomBytes: (n: number) => { const b = Buffer.alloc(n); b.writeUInt32BE(++io.id); return b; } };
 });
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { appendEntries, readEntries, vcNote } from "../convlog/piSession";
 
@@ -40,6 +40,12 @@ const HEAD = '{"type":"session","version":3,"id":"head","cwd":""}\n';
 const entry = (id: string, text = "x") => JSON.stringify({ type: "message", id, parentId: null, message: { role: "user", content: text } }) + "\n";
 const note = (t = "n") => vcNote({ kind: "notice", text: t });
 const K64 = 64 * 1024;
+/** Whole numbers below n, the same each run (mulberry32). */
+const random = (seed: number) => (n: number) => {
+  let t = (seed = (seed + 0x6d2b79f5) | 0);
+  t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) % n;
+};
 
 /** The same start and steps through both; the bytes, the answers and any failure must be the same. */
 function same(start: Buffer | string | null, steps: (f: string, add: typeof appendEntries) => unknown = (f, add) => add(f, [note()])) {
@@ -107,7 +113,7 @@ describe("a line added to a session file", () => {
   });
 
   it("is the same on a thousand random files", () => {
-    let seed = 7; const r = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+    const r = random(7);
     const part = [() => entry(`e${r(99)}`, "é".repeat(r(400))), () => HEAD, () => '{"type":"label"}\n', () => "\n", () => "{bad\n", () => entry("t").slice(0, r(40)), () => entry("big", "日".repeat(r(40_000))), () => "\r\n", () => "null\n"];
     for (let i = 0; i < 1000; i++) same(Array.from({ length: r(9) }, () => part[r(part.length)]!()).join(""));
   });
@@ -119,14 +125,37 @@ describe("a line added to a session file", () => {
     expect(io.read).toBeLessThanOrEqual(10 * K64);
   });
 
-  // Copies of real sessions (VC_REAL_SESSIONS: a folder), when given: counts only, never their text.
-  it.runIf(!!process.env.VC_REAL_SESSIONS)("is the same on real sessions, whole and cut anywhere near the end", () => {
-    const d = process.env.VC_REAL_SESSIONS!, files = readdirSync(d).map((n) => join(d, n)).sort((a, b) => statSync(b).size - statSync(a).size);
-    let n = 0;
-    files.forEach((src, i) => {
-      const whole = readFileSync(src);
-      for (const cut of i < 12 ? [0, 1, 2, 17, 300, 5000, 70_000] : [0, 1, 300]) if (cut < whole.length) (same(whole.subarray(0, whole.length - cut)), n++);
-    });
-    console.log(`REAL: ${files.length} sessions, ${n} cuts, the largest ${(statSync(files[0]!).size / 1e6).toFixed(1)} MB: all the same`);
-  }, 600_000);
+  // Made-up sessions with the lines a real one holds, in its order and sizes: the header, model and thinking changes,
+  // questions, answers with thinking and tool calls, results from a few bytes to several windows, notes, a compaction.
+  const session = (seed: number, turns: number) => {
+    const r = random(seed);
+    const words = (n: number) => Array.from({ length: n }, () => ["the", "naïve", "line\n", '"quoted"', "日本", "😀", "\\path", "\t{", "</b>", "é"][r(10)]).join(" ");
+    let k = 0, parentId: string | null = null, out = HEAD;
+    const add = (e: object) => { const id = (++k).toString(16).padStart(8, "0"); out += JSON.stringify({ ...e, id, parentId, timestamp: "2026-12-25T00:00:00.000Z" }) + "\n"; parentId = id; };
+    const say = (role: string, content: unknown, more = {}) => add({ type: "message", message: { role, content, ...more } });
+    add({ type: "model_change", provider: "p", modelId: "m" }); add({ type: "thinking_level_change", thinkingLevel: "high" });
+    for (let t = 0; t < turns; t++) {
+      say("user", [{ type: "text", text: words(1 + r(60)) }]);
+      for (let c = r(4); c > 0; c--) {
+        say("assistant", [{ type: "thinking", thinking: words(r(80)) }, { type: "toolCall", id: `c${k}`, name: "bash", arguments: { command: words(r(30)) } }], { usage: { input: r(9999), output: r(999) } });
+        say("toolResult", [{ type: "text", text: words([3, 200, 4000, 45_000][r(4)]!) }], { toolCallId: "c", isError: !r(5) });
+      }
+      say("assistant", [{ type: "text", text: words(r(300)) }], { stopReason: "stop" });
+      if (!r(3)) add(note(words(r(20))));
+      if (!r(8)) add({ type: "compaction", summary: words(500), firstKeptEntryId: parentId, tokensBefore: r(99999) });
+    }
+    return Buffer.from(out);
+  };
+  it("is the same on sessions shaped like real ones, whole and cut anywhere near the end", () => {
+    let largest = 0, cuts = 0;
+    for (let i = 1; i <= 8; i++) {
+      const whole = session(i * 7919, i), at = new Set([0, 1, 2, 3, 17, 60, 300, 1000, 5000, K64 - 1, K64, K64 + 1, 70_000, 5 * K64]);
+      largest = Math.max(largest, whole.length);
+      // Around the last line ends too: just before the newline, just after it, and into the next line.
+      for (let n = 0, nl = whole.length - 1; n < 6 && nl > 0; n++, nl = whole.lastIndexOf(10, nl - 1)) for (const d of [-1, 0, 1, 2]) at.add(whole.length - nl - d);
+      for (const cut of at) if (cut >= 0 && cut < whole.length) { same(whole.subarray(0, whole.length - cut)); cuts++; }
+    }
+    expect(largest).toBeGreaterThan(8 * K64);
+    expect(cuts).toBeGreaterThan(200);
+  }, 60_000);
 });
