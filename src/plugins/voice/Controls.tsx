@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Keyboard } from "lucide-react";
 import { useStore } from "../../store";
-import { moveVoiceTo, toggleVoice, voiceBarLevels } from "../../voiceCall";
+import { isVoiceCallPending, moveVoiceTo, toggleVoice, voiceBarLevels } from "../../voiceCall";
 import { isPopout } from "../../windowKind";
 import { relayedVoiceLevels } from "../../sync";
 import { WaitTracker, calibFrom, renderWaitLine, waitInputs, type WaitCalib } from "../../voiceWaitLine";
@@ -30,8 +30,56 @@ function useWholePx(): ((px: number) => number) & { gap: number } {
 /** The moving bars at rest: the glyph's shape (each bar's share of the tallest). */
 const GLYPH_REST = GLYPH.map((h) => h / GLYPH[2]!);
 
-// The centre of the title bar while voice is on: "Connecting…", then only the waiting line (src/voiceWaitLine.ts). The
-// moving bars are the title bar's four, where the mic was (VoiceMicGroup).
+// While a call connects, the bars themselves say so (Carl 12-25, "dots is perfect"): they shrink to four dots that hop one
+// after another, rest, and go again; when the call is live they grow back into the moving bars, and when it fails or is
+// ended they grow back into the still glyph.
+
+/** One bar as drawn: its share of the full height, px off the middle, opacity. */
+export type BarPose = { s: number; y: number; a: number };
+const REST_POSE: BarPose[] = GLYPH_REST.map((s) => ({ s, y: 0, a: 1 }));
+/** Into the dots; out of them, each bar a little after the one before it. */
+const DOTS_IN_MS = 320;
+const DOTS_OUT_MS = 460;
+const DOTS_OUT_STEP_MS = 55;
+export const DOTS_LEAVE_MS = DOTS_OUT_MS + DOTS_OUT_STEP_MS * (GLYPH.length - 1);
+
+/** Bar `i`, `t` ms into connecting. `calm` (reduced motion): the glyph, still and dimmed. */
+export function dotPose(t: number, i: number, calm = false): BarPose {
+  if (calm) return { s: GLYPH_REST[i]!, y: 0, a: 0.45 };
+  const hop = ((t % 1900) - i * 150) / 460;
+  return { s: 0.2, y: hop > 0 && hop < 1 ? -4 * Math.sin(Math.PI * hop) : 0, a: 1 };
+}
+const ease = (x: number) => {
+  const k = Math.max(0, Math.min(1, x));
+  return k * k * (3 - 2 * k);
+};
+const mix = (a: BarPose, b: BarPose, k: number): BarPose => ({ s: a.s + (b.s - a.s) * k, y: a.y + (b.y - a.y) * k, a: a.a + (b.a - a.a) * k });
+
+/** A call was asked for and is not live yet: from the press (the box is asked first), not only from the handshake. A
+ *  popout has no call of its own; it knows what main relays. */
+const callPending = () => {
+  const s = useStore.getState();
+  return s.voiceMode && (s.voiceConnecting || (!isPopout && isVoiceCallPending()));
+};
+/** The call goes live just after its last store change (src/voiceCall.ts), so a pending call is looked at again. */
+function watchPending(changed: () => void): () => void {
+  let t: ReturnType<typeof setInterval> | null = null;
+  const look = () => {
+    if (callPending()) t ??= setInterval(look, 50);
+    else if (t) t = (clearInterval(t), null);
+    changed();
+  };
+  look();
+  const off = useStore.subscribe(look);
+  return () => {
+    off();
+    if (t) clearInterval(t);
+  };
+}
+const useCallPending = () => useSyncExternalStore(watchPending, callPending, callPending);
+
+// The centre of the title bar while voice is on: only the waiting line (src/voiceWaitLine.ts). The moving bars are the
+// title bar's four, where the mic was (VoiceMicGroup).
 
 export function VoiceCockpit() {
   const voiceMode = useStore((s) => s.voiceMode);
@@ -54,19 +102,13 @@ export function VoiceCockpit() {
       </div>
     );
   }
-  if (!voiceMode) return null;
+  if (!voiceMode || voiceConnecting) return null;
 
   return (
     <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center z-10 pointer-events-auto">
-      {voiceConnecting ? (
-        <div className="text-[10.5px] font-medium tabular-nums whitespace-nowrap text-titlebar-muted animate-pulse">
-          Connecting…
-        </div>
-      ) : (
-        <div className="flex flex-col items-stretch text-primary" data-el="voice-wait">
-          <WaitLine />
-        </div>
-      )}
+      <div className="flex flex-col items-stretch text-primary" data-el="voice-wait">
+        <WaitLine />
+      </div>
     </div>
   );
 }
@@ -115,7 +157,13 @@ export function VoiceMicGroup() {
   const voiceSignIn = useVoiceSignInAsked();
   const vaultPath = useStore((s) => s.vaultPath);
   const muted = useStore((s) => s.voiceMicMuted);
-  const connecting = useStore((s) => s.voiceConnecting);
+  const connecting = useCallPending();
+  // The dots are still growing back into bars (the call went live, failed or was ended while it connected).
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    if (connecting) setLeaving(true);
+  }, [connecting]);
+  const live = voiceMode && !connecting && !muted;
   const voiceTextPanelOpen = useStore((s) => s.voiceTextPanelOpen);
   const setVoiceTextPanelOpen = useStore((s) => s.setVoiceTextPanelOpen);
   // Right after the click that turns voice on the cursor sits on the mic, so
@@ -149,25 +197,30 @@ export function VoiceMicGroup() {
         className={`h-7 w-7 flex items-center justify-center rounded bg-titlebar hover:bg-titlebar-hover relative z-10 disabled:opacity-40 ${
           voiceMode ? "text-titlebar-foreground" : "text-titlebar-muted"
         }`}
-        data-live={voiceMode && !connecting && !muted ? "1" : undefined}
+        data-live={live ? "1" : undefined}
+        data-connecting={connecting ? "1" : undefined}
+        aria-busy={connecting || undefined}
         data-muted={voiceMode && muted ? "1" : undefined}
         title={
-          voiceMode
+          connecting
+            ? `Voice connecting${muted ? `, muted (${shortcutHint("voice.mute")} to talk)` : ""}`
+            : voiceMode
             ? `Voice on${muted ? `, muted (${shortcutHint("voice.mute")} to talk)` : ""} — ${shortcutHint("voice.toggle")} to turn off`
             : `Voice off — ${shortcutHint("voice.toggle")} to turn on`
         }
       >
-        {/* The voice's four bars: moving with the voice while a call is live (his mic, or the reply while it speaks), still
-            when off, connecting or muted (dimmed, with a slash). */}
-        {voiceMode && !connecting && !muted ? (
-          <VoiceBars count={4} height={GLYPH[2]!} barClass="rounded-full" colorClass="bg-current" rest={GLYPH_REST} />
-        ) : (
-          <span className={`relative flex items-center ${voiceMode && muted ? "opacity-40" : ""}`}>
+        {/* The voice's four bars: dots while a call connects, moving with the voice while it is live (his mic, or the
+            reply while it speaks), still when off or muted (dimmed, with a slash). */}
+        <span className={`relative flex items-center ${voiceMode && muted ? "opacity-40" : ""}`}>
+          {connecting || live || leaving ? (
+            <VoiceBars colorClass="bg-current" connecting={connecting} live={live} onSettled={() => setLeaving(false)} />
+          ) : (
             <VoiceGlyph className="bg-current" />
-            {voiceMode && muted && <span aria-hidden className="pointer-events-none absolute left-1/2 top-1/2 h-[1.5px] w-[16px] -translate-x-1/2 -translate-y-1/2 -rotate-45 rounded bg-current" />}
-          </span>
-        )}
+          )}
+          {voiceMode && muted && <span aria-hidden className="pointer-events-none absolute left-1/2 top-1/2 h-[1.5px] w-[16px] -translate-x-1/2 -translate-y-1/2 -rotate-45 rounded bg-current" />}
+        </span>
       </button>
+      <ConnectingStatus on={connecting} />
       {voiceMode && (
         <div
           className={`overflow-hidden transition-[max-width] duration-200 ease-out ${
@@ -189,6 +242,15 @@ export function VoiceMicGroup() {
   );
 }
 
+/** The dots, in words, for a screen reader. */
+function ConnectingStatus({ on }: { on: boolean }) {
+  return (
+    <span role="status" className="sr-only">
+      {on ? "Voice connecting" : ""}
+    </span>
+  );
+}
+
 // Where voice went, by the composer, when it moved to another device. The chat has no Mute (Carl 12-09): Ctrl+Shift+M,
 // and the title bar's bars show it (dim, slashed). Voice runs in the main window, so a popout shows nothing here.
 export function VoiceMuteButton() {
@@ -206,7 +268,7 @@ export function VoiceMuteButton() {
 // its mic — no extra row, nothing moves.
 export function InlineVoiceWaves() {
   const voiceMode = useStore((s) => s.voiceMode);
-  const connecting = useStore((s) => s.voiceConnecting);
+  const connecting = useCallPending();
   const error = useStore((s) => s.voiceError);
   // Voice failed (to start, or mid-session): flat bars in the destructive
   // colour, until the next start attempt or a successful connect.
@@ -220,7 +282,8 @@ export function InlineVoiceWaves() {
   if (!voiceMode) return null;
   return (
     <span data-el="voice-waves" className="flex items-center h-7 px-1">
-      {connecting ? <span className="text-[10.5px] text-muted-foreground animate-pulse">Connecting…</span> : <VoiceBars count={4} height={GLYPH[2]!} barClass="rounded-full" colorClass="bg-foreground" rest={GLYPH_REST} />}
+      <VoiceBars colorClass="bg-foreground" connecting={connecting} live={!connecting} />
+      <ConnectingStatus on={connecting} />
     </span>
   );
 }
@@ -237,60 +300,68 @@ function FlatBars({ count = 4, height = GLYPH[2]!, colorClass }: { count?: numbe
   );
 }
 
-function VoiceBars({
-  count = 4,
-  height = GLYPH[2]!,
-  barClass = "rounded-sm",
-  colorClass = "bg-primary",
-  rest,
-}: { count?: number; height?: number; barClass?: string; colorClass?: string; rest?: number[] } = {}) {
-  const n = count;
+/** The four bars, moving: the dots while `connecting`, his level or the reply's while `live`, else on their way back to
+ *  the glyph. `onSettled`: the dots are bars again. */
+function VoiceBars({ colorClass, connecting, live, onSettled }: { colorClass: string; connecting: boolean; live: boolean; onSettled?: () => void }) {
+  const n = GLYPH.length;
   const px = useWholePx();
   const barRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const smoothed = useRef<number[]>(new Array(n).fill(0));
+  const now = useRef({ connecting, live, onSettled, width: px(2) });
+  now.current = { connecting, live, onSettled, width: px(2) };
 
   useEffect(() => {
     let raf = 0;
+    const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const smoothed = new Array<number>(n).fill(0);
+    let drawn = REST_POSE;
+    // The dots: when they began and from what, and when they were left (null: they are on).
+    let dots: { from: BarPose[]; at: number; left: number | null } | null = null;
     const tick = () => {
+      const { connecting, live, onSettled, width } = now.current;
+      const t = performance.now();
+      if (connecting && (!dots || dots.left !== null)) dots = { from: drawn, at: t, left: null };
+      if (!connecting && dots && dots.left === null) dots.left = t;
       // The levels' sources are voiceBarLevels'; the popout's come from main.
-      const raw: number[] = isPopout ? relayedVoiceLevels(n) : voiceBarLevels(n);
-
-      const sm = smoothed.current;
-      for (let i = 0; i < n; i++) {
-        const decayed = sm[i] * LEVEL_DECAY;
-        sm[i] = raw[i] > decayed ? raw[i] : decayed;
-        const ref = barRefs.current[i];
-        if (ref) {
-          // Silent: the bar's rest (the glyph's shape; else ~20%, so bars never fully collapse); sound lifts it to full.
-          const floor = rest?.[i] ?? 0.2;
-          const h = floor + Math.min(1, sm[i]) * (1 - floor);
-          ref.style.transform = `scaleY(${h.toFixed(3)})`;
-        }
+      const raw: number[] = !live ? [] : isPopout ? relayedVoiceLevels(n) : voiceBarLevels(n);
+      drawn = REST_POSE.map((rest, i) => {
+        smoothed[i] = Math.max(raw[i] ?? 0, smoothed[i]! * LEVEL_DECAY);
+        // Silent: the glyph's shape; sound lifts it to full.
+        const bar = live ? { ...rest, s: rest.s + Math.min(1, smoothed[i]!) * (1 - rest.s) } : rest;
+        if (!dots) return bar;
+        const dot = mix(dots.from[i]!, dotPose(t - dots.at, i, calm?.matches), ease((t - dots.at) / DOTS_IN_MS));
+        return dots.left === null ? dot : mix(dot, bar, ease((t - dots.left - i * DOTS_OUT_STEP_MS) / DOTS_OUT_MS));
+      });
+      drawn.forEach((b, i) => {
+        const el = barRefs.current[i];
+        if (!el) return;
+        el.style.transform = `translateY(${b.y.toFixed(3)}px) scaleY(${b.s.toFixed(3)})`;
+        el.style.opacity = b.a.toFixed(3);
+        // Ends stay round at any height: a dot is a dot, not a squashed bar.
+        el.style.borderRadius = `${width / 2}px / ${(width / 2 / b.s).toFixed(2)}px`;
+      });
+      if (dots && dots.left !== null && t - dots.left >= DOTS_LEAVE_MS) {
+        dots = null;
+        onSettled?.();
       }
       raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
+    tick();
     return () => cancelAnimationFrame(raf);
-  }, [n, rest]);
+  }, [n]);
 
   // Centre-anchored bars + transform-origin: center → bars grow
   // symmetrically up and down from a central baseline, like an
   // oscilloscope.
   return (
-    <div className="flex items-center" style={{ height: height + 2, gap: px.gap }} data-el="voice-waves">
-      {Array.from({ length: n }).map((_, i) => (
+    <div className="flex items-center" style={{ height: GLYPH[2]! + 2, gap: px.gap }} data-el="voice-waves">
+      {GLYPH.map((_, i) => (
         <div
           key={i}
           ref={(el) => {
             barRefs.current[i] = el;
           }}
-          className={`shrink-0 ${barClass} ${colorClass}`}
-          style={{
-            width: px(2),
-            height: px(height),
-            transformOrigin: "center",
-            transform: `scaleY(${rest?.[i] ?? 0.3})`,
-          }}
+          className={`shrink-0 ${colorClass}`}
+          style={{ width: px(2), height: px(GLYPH[2]!), transformOrigin: "center" }}
         />
       ))}
     </div>

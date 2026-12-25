@@ -437,7 +437,7 @@ type State = {
   voiceNotice: string | null;
   // True between mic-click and the ElevenLabs session reporting ready
   // — covers agent provisioning, signed-URL fetch, and the WebRTC
-  // handshake. The cockpit shows "Connecting…" during this window.
+  // handshake. The voice bars are hopping dots during this window.
   voiceConnecting: boolean;
   // Name of the client tool the ElevenLabs agent is currently
   // executing, or null when no tool is in flight. Drives the
