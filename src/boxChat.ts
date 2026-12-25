@@ -537,6 +537,7 @@ class BoxChatSession {
     this.graceTimer = null;
     this.backoff = 1000;
     this.setReach(true);
+    for (const id of this.unanswered) if (this.rows.has(id) && !this.pics.has(id)) void this.load(id);
   }
 
   /** Back from sleep: a fresh grace for an outage still going (Tailscale takes a moment), and try again now. */
@@ -719,6 +720,9 @@ class BoxChatSession {
     useStore.getState().newConversation();
   }
 
+  /** Chats opened here that the box has not answered for yet: a chat tile asks once, so markUp asks again. */
+  private unanswered = new Set<string>();
+
   /** Open a conversation: its picture from the box (a checkpoint), unless it is here already. */
   open(id: string): void {
     if (this.deletedIds.has(id) || (this.rows.get(id) as Deletable | undefined)?.deleted) {
@@ -728,6 +732,7 @@ class BoxChatSession {
       return;
     }
     if (this.pics.has(id) || this.loading.has(id) || !this.rows.has(id) || this.cursor === null) {
+      if (!this.pics.has(id)) this.unanswered.add(id);
       this.project(new Set([id]));
       return;
     }
@@ -737,12 +742,15 @@ class BoxChatSession {
   private async load(id: string): Promise<void> {
     if (this.loading.has(id)) return;
     this.loading.set(id, []);
+    this.unanswered.add(id);
     try {
       const r = await httpGet(this.link, `/api/v2/conversations/${encodeURIComponent(id)}/checkpoint`, 20_000);
+      this.unanswered.delete(id);
       if (!this.live() || !r?.picture) return;
       // What arrived while it loaded (the reducer skips what the checkpoint already holds).
       this.pics.set(id, foldInto(r.picture as Picture, this.loading.get(id) ?? []));
     } catch (e) {
+      if ((e as { status?: number }).status) this.unanswered.delete(id);
       if ((e as { status?: number }).status !== 404) console.warn("[box-chat] open failed:", e);
     } finally {
       this.loading.delete(id);

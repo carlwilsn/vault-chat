@@ -62,6 +62,10 @@ before(async () => {
   box.tool("old1", "t1", "Read", { path: "a.md" });
   box.toolDone("old1", "t1", "x");
   box.endTurn("old1");
+  box.create("tile1", "in a tile", Date.now() - 90_000);
+  box.startTurn("tile1");
+  box.user("tile1", "u-tile", "tile question");
+  box.endTurn("tile1");
   useStore.setState({ vaultPath: vault });
   await S().loadConversations();
   await waitFor("box chat online", () => S().boxChat?.on === true && S().boxChat?.reachable === true);
@@ -284,6 +288,17 @@ test("the box goes away mid-turn and comes back: exactly what was missed arrives
   await waitFor("caught up", () => !S().busy && S().messages.at(-1)?.content === "part one, part two.", 15_000);
   assert.equal(box.seen.filter((x) => x.route === "GET /api/v2/conversations").length, listsBefore, "the cursor resumed: no resync");
   assert.deepEqual(shown(), boxShows(c1));
+});
+
+test("a chat tile opened while the box does not answer shows its messages once the box is back", async () => {
+  const tile = () => S().conversations.find((c) => c.id === "tile1")!;
+  assert.notEqual(S().activeConversationId, "tile1");
+  assert.equal(tile().messages.length, 0, "never opened yet");
+  box.down = true;
+  bc._boxChatSession()!.open("tile1"); // what src/TileArea.tsx ChatTile does, once
+  await waitFor("unreachable", () => S().boxChat?.reachable !== true);
+  box.down = false;
+  await waitFor("the tile's messages", () => tile().messages.some((m) => m.content === "tile question"));
 });
 
 test("a send while the box is unreachable is never lost silently: said NOT sent", async () => {

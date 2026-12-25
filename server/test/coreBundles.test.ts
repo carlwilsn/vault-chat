@@ -244,6 +244,12 @@ describe("core bundles on the box", () => {
     expect(changes().at(-1)!.what).toContain(`main ${COMMIT.slice(0, 12)}`);
     expect((await getJson("/api/v2/core")).offer.version).toBe(built.version);
     expect(landCore()).toBeNull();
+    // A main that only changed tests or scripts builds the same app: it is not offered (no card, no reload).
+    const same = build("tests-only", { "index.html": "<p>main d</p>" }, NEEDS, 301, "2026-11-18T00:00:02Z");
+    const offered = (frontend: boolean) => core.newestUndecidedCore(state, changes(), true, () => [{ commit: "d".repeat(40), time: 301, title: "Next", frontend }, { commit: COMMIT, time: 300, title: "Now", frontend: true }]);
+    expect(offered(false)).toBeNull();
+    expect(offered(true)?.version).toBe(same.version);
+    rmSync(join(root, same.version), { recursive: true, force: true });
     // Switch back: what the keep replaced; the bundle switched away from never lands again.
     expect((await post("/api/v2/supervisor", { plugin: CORE_PART, change: "switch" })).status).toBe(200);
     expect(changes().at(-1)).toMatchObject({ change: "switch", version: from, from: built.version });

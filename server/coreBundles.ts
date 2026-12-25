@@ -336,7 +336,10 @@ export function newestUndecidedCore(stateDir: string, changes: readonly ChangeRe
   const commits = commitsOf(m.commit);
   // The words here are over the core in effect on the box's records; the laptop says them again over the core it runs.
   const kept = coreOffer(stateDir, changes, on);
-  const card = coreCard(commits.length ? coreChangesSince(commits, { commit: kept?.commit ?? null, time: kept?.commitTime ?? null }) : null, m.commit);
+  const since = commits.length ? coreChangesSince(commits, { commit: kept?.commit ?? null, time: kept?.commitTime ?? null }) : null;
+  // Only tests or scripts changed: the same app under another commit's name, so no card and no reload for it.
+  if (kept && since?.every((c) => c.frontend === false)) return null;
+  const card = coreCard(since, m.commit);
   // The titles the line does not already say.
   const rest = card.changes.filter((t) => !card.what.includes(t));
   return {
