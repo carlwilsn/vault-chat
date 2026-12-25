@@ -316,12 +316,28 @@ async function runStep(h: WebPaneHandle, s: WebStep, hold: string, until: number
   };
   const spot: Spot = "ref" in s && s.ref ? { ref: s.ref } : "text" in s && s.text !== undefined ? { text: s.text } : "x" in s && s.x !== undefined ? { x: s.x, y: s.y } : {};
   const placed = Object.keys(spot).length > 0;
+  // A click (or two) as a hand makes it: down, a moment for the page to act on it, up.
+  const press = async (count: number) => {
+    let at: Spot = spot;
+    let did = "";
+    for (let n = 1; n <= count; n++) {
+      const a = await send({ op: "click", ...at, count, press: n });
+      if (n === 1) did = String(a.did ?? "clicked");
+      // (A page whose script is from before this did the whole of it.)
+      if (!a.pressed) return did;
+      at = { x: Number(a.x) || 0, y: Number(a.y) || 0 };
+      await sleep(30);
+      await send({ op: "up", ...at, count: n });
+    }
+    return `${count === 2 ? "double-clicked" : "clicked"} ${did}`;
+  };
   switch (s.do) {
     case "click":
     case "doubleClick":
     case "rightClick": {
       await glide(spot);
-      return String((await send({ op: "click", ...spot, ...(s.do === "doubleClick" ? { count: 2 } : s.do === "rightClick" ? { button: 2 as const } : {}) })).did ?? s.do);
+      if (s.do === "rightClick") return String((await send({ op: "click", ...spot, button: 2 })).did ?? s.do);
+      return await press(s.do === "doubleClick" ? 2 : 1);
     }
     case "hover": {
       await glide(spot);
@@ -349,7 +365,7 @@ async function runStep(h: WebPaneHandle, s: WebStep, hold: string, until: number
     case "write": {
       if (placed) {
         await glide(spot);
-        await send({ op: "click", ...spot });
+        await press(1);
         if (spot.x === undefined) await send({ op: "caretEnd" });
       }
       for (const c of s.value.replace(/\r\n?/g, "\n")) {

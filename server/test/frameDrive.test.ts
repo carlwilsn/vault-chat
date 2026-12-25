@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { build } from "esbuild";
-import { ROOT } from "./helpers";
+import { byHand, ROOT } from "./helpers";
 import { findBrowser, openPage } from "../headless";
 import { PAGE_DRIVE_BRIDGE } from "../../src/webDrive";
 import { PAGE_SNAP_BRIDGE } from "../../src/pageSnap";
@@ -41,7 +41,7 @@ describe.skipIf(!findBrowser())("the agent's steps inside frames", () => {
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
     return r.result.value;
   };
-  const step = (op: Record<string, unknown>): Promise<any> => ev(`ask(${JSON.stringify({ hold: "r", ...op })})`);
+  const step = byHand((op) => ev(`ask(${JSON.stringify({ hold: "r", ...op })})`));
   const ok = async (op: Record<string, unknown>) => {
     const a = await step(op);
     expect(a.error, JSON.stringify(op)).toBeUndefined();

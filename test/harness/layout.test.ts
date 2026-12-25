@@ -327,7 +327,7 @@ test("a public page is driven: read with refs, click / type / scroll / select th
     r = await Layout({ action: "webPage", do: "click", text: "Sign in" });
     assert.equal(r.ok, true, r.text);
     // Carl watches it: the agent's cursor goes to the element first, then the click.
-    assert.deepEqual(steps.slice(-2), [{ op: "point", text: "Sign in" }, { op: "click", text: "Sign in" }]);
+    assert.deepEqual(steps.slice(-2), [{ op: "point", text: "Sign in" }, { op: "click", text: "Sign in", count: 1, press: 1 }]);
     assert.equal(layoutOf(r.text).panes[0].page.text, "Welcome", "read back after the click");
     r = await Layout({ action: "webPage", do: "scroll", by: "bottom" });
     assert.deepEqual(steps.at(-1), { op: "scroll", by: "bottom" });

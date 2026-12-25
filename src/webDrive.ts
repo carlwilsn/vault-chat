@@ -35,13 +35,16 @@ import { inputRecorderJs, SECRET_FIELD_JS } from "./pageInput";
 /** What the pane's view can be asked: one step of the drive script. */
 export type DriveOp =
   | { op: "read" }
-  /** button 2: the right button (a menu of the page's own). */
-  | ({ op: "click"; count?: number; button?: 2 } & Spot)
+  /** button 2: the right button (a menu of the page's own). press: only the pointer's way there and that press of count
+   *  (1, 2); its up comes as the next step, so what the page does at a press (a render) is done before the release, as
+   *  with a hand: two events made in one script run leave it no moment for that. (A script from before it knew press
+   *  does the whole click, and answers without `pressed`.) */
+  | ({ op: "click"; count?: number; button?: 2; press?: number } & Spot)
   | { op: "type"; ref?: string; text?: string; value: string; enter?: boolean }
   | { op: "scroll"; ref?: string; by?: number | "top" | "bottom" }
   /** The pointer over a spot (an element's middle, or x, y in the page's view); down / up: a press there, its click on
    *  the way up; drag: a move with the button down. */
-  | ({ op: "over" | "down" | "up" | "drag" } & Spot)
+  | ({ op: "over" | "down" | "up" | "drag"; count?: number } & Spot)
   /** One key or combination ("Control+Enter"); write: one character of typed text, at the caret. */
   | { op: "key"; key: string }
   | { op: "write"; char: string }
@@ -201,6 +204,12 @@ function click(o) {
   var at = spot(o), did = at.el ? said(at.el) : "";
   over(at);
   if (o.button === 2) return { did: "right-clicked " + (did || "at " + Math.round(at.x) + ", " + Math.round(at.y) + ": " + said(at.hit)) + (rightClick(at) ? "" : " (nothing there has a menu of its own; the browser's is not opened)") };
+  if (o.press) {
+    // (The second press comes by its point: on the element the first one named, while something lies over that.)
+    if (o.press === 1) st.pin = at.over ? at.el : null; else if (st.pin && st.pin.isConnected) at.hit = st.pin;
+    down(at, o.press);
+    return { pressed: true, x: at.x, y: at.y, did: did || "at " + Math.round(at.x) + ", " + Math.round(at.y) + ": " + said(at.hit) };
+  }
   // (The second press of a double-click lands on what is there after the first.)
   for (var n = 1; n <= (o.count || 1); n++) { if (n > 1 && !at.el) at.hit = topAt(at.x, at.y) || at.hit; down(at, n); up(at, n); }
   return { did: (o.count === 2 ? "double-clicked " : "clicked ") + (did || "at " + Math.round(at.x) + ", " + Math.round(at.y) + ": " + said(at.hit)) };
@@ -326,9 +335,10 @@ function spot(o) {
     // The part of it in view (an editor taller than the page has its middle off screen).
     var x = (Math.max(0, r.left) + Math.min(innerWidth, r.right)) / 2, y = (Math.max(0, r.top) + Math.min(innerHeight, r.bottom)) / 2, h = topAt(x, y);
     // Something lies over it (or it wraps, so its middle is not its own): the element itself takes the click.
-    if (!h || !(el.contains(h) || (el.getRootNode() !== d && el.getRootNode().contains(h)))) h = el;
+    var under = !h || !(el.contains(h) || (el.getRootNode() !== d && el.getRootNode().contains(h)));
+    if (under) h = el;
     if (o.op !== "over" && o.op !== "drag") may(h);
-    return { x: x, y: y, el: el, hit: h };
+    return { x: x, y: y, el: el, hit: h, over: under };
   }
   if (typeof o.x !== "number" || typeof o.y !== "number") throw new Error("say where: ref, text, or x and y");
   if (o.x < 0 || o.y < 0 || o.x >= innerWidth || o.y >= innerHeight) throw new Error("the point " + Math.round(o.x) + ", " + Math.round(o.y) + " is outside the page's view (" + innerWidth + " x " + innerHeight + ")");
@@ -411,7 +421,7 @@ function down(at, count) {
   may(el);
   if (el.tagName === "IFRAME") throw new Error("that is a frame with a page of its own, which can't be reached from here");
   if (el.closest && el.closest(":disabled")) throw new Error(said(el.closest(":disabled")) + " can't be clicked: it is disabled");
-  st.btn = { hit: el };
+  st.btn = { hit: el, path: chain(el) };
   pulse();
   var go = fire(el, "pointerdown", at);
   // A prevented pointerdown takes the mouse events with it, as in a browser.
@@ -437,8 +447,8 @@ function up(at, count) {
   st.btn = null;
   fire(el, "pointerup", at); if (!b.quiet) fire(el, "mouseup", at, { detail: count });
   st.cap = null;
-  // The click goes to what the press and the release share.
-  var down = chain(b.hit), on = chain(at.hit).filter(function (e) { return down.indexOf(e) >= 0; })[0];
+  // The click goes to what the press and the release share (of what was pressed, what the page has kept since).
+  var down = b.path || chain(b.hit), on = chain(at.hit).filter(function (e) { return down.indexOf(e) >= 0; })[0];
   if (on && on.isConnected) { fire(on, "click", at, { detail: count }); if (count === 2 && on.isConnected) fire(on, "dblclick", at, { detail: 2 }); }
 }
 
@@ -841,7 +851,7 @@ try {
       if (o.op === "click") out = click(o);
       else if (o.op === "type") out = type(o);
       else if (o.op === "down") { down(spot(o), 1); out = { did: "pressed" }; }
-      else if (o.op === "up") { var u = spot(o); up(u, 1); out = { did: said(u.hit) }; }
+      else if (o.op === "up") { var u = spot(o); if (o.count && st.pin && st.pin.isConnected) u.hit = st.pin; up(u, o.count || 1); out = { did: said(u.hit) }; }
       else if (o.op === "key") out = { did: key(o.key) || "pressed " + o.key };
       else { write(o.char); out = { did: "wrote" }; }
     } finally { w.__vcAgentStep = step || 0; }
@@ -920,10 +930,10 @@ const ROUTE_JS = String.raw`function R(D, up) {
     var a = await send(f, Object.assign({}, o, op, { pre: (o.pre || "") + refOf(f) + "." }));
     if (!a) return { error: "the page in that frame does not answer (it is not one of vault-chat's, or it is still loading)" };
     if (a.took) { if (st().take) st().take(); mark(f, false); }
-    if (!a.error && (o.op === "point" || o.op === "where") && typeof a.x === "number") { var b = box(f); a.x = (a.x + f.clientLeft) / b.kx + b.r.left; a.y = (a.y + f.clientTop) / b.ky + b.r.top; }
+    if (!a.error && (a.pressed || o.op === "point" || o.op === "where") && typeof a.x === "number") { var b = box(f); a.x = (a.x + f.clientLeft) / b.kx + b.r.left; a.y = (a.y + f.clientTop) / b.ky + b.r.top; }
     if (!a.error) {
       if (/^(click|down|type|routine)$/.test(o.op)) kid = f;
-      if (o.op === "down") grip = f;
+      if (o.op === "down" || a.pressed) grip = f;
     }
     return a;
   }

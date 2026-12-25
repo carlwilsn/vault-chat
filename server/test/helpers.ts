@@ -372,3 +372,23 @@ export function seedProject(vault: string, slug: string, o: { folder?: string; a
   writeFileSync(reg, JSON.stringify(r, null, 2) + "\n");
   return folder;
 }
+
+/** The drive script's steps with a left click made as the runner makes it (src/webPane.ts press): each press and its up
+ *  a step of its own. */
+export const byHand =
+  (step: (op: Record<string, unknown>) => Promise<any>) =>
+  async (op: Record<string, unknown>): Promise<any> => {
+    if (op.op !== "click" || op.button) return step(op);
+    const count = (op.count as number | undefined) ?? 1;
+    let first: any;
+    let at = op;
+    for (let n = 1; n <= count; n++) {
+      const a = await step({ ...at, count, press: n });
+      first ??= a;
+      if (!a.pressed) return a;
+      at = { op: "click", hold: op.hold, x: a.x, y: a.y };
+      const up = await step({ op: "up", hold: op.hold, x: a.x, y: a.y, count: n });
+      if (up.error || up.took) return up;
+    }
+    return { did: `${count === 2 ? "double-clicked" : "clicked"} ${first.did}` };
+  };

@@ -7,7 +7,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { build } from "esbuild";
-import { ROOT } from "./helpers";
+import { byHand, ROOT } from "./helpers";
 import { proxyServer } from "../devProxy";
 import { findBrowser, openPage } from "../headless";
 import { PAGE_SNAP_BRIDGE } from "../../src/pageSnap";
@@ -35,7 +35,7 @@ describe.skipIf(!findBrowser())("the agent's steps in a dev server's page", () =
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
     return r.result.value;
   };
-  const step = async (op: Record<string, unknown>): Promise<any> => JSON.parse(await ev(`ask(${JSON.stringify(op)})`));
+  const step = byHand(async (op) => JSON.parse(await ev(`ask(${JSON.stringify(op)})`)));
   const write = async (s: string, hold?: string) => {
     for (const c of s) expect(await step({ op: "write", char: c, hold })).toEqual({ did: "wrote" });
   };

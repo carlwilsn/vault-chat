@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "esbuild";
-import { ROOT } from "./helpers";
+import { byHand, ROOT } from "./helpers";
 import { findBrowser, openPage } from "../headless";
 import { CARLS_OFFERS } from "../../src/appDrive";
 import { PAGE_DRIVE_BRIDGE } from "../../src/webDrive";
@@ -40,7 +40,7 @@ describe.skipIf(!findBrowser())("the agent in the app's own window", () => {
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
     return r.result.value;
   };
-  const step = (op: Record<string, unknown>): Promise<any> => ev(`ask(${JSON.stringify(op)})`);
+  const step = byHand((op) => ev(`ask(${JSON.stringify(op)})`));
   const ok = async (op: Record<string, unknown>) => {
     const a = await step({ hold: "r", ...op });
     expect(a.error, JSON.stringify(op)).toBeUndefined();
