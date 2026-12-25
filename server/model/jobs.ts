@@ -38,7 +38,7 @@ export function jobsNoun(ctl: JobsCtl): Noun {
       },
       ships: {
         description:
-          "the box's recent accepted ships and whether each LANDED: every part it changed runs it where Carl uses it (laptop core: his OK on the Ready card; box server; laptop app: the installer). Not landed: what it still waits on. Say shipped/landed only for a LANDED one (<name>.landed beside its .result); the watch fires when one lands",
+          "the box's recent accepted ships and whether each LANDED: every part it changed runs it where Carl uses it (laptop core: his OK on the Ready card; box server; laptop app: the installer). Not landed: what it still waits on. Say shipped/landed only for a LANDED one (<name>.landed beside its .result). LATER CHECKS FAILED: its slow checks failed after acceptance and no later main fixes them yet (the Ready card says so too). The watch fires when one lands or that changes",
         read: () => {
           const c = landingConfig();
           return c ? shipsText({ ...c, now: Date.now() }) : "Ships are not followed on this server (only the box follows them).";

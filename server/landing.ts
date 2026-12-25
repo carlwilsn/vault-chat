@@ -13,6 +13,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { coreFlags, flagFixed } from "./coreBundles";
 
 export type Part = "core" | "server" | "native";
 export const PART_NAMES: Record<Part, string> = { core: "laptop core", server: "box server", native: "laptop app (installer)" };
@@ -124,7 +125,9 @@ export function shipLandings(o: LandingOptions): ShipLanding[] {
 }
 
 const listeners = new Set<() => void>();
-/** Called each time a ship lands (box:jobs watch). Returns the undo. */
+/** A ship's slow checks failed after it was accepted, or main fixed that: the box:jobs watch fires. */
+export const shipsChanged = (): void => listeners.forEach((fn) => fn());
+/** Called each time a ship lands or shipsChanged says so (box:jobs watch). Returns the undo. */
 export function onLanded(fn: () => void): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);
@@ -143,7 +146,7 @@ export function markLanded(o: LandingOptions): string[] {
     writeFileSync(join(o.workDir, "ship-results", `${l.name}.landed`), `landed=${new Date(now).toISOString()}\nsha=${l.sha}\nafter=${mins} min from acceptance\n${lines.join("\n")}\n`);
     written.push(l.name);
   }
-  if (written.length) for (const fn of listeners) fn();
+  if (written.length) shipsChanged();
   return written;
 }
 
@@ -151,13 +154,19 @@ export function markLanded(o: LandingOptions): string[] {
 export function shipsText(o: LandingOptions): string {
   const all = shipLandings(o);
   if (!all.length) return "No accepted ships in the last 3 days.";
+  // As the Ready card says it: slow checks that failed after acceptance, until a later main fixes them.
+  const flags = coreFlags(o.stateDir).filter((f) => all.some((l) => l.sha === f.commit) && !flagFixed(f, o.repo, "refs/heads/main"));
+  const flag = (sha: string) => {
+    const f = flags.find((x) => x.commit === sha);
+    return f ? `; LATER CHECKS FAILED, not fixed on main yet: ${f.why}` : "";
+  };
   const ago = (t: number) => `${Math.max(0, Math.round(((o.now ?? Date.now()) - t) / 60_000))} min ago`;
   return all
     .map((l) => {
       const head = `${l.name} (${l.sha.slice(0, 8)}, accepted ${ago(l.acceptedAt)})`;
-      if (l.landed) return `${head}: LANDED${l.landedAt ? ` ${l.landedAt}` : ""}${l.parts.length ? "" : " (nothing to install)"}`;
+      if (l.landed) return `${head}: LANDED${l.landedAt ? ` ${l.landedAt}` : ""}${l.parts.length ? "" : " (nothing to install)"}${flag(l.sha)}`;
       const waits = l.parts.filter((p) => !l.live[p]!.ok).map((p) => `${PART_NAMES[p]} (runs ${l.live[p]!.rev?.slice(0, 8) ?? "unknown"}${p === "core" ? "; Carl's OK on the Ready card, or the laptop is closed" : p === "native" ? "; the installer release (windows-check, ship.yml), then Install & restart" : "; the box's server swap"})`);
-      return `${head}: NOT LANDED, waiting on ${waits.join(", ")}`;
+      return `${head}: NOT LANDED, waiting on ${waits.join(", ")}${flag(l.sha)}`;
     })
     .join("\n");
 }

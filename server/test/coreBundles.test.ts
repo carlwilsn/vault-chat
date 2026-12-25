@@ -419,7 +419,7 @@ describe("slow checks that failed behind an accepted change flag its card", () =
       flag(one, "One", 100);
       writeFileSync(join(state, "core-bundles", "flags", `${"f".repeat(40)}.json`), "{not json");
       expect(coreFlags(state).map((f) => f.title)).toEqual(["Two: a UI change", "One"]);
-      expect(coreFlags(state)[0]).toEqual({ commit: two, title: "Two: a UI change", why: "test:server failed", at: 200 });
+      expect(coreFlags(state)[0]).toEqual({ commit: two, title: "Two: a UI change", why: "test:server failed", at: 200, logs: "/runs/x" });
       expect(coreFlagged(state, repo, one, three)?.map((f) => f.commit)).toEqual([two]);
       expect(coreFlagged(state, repo, two, three)).toEqual([]);
       expect(coreFlagged(state, repo, "nope", three)).toBeNull();
@@ -427,6 +427,108 @@ describe("slow checks that failed behind an accepted change flag its card", () =
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+describe("a flag goes once a later main fixes it", () => {
+  type Row = Record<string, unknown>;
+  const T = "server/test/x.test.ts";
+  const WHY = `test:server: new named failure ["${T}","a"]`;
+  // The ship's stored results (simple-ship rememberGates): a skipped check is inherited from the main before it.
+  const gates = (status: string, server: Row = {}, build = 0): Row[] => [
+    { gate: "typecheck:server", exitCode: 0, inherited: "b" },
+    { gate: "test:server", exitCode: status === "failed" ? 1 : 0, tests: [{ file: T, name: "a", status }, { file: T, name: "b", status: "passed" }], ...server },
+    { gate: "build:server", exitCode: build },
+  ];
+  const world = async () => {
+    const m = await import("../coreBundles");
+    const dir = mkdtempSync(join(tmpdir(), "vc-core-fixed-"));
+    const repo = join(dir, "repo"), state = join(dir, "state"), runs = join(dir, "runs");
+    execFileSync("git", ["init", "-q", "-b", "main", repo]);
+    const git = (...a: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" }).trim();
+    const commit = (s: string) => (git("commit", "-q", "--allow-empty", "-m", s), git("rev-parse", "HEAD"));
+    mkdirSync(join(state, "core-bundles", "flags"), { recursive: true });
+    mkdirSync(`${runs}.gate-cache`);
+    // The cache file's name is a hash of more than the commit: only its content says which one it is.
+    const store = (revision: string, g: Row[], at = Date.now()) => writeFileSync(join(`${runs}.gate-cache`, `${[...revision].reverse().join("")}.json`), JSON.stringify({ revision, at, gates: g }));
+    const flag = (c: string, why = WHY) => writeFileSync(join(state, "core-bundles", "flags", `${c}.json`), JSON.stringify({ commit: c, title: "UI", why, at: Date.now(), logs: join(runs, "ship-1") }));
+    const base = commit("base");
+    const open = (to: string) => m.coreFlagged(state, repo, base, to)?.map((f) => f.commit);
+    return { m, dir, repo, state, git, commit, store, flag, open, base };
+  };
+
+  it("passed or still running: no flag; failed: flagged until a later main passes that test", async () => {
+    const w = await world();
+    try {
+      const ui = w.commit("ui");
+      // Still running (the results are main's, inherited) or passed: the ship wrote no flag.
+      w.store(ui, gates("passed", { inherited: w.base }));
+      expect(w.open(ui)).toEqual([]);
+      w.store(ui, gates("failed"));
+      w.flag(ui);
+      expect(w.open(ui)).toEqual([ui]);
+      // A later change that did not run the test carries the failure over; so does the fix while its slow checks run.
+      const other = w.commit("other"), fix = w.commit("fix");
+      w.store(other, gates("failed", { planned: { ran: 1 } }));
+      expect(w.open(other)).toEqual([ui]);
+      expect(w.open(fix)).toEqual([ui]);
+      w.store(fix, gates("failed", { inherited: other }));
+      expect(w.open(fix)).toEqual([ui]);
+      // Results of a branch that never became main fix nothing.
+      w.git("checkout", "-q", "--detach");
+      w.store(w.commit("not on main"), gates("passed"));
+      w.git("checkout", "-q", "main");
+      expect(w.open(fix)).toEqual([ui]);
+      w.store(fix, gates("passed", { planned: { ran: 1 } }));
+      expect(w.open(fix)).toEqual([]);
+      // A card that brings the change without its fix still says so.
+      expect(w.open(other)).toEqual([ui]);
+    } finally {
+      rmSync(w.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a failed server build goes when it builds again; a check that never finished, only on a full run of it", async () => {
+    const w = await world();
+    try {
+      const a = w.commit("a"), b = w.commit("b"), c = w.commit("c");
+      w.store(a, gates("passed", {}, 1));
+      w.flag(a, "build:server: command must pass on baseline and candidate");
+      expect(w.open(a)).toEqual([a]);
+      w.store(b, gates("passed", { inherited: a }), Date.now() - 1000);
+      expect(w.open(b)).toEqual([]);
+      // Timed out: the ship keeps the results from before its slow checks, which name no failure.
+      w.flag(b, "test:server: incomplete, unavailable or timed-out check");
+      w.store(c, gates("passed", { planned: { ran: 3 } }), Date.now() + 1000);
+      expect(w.open(c)).toEqual([b]);
+      w.store(c, gates("passed"), Date.now() + 1000);
+      expect(w.open(c)).toEqual([]);
+    } finally {
+      rmSync(w.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("the publisher signals a flag when it comes, and once more when main fixes it", async () => {
+    const w = await world();
+    const got: string[] = [];
+    mkdirSync(join(w.repo, "node_modules"));
+    try {
+      const ui = w.commit("ui");
+      expect(w.m.startCorePublisher({ stateDir: w.state, repo: w.repo, on: () => false, changes: () => [], flagged: (f) => got.push(f.commit) })).toBe(true);
+      w.store(ui, gates("failed"));
+      w.flag(ui);
+      const other = w.commit("other");
+      await vi.waitFor(() => expect(got).toEqual([ui]), { timeout: 12_000 });
+      w.store(other, gates("passed"));
+      w.commit("next");
+      await vi.waitFor(() => expect(got).toEqual([ui, ui]), { timeout: 12_000 });
+      w.commit("more");
+      await new Promise((r) => setTimeout(r, 800));
+      expect(got).toHaveLength(2);
+    } finally {
+      w.m.stopCorePublisher();
+      rmSync(w.dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
 
 describe("the core lands on an event", () => {

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { markLanded, onLanded, partOf, shipLandings, shipsText } from "../landing";
+import { markLanded, onLanded, partOf, shipLandings, shipsChanged, shipsText } from "../landing";
 
 function repo() {
   const dir = mkdtempSync(join(tmpdir(), "landing-repo-"));
@@ -95,6 +95,29 @@ it("a native ship waits for the installed app whose release tag's parent has it"
   r.git("tag", "v1.0.1");
   writeFileSync(join(state, "host-builds.json"), JSON.stringify({ laptop: { host: "laptop", nativeVersion: "1.0.1" } }));
   expect(markLanded(o)).toEqual(["n"]);
+});
+
+it("a ship whose slow checks failed after acceptance says so, landed or not, until a later main fixes it", () => {
+  const r = repo();
+  const base = r.commit("README.md"), ui = r.commit("src/App.tsx"), fix = r.commit("src/Fix.tsx");
+  const work = mkdtempSync(join(tmpdir(), "landing-flag-")), state = join(work, "state"), runs = join(work, "runs");
+  for (const d of [join(work, "ship-results"), join(state, "core-bundles", "flags"), `${runs}.gate-cache`]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(work, "ship-results", "ui.result"), result(base, ui));
+  const stored = (revision: string, status: string) => writeFileSync(join(`${runs}.gate-cache`, `${revision}.json`), JSON.stringify({ revision, at: Date.now(), gates: [{ gate: "test:server", exitCode: status === "failed" ? 1 : 0, tests: [{ file: "x.test.ts", name: "a", status }] }] }));
+  const o = { workDir: work, stateDir: state, repo: r.dir, serverRev: fix };
+  expect(shipsText(o)).not.toMatch(/LATER CHECKS/);
+  stored(ui, "failed");
+  writeFileSync(join(state, "core-bundles", "flags", `${ui}.json`), JSON.stringify({ commit: ui, title: "UI", why: "test:server: new named failure a", at: Date.now(), logs: join(runs, "ship-1") }));
+  expect(shipsText(o)).toMatch(/^ui .*NOT LANDED.*; LATER CHECKS FAILED, not fixed on main yet: test:server: new named failure a$/);
+  writeFileSync(join(state, "host-builds.json"), JSON.stringify({ laptop: { core: { commit: ui } } }));
+  expect(shipsText(o)).toMatch(/: LANDED; LATER CHECKS FAILED/);
+  stored(fix, "passed");
+  expect(shipsText(o)).toMatch(/: LANDED$/);
+  let fired = 0;
+  const off = onLanded(() => fired++);
+  shipsChanged();
+  expect(fired).toBe(1);
+  off();
 });
 
 it("ships accepted before landing was first followed are left alone", () => {

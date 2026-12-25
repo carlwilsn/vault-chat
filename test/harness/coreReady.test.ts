@@ -48,6 +48,10 @@ test("a change whose slow checks failed after acceptance is named on the card; t
   // No answer from the box: the card stays as it was.
   flagged = null;
   assert.deepEqual((await R.refreshReadyFlags()).flagged, ["Title bar: a probe"]);
+  // A later change fixed it: the line goes, the card and its OK stay.
+  flagged = [];
+  const fixed = await R.refreshReadyFlags();
+  assert.deepEqual([fixed.flagged, fixed.shown, fixed.phase], [undefined, true, "ready"]);
   // An older box (no flagged dependency): no line, no question.
   R._resetReady();
   assert.equal((await R.offerReady(install(), null, deps().d)).flagged, undefined);

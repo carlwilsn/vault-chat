@@ -23,14 +23,16 @@
 //             GET /api/v2/core/landed/<from>/<to>: main's commit subjects between two commits (the laptop's Landed card),
 //             and which of them are flagged.
 //   flags     a UI-only change is accepted on its fast checks and its slow checks finish behind the card; when they fail,
-//             the ship writes core-bundles/flags/<commit>.json ({commit, title, why, at}: main has the change, a fix
-//             follows). The publisher's look sees a new one and signals core.flag; the Ready card says so in one line.
+//             the ship writes core-bundles/flags/<commit>.json ({commit, title, why, at, logs}: main has the change, a
+//             fix follows). A flag is over once a later main commit's stored gate results pass what failed (flagFixed).
+//             The publisher's look sees one come or go and signals core.flag; the Ready card says so in one line, and
+//             box:jobs state ships names it (server/landing.ts).
 //             A switch (the laptop's loader fell back, or the agent's word) is a plugin.change through /api/v2/supervisor.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { BUILT_IN, decision, landing, type ChangeKind, type ChangeRecord } from "../src/pluginDrafts";
 import { CORE_BOX_API, CORE_PART, CORE_VERSION_RE, bundlePath, coreCard, coreChangesSince, parseLooks, manifestProblem, safeCorePath, type CoreCommit, type CoreManifest, type CoreOffer } from "../src/coreBundle";
 import { probeJob, readJobs, reapJobs, startJobWith, type JobEnv } from "./engine/jobs";
@@ -151,7 +153,7 @@ export function coreCommits(repo: string, commit: string, n = 40, exec: Exec = r
   return out;
 }
 
-export type CoreFlag = { commit: string; title: string; why: string; at: number };
+export type CoreFlag = { commit: string; title: string; why: string; at: number; /** the ship's run folder */ logs?: string };
 /** The ship's flags (slow checks failed after a commit was accepted), newest first. */
 export function coreFlags(stateDir: string): CoreFlag[] {
   const dir = join(coreRoot(stateDir), "flags");
@@ -166,7 +168,7 @@ export function coreFlags(stateDir: string): CoreFlag[] {
     try {
       const j = JSON.parse(readFileSync(join(dir, n), "utf8"));
       if (j?.commit !== n.slice(0, 40)) continue;
-      out.push({ commit: j.commit, title: String(j.title ?? "").slice(0, 400), why: String(j.why ?? "").slice(0, 600), at: Number(j.at) || 0 });
+      out.push({ commit: j.commit, title: String(j.title ?? "").slice(0, 400), why: String(j.why ?? "").slice(0, 600), at: Number(j.at) || 0, ...(typeof j.logs === "string" ? { logs: j.logs } : {}) });
     } catch {
       /* half written: the next look reads it */
     }
@@ -174,8 +176,70 @@ export function coreFlags(stateDir: string): CoreFlag[] {
   return out.sort((a, b) => b.at - a.at);
 }
 
-/** The flags on main's first-parent commits in from..to (the changes a Ready card brings); null when the repo can't
- *  say. */
+type GateRow = { gate: string; exitCode: number; inherited?: string; planned?: unknown; tests?: { file: string; name: string; status: string }[] };
+type GateResults = { revision: string; at: number; gates: GateRow[] };
+const gateCache = (logs: string) => `${dirname(logs)}.gate-cache`;
+/** The ship's stored gate results (beside the run folder a flag names) written since `since`: a reader by commit. A
+ *  check a ship did not run is carried over from the main before it, so a failure stays in every later commit's results
+ *  until its check runs again and passes. Each file (~400 KB) is parsed only when its commit is asked for. */
+function gateResults(logs: string, since: number): (commit: string) => GateResults | null {
+  const dir = gateCache(logs);
+  const files = new Map<string, string>();
+  for (const n of existsSync(dir) ? readdirSync(dir) : []) {
+    if (!/^[0-9a-f]{40}\.json$/.test(n)) continue;
+    const p = join(dir, n);
+    let fd: number | null = null;
+    try {
+      if (statSync(p).mtimeMs < since) continue;
+      const head = Buffer.alloc(80);
+      fd = openSync(p, "r");
+      readSync(fd, head, 0, 80, 0);
+      const c = /^\{"revision":"([0-9a-f]{40})"/.exec(head.toString("utf8"))?.[1];
+      if (c) files.set(c, p);
+    } catch {
+      /* removed meanwhile */
+    } finally {
+      if (fd !== null) closeSync(fd);
+    }
+  }
+  return (commit) => {
+    try {
+      const j = JSON.parse(readFileSync(files.get(commit) ?? "", "utf8")) as GateResults;
+      return Array.isArray(j.gates) ? j : null;
+    } catch {
+      return null;
+    }
+  };
+}
+/** What failed in a commit's results: a test by file and name, any other check by its own name. */
+const failures = (r: GateResults): string[] =>
+  r.gates.flatMap((g) => (g.tests ? g.tests.filter((t) => t.status === "failed").map((t) => JSON.stringify([g.gate, t.file, t.name])) : g.exitCode !== 0 ? [g.gate] : []));
+
+/** Whether what failed behind `f` passes at `to`: some main commit from f's to `to` has results without any of f's
+ *  failures. When f's own results name none (its check timed out, or a later full run passed it), only a full run of
+ *  the check the flag names counts. Nothing readable: not fixed. */
+export function flagFixed(f: CoreFlag, repo: string, to: string, exec: Exec = realExec): boolean {
+  if (!f.logs) return false;
+  const r = exec("git", ["-C", repo, "log", "--first-parent", "--reverse", "--format=%H", `${f.commit}..${to}`]);
+  if (r.status !== 0) return false;
+  const later = r.stdout.split("\n").map((x) => x.trim()).filter(Boolean);
+  // f's own results are stored shortly before its flag is written.
+  const results = gateResults(f.logs, f.at - 60 * 60_000);
+  const own = results(f.commit);
+  const failed = own ? failures(own) : [];
+  if (failed.length) return later.some((c) => {
+    const x = results(c);
+    return !!x && !failures(x).some((k) => failed.includes(k));
+  });
+  return [f.commit, ...later].some((c) => {
+    const x = results(c);
+    const g = x && x.at > f.at ? x.gates.find((y) => f.why.startsWith(`${y.gate}:`)) : undefined;
+    return !!g && g.exitCode === 0 && !g.inherited && !g.planned;
+  });
+}
+
+/** The flags on main's first-parent commits in from..to (the changes a Ready card brings) that `to` does not fix; null
+ *  when the repo can't say. */
 export function coreFlagged(stateDir: string, repo: string, from: string, to: string, exec: Exec = realExec): CoreFlag[] | null {
   const flags = coreFlags(stateDir);
   if (!flags.length) return [];
@@ -183,7 +247,7 @@ export function coreFlagged(stateDir: string, repo: string, from: string, to: st
   const r = exec("git", ["-C", repo, "log", "--first-parent", "-n200", "--format=%H", `${from}..${to}`]);
   if (r.status !== 0) return null;
   const range = new Set(r.stdout.split("\n").map((x) => x.trim()));
-  return flags.filter((f) => range.has(f.commit));
+  return flags.filter((f) => range.has(f.commit) && !flagFixed(f, repo, to, exec));
 }
 
 /** Main's first-parent commit subjects in from..to (newest first, at most `n`), for the laptop's Landed card
@@ -327,7 +391,8 @@ export type PublisherDeps = {
   probe?: typeof probeJob;
   /** After each look: land the newest built bundle through the gate (server/gate.ts landCore); a line when it did. */
   land?: () => string | null;
-  /** A flag the ship wrote since the publisher started (coreFlags): the box signals it (core.flag). */
+  /** A flag the ship wrote since the publisher started (coreFlags), or one main fixed since: the box signals it
+   *  (core.flag). */
   flagged?: (f: CoreFlag) => void;
 };
 
@@ -448,6 +513,7 @@ export const PUBLISH_BUSY_MS = 1_000;
 export const PUBLISH_IDLE_MS = 5_000;
 
 let stopPublisher: (() => void) | null = null;
+export const stopCorePublisher = (): void => stopPublisher?.();
 /** main of `repo` moving (the ship's update-ref writes refs/heads/main or packed-refs): `fn`, a few ms later. Returns
  *  the stop. A watch that cannot start leaves only the timed look. */
 export function watchMain(repo: string, fn: () => void): () => void {
@@ -490,6 +556,24 @@ export function startCorePublisher(d: Omit<PublisherDeps, "repo"> & { repo?: str
   let stopped = false;
   // Flags already there at start were signalled by the box before (or are old): only new ones are.
   const seenFlags = new Set(coreFlags(d.stateDir).map((f) => f.commit));
+  const MAIN = "refs/heads/main";
+  const fixedFlags = new Set(coreFlags(d.stateDir).filter((f) => flagFixed(f, repo, MAIN)).map((f) => f.commit));
+  let fixLook = "";
+  // A flag still open is looked at again only when main moved or a ship stored results.
+  const lookFixed = () => {
+    const open = coreFlags(d.stateDir).filter((f) => f.logs && !fixedFlags.has(f.commit));
+    if (!open.length) return;
+    const main = realExec("git", ["-C", repo, "rev-parse", MAIN]).stdout.trim();
+    const key = [main, ...open.map((f) => `${f.commit} ${statSync(gateCache(f.logs!), { throwIfNoEntry: false })?.mtimeMs}`)].join(" ");
+    if (key === fixLook) return;
+    fixLook = key;
+    for (const f of open) {
+      if (!flagFixed(f, repo, MAIN)) continue;
+      fixedFlags.add(f.commit);
+      console.log(`[core] what failed behind ${f.commit.slice(0, 12)} passes on main now (${f.title})`);
+      d.flagged?.(f);
+    }
+  };
   const look = () => {
     if (stopped) return;
     if (timer) clearTimeout(timer);
@@ -509,6 +593,7 @@ export function startCorePublisher(d: Omit<PublisherDeps, "repo"> & { repo?: str
         console.log(`[core] slow checks failed behind ${f.commit.slice(0, 12)} (${f.title})`);
         d.flagged?.(f);
       }
+      lookFixed();
     } catch (e) {
       console.error(`[core] ${(e as Error).message}`);
     }
