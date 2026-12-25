@@ -21,6 +21,7 @@ import { PROPOSE_EDIT, resolveProposal, type EditDoc } from "../proposeEdit";
 import type { EditProposal, Handlers, ToolAnswer, SideLog, SideRunner, SideStart, SideState, ToolSpec } from "../backend";
 import { TurnRecorder } from "../turnLog";
 import { pdfPagesSpec } from "../extraTools";
+import { loginLost } from "./auth";
 import { CLAUDE_BUILTINS_OFF, userContent } from "./session";
 
 /** Side-run ids this engine owns, so a router can tell them apart with no state. */
@@ -256,7 +257,10 @@ export class ClaudeSideRuns implements SideRunner {
       // The result's own text is the whole answer: prefer it over the deltas.
       const text = String((m as { result?: unknown }).result ?? "");
       if (text.trim()) run.text = text;
-      if ((m as { is_error?: boolean }).is_error) run.error = text.slice(0, 500) || "the side thread failed";
+      if ((m as { is_error?: boolean }).is_error) {
+        run.error = text.slice(0, 500) || "the side thread failed";
+        loginLost(text);
+      }
     }
   }
 

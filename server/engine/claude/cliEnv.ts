@@ -11,6 +11,8 @@ export interface CliEnvInput {
   configDir: string;
   /** Claude Code's own sign-in token, or null. */
   token: string | null;
+  /** The folder of Carl's normal claude.ai sign-in (auth.ts claudeLogin), used instead of the token; null: none. */
+  login?: string | null;
   /** agentKeyEnv(): every saved key under its documented variable name. */
   keys: Record<string, string>;
 }
@@ -20,7 +22,7 @@ export function claudeCliEnv(i: CliEnvInput): NodeJS.ProcessEnv {
   // A saved Anthropic API key would make Claude Code bill that key instead of
   // Carl's subscription sign-in (the API key takes precedence), so with a
   // sign-in present it stays out of the CLI's env (StartJob jobs still get it).
-  if (i.token) delete keys.ANTHROPIC_API_KEY;
+  if (i.token || i.login) delete keys.ANTHROPIC_API_KEY;
   // The box's test-browser launcher (server/testBrowsers.ts): `chromium` in its shells, and the browser of every
   // vault-chat checkout's own tools there.
   const browser = i.processEnv.VC_HEADLESS_BROWSER;
@@ -37,7 +39,12 @@ export function claudeCliEnv(i: CliEnvInput): NodeJS.ProcessEnv {
     // points it at an existing Claude Code login instead.
     CLAUDE_CONFIG_DIR: i.processEnv.VC_CLAUDE_CONFIG_DIR || i.configDir,
     // Carl's Claude subscription: for the CLI only (not in agentKeyEnv).
-    ...(i.token ? { CLAUDE_CODE_OAUTH_TOKEN: i.token } : {}),
+    // His normal sign-in goes first (the token would override it); its claude.ai connectors (his mail, Drive) stay off.
+    ...(i.login
+      ? { CLAUDE_SECURESTORAGE_CONFIG_DIR: i.login, ENABLE_CLAUDEAI_MCP_SERVERS: "false" }
+      : i.token
+        ? { CLAUDE_CODE_OAUTH_TOKEN: i.token }
+        : {}),
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
     // An MCP call that waits on Carl (AskUser) is not idle.
     CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: "0",

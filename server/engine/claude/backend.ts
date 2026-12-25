@@ -49,7 +49,7 @@ import type { UserRequest } from "../piFeed";
 import { appendEntries, newSessionFile } from "../../convlog/piSession";
 import { McpRuntime, type ProcessServices } from "../../mcp/runtime";
 import { CLAUDE_BUILTINS_OFF, askModels, ClaudeSession, type SessionSend } from "./session";
-import { authRefused, SIGN_IN_AGAIN } from "./auth";
+import { authRefused, loginChangedAt, loginLost, SIGN_IN_AGAIN } from "./auth";
 import { ruleOnToolUse, onCallStep, externalPath as rulePath } from "./filePolicy";
 import { ClaudeSideRuns } from "./side";
 import { memoryUpdate, writeClaudeMd, type MemoryMark } from "./memory";
@@ -427,7 +427,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
    */
   signedIn(): boolean {
     const env = this.o.env();
-    if (env.CLAUDE_CODE_OAUTH_TOKEN || env.ANTHROPIC_API_KEY) return true;
+    if (env.CLAUDE_CODE_OAUTH_TOKEN || env.ANTHROPIC_API_KEY || env.CLAUDE_SECURESTORAGE_CONFIG_DIR) return true;
     const dir = env.CLAUDE_CONFIG_DIR || this.o.paths.configDir;
     return existsSync(join(dir, ".credentials.json"));
   }
@@ -1358,7 +1358,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     const s = this.spare;
     if (!s || s.cwd !== cwd) return null;
     // Parked before Carl's keys changed: its environment has the old ones.
-    if (s.envAt < (this.o.keysChangedAt?.() ?? 0)) {
+    if (this.keysStale(s)) {
       this.spare = null;
       s.session.dropSpare();
       return null;
@@ -1544,6 +1544,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         }
         return;
       case "authRefused":
+        if (this.offLogin(threadId, live, e.error)) return;
         // Known now, not when the turn ends: the runtime would keep retrying it.
         this.auth = { ok: false, error: e.error };
         this.ev({ kind: "signInRefused", threadId, error: e.error });
@@ -1556,6 +1557,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         notePlanLimit({ rateLimitType: e.kindOfLimit, utilization: e.utilization, resetsAt: e.resetsAt, windows: e.windows });
         return;
       case "done": {
+        if (e.status === "failed" && this.offLogin(threadId, live, e.error)) return;
         // Every turn is a check of the sign-in: one the API refused says so (the
         // translator judges that, where the whole request is in view), and one
         // that finished says the token is good.
@@ -1576,6 +1578,14 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         return;
       }
     }
+  }
+
+  /** Carl's claude.ai sign-in stopped working in this turn: its session ends, and the engine resumes the turn on the token. */
+  private offLogin(threadId: string, live: Live, error: string | null): boolean {
+    if (!live.turnId || !loginLost(error, !this.keysStale(live))) return false;
+    live.session.close();
+    this.onClosed(threadId, null);
+    return true;
   }
 
   private onClosed(threadId: string, error: Error | null): void {
@@ -1717,16 +1727,16 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       this.closeLive(live.id);
     }
     const s = this.spare;
-    if (s && s.envAt < (this.o.keysChangedAt?.() ?? 0)) {
+    if (s && this.keysStale(s)) {
       this.spare = null;
       s.session.dropSpare();
       void this.warmSpare(s.cwd);
     }
   }
 
-  /** Its process read its environment before Carl's keys last changed. */
-  private keysStale(l: Live): boolean {
-    return l.envAt < (this.o.keysChangedAt?.() ?? 0);
+  /** Its process read its environment before Carl's keys last changed (or his Claude sign-in came or went). */
+  private keysStale(l: { envAt: number }): boolean {
+    return l.envAt < Math.max(this.o.keysChangedAt?.() ?? 0, loginChangedAt());
   }
 
   /** Nothing runs in it that closing would cut: no turn, nothing queued, no background work, no wakeup of its own. */

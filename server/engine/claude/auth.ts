@@ -10,6 +10,9 @@
 // Carl's chat stops asking: a 500 or a dropped connection must NOT read as a
 // refused sign-in, or a blip would sign him out.
 
+import { statSync } from "node:fs";
+import { join } from "node:path";
+
 /** What the chat says instead of the API's own words, once the token is refused. */
 export const SIGN_IN_AGAIN = "⚠️ Claude would not take this box's sign-in. Sign in with Claude again in Settings — nothing else was wrong with the turn.";
 
@@ -32,4 +35,48 @@ export function authRefused(text: unknown): boolean {
     /(please )?(run|try) ['`"]?claude (auth )?login/i.test(s) ||
     /credentials? (are|is) (invalid|expired)/i.test(s)
   );
+}
+
+// Carl's normal claude.ai sign-in, when he made one: `CLAUDE_CONFIG_DIR=<dir> claude auth login`, one folder for every
+// vault. Claude Code's own Claude in Chrome works only on that kind, never on a setup token. Only the file's time is
+// read here. One that stopped working is left alone until its file changes, and sessions run on the setup token.
+let loginDir = "";
+let login: string | null | undefined;
+let loginFile = 0;
+let lostFile = 0;
+let loginChanged = 0;
+
+/** The sign-in's folder, or null: none, or it stopped working. */
+export function claudeLogin(dir: string): string | null {
+  loginDir = dir;
+  try {
+    loginFile = statSync(join(dir, ".credentials.json")).mtimeMs;
+  } catch {
+    loginFile = 0;
+  }
+  const now = loginFile && loginFile !== lostFile ? dir : null;
+  if (login !== undefined && now !== login) loginChanged = Date.now();
+  login = now;
+  return now;
+}
+
+/** When sessions last moved to the sign-in or back to the token (0: not in this process). */
+export function loginChangedAt(): number {
+  if (loginDir) claudeLogin(loginDir);
+  return loginChanged;
+}
+
+/**
+ * Is this error the sign-in gone? Claude Code's own words for it (measured on 2.1.358), or any refusal in a session
+ * that runs on it (`onLogin`). Then sessions run on the token from here on.
+ */
+export function loginLost(text: unknown, onLogin = false): boolean {
+  if (!/OAuth session expired|Not logged in/i.test(String(text ?? "")) && !(login && onLogin && authRefused(text))) return false;
+  if (login) {
+    lostFile = loginFile;
+    login = null;
+    loginChanged = Date.now();
+    console.log("[claude] the claude.ai sign-in stopped working: sessions run on the setup token, without Claude in Chrome");
+  }
+  return true;
 }

@@ -28,6 +28,7 @@ import type { ModelChoice } from "./backend";
 import { McpRuntime } from "../mcp/runtime";
 import { RelayHost, relaysEnabled } from "./claude/relay";
 import { claudePaths, type ClaudePaths } from "./claude/paths";
+import { claudeLogin } from "./claude/auth";
 import { claudeCliEnv } from "./claude/cliEnv";
 import { findClaude, type ClaudeInstall } from "./claude/install";
 import { downloadHere, updateCli } from "./claude/cliUpdate";
@@ -329,6 +330,8 @@ export async function startEngine(b: EngineBoot): Promise<EngineHandle> {
   const vaults = (): VaultRef[] => b.vaults?.() ?? [mainRef];
   const stateOf = (v: VaultRef) => vaultState(b.stateDir, v);
 
+  /** Carl's normal claude.ai sign-in, one for every vault (claude/auth.ts claudeLogin). */
+  const loginDir = join(b.stateDir, "claude", "login");
   const backends: ClaudeCodeBackend[] = [];
 
   const make = (v: VaultRef): Engine => {
@@ -361,7 +364,7 @@ export async function startEngine(b: EngineBoot): Promise<EngineHandle> {
         home,
         stateDir: b.stateDir,
         secretsDir: b.secretsDir,
-        hideFiles: [b.tokenPath, b.localStoragePath, b.pushSubsPath],
+        hideFiles: [b.tokenPath, b.localStoragePath, b.pushSubsPath, loginDir],
         sessionsDir: st.claude.root,
         agentDir: st.claude.configDir,
         vault: v.path,
@@ -410,7 +413,7 @@ export async function startEngine(b: EngineBoot): Promise<EngineHandle> {
           // Only the CLI gets this (phase 6 adds the sign-in token here).
           // Read at each session start: the saved keys as they are now reach every
           // shell, worker and subagent of the session (claude/cliEnv.ts).
-          env: () => claudeCliEnv({ processEnv: process.env, configDir: st.claude.configDir, token: claudeCodeToken(), keys: agentKeyEnv() }),
+          env: () => claudeCliEnv({ processEnv: process.env, configDir: st.claude.configDir, token: claudeCodeToken(), login: claudeLogin(loginDir), keys: agentKeyEnv() }),
           // A session started before a key change is restarted once nothing runs in it, and told the names.
           keysChangedAt,
           keyNames: agentKeyEnvNames,

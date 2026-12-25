@@ -122,6 +122,9 @@ export type SessionOptions = {
  */
 const SPARES_WORKERS = { perTaskStopAffordance: true } as const;
 
+/** Claude Code's own Claude in Chrome (it stays off by itself on a setup token). Not for side runs. */
+const CHROME = { CLAUDE_CODE_ENABLE_CFC: "1" } as const;
+
 /**
  * Every Claude Code built-in is off by default, and vault-chat's own tools come
  * in as MCP (phase 4). Not only the obvious ones: Glob, Grep and WebFetch read
@@ -165,7 +168,7 @@ export class ClaudeSession {
       includePartialMessages: true,
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
-      env: this.o.env,
+      env: { ...this.o.env, ...CHROME },
       ...(this.o.allowedTools ? { allowedTools: this.o.allowedTools } : {}),
       disallowedTools: [...(this.o.disallowedTools ?? CLAUDE_BUILTINS_OFF)],
       settingSources: this.o.settingSources ?? [],
@@ -291,7 +294,7 @@ export class ClaudeSession {
       // Nothing asks; the only refusals left are the host's own hook (secrets).
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
-      env: this.o.env,
+      env: { ...this.o.env, ...CHROME },
       // Claude Code's own prompt, then vault-chat's layer on top of it.
       ...(this.o.instructions ? { systemPrompt: { type: "preset" as const, preset: "claude_code" as const, append: this.o.instructions } } : {}),
       // Attached, the CLI already runs its session: nothing here starts one.
