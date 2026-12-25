@@ -309,3 +309,56 @@ test("a call ended while it connects says nothing about the next one", async () 
   assert.equal(useStore.getState().voiceConnecting, false);
   await voice.endVoiceCall();
 });
+
+test("cancelled while it waits for a busy box, or reads the devices: no microphone, no call on the box, never live", async () => {
+  const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));
+  const until = async (f: () => boolean) => { for (let i = 0; i < 80 && !f(); i++) await tick(); assert.ok(f()); };
+  // BrainConversation.start is the only thing that opens the microphone.
+  starts = [];
+  BrainConversation.start = async (o) => {
+    starts.push(o);
+    o.onConnect?.();
+    return { setMicMuted() {}, endSession: async () => {} } as unknown as BrainConversation;
+  };
+  let up = false;
+  let asked = 0;
+  fake.setHandler("box_get_json", ({ url }) => {
+    if (new URL(url).pathname === "/api/v1/health") return { status: 200, body: JSON.stringify({ engine: { engines: { default: "claude", claude: { signedIn: true, version: "2.1.0" } } } }) };
+    asked++;
+    return { status: 200, body: JSON.stringify({ engine: "new", pipeline: up, error: null }) };
+  });
+  const idle = () => {
+    assert.equal(starts.length, 0, "no microphone");
+    assert.equal(posts.filter((p) => p.includes("/brain/call")).length, 0, "no call on the box");
+    assert.equal(voice.isVoiceSessionActive(), false);
+    const s = useStore.getState();
+    assert.deepEqual([s.voiceMode, s.voiceConnecting, s.voiceListening, s.voiceChatId, s.voiceError], [false, false, false, null, null]);
+  };
+  for (const place of ["main", "c-a"]) {
+    up = false;
+    asked = posts.length = 0;
+    useStore.setState({ voiceMode: false, voiceConnecting: false, voiceError: null });
+    voice.pressVoice(place, "test");
+    await until(() => asked >= 2);
+    assert.equal(useStore.getState().voiceConnecting, true, "waiting shows as connecting");
+    voice.pressVoice(place, "test");
+    up = true;
+    await tick(700); // past the wait's next look at the box
+    idle();
+  }
+  const had = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+  let list: ((d: unknown[]) => void) | null = null;
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { enumerateDevices: () => new Promise((r) => (list = r)) } });
+  try {
+    voice.pressVoice("main", "test");
+    await until(() => !!list);
+    await tick(320); // not a double press
+    voice.pressVoice("main", "test");
+    list!([]);
+    await tick(60);
+    idle();
+  } finally {
+    if (had) Object.defineProperty(navigator, "mediaDevices", had);
+    else delete (navigator as any).mediaDevices;
+  }
+});

@@ -157,6 +157,7 @@ export async function startVoiceCall(convId?: string): Promise<void> {
     const micId = await micPin.atStart(listed);
     const outId = canPickOutput() ? await outPin.atStart(listed) : (outPin.reset(), undefined);
     step("devicesMs");
+    if (cancelled()) return; // Ended while the devices were read: no microphone opens.
     const conv: BrainConversation = await BrainConversation.start({
       post,
       convId: chat,
