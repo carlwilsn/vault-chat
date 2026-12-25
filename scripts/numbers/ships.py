@@ -400,12 +400,11 @@ class Landings:
         self.cards = [(t, m[1]) for t, l in lines for m in [re.search(r"\[core\] built core \w+ \(main (\w+)\)", l)] if m]
         self.boxes = [(t, m[1]) for t, l in lines for m in [re.search(r"now running box build (\w+)", l)] if m]
         self.laptop = []
-        for p in builds:
-            for l in open(p, errors="replace") if os.path.exists(p) else ():
-                try:
-                    j = json.loads(l)
-                    if j.get("host") == "laptop" and (j.get("core") or {}).get("commit"): self.laptop.append((ts(j["at"]), j["core"]["commit"]))
-                except Exception: continue
+        for l in builds:  # the lines of host-builds.jsonl
+            try:
+                j = json.loads(l)
+                if j.get("host") == "laptop" and (j.get("core") or {}).get("commit"): self.laptop.append((ts(j["at"]), j["core"]["commit"]))
+            except Exception: continue
         self.laptop.sort()
 
     def has(self, sha, rev):

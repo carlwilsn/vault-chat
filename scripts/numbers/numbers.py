@@ -16,6 +16,7 @@
   split          the same [ask, ready] in parts that never overlap and always add up (ships.py). Its inference is
                  narrower than the blue share's: only this ship's work, and not while the gate already runs.
   tokens per ask median total tokens (in + out + cache read + cache write) per ask of Carl's: scoreboard.py (report 24).
+                 With its count and `log_span`, the time the turns log really covers (short: less than the window).
   limit hours    hours a turn was held by the usage limit: scoreboard.py's time_split_hours.limit.
   failed ships   ship results in the window that did not exit 0, and their share: scoreboard.py's ships.
 Ships accepted before landing was first followed (12-09) have no .landed and are not in the blue share.
@@ -26,6 +27,7 @@ from datetime import datetime
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(HERE)  # python3 -I leaves it out; last, or numbers.py would stand in for the standard module
 sys.dont_write_bytecode = True  # nothing written in the checkout it runs from
+import logs
 import ships as S
 
 HOME = "/home/carlwilsn"
@@ -111,14 +113,14 @@ def worktrees(repo):
         elif l.startswith("branch refs/heads/agent/") and at: out.setdefault(l[18:], set()).add(at)
     return out
 
-def scoreboard(lo, hi):
+def scoreboard(lo, hi, state=STATE, ships=SHIPS):
     since = datetime.fromtimestamp(lo + 86400).strftime("%Y-%m-%d"); until = datetime.fromtimestamp(hi + 86400).strftime("%Y-%m-%d")
     out = f"/tmp/vc-numbers-scoreboard-{os.getpid()}.json"
-    r = subprocess.run([sys.executable, "-I", f"{HERE}/scoreboard.py", "--since", since, "--until", until, "--json", out], capture_output=True, text=True, timeout=1800)
+    r = subprocess.run([sys.executable, "-I", f"{HERE}/scoreboard.py", "--since", since, "--until", until, "--json", out, "--state", state, "--ships", ships], capture_output=True, text=True, timeout=1800)
     if r.returncode != 0: return {"error": (r.stderr or r.stdout)[-400:]}
     s = json.load(open(out))["summary"]; os.remove(out)
     sh = s["ships"]
-    return {"asks": s["asks"], "tokens_per_ask_median": s["tokens_per_ask_total"]["median"], "limit_hours": s["time_split_hours"]["limit"], "window": s["window"],
+    return {"asks": s["asks"], "tokens_per_ask_median": s["tokens_per_ask_total"]["median"], "limit_hours": s["time_split_hours"]["limit"], "window": s["window"], "log_span": s["log_span"],
             "failed_ships": {"runs": sh["runs"], "failed": sh["failed"], "share_pct": round(100 * sh["failed"] / sh["runs"], 1) if sh["runs"] else None}}
 
 def main():
@@ -129,14 +131,14 @@ def main():
     # Other places to read (tests).
     ap.add_argument("--now", type=float, default=time.time())
     ap.add_argument("--ships", default=SHIPS); ap.add_argument("--projects", default=PROJECTS); ap.add_argument("--repo", default=REPO)
-    ap.add_argument("--journal"); ap.add_argument("--builds", default=f"{STATE}/logs/host-builds.jsonl"); ap.add_argument("--no-scoreboard", action="store_true")
+    ap.add_argument("--journal"); ap.add_argument("--builds", default=f"{STATE}/logs/host-builds.jsonl"); ap.add_argument("--state", default=STATE); ap.add_argument("--no-scoreboard", action="store_true")
     a = ap.parse_args()
     hi = a.now; lo = hi - a.days * 86400
-    sb = {} if a.no_scoreboard else scoreboard(lo, hi)
+    sb = {} if a.no_scoreboard else scoreboard(lo, hi, a.state, a.ships)
     book = S.Book(S.load(a.projects, lo - 3 * 86400), worktrees(a.repo))
     log = S.journal(lo - 3 * 86400, a.journal)
     accepted = readies(a.ships, lo - 30 * 86400, hi, "accepted")
-    landings = S.Landings(log, [f"{a.builds}.1", a.builds], a.repo)
+    landings = S.Landings(log, logs.lines(a.builds), a.repo)
     gates = S.gate_runs(log, [x["accepted"] for x in accepted.values()])
     out = {
         "at": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -149,6 +151,7 @@ def main():
         "asks": sb.get("asks"),
         "failed_ships": sb.get("failed_ships"),
         "window": sb.get("window"),
+        "log_span": sb.get("log_span"),
         **({"scoreboard_error": sb["error"]} if "error" in sb else {}),
     }
     try: previous = json.load(open(a.previous)) if a.previous else None
@@ -156,11 +159,14 @@ def main():
     out["stale"] = stale(out, previous)
     b, ba, f = out["blue"], out["blue_to_accepted"], out["failed_ships"] or {}
     c, top = b["coverage"], [f"{k} {v['share_pct']}%" for k, v in list((b.get("split") or {}).items())[:4]]
-    out["line"] = ((f"STALE SAMPLE ({out['stale']['why']}): " if out["stale"] else "")
+    sp = out["log_span"] or {}
+    over = f" (median of {out['asks']} asks, {sp['from'][5:16]} to {sp['to'][5:16]}, {sp['days']} days)" if sp else ""
+    short = f"SHORT LOG (tokens/ask and limit cover {sp['days']} days: the turns log begins inside the window): " if sp.get("short") else ""
+    out["line"] = (short + (f"STALE SAMPLE ({out['stale']['why']}): " if out["stale"] else "")
                    + f"{c['matched']}/{c['total']} landed ships tied to an ask; blue {b['total_pct']}% of ask->landed (median {b['median_pct']}%); "
                    f"median minutes: ready {b['median_ready_min']} (less his own part {b.get('median_less_carl_min')}), inference {b['median_inference_min']}, the rest {b['median_overhead_min']}; most time: {', '.join(top) or None}; "
                    f"to accepted {ba['total_pct']}% over {ba['ships']}/{ba['coverage']['total']} (median {ba['median_pct']}%); "
-                   f"tokens/ask {out['tokens_per_ask_median']}; limit {out['limit_hours']} h; failed ships {f.get('failed')}/{f.get('runs')}")
+                   f"tokens/ask {out['tokens_per_ask_median']}{over}; limit {out['limit_hours']} h; failed ships {f.get('failed')}/{f.get('runs')}")
     if a.json:
         with open(a.json, "w") as h: json.dump(out, h, indent=1)
     print(out["line"])

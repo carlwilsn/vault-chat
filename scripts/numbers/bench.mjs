@@ -122,7 +122,7 @@ try {
   const vault = join(tree, "vc/vaults", MAIN);
   const file = (rel) => { try { return readFileSync(join(vault, rel), "utf8"); } catch { return null; } };
   const turnsFile = join(state, "logs/turns.jsonl");
-  const turnsOf = (conv) => (existsSync(turnsFile) ? readFileSync(turnsFile, "utf8").split("\n") : []).flatMap((l) => { try { const r = JSON.parse(l); return r.ev === "turn" && conv.startsWith(r.conv) ? [r] : []; } catch { return []; } });
+  const turnsOf = (conv) => [`${turnsFile}.1`, turnsFile].flatMap((f) => (existsSync(f) ? readFileSync(f, "utf8").split("\n") : [])).flatMap((l) => { try { const r = JSON.parse(l); return r.ev === "turn" && conv.startsWith(r.conv) ? [r] : []; } catch { return []; } });
   const toolInputsOf = (from, to) => {
     const out = {};
     const root = join(state, "claude/config/projects");

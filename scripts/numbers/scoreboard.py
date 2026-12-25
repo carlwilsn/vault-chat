@@ -4,7 +4,7 @@
 Run:  python3 -I scoreboard.py [--since 2026-11-15] [--until 2026-11-22] [--json out.json]
 
 Sources (all read-only):
-  <state>/logs/turns.jsonl            ev=turn: one record per agent turn of a vault-chat chat
+  <state>/logs/turns.jsonl (.1, .2 …) ev=turn, over the rotated files too (logs.py): one record per agent turn of a vault-chat chat
                                       (main loop only; subagents are filtered out by translate.ts:250)
                                       fields used: at, start, end, ms, mode, via, conv, session, tools[{name,ms}],
                                       status, outcome, error, tokens{in,out,cacheRead,cacheWrite}
@@ -14,6 +14,9 @@ Sources (all read-only):
   <state>/work/work.jsonl             ask id -> origin conv, for the box's work-* sessions (via=ledger)
   ~/agent-work/vault-chat/ship-results/*.result + .log
                                       ship runs: start = .log birth time, end = .result mtime, exit=0 accepted.
+
+  log_span in the summary says what the turns log really holds of the window; short: it begins after the window does,
+  so every number per ask is over fewer days than asked for.
 
 Definitions:
   ASK      a turn with mode=user and via in {laptop, voice, phone} (Carl's own words), or mode=side via=inline
@@ -35,6 +38,10 @@ Definitions:
 import argparse, bisect, collections, glob, json, os, statistics, sys
 from datetime import datetime, timezone
 
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))  # python3 -I leaves it out; last, beside numbers.py
+sys.dont_write_bytecode = True
+import logs
+
 STATE = "/home/carlwilsn/.local/state/vault-chat-server"
 SHIPS = "/home/carlwilsn/agent-work/vault-chat/ship-results"
 ASK_VIA = {"laptop", "voice", "phone"}
@@ -54,13 +61,18 @@ def main():
     ap.add_argument("--since", default="2026-11-15")
     ap.add_argument("--until", default="2026-11-23")
     ap.add_argument("--json")
+    ap.add_argument("--state", default=STATE); ap.add_argument("--ships", default=SHIPS)  # tests
     a = ap.parse_args()
+    globals().update(STATE=a.state, SHIPS=a.ships)
     lo, hi = ts(a.since + "T00:00:00-06:00"), ts(a.until + "T00:00:00-06:00")
 
     turns = []
-    for line in open(f"{STATE}/logs/turns.jsonl"):
+    log_from = log_to = None
+    for line in logs.lines(f"{STATE}/logs/turns.jsonl"):
         try: r = json.loads(line)
         except Exception: continue
+        if r.get("at"):
+            log_from = min(log_from or ts(r["at"]), ts(r["at"])); log_to = max(log_to or 0, ts(r["at"]))
         if r.get("ev") != "turn": continue
         s, e = ts(r.get("start")), ts(r.get("end"))
         if s is None or e is None: continue
@@ -229,7 +241,11 @@ def main():
             continue
         if lo <= end < hi: ships.append({"name": os.path.basename(f)[:-7], "start": start, "end": end, "ok": ok})
 
-    out = summarize(rows, overhead, overhead_n, ships, sub_files, a)
+    # What the log holds of the window.
+    start, end = max(lo, log_from or hi), min(hi, log_to or lo)
+    day = lambda t: datetime.fromtimestamp(t).astimezone().isoformat(timespec="minutes")
+    span = {"from": day(start), "to": day(end), "days": round(max(0, end - start) / 86400, 1), "short": log_from is None or log_from > lo}
+    out = summarize(rows, overhead, overhead_n, ships, sub_files, a, span)
     if a.json:
         json.dump({"asks": rows, "summary": out}, open(a.json, "w"), indent=1, default=str)
 
@@ -249,7 +265,7 @@ def per_day(rows):
                 "working_h": round(sum(x["working_s"] for x in v) / 3600, 1), "limit_h": round(sum(x["limit_s"] for x in v) / 3600, 1),
                 "idle_h": round(sum(x["idle_s"] for x in v) / 3600, 1)} for k, v in sorted(d.items())}
 
-def summarize(rows, overhead, overhead_n, ships, sub_files, a):
+def summarize(rows, overhead, overhead_n, ships, sub_files, a, span):
     n = len(rows)
     T = [r["tokens_total"] for r in rows]; F = [r["tokens_fresh"] for r in rows]
     S = [r["span_s"] for r in rows]
@@ -259,7 +275,7 @@ def summarize(rows, overhead, overhead_n, ships, sub_files, a):
     ov_total = sum(overhead.values())
     fs = [s for s in ships if not s["ok"]]
     out = {
-        "window": f"{a.since} .. {a.until} (CST)",
+        "window": f"{a.since} .. {a.until} (CST)", "log_span": span,
         "asks": n, "single_turn_asks": len(one), "multi_turn_or_worker_asks": len(work_asks), "subagent_files": sub_files,
         "tokens_per_ask_total": {"median": statistics.median(T) if T else 0, "mean": (sum(T) / n) if n else 0, "p90": pct(T, 90), "sum": sum(T)},
         "tokens_per_ask_fresh": {"median": statistics.median(F) if F else 0, "mean": (sum(F) / n) if n else 0, "p90": pct(F, 90)},
