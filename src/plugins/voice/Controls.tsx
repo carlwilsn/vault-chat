@@ -399,6 +399,10 @@ export function VoiceMicGroup() {
   const voiceSignIn = useVoiceSignInAsked();
   const vaultPath = useStore((s) => s.vaultPath);
   const at = useVoiceAt(TITLE_BAR);
+  // Voice failed (a call, or dictation): as InlineVoiceWaves shows it, until the next start or a successful connect. Only
+  // with no call on: a live mic never looks dead.
+  const error = useStore((s) => s.voiceError);
+  const failed = !!error && !voiceMode;
   const voiceTextPanelOpen = useStore((s) => s.voiceTextPanelOpen);
   const setVoiceTextPanelOpen = useStore((s) => s.setVoiceTextPanelOpen);
   // Right after the click that turns voice on the cursor sits on the mic, so
@@ -433,9 +437,10 @@ export function VoiceMicGroup() {
           at.shown ? "text-titlebar-foreground" : "text-titlebar-muted"
         }`}
         {...placeData(at)}
-        title={placeTip(at, voiceMode, `Voice off — ${shortcutHint("voice.toggle")} to turn on`)}
+        data-error={failed ? "1" : undefined}
+        title={failed ? `Voice failed: ${error}` : placeTip(at, voiceMode, `Voice off — ${shortcutHint("voice.toggle")} to turn on`)}
       >
-        <PlaceBars at={at} colorClass="bg-current" />
+        {failed ? <FlatBars colorClass="bg-destructive" /> : <PlaceBars at={at} colorClass="bg-current" />}
       </button>
       <ConnectingStatus on={at.connecting} />
       {voiceMode && (

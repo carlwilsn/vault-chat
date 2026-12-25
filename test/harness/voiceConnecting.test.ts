@@ -210,7 +210,41 @@ test("title bar call: its bars are dots, live, then the glyph again however it e
   await connect();
   refuse(new Error("no answer"));
   await waitFor("the failure", () => !!useStore.getState().voiceError);
-  await waitFor("the glyph after the failure", () => isRest(p.scales("bar")));
+  const red = () => p.el("bar").getAttribute("data-error") === "1" && !!p.el("bar").querySelector(".bg-destructive");
+  await waitFor("the failure, red on the title bar's button", red);
+  assert.match(p.el("bar").getAttribute("title"), /^Voice failed: .*no answer/);
+  // The next start clears it; a cancel is not a failure.
+  await connect();
+  assert.equal(red(), false);
+  await voice.endVoiceCall();
+  refuse(new Error("late"));
+  await waitFor("the glyph after a cancel", () => isRest(p.scales("bar")));
+  assert.equal(red(), false);
+  // Dictation's failure, with no call.
+  useStore.setState({ voiceError: "no microphone" });
+  await waitFor("red without a call", red);
+  // The same failure during a call: the call's own state is what shows, connecting, live and muted.
+  await connect();
+  const inline = () => p.host.querySelector('p [data-el="voice-waves"]');
+  const shows = async (state: string) => {
+    useStore.setState({ voiceError: "no microphone" });
+    await tick(60);
+    assert.equal(p.state("bar"), state);
+    assert.equal(red(), false);
+    assert.equal(inline().getAttribute("data-error"), null);
+    assert.equal(inline().querySelector('[data-el="voice-bars"]').getAttribute("data-state"), state);
+  };
+  await shows("dots");
+  release();
+  await waitFor("live with it", () => voice.isVoiceSessionActive() && p.state("bar") === "live");
+  await shows("live");
+  await offerMute(true);
+  await shows("still");
+  assert.equal(p.el("bar").getAttribute("data-muted"), "1");
+  await voice.endVoiceCall();
+  await waitFor("red once the call is over", () => red() && inline()?.getAttribute("data-error") === "1");
+  useStore.setState({ voiceError: null });
+  await waitFor("the glyph again", () => !red() && isRest(p.scales("bar")));
   assert.deepEqual(p.errors, []);
   p.root.unmount();
 });
