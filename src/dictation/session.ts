@@ -3,7 +3,7 @@
 // never during a voice call: the call has the mic.
 import { useStore } from "../store";
 import { Hearing } from "./hearing";
-import { placeWithCursor, type Place, type Target } from "./target";
+import { correction, placeWithCursor, turnOnly, type Place, type Target } from "./target";
 
 export type DictationState = {
   on: boolean;
@@ -72,6 +72,8 @@ class Session {
   /** Sentences heard and not in the text yet, oldest first, and the one being said. */
   private heard: string[] = [];
   private saying = "";
+  /** The last of `heard` is only the start of a correction ("No, wait."): it is cleaned with what comes next. */
+  private turning = false;
   private cleaning: Promise<void> = Promise.resolve();
   private quiet: ReturnType<typeof setTimeout> | undefined;
   private ended: Promise<void> | null = null;
@@ -104,6 +106,7 @@ class Session {
         dropped: () => {
           this.heard = [];
           this.saying = "";
+          this.turning = false;
         },
       });
       this.draw();
@@ -128,15 +131,22 @@ class Session {
   }
 
   private take(sentence: string): void {
+    if (this.turning) sentence = `${this.heard.pop()} ${sentence}`;
     this.heard.push(sentence);
     this.draw();
+    this.turning = !this.stopped && turnOnly(sentence);
+    if (!this.turning) this.clean(sentence);
+  }
+
+  private clean(sentence: string): void {
     this.cleaning = this.cleaning.then(() => this.settle(sentence));
   }
 
   private async settle(sentence: string): Promise<void> {
     const t = this.target;
     if (this.dead || !t || this.heard[0] !== sentence) return;
-    const prev = t.last();
+    // A sentence he has edited is sent as it was dictated: what he typed stays here.
+    const prev = t.last() ?? t.edited();
     const before = prev && prev.length <= BEFORE_MAX ? prev : "";
     // Not cleaned (slow, refused, no key): the words as heard.
     const text = await clean(before, sentence).catch(() => null);
@@ -145,9 +155,14 @@ class Session {
     const rest = before && text !== null ? after(text, before) : text;
     if (text === null) t.put(sentence);
     else if (rest !== null) rest && t.put(rest);
-    // The correction reaches into the sentence before, unless he has edited that one meanwhile.
+    // The correction reaches into the sentence before, unless he has edited that one.
     else if (t.last() === before) t.replaceLast(text);
-    else t.put(sentence);
+    else {
+      // He has edited it: only the words the correction replaces change, when they still stand there as dictated.
+      const c = t.edited() === before ? correction(before, text) : null;
+      if (c && t.fixEdited(c.was, c.now)) c.rest && t.put(c.rest);
+      else t.put(sentence);
+    }
     this.draw();
   }
 
@@ -160,6 +175,8 @@ class Session {
     return (this.ended = (async () => {
       await this.hearing.finish();
       this.keepSaying();
+      if (this.turning) this.clean(this.heard[this.heard.length - 1]!);
+      this.turning = false;
       await this.cleaning;
       this.end();
     })());

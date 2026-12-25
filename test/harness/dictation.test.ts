@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { Chord, type ChordKey } from "../../src/dictation/chord.ts";
 import { change, readBack } from "../../src/dictation/composerText.ts";
 import { spaced } from "../../src/dictation/target.ts";
-import { registerPlace } from "../../src/dictation/target.ts";
+import { correction, onlyPlace, registerPlace, turnOnly } from "../../src/dictation/target.ts";
 
 (globalThis as { localStorage?: unknown }).localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
 const { after, dictationBlocked } = await import("../../src/dictation/session.ts");
@@ -92,7 +92,7 @@ test("spaces between the words and what is there; what a cleaning adds after the
 });
 
 test("a voice call has the mic: dictation does not start during one, or while one connects", () => {
-  const off = registerPlace(() => ({ kind: "composer", where: null, open: () => ({ grey() {}, put() {}, last: () => null, replaceLast() {}, close() {} }) }));
+  const off = registerPlace(() => ({ kind: "composer", where: null, open: () => ({ grey() {}, put() {}, last: () => null, replaceLast() {}, edited: () => null, fixEdited: () => false, close() {} }) }));
   try {
     assert.equal(dictationBlocked(), null);
     for (const s of [{ voiceMode: true }, { voiceMode: false, voiceConnecting: true }]) {
@@ -103,4 +103,17 @@ test("a voice call has the mic: dictation does not start during one, or while on
     useStore.setState({ voiceMode: false, voiceConnecting: false });
     off();
   }
+});
+
+test("a correction of a sentence he edited: the replaced words alone, and only where they still stand once", () => {
+  assert.deepEqual(correction("We test it on Friday.", "We test it on Thursday."), { was: "Friday", now: "Thursday", rest: "" });
+  assert.deepEqual(correction("We test it on Friday.", "We test it on Thursday. And then send it."), { was: "Friday", now: "Thursday", rest: "And then send it." });
+  assert.deepEqual(correction("Send 200 copies to Maya.", "Send 300 copies to Maya. Thanks."), { was: "200", now: "300", rest: "Thanks." });
+  assert.equal(correction("We test it.", "We test it. And more."), null);
+  assert.equal(onlyPlace("We test it on Friday (or so)", "Friday"), 14);
+  assert.equal(onlyPlace("We test it on Monday", "Friday"), -1);
+  assert.equal(onlyPlace("Friday or Friday", "Friday"), -1);
+  assert.equal(onlyPlace("Fridays", "Friday"), -1);
+  for (const t of ["No, wait.", "No.", "Uh, sorry,", "I mean", "Scratch that."]) assert.ok(turnOnly(t), t);
+  for (const t of ["No, Thursday.", "Um.", "Wait for me.", "Now"]) assert.ok(!turnOnly(t), t);
 });

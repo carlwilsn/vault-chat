@@ -3,8 +3,9 @@
 import { StateEffect, StateField, Transaction, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { isolateHistory } from "@codemirror/commands";
-import { registerPlace, spaced, type Heard, type Target } from "./target";
+import { onlyPlace, registerPlace, spaced, type Heard, type Target } from "./target";
 
+/** `last`: where the last sentence is, and what was put there (he may have edited it since). */
 type Spot = { pos: number; grey: string; last: { from: number; to: number; text: string } | null };
 const setSpot = StateEffect.define<Spot | null>();
 
@@ -37,8 +38,7 @@ const spotField = StateField.define<Spot | null>({
     if (!s || !tr.docChanged) return s;
     const l = s.last;
     let last = l && { ...l, from: tr.changes.mapPos(l.from, 1), to: tr.changes.mapPos(l.to, -1) };
-    // Edited since (by hand, or undone): it is his now.
-    if (last && (last.to <= last.from || tr.newDoc.sliceString(last.from, last.to) !== last.text)) last = null;
+    if (last && last.to <= last.from) last = null; // undone, or deleted
     return { ...s, pos: tr.changes.mapPos(s.pos, -1), last };
   },
   provide: (f) =>
@@ -69,6 +69,7 @@ function noteTarget(view: EditorView, file: string | null, gone: Gone, on: Heard
     const next = left.doc;
     void import("./closedNote").then((m) => m.saveClosed(file, doc, next));
   };
+  const now = (s: Spot | null) => (s?.last ? view.state.doc.sliceString(s.last.from, s.last.to) : null);
   const write = (from: number, to: number, insert: string, said: string) => {
     const changes = view.state.changes({ from, to, insert });
     const at = from + insert.indexOf(said);
@@ -102,11 +103,23 @@ function noteTarget(view: EditorView, file: string | null, gone: Gone, on: Heard
     },
     last() {
       const s = spot();
-      return s?.last && s.last.to === s.pos ? s.last.text : null;
+      return s?.last && s.last.to === s.pos && now(s) === s.last.text ? s.last.text : null;
     },
     replaceLast(text) {
       const s = spot();
       if (s?.last) write(s.last.from, s.last.to, text, text);
+    },
+    edited() {
+      const s = spot();
+      return s?.last && now(s) !== s.last.text ? s.last.text : null;
+    },
+    fixEdited(was, to) {
+      const s = spot();
+      const at = s?.last && onlyPlace(s.last.text, was) >= 0 ? onlyPlace(now(s)!, was) : -1;
+      if (at < 0) return false;
+      const from = s!.last!.from + at;
+      view.dispatch({ changes: { from, to: from + was.length, insert: to }, annotations: [isolateHistory.of("full"), Transaction.userEvent.of("input.dictate")] });
+      return true;
     },
     close() {
       gone.fn = null;

@@ -4,9 +4,10 @@
 import { useEffect, useMemo, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { create } from "zustand";
-import { registerPlace, spaced, type Heard, type Target } from "./target";
+import { onlyPlace, registerPlace, spaced, type Heard, type Target } from "./target";
 
-type Last = { from: number; text: string };
+/** Where the last sentence is in the draft, and what was put there (he may have edited it since). */
+type Last = { from: number; to: number; text: string };
 export type Spot = { at: number; grey: string; last: Last | null };
 
 /** The one replaced span between two texts; `caret`: where the cursor is after it (which of two equal letters is new). */
@@ -30,6 +31,15 @@ export function readBack(draft: string, s: Spot, value: string, caret: number): 
   if (c.from >= end) return { draft: draft.slice(0, s.at) + value.slice(end), at: s.at, dropped: false };
   const head = shown.slice(0, Math.min(c.from, s.at));
   return { draft: head + c.insert + shown.slice(Math.max(c.to, end)), at: head.length, dropped: true };
+}
+
+/** `l` after the change `c` of the draft; null when nothing of it is left. */
+function moved(l: Last | null, c: { from: number; to: number; insert: string }): Last | null {
+  if (!l) return null;
+  const by = c.insert.length - (c.to - c.from);
+  const from = l.from < c.from ? l.from : l.from >= c.to ? l.from + by : c.from + c.insert.length;
+  const to = l.to <= c.from ? l.to : l.to >= c.to ? l.to + by : c.from;
+  return to > from ? { ...l, from, to } : null;
 }
 
 type DraftStore = { getState(): { input: string }; subscribe(fn: (s: { input: string }, prev: { input: string }) => void): () => void };
@@ -84,11 +94,37 @@ export function useDictatedText(chatId: string | null, draft: DraftStore, setInp
         const after = d.slice(0, s.at) + said + d.slice(s.at);
         steps.push({ before: d, after, at: s.at });
         paint(s.at, s.at + s.grey.length, said.length, () => {
-          set({ at: from + text.length, grey: "", last: { from, text } });
+          set({ at: from + text.length, grey: "", last: { from, to: from + text.length, text } });
           write(after);
         });
       },
-      last: () => get()?.last?.text ?? null,
+      last() {
+        const s = get();
+        return s?.last && s.last.to === s.at && draft.getState().input.slice(s.last.from, s.last.to) === s.last.text ? s.last.text : null;
+      },
+      edited() {
+        const l = get()?.last;
+        return l && draft.getState().input.slice(l.from, l.to) !== l.text ? l.text : null;
+      },
+      fixEdited(was, now) {
+        const s = get();
+        const l = s?.last;
+        const d = draft.getState().input;
+        const at = l && onlyPlace(l.text, was) >= 0 ? onlyPlace(d.slice(l.from, l.to), was) : -1;
+        if (!s || !l || at < 0) return false;
+        const from = l.from + at;
+        const c = { from, to: from + was.length, insert: now };
+        const after = d.slice(0, c.from) + now + d.slice(c.to);
+        const place = s.at >= c.to ? s.at + now.length - was.length : s.at;
+        steps.push({ before: d, after, at: s.at });
+        // What the box shows has the grey words before this place when he moved on from it.
+        const shift = c.from >= s.at ? s.grey.length : 0;
+        paint(c.from + shift, c.to + shift, now.length, () => {
+          set({ ...s, at: place, last: moved(l, c) });
+          write(after);
+        });
+        return true;
+      },
       replaceLast(text) {
         const s = get();
         if (!s?.last) return;
@@ -97,7 +133,7 @@ export function useDictatedText(chatId: string | null, draft: DraftStore, setInp
         const after = d.slice(0, from) + text + d.slice(s.at);
         steps.push({ before: d, after, at: s.at });
         paint(from, s.at + s.grey.length, text.length, () => {
-          set({ at: from + text.length, grey: "", last: { from, text } });
+          set({ at: from + text.length, grey: "", last: { from, to: from + text.length, text } });
           write(after);
         });
       },
@@ -129,8 +165,7 @@ export function useDictatedText(chatId: string | null, draft: DraftStore, setInp
         if (!s) return write(value);
         const d = draft.getState().input;
         const r = readBack(d, s, value, box.current?.selectionStart ?? value.length);
-        const l = s.last;
-        set({ at: r.at, grey: r.dropped ? "" : s.grey, last: l && r.draft.slice(r.at - l.text.length, r.at) === l.text ? { from: r.at - l.text.length, text: l.text } : null });
+        set({ at: r.at, grey: r.dropped ? "" : s.grey, last: moved(s.last, change(d, r.draft, r.dropped ? r.at : box.current?.selectionStart)) });
         if (r.dropped) on?.dropped();
         write(r.draft);
       },
