@@ -40,11 +40,14 @@ G.__TAURI_INTERNALS__.metadata = { currentWindow: { label: "main" }, currentWebv
 /** The shell's views: id → the address each was made with (an existing one is only placed, as in web_embed.rs). */
 const shell = new Map<string, { url: string; visible: boolean }>();
 let failCloses = 0;
+/** The views the shell still had when it failed a close. */
+let atFailedClose: string[] | null = null;
 tauri.setHandler("web_embed_open", ({ id, url, visible }) => void (shell.has(id) ? (shell.get(id)!.visible = visible) : shell.set(id, { url, visible })));
 tauri.setHandler("web_embed_place", ({ id, visible }) => void (shell.has(id) && (shell.get(id)!.visible = visible)));
 tauri.setHandler("web_embed_close", ({ id }) => {
   if (failCloses > 0) {
     failCloses--;
+    atFailedClose = [...shell.keys()];
     throw "the app's main thread dropped the request";
   }
   if (id) shell.delete(id);
@@ -75,6 +78,9 @@ const tiles = await import("../../src/tiles.ts");
 const { TileArea } = await import("../../src/TileArea.tsx");
 const { _appReconciler } = await import("../../src/pluginSupervisorApp.ts");
 const { ready } = await import("../../src/webView.ts");
+// The first file drawn loads the editor (src/plugins/viewer/builtins.tsx, lazily). Here that ends in an error (its
+// workers are Vite's), after holding the process for up to 20 s on a loaded box: now, not inside a later test's wait.
+await import("../../src/MonacoEditor.tsx").catch(() => {});
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(what: string, fn: () => boolean, ms = 4000): Promise<void> {
   const end = Date.now() + ms;
@@ -142,11 +148,12 @@ test("a tile closed while its page is covered, or before it was ever placed: no 
 
 test("a close the shell fails is tried again", async () => {
   clearTiles();
-  await openPage("https://example.com/d");
+  const id = await openPage("https://example.com/d");
   failCloses = 1;
   clearTiles();
-  await tick(700);
-  assert.equal(shell.size, 1, "the first close failed");
+  // The next try comes with the sweep, up to a second later: seen as it fails, not at a time that may be after it.
+  await waitFor("the first close failed", () => atFailedClose !== null);
+  assert.deepEqual(atFailedClose, [id], "the view outlived the failed close");
   await waitFor("closed by the next try", () => shell.size === 0);
 });
 
