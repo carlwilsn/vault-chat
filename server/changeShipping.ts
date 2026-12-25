@@ -207,8 +207,11 @@ export async function followAcceptedRelease(repo: string, adapters: {
     if ((await git(repo, ["symbolic-ref", "--short", "HEAD"])).trim() !== base || (await git(repo, ["status", "--porcelain"])).trim()) throw new Error("Release follow blocked: main must be checked out and clean");
     if (adapters.fetch || (await runGit(repo, ["cat-file", "-e", `${release.revision}^{commit}`])).code !== 0) await (adapters.fetch ?? fetchPublicTag)(repo, repository, release);
     const isAncestor = async (a: string, b: string) => (await runGit(repo, ["merge-base", "--is-ancestor", a, b])).code === 0;
-    const included: AcceptedChange[] = [];
-    for (const c of changes) if (await isAncestor(c.source.head, release.revision)) included.push(c);
+    // One walk of the release's history for every change: a git process per change was hundreds each cycle, all under
+    // the repo and journal locks. (A walk that fails holds nothing, as merge-base on a missing commit did.)
+    const walk = await runGit(repo, ["rev-list", release.revision]);
+    const inRelease = new Set(walk.code === 0 ? walk.stdout.split("\n") : []);
+    const included = changes.filter(c => inRelease.has(c.source.head));
     // An older release not containing any service acceptance is not a deploy of this submission.
     const approved = included.at(-1);
     if (!approved) {
@@ -244,7 +247,7 @@ export async function followAcceptedRelease(repo: string, adapters: {
     // The verified child identifies the binary; main remains the frozen source.
     // A later accepted source can already be ahead of this release's parent.
     let changed = false;
-    for (const c of j.changes) if (c.acceptedAt && !c.release && await isAncestor(c.source.head, release.revision)) { c.release = release; changed = true; }
+    for (const c of j.changes) if (c.acceptedAt && !c.release && inRelease.has(c.source.head)) { c.release = release; changed = true; }
     if (changed) save(path, j);
     return true;
   });
