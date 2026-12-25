@@ -370,7 +370,8 @@ function over(at, dragging) {
   var dd = st.btn && st.btn.dnd;
   if (dd) {
     if (dd.over !== now) { if (dd.over) dnd(dd.over, "dragleave", at); dnd(now, "dragenter", at); dd.over = now; }
-    dnd(dd.src, "drag", at); dd.ok = !dnd(now, "dragover", at);
+    // (Over a frame it is the frame's page that would take the drop, not this one.)
+    dnd(dd.src, "drag", at); dd.ok = !dnd(now, "dragover", at) && now.tagName !== "IFRAME";
     if (dragging) cursorTo(at);
     return;
   }
@@ -942,7 +943,9 @@ const ROUTE_JS = String.raw`function R(D, up) {
     if (grip && !grip.isConnected) grip = null;
     if (dot > 0) return go(at(o.ref.slice(0, dot)), o, { ref: o.ref.slice(dot + 1) });
     if (o.ref && /^(routine|scroll|keys|key)$/.test(o.op)) { var s = st(), fe = s.byRef && s.byRef.get(o.ref); if (fe && fe.tagName === "IFRAME") return go(fe, o, { ref: undefined }); }
-    // A press that began in a frame stays that frame's until the button is up, wherever the pointer goes.
+    // A press that began on this page (st.btn) stays its own until the button is up, over a frame too, as a real mouse's.
+    if (st().btn && /^(over|drag|up|where)$/.test(o.op) && typeof o.x === "number") return own(o);
+    // One that began in a frame stays that frame's, wherever the pointer goes.
     if (grip && /^(over|drag|up)$/.test(o.op) && typeof o.x === "number") {
       var g = grip; b = box(g);
       if (o.op === "up") grip = null;

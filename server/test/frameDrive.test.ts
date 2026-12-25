@@ -19,6 +19,17 @@ const GAME = `<!doctype html><html><head>${CSP}${PAGE_SNAP_BRIDGE}${PAGE_DRIVE_B
 var target=150;function draw(){if(down.ArrowRight)x+=2;if(down.ArrowLeft)x-=2;g.fillStyle="#fff";g.fillRect(0,0,200,100);g.fillStyle="#f00";g.fillRect(target,0,4,100);g.fillStyle="#00f";g.fillRect(x,50,4,4);log.textContent=L.join(" ");requestAnimationFrame(draw)}draw();
 window.vcReadings={x:function(){return x},aim:function(t){target=t}};</script></body></html>`;
 const ENTRY = `import {appHandle,takeAppSeen} from "./src/appDrive";import {captureWindow} from "./src/screenCapture";import {lookAt} from "./src/pageSnap";window.lookAt=lookAt;window.cap=()=>captureWindow("window");window.ask=op=>appHandle.drive(op);window.look=async()=>{await appHandle.read();return takeAppSeen()};window.up=true;`;
+// Two tiles, a page of ours in the right one and another site's in the left, and a divider between them (4 px at 400) as
+// pages write them: followed on the window, or by capture. What is dragged onto a drop zone goes with the browser's own.
+const LIST = `<!doctype html><body style="margin:0">${PAGE_DRIVE_BRIDGE}<div id="k" style="width:40px;height:40px;background:#00f"></div><div id="m" draggable="true" style="position:absolute;left:100px;top:0;width:40px;height:40px">Mine</div><div id="z" style="position:absolute;top:200px;width:200px;height:100px">zone</div><p id="log" style="position:absolute;top:320px"></p>
+<script>var L=[],on=0;k.onpointerdown=function(){on=1};onpointermove=function(e){if(on)L.push(e.clientX)};onpointerup=function(e){if(on)log.textContent="knob "+L[0]+".."+L[L.length-1]+" up "+e.clientX;on=0};z.ondragover=function(e){e.preventDefault()};z.ondrop=function(){log.textContent="dropped inside"}</script></body>`;
+const SPLIT = `<!doctype html><body style="margin:0"><iframe id="far" sandbox="allow-scripts" style="position:absolute;left:0;top:0;width:400px;height:440px;border:0" srcdoc="<p>Not ours</p>"></iframe>
+<iframe id="near" sandbox="allow-scripts" style="position:absolute;left:404px;top:0;width:496px;height:440px;border:0" srcdoc="${attr(LIST)}"></iframe><div id="bar" style="position:absolute;left:400px;top:0;width:4px;height:440px;background:#888"></div>
+<div id="card" draggable="true" style="position:absolute;left:600px;top:450px;width:80px;height:40px">Card</div><div id="zone" style="position:absolute;left:300px;top:450px;width:200px;height:100px">Zone</div>
+<script>var seen=[],drops=[],how="window",drag=0;function put(x){bar.style.left=x+"px";far.style.width=x+"px";near.style.left=x+4+"px";near.style.width=896-x+"px"}
+bar.onpointerdown=function(e){drag=1;seen=[];if(how==="capture")bar.setPointerCapture(e.pointerId)};function mv(e){if(drag){seen.push(e.clientX);put(e.clientX-2)}}function lift(e){if(drag)seen.push("up "+e.clientX);drag=0}
+onpointermove=function(e){if(how==="window")mv(e)};onpointerup=function(e){if(how==="window")lift(e)};bar.onpointermove=function(e){if(how==="capture")mv(e)};bar.onpointerup=function(e){if(how==="capture")lift(e)};
+zone.ondragover=function(e){e.preventDefault()};ondrop=function(e){drops.push(e.target.id)};card.ondragend=function(){drops.push("end")}</script><script src="/app.js"></script></body>`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe.skipIf(!findBrowser())("the agent's steps inside frames", () => {
@@ -41,8 +52,8 @@ describe.skipIf(!findBrowser())("the agent's steps inside frames", () => {
   };
   const look = async (): Promise<{ text: string; elements: string[]; routine?: any }> => ev("look()");
   const refOf = async (what: RegExp) => (await look()).elements.find((e) => what.test(e))!.split(" ")[0]!;
-  const open = async () => {
-    await page.call("Page.navigate", { url: at });
+  const open = async (path = "") => {
+    await page.call("Page.navigate", { url: at + path });
     for (let i = 0; i < 100 && !(await ev("window.up===true").catch(() => false)); i++) await sleep(100);
     await click(50, 15);
   };
@@ -53,7 +64,7 @@ describe.skipIf(!findBrowser())("the agent's steps inside frames", () => {
     const PAGE = `<!doctype html><html><body style="margin:0"><textarea id="chat" style="display:block;width:200px;height:40px"></textarea>
 <iframe id="game" title="Game" data-vc-page sandbox="allow-scripts" style="position:absolute;left:300px;top:100px;width:400px;height:400px;border:0;transform:scale(.5);transform-origin:0 0" srcdoc="${attr(GAME)}"></iframe>
 <iframe id="other" title="Elsewhere" sandbox="allow-scripts" style="position:absolute;left:20px;top:300px;width:200px;height:60px" srcdoc="<button>Not ours</button>"></iframe><script src="/app.js"></script></body></html>`;
-    server = createServer((q, s) => (s.setHeader("content-type", q.url === "/app.js" ? "text/javascript" : "text/html"), s.end(q.url === "/app.js" ? js : PAGE)));
+    server = createServer((q, s) => (s.setHeader("content-type", q.url === "/app.js" ? "text/javascript" : "text/html"), s.end(q.url === "/app.js" ? js : q.url === "/split" ? SPLIT : PAGE)));
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
     at = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
     page = await openPage(900, 700);
@@ -221,6 +232,46 @@ describe.skipIf(!findBrowser())("the agent's steps inside frames", () => {
     const small = await ev(`(async()=>{game.style.width="1600px";await new Promise(r=>setTimeout(r,100));const p=await lookAt(game),i=new Image();i.src="data:image/png;base64,"+p.data;await i.decode();const c=document.createElement("canvas");c.width=i.width;c.height=i.height;const g=c.getContext("2d");g.drawImage(i,0,0);return [i.width,p.scale,[...g.getImageData(60.8,8,1,1).data].slice(0,3).join()]})()`);
     expect(small.slice(0, 2)).toEqual([640, 2.5]);
     expect(small[2].split(",").map(Number)[0]).toBeGreaterThan(200);
+  });
+
+  // As the runner sends a drag (src/webPane.ts).
+  const drag = async (x: number, y: number, tx: number, ty: number) => {
+    await ok({ op: "over", x, y });
+    await ok({ op: "down", x, y });
+    const to = await ok({ op: "where", x: tx, y: ty });
+    for (let i = 1; i <= 8; i++) await ok({ op: "drag", x: x + ((to.x - x) * i) / 8, y: y + ((to.y - y) * i) / 8 });
+    await ok({ op: "up", x: to.x, y: to.y });
+  };
+
+  it("a drag begun beside a frame stays the page's own over it, both ways, in its own pixels", async () => {
+    for (const how of ["window", "capture"]) {
+      await open("split");
+      await ev(`how="${how}";0`);
+      await drag(402, 250, 602, 250);
+      expect(await ev("seen"), how).toEqual([427, 452, 477, 502, 527, 552, 577, 602, "up 602"]);
+      expect(await ev("bar.offsetLeft")).toBe(600);
+      // Back over the other frame, one whose page never answers.
+      await drag(602, 250, 202, 250);
+      expect(await ev("seen"), how).toEqual([552, 502, 452, 402, 352, 302, 252, 202, "up 202"]);
+      expect(await ev("bar.offsetLeft")).toBe(200);
+      // The press is over: the frame has the pointer again.
+      await ok({ op: "click", x: 210, y: 220 });
+    }
+  });
+
+  it("a drag inside a frame stays in it; a card dropped on the page's own zone drops there, on a frame nowhere", async () => {
+    await open("split");
+    await drag(424, 20, 624, 220);
+    expect((await look()).text).toContain("knob 45..220 up 220");
+    await drag(524, 20, 500, 250);
+    expect((await look()).text).toContain("dropped inside");
+    await open("split");
+    await drag(640, 470, 400, 500);
+    expect(await ev("drops")).toEqual(["zone", "end"]);
+    await ev("ondragover=function(e){e.preventDefault()};drops=[];0");
+    await drag(640, 470, 500, 250);
+    expect(await ev("drops")).toEqual(["end"]);
+    expect((await look()).text).not.toContain("dropped inside");
   });
 
   it("its picture shows the frame and the one inside it", async () => {
