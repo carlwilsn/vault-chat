@@ -4,7 +4,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PanelTopClose, PanelTopOpen } from "lucide-react";
 import { ContextMenu, menuItemClass } from "./ui";
 import { applyLayoutOps } from "./layoutOps";
+import { appName } from "./apps/model";
 import { cn } from "./lib/utils";
+import { useStore } from "./store";
 import { useTiles, webBarHidden } from "./tiles";
 
 const PEEK_MS = 200;
@@ -16,7 +18,8 @@ const LEAVE_MS = 300;
  * for those: workspace webPage select / browser). Hidden by default (Carl 12-23); its right-click menu shows or hides it
  * for good: box:workspace webBar, kept with the tile (src/tiles.ts setWebBar).
  *
- * Hidden: the page takes the tile and a small handle sits in the top-right corner; the pointer resting on the tile's
+ * Hidden: the page takes the tile and a small handle sits in the top-right corner (none on an app's tile, an address
+ * app's neither: Carl 12-25); the pointer resting on the tile's
  * top edge (about 200 ms) brings the row back until it leaves; a click on the handle, or Show bar in the row's menu,
  * shows it for good. A public page is the shell's native view (WebView2 on Windows), a window of its own that nothing
  * of the app's draws over (src/webView.ts measure hides it when something does): so over it the handle keeps a
@@ -25,7 +28,10 @@ const LEAVE_MS = 300;
  * see-through (App.css [data-tile-head], on the tile's own background), so what floats, the zone, is what is solid.
  */
 export function TileBar({ tile, native, children }: { tile: string; native: boolean; children: ReactNode }) {
-  const hidden = useTiles((t) => webBarHidden(t.slots.find((s) => s.id === tile)));
+  const slot = useTiles((t) => t.slots.find((s) => s.id === tile));
+  const file = useStore((s) => (slot?.content?.type !== "file" ? null : slot.content.paneId ? s.panes.find((p) => p.id === (slot.content as { paneId: string }).paneId)?.file : s.currentFile));
+  const hidden = webBarHidden(slot);
+  const handle = !slot?.app && !appName(file);
   const [peek, setPeek] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const hold = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -87,15 +93,17 @@ export function TileBar({ tile, native, children }: { tile: string; native: bool
             row
           ) : (
             <div className="h-1.5 w-full" data-el="web-pane-barstrip">
-              <button
-                data-offer="box:workspace.webBar"
-                type="button"
-                className="absolute right-2 top-[1px] h-1 w-7 rounded-full bg-muted-foreground/50 hover:bg-muted-foreground/90"
-                title="Show the bar"
-                aria-label="Show the bar"
-                data-el="web-pane-barhandle"
-                onClick={(e) => (e.stopPropagation(), setBar(false))}
-              />
+              {handle && (
+                <button
+                  data-offer="box:workspace.webBar"
+                  type="button"
+                  className="absolute right-2 top-[1px] h-1 w-7 rounded-full bg-muted-foreground/50 hover:bg-muted-foreground/90"
+                  title="Show the bar"
+                  aria-label="Show the bar"
+                  data-el="web-pane-barhandle"
+                  onClick={(e) => (e.stopPropagation(), setBar(false))}
+                />
+              )}
             </div>
           )}
         </div>
