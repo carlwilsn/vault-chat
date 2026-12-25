@@ -79,7 +79,10 @@ const { layoutTool } = await import("../../server/layoutTool.ts");
 const { resetPresence } = await import("../../server/show.ts");
 const { webDropOp } = await import("../../src/layoutOps.ts");
 const { TileArea } = await import("../../src/TileArea.tsx");
-const { LinkChoice, linkChoiceNow } = await import("../../src/LinkChoice.tsx");
+const { LinkChoice, askLinkChoice, closeLinkChoice, linkChoiceNow } = await import("../../src/LinkChoice.tsx");
+// The first file drawn loads the editor (src/plugins/viewer/builtins.tsx, lazily). Here that ends in an error (its
+// workers are Vite's), after holding the process for up to 20 s on a loaded box: now, not inside the drag's waits.
+await import("../../src/MonacoEditor.tsx").catch(() => {});
 const { clickPoint, tryOpenLink } = await import("../../src/linkNav.ts");
 const { placeAtPoint } = await import("../../src/ui.tsx");
 const { Markdown } = await import("../../src/Markdown.tsx");
@@ -103,6 +106,12 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
 /** Until `ok()` holds (React commits when it gets to it: under a loaded gate later than any fixed wait), at most 10 s. */
 const until = async (ok: () => unknown, what: string) => {
   for (const end = Date.now() + 10_000; !ok(); await new Promise((r) => setTimeout(r, 10))) if (Date.now() > end) assert.fail(`never: ${what}`);
+};
+
+/** The popover takes links only once it is mounted; until then they go to the browser (askLinkChoice says false). */
+const choiceMounted = async () => {
+  await until(() => askLinkChoice("https://example.com/mounted", 0, 0), "the popover is mounted");
+  closeLinkChoice();
 };
 
 before(async () => {
@@ -133,7 +142,7 @@ test("a link: Esc closes its choice; a click away too; nothing opens", async () 
   await Layout({ action: "openInPane", path: "a.md", spot: "full" });
   const root = createRoot(document.getElementById("app")!);
   root.render(createElement(LinkChoice));
-  await tick();
+  await choiceMounted();
   const a = document.createElement("a");
   a.setAttribute("href", "https://example.com/esc");
   document.body.appendChild(a);
@@ -165,7 +174,7 @@ test("a link: Esc closes its choice; a click away too; nothing opens", async () 
 test("a link's choice shows where he clicked; a key press puts it under the link's first line, a wrapped one too", async () => {
   const root = createRoot(document.getElementById("app")!);
   root.render(createElement(LinkChoice));
-  await tick();
+  await choiceMounted();
   // Wrapped: it starts mid-line at 520, so its own box starts at the paragraph's left edge (the far-left popup).
   const a = document.createElement("a") as any;
   a.getClientRects = () => [{ left: 520, top: 100, right: 700, bottom: 120 }, { left: 40, top: 120, right: 300, bottom: 140 }];
@@ -209,12 +218,12 @@ test("a web page on its own line in a reply is a button with its title and site,
 test("a link: Open in browser is the agent's webPage {do: browser, url}", async () => {
   const root = createRoot(document.getElementById("app")!);
   root.render(createElement(LinkChoice));
-  await tick();
+  await choiceMounted();
   const a = document.createElement("a");
   document.body.appendChild(a);
   try {
     await tryOpenLink("https://example.com/out", a);
-    await tick();
+    await until(() => document.querySelector('[data-el="link-browser"]'), "the popover is drawn");
     (document.querySelector('[data-el="link-browser"]') as any).click();
     await waitFor("the browser opens it", () => browserOpens().includes("https://example.com/out"));
     assert.equal(linkChoiceNow(), null);
@@ -234,15 +243,15 @@ test("a link: Open in vault-chat dragged onto the right half opens it there (the
   root.render(createElement(TileArea));
   const root2 = createRoot(host);
   root2.render(createElement(LinkChoice));
-  await new Promise((r) => setTimeout(r, 300));
+  await choiceMounted();
+  await until(() => document.querySelector("[data-tile]"), "the tile area is drawn");
   const a = document.createElement("a");
   document.body.appendChild(a);
   const before = browserOpens().length;
   try {
     await tryOpenLink("https://example.com/drag", a);
-    await tick();
+    await until(() => document.querySelector('[data-el="link-vault-chat"]'), "the draggable button");
     const btn = document.querySelector('[data-el="link-vault-chat"]')!;
-    assert.ok(btn, "the draggable button");
     // A click alone opens nothing.
     (btn as any).click();
     await tick();
