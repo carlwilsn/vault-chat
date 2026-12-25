@@ -1293,9 +1293,9 @@ export async function warmSpeech(d: Pick<BrainDeps, "elKey" | "elevenlabsPluginO
 /** A page's mark that it reads a chat aloud lasts this long; the page renews it each minute while it does. */
 export const SPOKEN_MS = 150_000;
 
-/** The ElevenLabs model a page's speech uses: the call's (flash: ~0.2 s to audio). */
+/** The ElevenLabs model a page's speech uses (flash: ~0.2 s to audio); the call speaks with v4 (voice-pipeline/bot.py make_tts). */
 export const SPEAK_MODEL = "eleven_flash_v2_5";
-/** A slower pace, the call's too (voice-pipeline/bot.py SPEECH_SPEED): at its own speed it ran 187-201 words a minute. */
+/** A slower pace: at its own speed it ran 187-201 words a minute. */
 export const SPEECH_SPEED = 0.88;
 
 /** Text said in Carl's voice for a page (vc.speak, src/liveBridge.ts): the ElevenLabs voice he picked when that voice is

@@ -21,7 +21,7 @@ from pipecat.frames.frames import (  # noqa: E402
     VADUserStoppedSpeakingFrame,
 )
 
-from bot import AudioClock, CallStats, CueTrack, HoldClock, HoldRule, FreshWordsStartStrategy, Gate, QuietWords, ResultFlow, SttWatch, clean_noise, listener_sound, spoken_words, turn_settled  # noqa: E402
+from bot import AudioClock, CallStats, CueTrack, HoldClock, HoldRule, FreshWordsStartStrategy, Gate, QuietWords, ResultFlow, SttWatch, clean_noise, listener_sound, split_pause, spoken_words, turn_settled  # noqa: E402
 
 Q = Gate.QUIET_SECS
 
@@ -461,6 +461,12 @@ def test_word_times_sit_on_the_audio_clock_not_the_sum_of_alignment_ends():
     assert c.chunk(100, 24000) == 1.5
     c.reset()
     assert c.chunk(10, 24000) == 0.0
+
+
+def test_a_pause_tag_becomes_silence_after_its_piece_and_is_never_sent_to_be_said():
+    # v4 takes no SSML: the piece goes without its tag, and the pause is its own silence.
+    assert split_pause('It stops there. <break time="1.1s" /> ') == ("It stops there.  ", 1.1)
+    assert split_pause("Then it goes on. ") == ("Then it goes on. ", 0)
 
 
 if __name__ == "__main__":

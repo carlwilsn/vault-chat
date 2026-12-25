@@ -215,16 +215,26 @@ def make_tts(call: dict):
     _, tts = providers(call)
     if tts == "elevenlabs":
         from pipecat.frames.frames import TTSAudioRawFrame
-        from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
-        from pipecat.services.tts_service import TextAggregationMode
+        from pipecat.services.elevenlabs.dialogue.tts import ElevenLabsDialogueTTSService
+        from pipecat.services.tts_service import AggregatedFrameSequencer, TextAggregationMode
+        from pipecat.utils.text.simple_text_aggregator import SimpleTextAggregator
 
-        class AudioClockedElevenLabs(ElevenLabsTTSService):
-            """Word frames on the audio's own clock (AudioClock): each chunk's alignment is placed at the audio before
-            it, so a word's frame leaves the transport as its sound starts (the captions, the cues)."""
+        class AudioClockedElevenLabs(ElevenLabsDialogueTTSService):
+            """Eleven v4 Turbo over ElevenLabs' dialogue socket (the only one that streams it). Word frames on the
+            audio's own clock (AudioClock): each chunk's alignment is placed at the audio before it, so a word's frame
+            leaves the transport as its sound starts (the captions, the cues)."""
 
             def __init__(self, *a, **k):
                 self._vc_clock = AudioClock()
+                self._vc_pauses: dict[str, list[float]] = {}  # per reply: the silence owed after each piece sent
                 super().__init__(*a, **k)
+                if BRAIN == "pi":
+                    # The brain already sends whole speakable pieces (server/speakable.ts): no second round of sentence
+                    # buffering here (it held a first clause until the sentence ended). Pipecat fixes this service to
+                    # sentences because bare tokens would be split mid-word; our pieces are whole words.
+                    self._text_aggregation_mode = TextAggregationMode.TOKEN
+                    self._text_aggregator = SimpleTextAggregator(aggregation_type=TextAggregationMode.TOKEN)
+                    self._aggregated_frame_sequencer = AggregatedFrameSequencer(name=str(self), streaming=True)
 
             def _reset_word_clock(self):
                 super()._reset_word_clock()
@@ -233,23 +243,36 @@ def make_tts(call: dict):
             async def append_to_audio_context(self, context_id, frame):
                 if isinstance(frame, TTSAudioRawFrame):
                     # The alignment of this message is read right after its audio is appended (pipecat
-                    # ElevenLabsTTSService._receive_messages): it starts where this chunk's audio starts.
+                    # ElevenLabsDialogueTTSService._handle_message): it starts where this chunk's audio starts.
                     self._cumulative_time = self._vc_clock.chunk(len(frame.audio), frame.sample_rate, frame.num_channels)
                 await super().append_to_audio_context(context_id, frame)
 
+            async def _send_text(self, text, context_id):
+                # v4 takes no <break> tag: the pause is silence put after this piece's audio (_handle_message).
+                said, pause = split_pause(text)
+                if not said.strip():
+                    return
+                self._vc_pauses.setdefault(context_id, []).append(pause)
+                await super()._send_text(said if said[-1].isspace() else said + " ", context_id)
+                # Each piece is a whole clause or sentence: say it at once. The server otherwise holds text until it has
+                # about 40 characters and 8 words, which is longer than the talker's opener.
+                await self.flush_audio(context_id)
+
+            async def _handle_message(self, msg):
+                await super()._handle_message(msg)
+                context_id = msg.get("context_id")
+                if msg.get("is_final"):
+                    self._vc_pauses.pop(context_id, None)
+                elif msg.get("is_final_audio_for_turn") and self._vc_pauses.get(context_id):  # one per flushed piece
+                    pause = self._vc_pauses[context_id].pop(0)
+                    if pause and self.audio_context_available(context_id):
+                        quiet = b"\0\0" * int(pause * self.sample_rate)
+                        await self.append_to_audio_context(context_id, TTSAudioRawFrame(quiet, self.sample_rate, 1, context_id=context_id))
+
         return AudioClockedElevenLabs(
             api_key=call["elKey"],
-            voice_id=call.get("voiceId") or "nPczCjzI2devNBz1zQrb",
-            # A slower pace: at its own speed the voice ran 187-201 words a minute (the live-agency bench, 2026-12-01);
-            # Carl's bench asks 140-170.
-            settings=ElevenLabsTTSService.Settings(model="eleven_flash_v2_5", speed=SPEECH_SPEED),
-            # The brain already sends whole speakable pieces (server/speakable.ts): synthesise each as it comes, no
-            # second round of sentence buffering here (it held a first clause until the sentence ended).
-            text_aggregation_mode=TextAggregationMode.TOKEN if BRAIN == "pi" else TextAggregationMode.SENTENCE,
-            # Each piece is a whole clause or sentence: synthesise it at once. TOKEN mode otherwise leaves ElevenLabs'
-            # own chunk schedule on, which held a short piece (the talker's opener) until ~120 characters or the end
-            # of the reply arrived (the talker bench, 2026-12-02: opener ready at 0.43 s, heard at 3.4 s).
-            auto_mode=True if BRAIN == "pi" else None,
+            # At v4's own pace: it has no speed setting.
+            settings=ElevenLabsDialogueTTSService.Settings(model="eleven_v4_turbo", voice=call.get("voiceId") or "nPczCjzI2devNBz1zQrb"),
         )
     if tts == "kokoro":
         from pipecat.services.tts_service import TextAggregationMode
@@ -906,14 +929,19 @@ def spoken_words(text: str) -> list[str]:
     return [w for w in BREAK_TAG.sub(" ", text).split() if any(ch.isalnum() for ch in w) and not (w.startswith("<") or "=" in w or w.endswith("/>"))]
 
 
-# The voice's speed (ElevenLabs 0.7-1.2), and a pause after every PAUSE_EVERY sentences: a gap he can come in at
+# A pause after every PAUSE_EVERY sentences: a gap he can come in at
 # (the bench: one answer talked 70 s without one; Carl asks a chance at least every two sentences or 15 s).
-SPEECH_SPEED = 0.88
 PAUSE_EVERY = 2
 # ... and at least this many words since the last one (two short sentences are one breath).
 PAUSE_WORDS = 20
 PAUSE_TAG = '<break time="1.1s" />'
 BREAK_TAG = re.compile(r"<break\b[^>]*/?>")
+
+
+def split_pause(text: str) -> tuple[str, float]:
+    """A piece without its pause tags, and the seconds of silence they ask for."""
+    secs = sum(float(m) for m in re.findall(r'<break\b[^>]*?time="([\d.]+)s"', text))
+    return BREAK_TAG.sub("", text), secs
 
 
 class CueTrack:
@@ -1412,7 +1440,7 @@ def preload() -> None:
     if STT in ("auto", "elevenlabs"):
         import pipecat.services.elevenlabs.stt  # noqa: F401
     if TTS in ("auto", "elevenlabs"):
-        import pipecat.services.elevenlabs.tts  # noqa: F401
+        import pipecat.services.elevenlabs.dialogue.tts  # noqa: F401
     EARS.refill()
 
 
