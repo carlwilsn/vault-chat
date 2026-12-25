@@ -3,7 +3,7 @@
 // it): the transcript is written as a pi-format session file (pi's own message
 // and custom entries, ./piSession.ts) and the feed points into it. The original
 // file is never touched.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { readConversationObjects } from "../commands/conversations";
@@ -147,11 +147,36 @@ function rowOfLegacy(c: any): RowState {
   return r;
 }
 
+/** What the older chats' files are now: the folder's names, and each file's identity, size and times. Null: one just
+ *  changed, so a write in the same clock tick could still go unseen (nothing is concluded from it). */
+function legacyFilesStamp(vault: string): string | null {
+  const base = join(vault, ".vault-chat"), dir = join(base, "conversations");
+  let names: string[] = [];
+  try { names = readdirSync(dir).sort(); } catch { /* no folder */ }
+  const settled = BigInt(Date.now() - 1000) * 1_000_000n;
+  const out: string[] = [];
+  for (const f of [...names.map((n) => join(dir, n)), join(base, "conversations-deleted.jsonl"), join(base, "conversations.jsonl"), join(vault, ".git", "vault-chat-sync-role")]) {
+    const s = statSync(f, { bigint: true, throwIfNoEntry: false });
+    if (s && s.ctimeNs > settled) return null;
+    out.push(s ? `${f}:${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}` : `${f}:-`);
+  }
+  return out.join("\n");
+}
+
 /** The importer for one vault. */
 export function legacySource(vault: string): LegacySource {
   let cache: { at: number; list: any[] } | null = null;
+  /** The ids the files held when they were last read whole, while they are still those files. A chat of another vault
+   *  is asked for here on every lookup (ownerVault): answered from this, not by reading every older chat again. */
+  let known: { stamp: string; ids: Set<string> } | null = null;
+  const read = () => {
+    const stamp = legacyFilesStamp(vault); // before the read: a write during it changes the next stamp
+    const all = readConversationObjects(vault);
+    known = stamp === null ? null : { stamp, ids: new Set(all.map((c) => c.id)) };
+    return all;
+  };
   const list = () => {
-    if (!cache || Date.now() - cache.at > 5_000) cache = { at: Date.now(), list: readConversationObjects(vault) };
+    if (!cache || Date.now() - cache.at > 5_000) cache = { at: Date.now(), list: read() };
     return cache.list;
   };
   return {
@@ -160,6 +185,7 @@ export function legacySource(vault: string): LegacySource {
       return list().filter((c) => typeof c?.id === "string").map(rowOfLegacy);
     },
     records: (id, dir) => {
+      if (known && !known.ids.has(id) && legacyFilesStamp(vault) === known.stamp) return null;
       let c = list().find((x) => x?.id === id);
       if (!c) {
         cache = null; // a file that arrived since the last read
