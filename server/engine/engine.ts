@@ -1648,9 +1648,7 @@ export class Engine {
         if (!instr && !system) {
           // No session to fork: the agent's own instructions, as a new thread of that conversation would get them.
           const note = capabilityNote(model);
-          mkdirSync(this.d.backend.paths.instrDir, { recursive: true });
-          instr = join(this.d.backend.paths.instrDir, `side-${Date.now().toString(36)}-${newMessageId().slice(-6)}.md`);
-          writeFileSync(instr, buildDeveloperInstructions((conv ?? { id: "side", title: "", messages: [] }) as any, { rolePrompt: ENGINE_ROLE_PROMPT + (note ? `\n\n${note}` : "") }));
+          instr = buildDeveloperInstructions((conv ?? { id: "side", title: "", messages: [] }) as any, { rolePrompt: ENGINE_ROLE_PROMPT + (note ? `\n\n${note}` : "") });
         }
         // What Carl did elsewhere comes in through pi (the extension's "you" layer, as of this conversation).
         // Voice's Ask (server/voice.ts): Show too; an action also pi's own file tools.

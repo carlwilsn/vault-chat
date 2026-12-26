@@ -124,6 +124,10 @@ describe("live page asks in the activity stream", () => {
     expect(r.ok).toBe(true);
     // Read-only ask: the page's request cannot widen it.
     expect(backend.sides[0].tools).not.toContain("bash");
+    // Its instructions are their text (the CLI is given it as it stands), never the name of a file that holds them.
+    expect(backend.sides[0].instr).not.toMatch(/^\S+\.md$/);
+    expect(backend.sides[0].instr).toContain("vault-chat");
+    expect(backend.sides[0].instr.length).toBeGreaterThan(1000);
     expect(pageEntries()).toHaveLength(0); // recorded when the reply is complete
     backend.finish(String(r.id), "It is 4.");
     await until(() => pageEntries().length === 1);
