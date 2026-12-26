@@ -21,6 +21,10 @@ test("the stream's address holds the single-use token, never the key", async () 
   const url = await listenUrl("the-key", (async () => new Response(JSON.stringify({ token: "once" }))) as typeof fetch);
   expect(url).toContain("token=once");
   expect(url).not.toContain("the-key");
+  // The names he says that the transcriber writes as other words ("poison process"); the provider's limits: 100, 1,000 characters.
+  const terms = new URL(url).searchParams.getAll("keyterms");
+  expect(terms).toEqual(expect.arrayContaining(["vault-chat", "Ctrl+K", "Poisson", "MLE"]));
+  expect(terms.length <= 100 && terms.join("").length <= 1000).toBe(true);
   await expect(listenUrl(null)).rejects.toThrow("Keys");
 });
 

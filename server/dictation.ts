@@ -8,6 +8,9 @@ import { ELEVENLABS_VOICE_KEY } from "./voiceProvider";
 
 /** Silence that ends a sentence, in seconds. */
 const PAUSE_SECS = "0.5";
+/** Names he says, given to the transcriber (+20% on its price). On 96 synthetic lines (12-26): word errors 16 -> 8 of 621,
+ *  "Poisson" 2 -> 6 of 6, and none of 39 sound-alikes ("poison", "able", "open us") became a name. */
+const TERMS = ["vault-chat", "Ctrl+K", "Soft", "Graphite", "Poisson", "MLE", "Fable", "Opus"];
 const CLEAN_MODEL = "gpt-5.6-luna";
 /** Past this the heard words stay as they are. */
 export const CLEAN_MS = 2000;
@@ -19,6 +22,7 @@ export async function listenUrl(key = keyValue(ELEVENLABS_VOICE_KEY), get: typeo
   const token = r.ok ? ((await r.json()) as { token?: string }).token : null;
   if (!token) throw new Error(`ElevenLabs refused to start transcription (HTTP ${r.status})`);
   const q = new URLSearchParams({ model_id: "scribe_v3_live", token, audio_format: "pcm_16000", commit_strategy: "vad", vad_silence_threshold_secs: PAUSE_SECS, language_code: "en" });
+  for (const t of TERMS) q.append("keyterms", t);
   return `wss://api.elevenlabs.io/v1/speech-to-text/realtime?${q}`;
 }
 
