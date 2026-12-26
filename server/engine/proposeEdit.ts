@@ -33,7 +33,7 @@ export const proposeEditSpec: ToolSpec = {
       beforeLine: { type: "integer", description: "insert: put newText before this line." },
       more: { type: "boolean", description: "Only when another tool call he asked for must come after this step. Never to explain the edit: left out, it is your whole answer and your turn ends." },
       wider: { type: "string", description: "Needed for any edit past his selection (or, with nothing selected, any but new text at his cursor): the words of his message that name that text or ask for it, copied exactly." },
-      assumed: { type: "string", description: "Usually left out. The value you had to guess or choose because he did not give it, or the fact in the file that contradicts what he asked, as one short sentence (\"Four of the five are due Dec 2, not Nov 30.\"). Shown to him as a warning. Not for what you corrected or why: he sees the edit." },
+      assumed: { type: "string", description: "Usually left out. The value you had to guess or choose because he did not give it, or the fact in the file that contradicts what he asked, as one short sentence (\"Four of the five are due Dec 2, not Nov 30.\"). Shown to him as a warning. Not for what you corrected, wrote or changed, or why, nor for how you read his words when one reading is plain: he sees the edit." },
     },
     required: ["action"],
     additionalProperties: false,
@@ -125,6 +125,14 @@ export function copiesOutside(t: string, from: number, to: number, newText: stri
   return shared >= 0.6 * have.length ? `a reworded copy of it: ${shared} of its ${have.length} words` : null;
 }
 
+/** New text right under a quote is read as more of it (a poem came out in its italics, 12-26): a blank line parts them. */
+function clearOfQuote(t: string, at: number, out: string): string {
+  const [, gap, first] = /^(\n*)([^\n]*)/.exec(out)!;
+  const above = /([^\n]*)(\n*)$/.exec(t.slice(0, at))!;
+  const quote = /^\s*>(?!>)/;
+  return above[2]!.length + gap!.length === 1 && quote.test(above[1]!) && first!.trim() && !quote.test(first!) ? "\n" + out : out;
+}
+
 /** Turn the agent's call into one concrete range of the open file, or the reason it cannot. */
 export function resolveProposal(doc: EditDoc | null, args: unknown): Resolved {
   const a = (args ?? {}) as Record<string, unknown>;
@@ -207,6 +215,7 @@ export function resolveProposal(doc: EditDoc | null, args: unknown): Resolved {
     if (!out.endsWith("\n") && (t.slice(from, to).endsWith("\n") || action === "insert")) out += "\n";
     if (action === "insert" && from === t.length && from > 0 && !t.endsWith("\n")) out = "\n" + out.replace(/\n$/, "");
   }
+  if (action === "insert") out = clearOfQuote(t, from, out);
   // Whole lines around a part of a line he selected: only his part.
   const fit = fitScope(doc, { from, to, newText: out, ...wider });
   if (!fit) return fail(outOfScope(doc));

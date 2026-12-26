@@ -149,6 +149,18 @@ Algorithms - Just a final exam - what date?
     expect(whole.ok && apply(MESSY, whole.proposal)).toBe(ORGANIZED);
   });
 
+  it("parts new text from the quote it goes under, and lets more of the quote join it", () => {
+    const q = "Hi\n\n> Moved to 3.\n";
+    const at = (text: string, newText: string) => {
+      const r = resolveProposal({ text, from: text.length, to: text.length }, { action: "insert", newText });
+      return r.ok && apply(text, r.proposal);
+    };
+    expect(at(q, "A poem.\n")).toBe(q + "\nA poem.\n");
+    expect(at(q.trimEnd(), "\nA poem.")).toBe(q + "\nA poem.");
+    expect(at(q + "\n", "A poem.\n")).toBe(q + "\nA poem.\n");
+    expect(at(q, "> And bring notes.\n")).toBe(q + "> And bring notes.\n");
+  });
+
   it("still accepts inserts of genuinely new text into that file: a short summary, a new item", () => {
     const messy = { text: MESSY, from: 0, to: MESSY.length };
     expect(resolveProposal(messy, { action: "insert", afterLine: 0, newText: "TL;DR: finish lab and seminar work, email the advisor, find the final exam dates.\n" }).ok).toBe(true);
