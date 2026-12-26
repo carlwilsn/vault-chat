@@ -109,6 +109,24 @@ describe("box sync loop", () => {
     expect(sync.status.steps.push?.detail).toBeUndefined();
   });
 
+  it("an empty vault whose hub cannot be read is a failure, not 'no commits yet'", async () => {
+    const wc = join(root, "empty");
+    sh(root, "git", ["init", "-q", "-b", "box", wc]);
+    const fresh = new BoxSync(wc, bare, 60_000, async () => {}, 0);
+    try {
+      // Nothing pushed yet: fine.
+      await fresh.runOnce();
+      expect(fresh.status.ok, String(fresh.status.lastError)).toBe(true);
+      const gone = new BoxSync(wc, join(root, "gone.git"), 60_000, async () => {}, 0);
+      await gone.runOnce();
+      gone.stop();
+      expect(gone.status.ok).toBe(false);
+      expect(gone.status.lastError).toMatch(/gone\.git/);
+    } finally {
+      fresh.stop();
+    }
+  });
+
   it("fast-forwards box to master once master contains it, and never merges", async () => {
     await sync.runOnce(); // publish box
     cloneLaptop();
@@ -169,6 +187,27 @@ describe("box sync loop", () => {
     expect(alerts).toEqual([]);
     await sync.runOnce();
     expect(git(box, "status", "--porcelain").trim()).toBe("");
+  });
+
+  it("a pre-push hook Git LFS left behind (a system-wide git lfs install) never blocks the push to the hub", async () => {
+    // Git LFS's own hook fails on every push to a local path ("batch request: missing protocol"); this one fails always.
+    writeFileSync(
+      join(box, ".git", "hooks", "pre-push"),
+      '#!/bin/sh\ncommand -v git-lfs >/dev/null 2>&1 || { echo >&2 "no git-lfs"; exit 2; }\ngit lfs nonexistent-subcommand-for-test "$@" || exit 1\n',
+      { mode: 0o755 },
+    );
+    writeFileSync(join(box, "notes", "after-hook.md"), "x\n");
+    await sync.runOnce();
+    expect(sync.status.ok, sync.status.lastError ?? "").toBe(true);
+    expect(bareRef("refs/heads/box")).toBe(head(box));
+  });
+
+  it("a hook of Carl's in the working copy still runs on the push", async () => {
+    writeFileSync(join(box, ".git", "hooks", "pre-push"), "#!/bin/sh\necho refused-by-hook >&2\nexit 1\n", { mode: 0o755 });
+    writeFileSync(join(box, "notes", "carl-hook.md"), "x\n");
+    await sync.runOnce();
+    expect(sync.status.ok).toBe(false);
+    expect(sync.status.lastError).toMatch(/refused-by-hook/);
   });
 
   it("never commits a new archive: excluded for good, reported, one alert naming the work area", async () => {

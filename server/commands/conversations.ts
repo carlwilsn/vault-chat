@@ -50,12 +50,20 @@ function lines(s: string): string[] {
   return s.split("\n").map((l) => l.replace(/\r$/, ""));
 }
 
+/** Every `{id, ts}` of a tombstone file. Several on one line are read too: the laptop's writer used to put the newline
+ * in a write of its own, so deletes made together landed as `{…}{…}{…}` and none of them counted. */
+function tombstones(file: string): any[] {
+  return lines(readFileSync(file, "utf8")).flatMap((l) => {
+    const v = parse(l);
+    return v !== undefined ? [v] : l.replace(/\}\s*\{/g, "}\n{").split("\n").map(parse);
+  });
+}
+
 /** lib.rs:969 conversation_tombstone_stems. */
 export function conversationTombstoneStems(vault: string): Set<string> {
   const out = new Set<string>();
   try {
-    for (const l of lines(readFileSync(join(vault, NOTES_DIR, "conversations-deleted.jsonl"), "utf8"))) {
-      const v = parse(l);
+    for (const v of tombstones(join(vault, NOTES_DIR, "conversations-deleted.jsonl"))) {
       if (v && typeof v.id === "string") out.add(conversationFileStem(v.id));
     }
   } catch {
@@ -267,8 +275,7 @@ export function conversationsWriteAll(vault: string, incoming: string[]): void {
 function scheduleTombstoneIds(vault: string): Set<string> {
   const out = new Set<string>();
   try {
-    for (const l of lines(readFileSync(join(vault, NOTES_DIR, SCHEDULES_DELETED_FILE), "utf8"))) {
-      const v = parse(l);
+    for (const v of tombstones(join(vault, NOTES_DIR, SCHEDULES_DELETED_FILE))) {
       if (v && typeof v.id === "string") out.add(v.id);
     }
   } catch {
