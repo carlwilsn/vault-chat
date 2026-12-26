@@ -10,7 +10,7 @@
 // Moving the laptop's own old values: once, when the box has no record for a setting this laptop kept itself
 // (the theme, the fullscreen chat's sidebar), the laptop sends its value (POST {migrate}: set only where no record is).
 
-import { isTheme, keepTheme } from "./firstTheme";
+import { isLook, isTheme, keepLook, keepTheme } from "./firstTheme";
 import { useEffect, useState } from "react";
 import { useStore } from "./store";
 import { isSecondWindow } from "./windowKind";
@@ -58,6 +58,7 @@ export function setting<K extends SettingKey>(key: K): SettingValue {
 function cache(key: SettingKey, v: SettingValue): void {
   try {
     if (key === "theme") keepTheme(isTheme(v) ? v : "graphite");
+    else if (key === "look") keepLook(isLook(v) ? v : "classic");
     else if (key === "chatSidebar") localStorage.setItem("vc_chat_sidebar", v ? "1" : "0");
     else if (key === "titleBarAutoHide") localStorage.setItem("vc_titlebar_autohide", v ? "1" : "0");
     else if (key === "voice") localStorage.setItem("vault_chat_elevenlabs_voice", String(v));
@@ -79,6 +80,7 @@ function show(key: SettingKey, was: SettingValue): void {
   const v = shown(key);
   const st = useStore.getState();
   if (key === "theme" && isTheme(v) && st.theme !== v) st.applyTheme(v);
+  if (key === "look" && isLook(v) && st.look !== v) st.applyLook(v);
   // A New window's Chats is its own (src/newWindow.ts): the setting is the main window's.
   if (key === "chatSidebar" && !isSecondWindow && typeof v === "boolean" && st.chatSidebarOpen !== v) useStore.setState({ chatSidebarOpen: v });
   if ((key === "model" || key === "effort") && was !== v && st.vaultPath) void import("./chatModels").then((m) => m.refreshChatModels(st.vaultPath!)).catch(() => {});

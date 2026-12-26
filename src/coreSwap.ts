@@ -27,7 +27,7 @@
 // reloads. The picture is drawn cheaply (the fonts it inlines are fetched while the Ready card is up: warmSwapPicture)
 // and fades into the restored screen in 150 ms; then the card's place says "Updated" for 2 s (src/coreReady.ts).
 import { useStore, type Pane, type SplitDirection } from "./store";
-import { isTheme, type Theme } from "./firstTheme";
+import { isLook, isTheme, type Look, type Theme } from "./firstTheme";
 import { holdForSwap, releaseSwapHold } from "./swapHold";
 import { isWebAddress } from "./webPane";
 import { domMeasure, keepColumns, resizeColumns } from "./layoutOps";
@@ -56,6 +56,8 @@ export type SwapState = {
   at: number;
   /** The theme the window shows (index.html paints its first frame in it). */
   theme?: Theme;
+  /** And the look (left out: an older core's record; the window's own copy says). */
+  look?: Look;
   vault: string | null;
   conv: string | null;
   scroll: ChatPlace | null;
@@ -148,6 +150,7 @@ export function swapStateNow(draft: SwapState["draft"], now = Date.now()): SwapS
   return {
     at: now,
     theme: isTheme(s.theme) ? s.theme : "graphite",
+    look: isLook(s.look) ? s.look : "classic",
     vault: s.vaultPath,
     conv: s.activeConversationId,
     scroll: el ? chatPlaceOf(el) : null,

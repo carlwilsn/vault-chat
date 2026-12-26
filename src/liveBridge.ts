@@ -968,7 +968,7 @@ export function installLiveBridge(host: LiveHost, doc: Document = document): () 
     }
   };
   const mo = new win.MutationObserver(onTheme);
-  mo.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
+  mo.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-look", "class"] });
   // A plugin the supervisor stopped (change 1.6): whatever the bridge holds for its frames goes (its frames go too).
   const release = (st: PageState) => {
     st.ro?.disconnect();

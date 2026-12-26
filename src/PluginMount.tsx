@@ -68,7 +68,7 @@ function Mount({ html, path, className, onFailed, props }: { html: string | AppP
   // The app's theme, live.
   useEffect(() => {
     const mo = new MutationObserver(() => handle.current?.setTheme(hostTheme()));
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-look", "class"] });
     return () => mo.disconnect();
   }, []);
   // An app plugin adds no box of its own (a panel places itself).

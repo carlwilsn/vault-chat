@@ -4,7 +4,7 @@ import { Buffer } from "buffer";
 // runs.
 (globalThis as any).Buffer ??= Buffer;
 
-import { firstPaintTheme } from "./firstTheme";
+import { firstPaintLook, firstPaintTheme, showLook } from "./firstTheme";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
@@ -62,6 +62,7 @@ setInterval(() => {
 const savedTheme = firstPaintTheme();
 document.documentElement.dataset.theme = savedTheme;
 applyHljsTheme(savedTheme);
+showLook(firstPaintLook());
 
 const view = new URLSearchParams(window.location.search).get("view");
 const isPopout = view === "chat";

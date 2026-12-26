@@ -16,6 +16,9 @@ export const SETTING = "setting";
 /** The app's colour themes (src/App.css: `:root` is graphite, the rest `[data-theme="<id>"]`). */
 export const THEMES = ["graphite", "light", "contrast"] as const;
 
+/** The app's looks, over any theme: classic (src/App.css alone) and soft (src/soft.css, `<html data-look="soft">`). */
+export const LOOKS = ["classic", "soft"] as const;
+
 type Kind =
   | { kind: "enum"; options: readonly (string | null)[] }
   | { kind: "boolean" }
@@ -39,6 +42,14 @@ export const SETTINGS = {
     default: "graphite",
     description: "The app's colour theme (laptop app and its pages): graphite (dark, the default), light, or contrast (high contrast: black, white text and borders, grey fills).",
     legacy: { where: "laptop", key: "vault_chat_theme" },
+  },
+  look: {
+    applies: "window",
+    kind: "enum",
+    options: LOOKS,
+    default: "classic",
+    description: "The app's look, over whichever theme is on (laptop app): classic (the default) or soft (tiles as sheets with a gap between them, softer corners, no lines).",
+    legacy: { where: "laptop", key: "vault_chat_look" },
   },
   model: {
     applies: "box",

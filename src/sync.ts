@@ -1,6 +1,6 @@
 import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { useStore, type ChatMessage, type FileEntry, type LiveTool, type Theme } from "./store";
+import { useStore, type ChatMessage, type FileEntry, type LiveTool, type Look, type Theme } from "./store";
 import { sendMessage, stopAgent, stopChat, interruptAndSend, sendNow, takeBack } from "./chat-controller";
 import type { Conversation } from "./conversations";
 import { newConversationId } from "./conversations";
@@ -182,6 +182,9 @@ export function dispatchChatAction(a: ChatAction) {
 async function installThemeSync() {
   await listen<Theme>("theme:changed", (e) => {
     useStore.getState().applyThemeFromEvent(e.payload);
+  });
+  await listen<Look>("look:changed", (e) => {
+    useStore.getState().applyLookFromEvent(e.payload);
   });
 }
 

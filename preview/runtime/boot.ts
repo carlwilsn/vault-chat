@@ -75,6 +75,7 @@ function seedLocalStorage(vault: string, sc: Scenario): void {
     // Never fire schedules from the preview (no scheduler turns behind your back).
     vault_chat_fire_schedules_on_this_machine: "false",
     vault_chat_theme: new URLSearchParams(location.search).get("theme") ?? sc.theme ?? "graphite",
+    vault_chat_look: new URLSearchParams(location.search).get("look") ?? "classic",
     vault_chat_model: sc.model ?? "anthropic/claude-sonnet-5.5",
     // Already "migrated" so the one-shot wipe doesn't run.
     vault_chat_voice_v2_cleared: "1",
@@ -200,9 +201,6 @@ export function boot(base: Base): void {
     expectedErrors: () => sc.expectedErrors ?? [],
   };
   (window as any).__preview = api;
-
-  if (q.get("lt")) document.documentElement.dataset.lt = q.get("lt")!;
-  if (q.get("look")) document.documentElement.dataset.look = q.get("look")!; // a look under design (src/soft.css)
 
   // Tell the harness which scenario this frame is in.
   try {

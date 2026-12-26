@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { BackgroundPage, PageInput, WebDownload, WebPageSeen } from "./layoutTypes";
-import { firstPaintTheme, keepTheme, type Theme } from "./firstTheme";
+import { firstPaintLook, firstPaintTheme, keepLook, keepTheme, type Look, type Theme } from "./firstTheme";
 import { isPopout, isSecondWindow } from "./windowKind";
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
@@ -277,7 +277,7 @@ function persistActiveConvId(vault: string | null, id: string | null): void {
     /* localStorage unavailable — non-fatal */
   }
 }
-export type { Theme } from "./firstTheme";
+export type { Look, Theme } from "./firstTheme";
 
 function loadTheme(): Theme {
   return firstPaintTheme();
@@ -375,6 +375,7 @@ type State = {
   /** Claude Code's sign-in only (not a key). */
   serviceKeys: ServiceKeys;
   theme: Theme;
+  look: Look;
   /** The keychain has been read into keys/serviceKeys (hydrateKeychain). Until then they are empty, and
    *  a key push would remove every key from the box: src/boxKeys.ts waits for this. */
   keysLoaded: boolean;
@@ -578,6 +579,10 @@ type State = {
   /** The theme setting changed (a record, from anywhere): shown here and in this app's other windows. */
   applyTheme: (t: Theme) => void;
   applyThemeFromEvent: (t: Theme) => void;
+  /** The look, the same three ways as the theme. */
+  setLook: (l: Look) => Promise<string | null>;
+  applyLook: (l: Look) => void;
+  applyLookFromEvent: (l: Look) => void;
   setBoxToken: (token: string) => void;
   setSkills: (s: Skill[]) => void;
   setBusy: (b: boolean) => void;
@@ -703,6 +708,7 @@ export const useStore = create<State>((set) => ({
   serviceKeys: {}, // populated async via hydrateKeychain
   keysLoaded: false,
   theme: loadTheme(),
+  look: firstPaintLook(),
   boxToken: localStorage.getItem(BOX_TOKEN_STORAGE) ?? "",
   skills: [],
   busy: false,
@@ -1182,6 +1188,16 @@ export const useStore = create<State>((set) => ({
   applyThemeFromEvent: (t) => {
     keepTheme(t);
     set({ theme: t });
+  },
+  setLook: (l) => import("./settings").then((m) => m.saveSetting("look", l)).catch((e) => String(e)),
+  applyLook: (l) => {
+    keepLook(l);
+    set({ look: l });
+    emit("look:changed", l).catch(() => {});
+  },
+  applyLookFromEvent: (l) => {
+    keepLook(l);
+    set({ look: l });
   },
   setBoxToken: (token) => {
     const t = token.trim();

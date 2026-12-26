@@ -445,6 +445,7 @@ function segmentsOf(d: Divider, slots: Slot[], split: Split): [number, number][]
 function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null> }) {
   const slots = useTiles((t) => t.slots);
   const split = useTiles((t) => t.split);
+  const soft = useStore((s) => s.look === "soft");
   const [dragging, setDragging] = useState<string | null>(null);
   // A corner hovered (its key): its lines light up.
   const [hotCorner, setHotCorner] = useState<string | null>(null);
@@ -585,7 +586,7 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
             className={cn("group absolute z-30", x ? "w-2 -ml-1 cursor-col-resize" : "h-2 -mt-1 cursor-row-resize")}
             style={x ? { left: `${d.at * 100}%`, top: `${d.from * 100}%`, height: `${(d.to - d.from) * 100}%` } : { top: `${d.at * 100}%`, left: `${d.from * 100}%`, width: `${(d.to - d.from) * 100}%` }}
           >
-            {flush(segmentsOf(d, slots, split), d, ds).map(([a, b]) => (
+            {(soft ? flush(segmentsOf(d, slots, split), d, ds) : segmentsOf(d, slots, split)).map(([a, b]) => (
               <div
                 key={a}
                 data-el="tile-divider-line"
@@ -601,9 +602,8 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
 }
 
 /** Soft: a line lies only where tiles run flush, so it also stops where another line meets it (their corners are round;
- *  soft.css trims the ends). Classic: as it is. */
+ *  soft.css trims the ends). */
 const flush = (segs: [number, number][], d: Divider, ds: Divider[]): [number, number][] => {
-  if (document.documentElement.dataset.look !== "soft") return segs;
   const cuts = ds.filter((o) => o.axis !== d.axis && o.from <= d.at + 1e-6 && o.to >= d.at - 1e-6).map((o) => o.at).sort((p, q) => p - q);
   return segs.flatMap(([a, b]) => {
     const at = [a, ...cuts.filter((c) => c > a + 1e-6 && c < b - 1e-6), b];

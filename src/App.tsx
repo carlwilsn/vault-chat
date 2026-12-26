@@ -46,6 +46,7 @@ import { LinkChoice } from "./LinkChoice";
 import { OpenAskBoxes } from "./InlineEditPrompt";
 import { toggleVoice, toggleVoiceMute } from "./voiceCall";
 import { applyHljsTheme } from "./hljsTheme";
+import { showLook } from "./firstTheme";
 import {
   ensureVaultSyncLoop,
   stopVaultSyncLoop,
@@ -101,6 +102,8 @@ export default function App() {
     document.documentElement.dataset.theme = theme;
     applyHljsTheme(theme);
   }, [theme]);
+  const look = useStore((s) => s.look);
+  useLayoutEffect(() => showLook(look), [look]);
 
   // The shared context stream: the file open, the PDF page, selections and captures (src/activity.ts).
   useEffect(() => startActivityWatch(), []);

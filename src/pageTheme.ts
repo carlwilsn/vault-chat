@@ -85,7 +85,7 @@ export function installPageTheme(doc: Document = document): () => void {
     if (f) send(f);
   };
   const mo = new win.MutationObserver(() => frames().forEach(send));
-  mo.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
+  mo.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-look", "class", "style"] });
   win.addEventListener("message", onMessage);
   return () => {
     win.removeEventListener("message", onMessage);

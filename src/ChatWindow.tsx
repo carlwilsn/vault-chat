@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { FullscreenChat } from "./FullscreenChat";
 import { useStore } from "./store";
+import { showLook } from "./firstTheme";
 import { applyHljsTheme } from "./hljsTheme";
 import { useGlobalAnchorClickHandler } from "./linkNav";
 import { dispatchChatAction } from "./sync";
@@ -18,6 +19,8 @@ export function ChatWindow() {
     document.documentElement.dataset.theme = theme;
     applyHljsTheme(theme);
   }, [theme]);
+  const look = useStore((s) => s.look);
+  useLayoutEffect(() => showLook(look), [look]);
 
   useGlobalAnchorClickHandler();
 

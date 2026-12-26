@@ -107,7 +107,7 @@ function Live({ found, src, text, source }: { found: Extract<Found, { code: stri
   }, [found, src, text, source, vault]);
   useEffect(() => {
     const mo = new MutationObserver(() => handle.current?.setTheme(hostTheme()));
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-look", "class"] });
     return () => mo.disconnect();
   }, []);
   return <div ref={hostRef} data-el="note-widget-host" data-vc-plugin={found.rel} />;
