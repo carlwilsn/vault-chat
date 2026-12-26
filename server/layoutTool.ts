@@ -196,7 +196,16 @@ function parseOps(a: Record<string, unknown>): Op[] | string {
     }
     if (action === "openChat") {
       if (typeof o.id !== "string" || !o.id.trim()) return 'openChat needs id: a chat\'s id, "main", or "project-<slug>".';
-      op.id = o.id.trim();
+      const id = o.id.trim();
+      // In a spot: the laptop opens a chat there itself (openInPane), and says so when it can't. Any other place is
+      // refused: dropped, it answered "Applied" with the chat somewhere else.
+      const other = ["tile", "beside", "pane"].find((k) => o[k] !== undefined);
+      if (other) return `openChat takes id and spot, not ${other}. openInPane {chat, tile | beside} puts a chat in or next to a tile.`;
+      if (o.spot !== undefined) {
+        out.push({ op: "openInPane", chat: id, spot: o.spot });
+        continue;
+      }
+      op.id = id;
     }
     if (action === "focus") {
       if (typeof o.target !== "string" || !o.target) return 'focus needs target: "left", "right", "chat" or a tile id.';

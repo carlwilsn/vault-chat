@@ -141,7 +141,7 @@ export function workspaceNoun(ctx: WorkspaceCtx): Noun {
         "sign out of every site in the laptop's web pages (viewer panes and chat pages share one browser profile, kept across restarts): wipes its cookies, storage and cache and reloads the pages open, as Settings' Sign out of all sites. Only when Carl asks",
         "signOutOfSites",
       ),
-      openChat: action('switch the chat pane to a chat (its id, "main", or "project-<slug>"), through the chat list\'s own open', "openChat", obj({ id: { type: "string" } }, ["id"])),
+      openChat: action('switch the chat pane to a chat (its id, "main", or "project-<slug>"), through the chat list\'s own open; with spot, in a tile there', "openChat", obj({ id: { type: "string" }, spot: SPOT }, ["id"])),
       newWindow: action("open a second vault-chat window (a New window, window 2) on this vault, as the title bar's New window button: the same box and chats, its own tiles (at most 4, the same rules), Files and Chats closed at first; open already: brought to the front. Then act in it with window: 2", "newWindow"),
       closeWindow: action("close a New window (window: 2, the default), as its own close button: its tiles are dropped and it does not come back at the next start", "closeWindow", obj({ window: { type: "integer", minimum: 2 } })),
       arrange: action("several of these in order: ops [{action, ...its args}]", "arrange", obj({ ops: { type: "array", items: { type: "object" } } }, ["ops"])),

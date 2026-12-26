@@ -158,6 +158,31 @@ describe("the layout (box:workspace) openChat", () => {
     }
   });
 
+  it("with a spot the chat goes in that spot, alone or in arrange, or it says why not; never dropped", async () => {
+    let refuse = false;
+    const app = laptopOn(A, (s) =>
+      s.type === "layout"
+        ? { ok: !refuse, landed: "", data: { results: ((s.ops ?? []) as { op: string }[]).map((o) => (refuse ? { op: o.op, ok: false, error: "it can't go there" } : { op: o.op, ok: true })), layout } }
+        : answer(s),
+    );
+    const d = { vault: A, emit: (ev: Record<string, unknown>) => signal(A, ev), ackMs: 3000 };
+    try {
+      const there = [{ op: "openInPane", chat: "main", spot: "bottom-left" }];
+      expect((await layoutTool(d, { action: "arrange", ops: [{ action: "openChat", id: "main", spot: "bottom-left" }] })).ok).toBe(true);
+      expect((await actBoxOffer(d, "box:workspace", "openChat", { id: "main", spot: "bottom-left" })).ok).toBe(true);
+      expect(app.seen.map((s) => [s.type, s.ops])).toEqual([["layout", there], ["layout", there]]);
+      refuse = true;
+      const no = await layoutTool(d, { ops: [{ action: "openChat", id: "main", spot: "bottom-left" }] });
+      expect(no.ok).toBe(false);
+      expect(no.text).toContain("FAILED: it can't go there");
+      const seen = app.seen.length;
+      expect((await layoutTool(d, { ops: [{ action: "openChat", id: "main", tile: "t_1" }] })).text).toMatch(/takes id and spot, not tile/);
+      expect(app.seen.length).toBe(seen);
+    } finally {
+      app.close();
+    }
+  });
+
   it("a path of this chat's vault is not opened while the app has another vault open", async () => {
     const app = laptopOn(B, answer);
     try {
