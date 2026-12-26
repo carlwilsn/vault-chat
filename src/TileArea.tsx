@@ -617,21 +617,27 @@ function Glow({ ds, lit, slots, split }: { ds: Divider[]; lit: string[]; slots: 
   const across = (p: number, d: Divider) => lit.includes(d.line) && ds.some((o) => !o.panel && o.axis !== d.axis && lit.includes(o.line) && Math.abs(o.at - p) < 1e-6);
   return ds.flatMap((d) => {
     const x = d.axis === "x";
-    return (slots.length ? segmentsOf(d, slots, split) : [[0, 1] as [number, number]]).map(([a, b]) => {
-      const s = across(a, d) ? (x ? -2 : -1.5) : x ? 1 : 1.5, e = across(b, d) ? (x ? -1 : -1.5) : x ? 2 : 1.5;
-      const start = `calc(${a * 100}% + ${s}px)`, length = `calc(${(b - a) * 100}% - ${s + e}px)`;
-      const left = d.panel === "files" ? 1.5 : 1.5 + under; // the file list is the desk itself: no corner there
-      return (
-        <div
-          key={`${d.line}${a}`}
-          data-el="gap-light"
-          data-edge={d.panel}
-          data-lit={lit.includes(d.line) ? "1" : undefined}
-          className="absolute pointer-events-none"
-          style={x ? { left: `calc(${d.at * 100}% - ${left}px)`, width: left + 1.5 + under, top: start, height: length } : { top: `calc(${d.at * 100}% - ${2 + under}px)`, height: 3 + 2 * under, left: start, width: length }}
-        />
-      );
-    });
+    const near = (side: Slot[]) => (slots.length ? segmentsOf({ ...d, a: side, b: [] }, slots, split) : [[0, 1] as [number, number]]);
+    // One bar for each side that has something on it, so none shows its full width beside an empty spot. The chat is
+    // beside all of its edge; the file list is the desk itself: no corner there.
+    const sides = [d.panel === "files" ? [] : near(d.a), near(d.panel ? d.a : d.b)];
+    return sides.flatMap((segs, after) =>
+      segs.map(([a, b]) => {
+        const s = across(a, d) ? (x ? -2 : -1.5) : x ? 1 : 1.5, e = across(b, d) ? (x ? -1 : -1.5) : x ? 2 : 1.5;
+        const start = `calc(${a * 100}% + ${s}px)`, length = `calc(${(b - a) * 100}% - ${s + e}px)`;
+        const edge = `calc(${d.at * 100}% - ${(x ? 1.5 : 2) + (after ? 0 : under)}px)`;
+        return (
+          <div
+            key={`${d.line}${after}${a}`}
+            data-el="gap-light"
+            data-edge={d.panel}
+            data-lit={lit.includes(d.line) ? "1" : undefined}
+            className="absolute pointer-events-none"
+            style={x ? { left: edge, width: 3 + under, top: start, height: length } : { top: edge, height: 3 + under, left: start, width: length }}
+          />
+        );
+      }),
+    );
   });
 }
 /** A side panel's edge as a line of the tiles: beside it, the spots that touch it. */
