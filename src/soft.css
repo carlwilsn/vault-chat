@@ -198,6 +198,7 @@ html[data-look="soft"] :is(.prose-md input[type="checkbox"], .prose-chat input[t
 [data-look="soft"] .text-emerald-500 { color: hsl(var(--muted-foreground)); }
 [data-look="soft"] .bg-red-600 { background: hsl(var(--destructive)); }
 [data-look="soft"] [data-el="context-ring"] [stroke^="hsl(40"] { stroke: hsl(var(--foreground)); }
+[data-look="soft"] [data-el="context-ring"] [stroke*="--divider"] { stroke: hsl(var(--foreground) / 0.2); } /* a divider here is the desk itself: unseen on it */
 [data-look="soft"] .vc-line-flash { background: var(--s-tint); }
 [data-look="soft"] .vc-cell-flash { outline-color: var(--s-tint); }
 
