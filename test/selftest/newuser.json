@@ -119,8 +119,8 @@
    "click": "[data-file$='/sample-paper.pdf'] [data-look-scroll]"
   },
   {
-   "press": "Mod+L",
-   "label": "step 1: Mod+L on the PDF"
+   "press": "Mod+K",
+   "label": "step 1: Mod+K on the PDF"
   },
   {
    "waitFor": "textarea[data-perf-target=ctrl-k]",

@@ -14,7 +14,7 @@
     { "waitFor": "[data-file$='/sample-paper.pdf'] canvas", "timeout": 30000, "label": "step 1: the PDF draws" },
     { "wait": 1500 },
     { "click": "[data-file$='/sample-paper.pdf'] [data-look-scroll]" },
-    { "press": "Mod+L", "label": "step 1: Mod+L on the PDF" },
+    { "press": "Mod+K", "label": "step 1: Mod+K on the PDF" },
     { "waitFor": "textarea[data-perf-target=ctrl-k]", "timeout": 10000 },
     { "type": "What is this map telling me?", "into": "textarea[data-perf-target=ctrl-k]" },
     { "press": "Enter", "label": "step 1: ask about the map" },
