@@ -28,9 +28,18 @@ export type Place = "steps" | "text" | "row";
 export function LiveTail({ text, reasoning, tools, busy, inRun, place }: { text: string; reasoning: string; tools: LiveTool[]; busy: boolean; inRun?: { tools: boolean; reasoning: boolean }; place?: Place }) {
   // Text already there when this chat came on screen was not just written: it does not fade in.
   const chat = useContext(RowChat);
-  const seen = useRef({ chat, before: !!text });
-  if (seen.current.chat !== chat) seen.current = { chat, before: !!text };
-  else if (!text) seen.current.before = false;
+  // `reply`: one more for each reply, so the next one is never taken for the last one grown.
+  const seen = useRef({ chat, before: !!text, start: "", reply: 0 });
+  const at = seen.current;
+  if (at.chat !== chat) seen.current = { chat, before: !!text, start: text.slice(0, 24), reply: at.reply + 1 };
+  else {
+    if (!text) at.before = false;
+    else if (!text.startsWith(at.start)) {
+      at.before = false;
+      at.reply++;
+    }
+    at.start = text.slice(0, 24);
+  }
   const live: Live | null = busy
     ? {
         silent: !text && !reasoning && tools.length === 0,
@@ -59,7 +68,7 @@ export function LiveTail({ text, reasoning, tools, busy, inRun, place }: { text:
         <div className="space-y-2">
           {tools.length > 0 && !inRun?.tools && <Row kind="live-tool" props={{ tools }} data={{ kind: "live-tool", tools }} />}
           {reasoning && !text && !inRun?.reasoning && <Row kind="reasoning" props={{ text: reasoning }} data={{ kind: "reasoning", text: reasoning }} />}
-          {text && <Row kind="stream" props={{ text, before: seen.current.before }} data={{ kind: "stream", text }} />}
+          {text && <Row key={seen.current.reply} kind="stream" props={{ text, before: seen.current.before }} data={{ kind: "stream", text }} />}
         </div>
       )}
       {live && <Row kind="thinking-indicator" props={live} data={{ kind: "thinking-indicator", live }} />}

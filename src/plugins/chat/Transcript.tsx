@@ -35,6 +35,7 @@ import { scopedState, useChatScope, useScopedStore } from "../../chatScope";
 import { Composer } from "../composer/Composer";
 import { openChatInTileOf } from "../../tiles";
 import { RowChat } from "../../rowOpen";
+import { WordFade } from "../../wordFade";
 import { gateReply, useDrawn } from "../../voiceGate";
 import { captionReply } from "../../voiceCaptions";
 
@@ -195,12 +196,24 @@ export function Transcript() {
     };
   }, [starting, noBox]);
 
-  const shownChatRef = useRef({ conv: activeConversationId, count: messages.length });
+  const shownChatRef = useRef({ conv: activeConversationId, count: messages.length, messages, busy, live: !!shown.live, since: 0 });
   useLayoutEffect(() => {
     const el = scrollRef.current;
     const was = shownChatRef.current;
-    shownChatRef.current = { conv: activeConversationId, count: messages.length };
+    const same = was.conv === activeConversationId;
+    shownChatRef.current = { conv: activeConversationId, count: messages.length, messages, busy, live: !!shown.live, since: same && was.since ? was.since : performance.now() };
     if (!el) return;
+    // A reply that came whole while he watches, never drawn as it streamed (a short one is written and finished within
+    // one poll), fades in too; not what a chat opens with. What he sent while it worked may stand after it.
+    if (same && messages !== was.messages && was.busy && !was.live && !voice && was.count && performance.now() - was.since > 1000) {
+      const had = new Set(was.messages.map((m) => m.mid));
+      const came = messages.filter((m) => m.role === "assistant" && !m.system && !m.hidden && m.mid && !had.has(m.mid) && m.content.trim());
+      // (One he has read already, under a new id, is not new.)
+      const seen = came.length === 1 && was.messages.some((m) => m.content === came[0]!.content && !messages.some((n) => n.mid === m.mid));
+      const one = came.length === 1 && !seen ? came[0]!.mid! : null;
+      const row = one && el.querySelector(`[data-message-id="${CSS.escape(one)}"] > div > .prose-chat`);
+      if (row) WordFade.whole(row);
+    }
     if (was.conv !== activeConversationId) {
       // Another chat opens at its newest message.
       heldScrollRef.current = null;
