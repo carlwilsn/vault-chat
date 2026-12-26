@@ -547,6 +547,12 @@ export class ClaudeSession {
     return c?.url && c.headers?.Authorization ? { url: c.url, authorization: c.headers.Authorization } : null;
   }
 
+  /** Connect to an MCP server again now. Left to itself Claude Code finds out a moment later that the last server's
+   *  stream ended, and answers calls with "not connected" while it reconnects (up to 2.3 s after a hand-over). */
+  async reconnectMcp(name: string): Promise<void> {
+    await this.q?.reconnectMcpServer(name).catch(() => undefined);
+  }
+
   /** Replace the MCP servers this session can reach, without restarting it. */
   async setMcpServers(servers: Record<string, unknown>): Promise<void> {
     const set = (this.q as unknown as { setMcpServers?: (s: Record<string, unknown>) => Promise<unknown> } | null)?.setMcpServers;

@@ -66,10 +66,11 @@ describe.skipIf(process.platform !== "linux")("a hand-over with a background wor
     api = await fakeAnthropic();
     let handedOver = false;
     let workerResult = "";
-    let workerLookup = "";
+    const workerLookups: string[] = [];
+    let lookingSince = 0;
     let chatHeard = "";
     let lookupResult = "";
-    api.respond = (body) => {
+    api.respond = async (body) => {
       const mine = firstUser(body);
       const result = lastToolResult(body);
       if (mine.includes("WORKER-TASK")) {
@@ -79,7 +80,13 @@ describe.skipIf(process.platform !== "linux")("a hand-over with a background wor
           workerResult = result ?? chatText({ messages: body.messages.slice(-1) });
           return { toolCall: { name: "mcp__vault_chat__Lookup", args: { query: "anything" } } };
         }
-        workerLookup = answered(body, "mcp__vault_chat__Lookup");
+        // Again and again, through the first seconds after the hand-over: each call must be answered.
+        workerLookups.push(answered(body, "mcp__vault_chat__Lookup"));
+        lookingSince ||= Date.now();
+        if (Date.now() - lookingSince < 3_000) {
+          await new Promise((r) => setTimeout(r, 100));
+          return { toolCall: { name: "mcp__vault_chat__Lookup", args: { query: "anything" } } };
+        }
         return { text: handedOver ? "WORKER DONE after the hand-over." : "WORKER DONE early (never expected)." };
       }
       if (mine.includes("Start the slow worker") && !called(body, "Agent")) {
@@ -138,6 +145,10 @@ describe.skipIf(process.platform !== "linux")("a hand-over with a background wor
     // B stands by; A is asked to hand over and does at once, ending every process of its own unit as on the box.
     const nextP = startServer(slot(pb, false));
     await waitFor(() => existsSync(join(home, "state", "standby")), 60_000, 50);
+    // On the box seconds can pass between the two servers (4 s, 12-25), long enough for Claude Code to try the tools
+    // and back off: B is held for a while after A is gone.
+    const standby = children(process.pid).find((p) => p !== a.proc.pid && /vault-chat-server\.mjs/.test(cmdline(p)))!;
+    process.kill(standby, "SIGSTOP");
     writeFileSync(join(fs, UNIT(pa), "cgroup.procs"), [a.proc.pid!, ...ownTree(a.proc.pid!)].join("\n") + "\n");
     handedOver = true;
     a.proc.kill("SIGUSR2");
@@ -146,6 +157,8 @@ describe.skipIf(process.platform !== "linux")("a hand-over with a background wor
     expect(a.logs()).toMatch(/1 session\(s\) handed to the next server/);
     expect(a.logs()).not.toMatch(/saved for the next server to resume/);
     expect(alive(sleeper)).toBe(true);
+    await new Promise((r) => setTimeout(r, 6_000));
+    process.kill(standby, "SIGCONT");
 
     const b = await nextP;
     running.push(b);
@@ -165,8 +178,10 @@ describe.skipIf(process.platform !== "linux")("a hand-over with a background wor
       throw new Error(`${e.message}\nworker got: ${workerResult.slice(0, 800)}\n${b.logs().slice(-4000)}`);
     });
     expect(workerResult).not.toBe("");
-    // The running worker's own vault-chat tools answer from B too (12-25: every worker lost them at every update, for good).
-    expect(workerLookup).toMatch(/^Lookup needs a few words/);
+    // The running worker's own vault-chat tools answer from B, from its first call on (12-25: every worker lost them at
+    // every update, for good; then, at the same address, for the seconds Claude Code took to connect again).
+    expect(workerLookups.length).toBeGreaterThan(3);
+    expect(workerLookups.filter((x) => !/^Lookup needs a few words/.test(x))).toEqual([]);
     // Its vault-chat tools answer from B (the last server's MCP endpoint went with it).
     await waitFor(() => !!lookupResult, 60_000, 200);
     expect(lookupResult).toMatch(/^Lookup needs a few words/);

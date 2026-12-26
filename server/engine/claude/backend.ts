@@ -1306,7 +1306,10 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     if (attach) {
       tools = await this.bindTools(threadId, t, null, await session.mcpAddress(MCP_SERVER));
       Object.assign(live, { revoke: tools?.revoke ?? null, refreshTools: tools?.refresh ?? null });
-      if (tools) await session.setMcpServers(tools.servers as Record<string, unknown>);
+      if (tools) {
+        await session.setMcpServers(tools.servers as Record<string, unknown>);
+        await session.reconnectMcp(MCP_SERVER);
+      }
     }
     // The next new chat in this folder gets a spare too.
     void this.warmSpare(t.cwd);
