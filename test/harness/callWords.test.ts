@@ -33,7 +33,11 @@ G.window.removeEventListener ??= () => {};
 G.window.dispatchEvent ??= () => true;
 /** The microphone's pieces go in here. */
 let mic: (b: ArrayBuffer) => void = () => {};
+let contexts = 0;
 G.AudioContext = class {
+  constructor() {
+    contexts++;
+  }
   audioWorklet = { addModule: async () => {} };
   createMediaStreamSource() {
     return { connect() {}, disconnect() {} };
@@ -395,6 +399,17 @@ test("he deletes the grey words: they stay gone, what he says next is kept", asy
   partial("not this part but this");
   sentence("not this part but this one");
   await until("the rest", () => box() === "but this one");
+});
+
+test("the audio device fails in the middle of a call: the microphone is opened again, his words go on", async () => {
+  sentence("before it failed");
+  await until("the first words", () => box() === "before it failed");
+  const had = contexts;
+  const dead = mic;
+  await until("the microphone opened again", () => contexts > had && mic !== dead, 6000);
+  mic(new ArrayBuffer(960));
+  sentence("and after it");
+  await until("the rest", () => box() === "before it failed and after it");
 });
 
 test("the call ends in the middle of a sentence: its words are kept in the box", async () => {

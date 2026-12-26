@@ -47,6 +47,8 @@ const GAP = RATE * 0.03;
 const CUT_MS = 1500;
 /** The second end's answer comes right behind the first one's (40 ms, measured); not waited for longer than this. */
 const SECOND_MS = 800;
+/** Looks, half a second apart, with no sound at all from the microphone, not even silence, before it is opened again. */
+const DEAF = 4;
 /** This long after, an answer with no words may still be to such an end. */
 const STALE_MS = 3000;
 
@@ -126,6 +128,8 @@ export class Hearing {
   private again = "";
   /** Until then an empty answer may be to an end asked for before. */
   private staleTill = 0;
+  private silentLooks = 0;
+  private watching: ReturnType<typeof setInterval> | undefined;
   private retry: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
@@ -137,6 +141,19 @@ export class Hearing {
     if (keep) void this.openAgain();
     this.opened.catch((e) => this.fail(e));
     this.hears = this.mic(keep?.stream).catch((e) => this.fail(e, true));
+    if (keep) this.watch();
+  }
+
+  /** On a call: the sound comes in pieces all the time, silence too. None for DEAF looks: the audio device or its renderer
+   *  failed, and it is opened again. (Looks, not a clock: a page that stood still for a while still has its pieces coming.) */
+  private watch(): void {
+    this.watching = setInterval(() => {
+      if (!this.stream || ++this.silentLooks < DEAF) return;
+      this.silentLooks = 0;
+      void this.audio?.close().catch(() => {});
+      this.audio = this.node = this.source = null;
+      this.mic(this.stream).catch(() => {});
+    }, 500);
   }
 
   private async mic(given?: MediaStream): Promise<void> {
@@ -152,7 +169,7 @@ export class Hearing {
     } finally {
       URL.revokeObjectURL(url);
     }
-    if (this.dead) return;
+    if (this.dead || this.audio !== audio) return;
     const node = (this.node = new AudioWorkletNode(audio, "vc-dictation", { numberOfOutputs: 0 }));
     node.port.onmessage = (e: MessageEvent<ArrayBuffer>) => this.sound(e.data);
     this.listenTo(this.stream);
@@ -169,6 +186,7 @@ export class Hearing {
 
   /** A piece from the microphone. */
   sound(b: ArrayBuffer): void {
+    this.silentLooks = 0;
     this.sounding = level(b) > SOUND_RMS;
     if (!this.held) return this.send(b);
     const all = new Int16Array(this.held.length + b.byteLength / 2);
@@ -380,6 +398,7 @@ export class Hearing {
   close(): void {
     this.dead = true;
     clearTimeout(this.retry);
+    clearInterval(this.watching);
     this.finishing?.(true);
     this.micOff();
     this.waiting = [];
