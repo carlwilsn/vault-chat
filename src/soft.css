@@ -73,29 +73,31 @@
 }
 
 /* ---- The desk and the sheets on it: space parts them, not lines ---- */
-[data-look="soft"] :is(body, #root > div, [data-el="markdown-area"], [data-el="chat-dock"]) { background: hsl(var(--s-ground)); }
+[data-look="soft"] :is(body, #root > div) { background: hsl(var(--s-ground)); }
 [data-look="soft"] [data-el="titlebar"] { border-color: transparent; }
 [data-look="soft"] [data-el="file-tree"] { background: hsl(var(--s-ground)); border-color: transparent; }
 [data-look="soft"] [data-el="file-tree"] > div { border-color: transparent; }
 [data-look="soft"] [class*="allotment-module_splitView__"] { --separator-border: transparent; }
-[data-look="soft"] [data-el="tile-grid"] { inset: 0 calc(var(--s-gap) / 2) calc(var(--s-gap) / 2); overflow: clip; overflow-clip-margin: 2px; } /* 2px: the lines in the gaps at its edges */
+[data-look="soft"] :is([data-el="tile-grid"], [data-el="tile-lines"]) { inset: 0 calc(var(--s-gap) / 2) calc(var(--s-gap) / 2); overflow: clip; overflow-clip-margin: 10px; } /* 10px: the light at its edges */
 [data-look="soft"] [data-el="tile-grid"] > [data-spot] { border-width: 0; padding: 1px calc(var(--s-gap) / 2) calc(var(--s-gap) - 1px); overflow: visible; } /* 1px: the sheet's top line, else cut off */
 [data-look="soft"] [data-tile] { border-radius: var(--s-r-sheet); overflow: hidden; box-shadow: var(--s-sheet); }
 [data-look="soft"] [data-tile][data-tile-empty] { background: none; box-shadow: none; }
-[data-look="soft"] [data-el="chat-dock"] { padding: 1px var(--s-gap) calc(var(--s-gap) * 1.5) 0; }
-[data-look="soft"] [data-el="chat-dock"] [data-el="chat-transcript"] { border-width: 0; border-radius: var(--s-r-sheet); overflow: hidden; box-shadow: var(--s-sheet); }
+/* Nothing open: the empty viewer is one sheet, where a lone tile would be. */
+[data-look="soft"] [data-el="markdown-area"]:not(:has(> [data-el="tile-grid"])) { padding: 1px var(--s-gap) calc(var(--s-gap) + 0.5px); }
+[data-look="soft"] [data-el="markdown-area"]:not(:has(> [data-el="tile-grid"])) .h-full.bg-background { border-radius: var(--s-r-sheet); box-shadow: var(--s-sheet); }
+[data-look="soft"] [data-el="chat-dock"] { padding: 1px var(--s-gap) calc(var(--s-gap) + 0.5px) 0; }
+[data-look="soft"] [data-el="chat-dock"] :is([data-el="chat-transcript"], [data-el="no-box"]) { border-width: 0; border-radius: var(--s-r-sheet); overflow: hidden; box-shadow: var(--s-sheet); }
 [data-look="soft"] [data-tile] [data-tile-head] { border-bottom-color: transparent !important; }
-/* Dragging between tiles: one line that fills the gap end to end (Carl, 12-26).
-   Left / top: the middle of the 3 px gap (the zone is 6.5 px wide; a tile gives its spot's bottom 2 px, the next one's top 1). Its ends: reach(), src/TileArea.tsx. */
-[data-look="soft"] { --s-drag: color-mix(in srgb, hsl(var(--muted-foreground)) 70%, hsl(var(--s-ground))); --focus-border: var(--s-drag); }
-[data-look="soft"] [data-el="tile-divider-line"] { left: 1.75px; background: var(--s-drag); }
-[data-look="soft"] .cursor-row-resize > [data-el="tile-divider-line"] { left: auto; top: 1.25px; }
-[data-look="soft"] [data-el="tile-divider-line"][data-edge="files"] { left: calc(var(--s-gap) / -2); }
-[data-look="soft"] [data-el="tile-divider-line"][data-edge="chat"] { left: auto; right: calc(var(--s-gap) / -2); }
-[data-look="soft"] [class*="sash-module_sash"][class*="vertical"]::before { width: 3px; }
-/* The files' and the chat's edge: in the middle of the gap beside them, and only along the tiles there (--s-edge-*: src/TileArea.tsx). */
-[data-look="soft"] [data-el="main-split"] > div > [class*="sashContainer"] > :first-child::before { left: 4px; clip-path: var(--s-edge-files, inset(1px 0 3.5px)); }
-[data-look="soft"] [data-el="main-split"] > div > [class*="sashContainer"] > :last-child::before { left: 1px; clip-path: var(--s-edge-chat, inset(1px 0 3.5px)); }
+/* Dragging between tiles: the gap itself lights up, behind the tiles (<Glow>, src/TileArea.tsx). The files' and the chat's
+   edges are the outer split's own sashes, which light the same bars. */
+[data-look="soft"] { --s-drag: color-mix(in srgb, hsl(var(--muted-foreground)) 70%, hsl(var(--s-ground))); }
+[data-look="soft"] [data-el="gap-light"] { z-index: -1; background: var(--s-drag); opacity: 0; transition: opacity 0.15s; }
+[data-look="soft"] [data-el="gap-light"][data-lit],
+[data-look="soft"] [data-el="main-split"]:has(> div > [class*="sashContainer"] > :first-child:is([class*="hover"], [class*="active"])) [data-edge="files"],
+[data-look="soft"] [data-el="main-split"]:has(> div > [class*="sashContainer"] > :last-child:is([class*="hover"], [class*="active"])) [data-edge="chat"] { opacity: 1; }
+[data-look="soft"] [data-el="main-split"] > div > [class*="sashContainer"] > ::before { background: none !important; }
+[data-look="soft"] [data-el="main-split"] [class*="split-view-view"]:has(> [data-el="markdown-area"]) { overflow: clip; overflow-clip-margin: 10px; }
+[data-look="soft"] :is([data-el="markdown-area"], [data-el="chat-dock"]) { background: none; }
 
 /* The files' foot (src/App.tsx, Soft only): one row, Apps at the left when there are any, the + at the right, its menu opening up. */
 [data-look="soft"] [data-el="files-foot"] { padding: 3px 6px 5px; background: hsl(var(--s-ground)); }
@@ -108,7 +110,7 @@
   border-color: transparent; border-radius: var(--s-r-box); background-color: hsl(var(--popover)); box-shadow: var(--s-lift);
 }
 [data-look="soft"] [role="menu"] > button { border-radius: var(--s-r-row); }
-[data-look="soft"] :is([data-el="settings-modal"], [data-el="notes-modal"]) { background: hsl(var(--s-ground) / 0.72); }
+[data-look="soft"] .fixed.inset-0[class*="bg-black/"] { background: hsl(var(--s-ground) / 0.72); backdrop-filter: none; } /* behind every dialog */
 [data-look="soft"] :is([data-el="settings-modal"], [data-el="notes-modal"]) > div { border-radius: 9px; }
 
 /* ---- Rows, chips, controls: one corner each ---- */
@@ -168,6 +170,7 @@ html[data-look="soft"] :is(.prose-md input[type="checkbox"], .prose-chat input[t
 
 /* ---- Fields and outlined buttons are wells ---- */
 [data-look="soft"] :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select, details).border { border-color: transparent; background-color: hsl(var(--s-well)); box-shadow: inset 0 0 0 1px hsl(var(--s-rim)); }
+[data-look="soft"] .border-primary\/30.bg-primary\/10 { border-color: transparent; background-color: hsl(var(--s-well)); }
 [data-look="soft"] button.border { border-color: transparent; background-color: hsl(var(--s-well)); }
 [data-look="soft"] button.border:hover:not(:disabled) { background-color: hsl(var(--accent)); }
 [data-look="soft"] .focus-visible\:ring-1:focus-visible { box-shadow: 0 0 0 2px hsl(var(--ring)); }
