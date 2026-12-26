@@ -67,6 +67,11 @@ export async function complete(req: CompleteRequest): Promise<string> {
   return r.text;
 }
 
+/** Ctrl+K / Ctrl+L: the box gets ready for a request like this one (server/engine/claude/side.ts warm). Best effort. */
+export async function sideAhead(req: Pick<SideRequest, "kind" | "editable" | "convId" | "side">, vaultPath: string | null): Promise<void> {
+  await (await import("./boxChat")).boxSideAhead(req, vaultPath);
+}
+
 /** Ctrl+K / Ctrl+L on the box: the final text and the side thread's id. */
 export async function side(req: SideRequest, opts: SideOpts = {}): Promise<SideResult> {
   return (await import("./boxChat")).boxSide(req, opts);

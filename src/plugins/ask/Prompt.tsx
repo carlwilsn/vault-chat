@@ -14,7 +14,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "../../store";
 import { isUnreadableAsText } from "../../fileKind";
 import { cn } from "../../lib/utils";
-import { runInline, stripCodeFence, type InlineTurn } from "./request";
+import { readyInline, runInline, stripCodeFence, type InlineTurn } from "./request";
 import { askImages } from "./images";
 import type { EditProposal } from "../../complete";
 import { loadVaultNorthStar } from "../../meta";
@@ -157,10 +157,24 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   // Set by the bottom edge: the answer's height.
   const [answerHeight, setAnswerHeight] = useState<number | null>(null);
 
-  useEffect(() => {
+  // At once, so his first letter lands in the box and not over his selection; and again after the editor's own key handling.
+  useLayoutEffect(() => {
+    inputRef.current?.focus();
     const t = setTimeout(() => inputRef.current?.focus(), 0);
     return () => clearTimeout(t);
   }, []);
+
+  // The box's agent starts while he types: now for his first ask, and as he begins a follow-up (or comes back to a box left open).
+  const readyRef = useRef<{ side: string | null; at: number } | null>(null);
+  useEffect(() => {
+    if (streaming || away || (!prompt && readyRef.current)) return;
+    if (readyRef.current && readyRef.current.side === sideRef.current && Date.now() - readyRef.current.at < 100_000) return;
+    const t = setTimeout(() => {
+      readyRef.current = { side: sideRef.current, at: Date.now() };
+      readyInline({ convId: origin.convId, side: sideRef.current, editable }, vaultPath);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [prompt]);
 
   useEffect(() => {
     const el = inputRef.current;

@@ -41,7 +41,6 @@ import {
   type LiveChild,
   type ModelChoice,
   type NotifyScope,
-  type SideRunner,
   type ToolSpec,
 } from "../backend";
 import { EFFORTS, FALLBACK_MODELS, isEffort, modelName, pickerModels } from "./models";
@@ -357,6 +356,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       // engine names by the transcript file it knows.
       sessionOf: (file) => Object.values(this.threads).find((t) => t.file === file)?.sessionId ?? null,
       ...(o.fastModel ? { fastModel: o.fastModel } : {}),
+      changedAt: () => Math.max(o.keysChangedAt?.() ?? 0, loginChangedAt()),
       log: (m) => this.log(m),
     });
   }
@@ -563,6 +563,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
   stop(): void {
     this.spare?.session.dropSpare();
     this.spare = null;
+    this.side.dropWarm();
     if (this.reaper) clearInterval(this.reaper);
     this.reaper = null;
     if (this.watcher) clearInterval(this.watcher);
@@ -639,6 +640,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     if (!this.o.relay) return true;
     this.spare?.session.dropSpare();
     this.spare = null;
+    this.side.dropWarm();
     const lives = [...this.live.values()].filter((l) => !l.session.closed && l.session.proc);
     const ok = await Promise.all(lives.map((l) => l.session.pause()));
     this.paused = lives.filter((_, i) => ok[i]);
@@ -921,7 +923,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
 
   // ------------------------------------------------------------------ side threads (Ctrl+K / Ctrl+L) and one-shots
 
-  readonly side: SideRunner;
+  readonly side: ClaudeSideRuns;
 
   /** This engine holds the conversation whose transcript is `file` (the router asks). */
   ownsFile(file: string): boolean {
@@ -1414,6 +1416,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     this.o.install.version = version;
     this.spare?.session.dropSpare();
     this.spare = null;
+    this.side.dropWarm();
     if (this.o.vault) void this.warmSpare(this.o.vault);
     await this.refreshModels();
   }

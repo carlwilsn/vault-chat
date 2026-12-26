@@ -63,7 +63,7 @@ import { appsAt } from "../apps";
 import { recordUITool, RECORD_DESCRIPTION, RECORD_SCHEMA } from "../recordUI";
 import { externalRecordUI } from "../mcp/recordUI";
 import { loadConfig } from "../config";
-import { ENGINE_ROLE_PROMPT } from "./prompt";
+import { ENGINE_ROLE_PROMPT, inlineSystemPrompt } from "./prompt";
 import { proposeEditSpec, type EditDoc } from "./proposeEdit";
 import { capabilitiesOf, capabilityNote } from "./capabilities";
 import { randomUUID } from "node:crypto";
@@ -84,7 +84,7 @@ import { attachmentAt, attachmentsNote } from "../attachments";
 import { readEntries } from "../convlog/piSession";
 import { PiFeed, type Expected, type UserRequest } from "./piFeed";
 import { AUTO_RETRY_SHOWN, AUTO_RETRY_TEXT, CUT_HEAD, LIMIT_SHOWN, LIMIT_TEXT, RESUME_SHOWN, RESUME_TEXT, SEND_NOW_SHOWN, SEND_NOW_TEXT } from "../../src/convlog/boxInputs";
-import { READ_ONLY_TOOLS, type ModelChoice, type SideLog, type SideState } from "./backend";
+import { READ_ONLY_TOOLS, type ModelChoice, type SideLog, type SideStart, type SideState } from "./backend";
 import { TurnRecorder, type TurnLine } from "./turnLog";
 import { SERVER_VERSION } from "../config";
 import { isClaudeModel, isEffort, type Effort } from "./claude/models";
@@ -1612,8 +1612,10 @@ export class Engine {
       pagePrompt = prompt;
       b = { kind: "ask", text: liveAskText(page, system, prompt) };
     }
-    const text = typeof b?.text === "string" ? b.text : "";
-    if (!text.trim()) return { error: "missing text" };
+    // Carl opened the Ctrl+K box (or began a follow-up in it): the same request, his words to come (SideRunner.warm).
+    const ahead = b?.kind === "inline" && b.warm === true;
+    const text = !ahead && typeof b?.text === "string" ? b.text : "";
+    if (!ahead && !text.trim()) return { error: "missing text" };
     // "inline" is Ctrl+K / Ctrl+L (one input): the agent answers, proposes an edit (ProposeEdit) or acts with its tools.
     // "edit" / "ask" are what older clients send, and still work as before.
     const kind = b.kind === "once" ? "once" : b.kind === "inline" ? "inline" : b.kind === "edit" ? "edit" : "ask";
@@ -1624,6 +1626,11 @@ export class Engine {
     if (images.length && !capabilitiesOf(model).images) model = this.d.visionModel ?? model;
     const dir = (parent: string) => join(this.d.backend.paths.sessionsDir, "side", parent);
     const side = this.d.backend.side;
+    const start = async (o: SideStart): Promise<SideState> => {
+      if (!ahead) return side.start(o);
+      side.warm?.(o);
+      return { id: "", text: "", v: 0, done: true, error: null, file: null };
+    };
     try {
       let s: SideState;
       let conv: EngineConv | null = null;
@@ -1631,12 +1638,14 @@ export class Engine {
         s = await side.start({ kind, system: String(b.system ?? ""), cwd: this.d.vault, model, tools: [], ephemeral: true, thinking: "off", sessionDir: dir("once"), text, images, log: this.sideLog(null, "once", []) });
       } else if (typeof b.side === "string" && b.side) {
         const inlineTools = kind === "inline" ? await this.inlineHostTools(editable) : null;
-        s = await side.start({ kind, side: b.side, cwd: this.d.vault, model, tools: READ_ONLY_TOOLS, hostLoadout: kind === "inline" ? "voiceAct" : "readOnly", hostTools: inlineTools ?? sideToolSpecs(), sessionDir: "", text, images, ...(doc ? { doc } : {}) });
+        s = await start({ kind, side: b.side, cwd: this.d.vault, model, tools: READ_ONLY_TOOLS, hostLoadout: kind === "inline" ? "voiceAct" : "readOnly", hostTools: inlineTools ?? sideToolSpecs(), sessionDir: "", text, images, ...(doc ? { doc } : {}) });
       } else {
         conv = typeof b.convId === "string" && b.convId ? await readConv(this.d.vault, b.convId) : null;
         const src = conv?.threadId ? this.d.backend.threadSource(conv.threadId) : null;
         let instr = src?.instr;
-        if (!instr) {
+        // Ctrl+K's own few lines (its rules come with the request): the chat's long prompt is about work it cannot do.
+        const system = kind === "inline" ? inlineSystemPrompt(src?.cwd || this.d.vault) : undefined;
+        if (!instr && !system) {
           // No session to fork: the agent's own instructions, as a new thread of that conversation would get them.
           const note = capabilityNote(model);
           mkdirSync(this.d.backend.paths.instrDir, { recursive: true });
@@ -1654,8 +1663,9 @@ export class Engine {
         const context = viewerRoot !== this.d.vault
           ? `<file-context conversation=${JSON.stringify(conv?.id ?? null)}>Viewer/file-context vault root: ${viewerRoot}/. Conversation owner: ${this.d.vault}/. Resolve viewer-relative file references under that viewer root; relative tools still use the thread/project cwd. This is the captured side-request file context, not later viewer state.</file-context>`
           : undefined;
-        s = await side.start({ kind, context, fork: src?.file ?? null, instr, cwd: src?.cwd || this.d.vault, model, tools, hostTools, hostLoadout, sessionDir: dir(conv?.id ?? "none"), text, images, ...(doc ? { doc } : {}), you: { convId: conv?.id ?? null }, log: this.sideLog(conv?.id ?? null, page ? `page:${page}` : String(b.kind ?? kind).slice(0, 40), tools) });
+        s = await start({ kind, context, fork: src?.file ?? null, instr, ...(system ? { system } : {}), cwd: src?.cwd || this.d.vault, model, tools, hostTools, hostLoadout, sessionDir: dir(conv?.id ?? "none"), text, images, ...(doc ? { doc } : {}), you: { convId: conv?.id ?? null }, log: this.sideLog(conv?.id ?? null, page ? `page:${page}` : String(b.kind ?? kind).slice(0, 40), tools) });
       }
+      if (ahead) return { ok: true };
       this.log(`side ${kind} ${s.id}${conv ? ` (forked from ${conv.id})` : ""} on ${model}${s.file ? `: ${s.file}` : ""}`);
       if (page) this.recordPageAsk(side, s.id, page, pagePrompt);
       return { ok: true, id: s.id, v: s.v };

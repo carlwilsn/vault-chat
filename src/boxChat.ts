@@ -245,6 +245,12 @@ async function httpPost(link: Link, path: string, payload: Record<string, unknow
   return { ok: true, data: d };
 }
 
+/** The process a side request needs, started while Carl types it. */
+export async function boxSideAhead(req: Record<string, unknown>, vaultPath: string | null): Promise<void> {
+  const link = await boxLinkFor(vaultPath);
+  if (link) await httpPost(link, "/api/v1/side", { ...req, warm: true });
+}
+
 /** A side request on this vault's box (src/complete.ts; server/engine/pi/side.ts): POST /api/v1/side starts it,
  *  then long polls follow pi's text until it is done (`onText`: the text so far). Aborting stops it on the box.
  *  Throws with the reason when there is no box or it does not answer. */

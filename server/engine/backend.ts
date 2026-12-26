@@ -188,6 +188,8 @@ export type SideState = { id: string; text: string; v: number; done: boolean; er
 /** The side-thread runs of one backend, as /api/v1/side drives them. */
 export type SideRunner = {
   start(o: SideStart): Promise<SideState>;
+  /** Get ready for `start` with the same request, its words not known yet. */
+  warm?(o: SideStart): void;
   poll(id: string, after: number, waitMs: number): Promise<SideState | null>;
   wait(id: string): Promise<SideState>;
   stop(id: string): Promise<boolean>;

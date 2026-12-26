@@ -19,7 +19,7 @@ export const proposeEditSpec: ToolSpec = {
     "insert = newText is NEW text that is not in the file yet, added at one spot (before/after a line, or at the cursor); it must carry only the new lines, never a copy of lines already in the file; " +
     "delete = existing text is removed. " +
     "Where: line numbers (startLine/endLine, 1-based, inclusive; afterLine/beforeLine for an insert, afterLine 0 = top of the file) as numbered in FILE, or oldText (exact text of the file, which must occur once). With neither: replace and delete act on his SELECTION, insert at his CURSOR. Organizing, cleaning up or rewriting is a replace of the lines it covers, never an insert of a new version. " +
-    "Several places: call once for each, touching only the lines that change (line numbers always mean FILE as you were given it); they show as one edit he steps through. Calling again for the same text replaces that proposal. If the tool returns an error, fix the call and call it again. newText has no code fences and no commentary, and is in the file's own style. " +
+    "Several places: one call for each, all in the same step, touching only the lines that change (line numbers always mean FILE as you were given it); they show as one edit he steps through. Calling again for the same text replaces that proposal. If the tool returns an error, fix the call and call it again. Your turn ends once your edits are accepted by the tool, so do anything else he asked for first. newText has no code fences and no commentary, and is in the file's own style. " +
     "Use it when Carl asks for a change to the file; answer in words when he only asks a question.",
   inputSchema: {
     type: "object",
@@ -31,6 +31,7 @@ export const proposeEditSpec: ToolSpec = {
       oldText: { type: "string", description: "replace/delete: the exact existing text to act on (must occur exactly once); alternative to line numbers." },
       afterLine: { type: "integer", description: "insert: put newText after this line (0 = at the very top)." },
       beforeLine: { type: "integer", description: "insert: put newText before this line." },
+      more: { type: "boolean", description: "Only when another tool call he asked for must come after this step. Never to explain the edit: left out, it is your whole answer and your turn ends." },
       wider: { type: "string", description: "Only to reach past his selection (or cursor): the words of his message that clearly ask for it, copied exactly." },
       assumed: { type: "string", description: "Usually left out. The value you had to guess or choose because he did not give it, or the fact in the file that contradicts what he asked, as one short sentence (\"Four of the five are due Dec 2, not Nov 30.\"). Shown to him as a warning. Not for what you corrected or why: he sees the edit." },
     },

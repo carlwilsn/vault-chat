@@ -135,6 +135,7 @@ test("Ctrl+K / Ctrl+L: one input, a side thread of the open conversation on the 
   assert.ok(req.body.text.startsWith("# Ctrl+K / Ctrl+L: Carl is talking to you"), "one input, no edit/ask toggle");
   assert.ok(req.body.text.includes("call ProposeEdit with the action that fits"));
   assert.ok(req.body.text.includes("INSTRUCTION:\nundo the edit I just made"));
+  assert.ok(req.body.text.indexOf("# A very long title") > req.body.text.indexOf("body\n"), "what he selected comes after the rest of the file, beside his words");
   // The context (the conversation, the activity stream) is the box's: none of it is sent from here.
   assert.ok(!req.body.text.includes("Context from Carl's other surfaces"));
   assert.ok(!req.body.text.includes("recent_activity"));

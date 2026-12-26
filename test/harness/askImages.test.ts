@@ -28,6 +28,7 @@ G.MutationObserver ??= class { observe() {} disconnect() {} };
 G.ResizeObserver ??= class { observe() {} disconnect() {} };
 G.requestAnimationFrame ??= (f: () => void) => setTimeout(f, 0);
 
+const ready: any[] = [];
 /** What the box was sent on /api/v1/side. */
 const asked: any[] = [];
 const box = http.createServer((req, res) => {
@@ -36,7 +37,12 @@ const box = http.createServer((req, res) => {
   req.on("end", () => {
     res.writeHead(200, { "content-type": "application/json" });
     const url = req.url ?? "";
-    if (req.method === "POST" && url.startsWith("/api/v1/side")) return asked.push(JSON.parse(raw)), res.end('{"ok":true,"id":"s1","v":1}');
+    if (req.method === "POST" && url.startsWith("/api/v1/side")) {
+      const b = JSON.parse(raw);
+      // The box opening: it gets ready for the question, nothing asked yet.
+      if (b.warm) return ready.push(b), res.end('{"ok":true}');
+      return asked.push(b), res.end('{"ok":true,"id":"s1","v":1}');
+    }
     if (url.startsWith("/api/v1/side/")) return res.end('{"id":"s1","text":"answered","v":2,"done":true,"error":null}');
     res.end('{"ok":true,"image":null}');
   });

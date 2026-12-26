@@ -6,15 +6,16 @@
 // unchanged — the same {id, text, v, done, error, file} the clients already
 // long-poll — so the popover does not know which engine answered it.
 //
-// A request is its own run of the CLI rather than a warm session: a side thread
-// is one question most of the time, and the spike measured a cold start at
-// ~290 ms, which a popover does not notice. A popover's NEXT question resumes
-// the run's own session, so it remembers what it just said.
+// A request is its own run of the CLI. Starting one takes 0.6 to 6 s on a busy
+// box, so the box asks for it as it opens (warm): one process, started with
+// what the request will need and nothing sent, taken by that request or let go
+// a little later. A popover's NEXT question resumes the run's own session, so
+// it remembers what it just said.
 //
 // One-shots (a note's title, spoken maths) are the same machinery with nothing
 // attached: their own system prompt, no tools, and no session kept.
 import { randomUUID } from "node:crypto";
-import { query, type HookCallback, type Options, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { query, startup, type HookCallback, type Options, type SDKMessage, type SDKUserMessage, type WarmQuery } from "@anthropic-ai/claude-agent-sdk";
 import type { ProcessServices } from "../../mcp/runtime";
 import type { McpRuntime } from "../../mcp/runtime";
 import { SELECT_FIRST } from "../../../src/plugins/ask/review";
@@ -31,6 +32,9 @@ export const isClaudeSide = (id: string): boolean => id.startsWith(CLAUDE_SIDE_P
 
 /** How long a finished run is kept, so a popover can still read it. */
 const FORGET_MS = 60 * 60_000;
+
+/** How long a process started ahead waits for its request (about 245 MB while it does). */
+const WARM_MS = 2 * 60_000;
 
 /** What the model's API takes as an image; one it refuses would fail the whole request. */
 const IMAGE_URL = /^data:image\/(png|jpeg|gif|webp);base64,/;
@@ -49,10 +53,14 @@ type Run = {
   done: boolean;
   error: string | null;
   proposals: EditProposal[];
+  /** The edit his last request left showing: this one asks for something else. */
+  shown?: EditProposal[];
   /** The open file as of this request, for ProposeEdit to resolve against. */
   doc: EditDoc | null;
   /** An edit of this request was refused (cleared when one lands). */
   refused?: boolean;
+  /** One was refused in the model's step now running: it gets to fix it, whatever the others beside it did. */
+  toFix?: boolean;
   busy: boolean;
   endedAt: number;
   waiters: Set<() => void>;
@@ -76,6 +84,10 @@ type Run = {
   stopped?: boolean;
 };
 
+/** A process started ahead of its request: the run it will serve, and what it was started with. */
+type Warm = { run: Run; key: string; at: number; tools: Bound | null; ready: Promise<WarmQuery | null>; timer: ReturnType<typeof setTimeout> };
+type Bound = { servers: Record<string, unknown>; allowed: string[]; revoke: () => Promise<void> };
+
 export type ClaudeSideOptions = {
   /** What answers --version, already wrapped in the sandbox if there is one. */
   cli: (cwd: string) => string;
@@ -87,70 +99,140 @@ export type ClaudeSideOptions = {
   sessionOf: (file: string) => string | null;
   /** The model a one-shot runs on when the caller names none. */
   fastModel?: string;
+  /** When what a process reads as it starts (his keys, his sign-in) last changed. */
+  changedAt?: () => number;
   log?: (s: string) => void;
 };
 
 export class ClaudeSideRuns implements SideRunner {
   private runs = new Map<string, Run>();
 
+  private warmed: Warm | null = null;
+
   constructor(private readonly o: ClaudeSideOptions) {}
 
   health(): Record<string, unknown> {
-    return { runs: this.runs.size, busy: [...this.runs.values()].filter((r) => r.busy).length };
+    return { warm: !!this.warmed, runs: this.runs.size, busy: [...this.runs.values()].filter((r) => r.busy).length };
   }
 
   async start(o: SideStart): Promise<SideState> {
     this.reap();
-    let run = o.side ? this.runs.get(o.side) : undefined;
-    if (o.side && !run) throw new Error("that side thread is gone");
-    if (run?.busy) throw new Error("that side thread is still answering");
-    if (!run) {
-      run = {
-        id: `${CLAUDE_SIDE_PREFIX}${randomUUID()}`,
-        sessionId: null,
-        text: "",
-        v: 0,
-        done: false,
-        error: null,
-        proposals: [],
-        doc: null,
-        busy: false,
-        endedAt: 0,
-        waiters: new Set(),
-        pages: new Map(),
-        meta: {
-          cwd: o.cwd,
-          model: o.model,
-          ...(o.instr ? { instr: o.instr } : {}),
-          ...(o.system ? { system: o.system } : {}),
-          hostTools: o.hostTools ?? [],
-          convId: o.you?.convId ?? null,
-          ephemeral: !!o.ephemeral,
-        },
-      };
-      this.runs.set(run.id, run);
-    } else {
-      // The host's policy decides the tools again; a saved list never grants anything new.
-      run.meta.hostTools = o.hostTools ?? run.meta.hostTools;
-    }
+    const forkFrom = this.forkOf(o);
+    const warm = this.takeWarm(keyOf(o, forkFrom));
+    const run = warm?.run ?? this.runFor(o);
+    this.runs.set(run.id, run);
     run.text = "";
+    run.shown = run.proposals;
     run.proposals = [];
     run.doc = o.doc ?? null;
     run.refused = false;
+    run.toFix = false;
     run.error = null;
     run.done = false;
     run.busy = true;
+    run.stopped = false;
     run.v += 1;
     if (o.log) run.log = o.log;
     if (run.log) {
       const l = run.log;
       run.rec = new TurnRecorder({ vault: l.vault, conv: l.conv ?? "side", turn: `side-${run.id.slice(-12)}-${run.v}`, session: run.id, mode: "side", via: l.via, cmid: null, model: run.meta.model, start: Date.now(), version: l.version });
     }
-    // The first question of a forked side thread starts from the conversation's
-    // own session, so it can see everything said in it.
-    const forkFrom = !o.side && o.fork ? this.o.sessionOf(o.fork) : null;
-    void this.run(run, o, forkFrom).catch((e) => this.finish(run!, (e as Error).message));
+    void this.run(run, o, forkFrom, warm).catch((e) => this.finish(run, (e as Error).message));
     return this.state(run);
+  }
+
+  /**
+   * Start the process the next request will need (`o`: that request, its words not known yet). One at a time: asked
+   * for something else, the one before is let go; not used within WARM_MS, this one is.
+   */
+  warm(o: SideStart): void {
+    const forkFrom = this.forkOf(o);
+    const key = keyOf(o, forkFrom);
+    if (this.warmed?.key === key && !this.stale(this.warmed)) {
+      this.warmed.timer.refresh();
+      return;
+    }
+    if (o.side && this.runs.get(o.side)?.busy !== false) return;
+    this.dropWarm();
+    const run = this.runFor(o);
+    const timer = setTimeout(() => this.dropWarm(), WARM_MS);
+    timer.unref?.();
+    const w: Warm = { run, key, at: Date.now(), tools: null, timer, ready: Promise.resolve(null) };
+    w.ready = (async () => {
+      w.tools = await this.bind(run);
+      return startup({ options: this.options(run, w.tools, forkFrom), initializeTimeoutMs: 20_000 });
+    })().catch((e) => {
+      this.o.log?.(`side: no process ahead of the request: ${(e as Error).message}`);
+      if (this.warmed === w) this.dropWarm();
+      else this.let(w);
+      return null;
+    });
+    this.warmed = w;
+  }
+
+  /** Let the waiting process go (nobody asked, or the server is stopping). */
+  dropWarm(): void {
+    const w = this.warmed;
+    this.warmed = null;
+    if (w) this.let(w);
+  }
+
+  private let(w: Warm): void {
+    clearTimeout(w.timer);
+    void w.ready.then((q) => q?.close()).then(() => w.tools?.revoke()).catch(() => undefined);
+  }
+
+  private takeWarm(key: string): Warm | null {
+    const w = this.warmed;
+    if (!w || w.key !== key) return null;
+    if (this.stale(w)) return this.dropWarm(), null;
+    this.warmed = null;
+    clearTimeout(w.timer);
+    return w;
+  }
+
+  private stale(w: Warm): boolean {
+    return w.at < (this.o.changedAt?.() ?? 0);
+  }
+
+  /** The first question of a forked side thread starts from the conversation's own session, so it can see everything said in it. */
+  private forkOf(o: SideStart): string | null {
+    return !o.side && o.fork ? this.o.sessionOf(o.fork) : null;
+  }
+
+  /** The thread a request continues, or a new one. */
+  private runFor(o: SideStart): Run {
+    const had = o.side ? this.runs.get(o.side) : undefined;
+    if (o.side && !had) throw new Error("that side thread is gone");
+    if (had?.busy) throw new Error("that side thread is still answering");
+    if (had) {
+      // The host's policy decides the tools again; a saved list never grants anything new.
+      had.meta.hostTools = o.hostTools ?? had.meta.hostTools;
+      return had;
+    }
+    return {
+      id: `${CLAUDE_SIDE_PREFIX}${randomUUID()}`,
+      sessionId: null,
+      text: "",
+      v: 0,
+      done: false,
+      error: null,
+      proposals: [],
+      doc: null,
+      busy: false,
+      endedAt: 0,
+      waiters: new Set(),
+      pages: new Map(),
+      meta: {
+        cwd: o.cwd,
+        model: o.model,
+        ...(o.instr ? { instr: o.instr } : {}),
+        ...(o.system ? { system: o.system } : {}),
+        hostTools: o.hostTools ?? [],
+        convId: o.you?.convId ?? null,
+        ephemeral: !!o.ephemeral,
+      },
+    };
   }
 
   async poll(id: string, after: number, waitMs: number): Promise<SideState | null> {
@@ -195,9 +277,9 @@ export class ClaudeSideRuns implements SideRunner {
 
   // ----------------------------------------------------------------- the run itself
 
-  private async run(run: Run, o: SideStart, forkFrom: string | null): Promise<void> {
-    const tools = await this.bind(run);
-    const options: Options = {
+  /** How the CLI is started for a run. */
+  private options(run: Run, tools: Bound | null, forkFrom: string | null): Options {
+    return {
       pathToClaudeCodeExecutable: this.o.cli(run.meta.cwd),
       cwd: run.meta.cwd,
       model: run.meta.model || this.o.fastModel || "haiku",
@@ -214,14 +296,20 @@ export class ClaudeSideRuns implements SideRunner {
           ? { systemPrompt: { type: "preset" as const, preset: "claude_code" as const, append: run.meta.instr } }
           : {}),
       ...(tools ? { mcpServers: tools.servers as never, allowedTools: tools.allowed } : {}),
-      ...(tools && run.meta.hostTools.some((t) => t.name === pdfPagesSpec.name)
-        ? { hooks: { PostToolUse: [{ matcher: `mcp__vault_chat__${pdfPagesSpec.name}`, hooks: [this.showPages(run)] }] } }
+      ...(tools
+        ? { hooks: { PostToolUse: [{ matcher: `mcp__vault_chat__${pdfPagesSpec.name}`, hooks: [this.showPages(run)] }], PostToolBatch: [{ hooks: [this.endAtEdit(run)] }] } }
         : {}),
       // Its own next question resumes it; a fork starts from the conversation's.
       ...(run.sessionId ? { resume: run.sessionId } : forkFrom ? { resume: forkFrom, forkSession: true } : {}),
       // Nothing a one-shot says is kept.
       ...(run.meta.ephemeral ? { persistSession: false } : {}),
     };
+  }
+
+  private async run(run: Run, o: SideStart, forkFrom: string | null, warm: Warm | null): Promise<void> {
+    // Started ahead (still on its way up, it is waited for: that is sooner than a new one).
+    const ahead = warm ? await warm.ready : null;
+    const tools = ahead ? warm!.tools : await this.bind(run);
     const given = o.images ?? [];
     const images = given.filter((u) => IMAGE_URL.test(u) && u.length <= IMAGE_MAX_CHARS).slice(0, IMAGES_MAX);
     const lost = given.length - images.length;
@@ -230,17 +318,29 @@ export class ClaudeSideRuns implements SideRunner {
     const text = [o.context?.trim(), await this.youLayer(run), o.text, lostNote].filter(Boolean).join("\n\n");
     const prompt = images.length ? withImages(text, images) : text;
     let errored: string | null = null;
+    // Over at the CLI's result, not 0.4 s later when its process is gone; by then the thread may be on its next question.
+    let over = false;
+    const end = (error: string | null) => {
+      if (over) return;
+      over = true;
+      run.q = null;
+      run.pages.clear();
+      this.finish(run, error);
+    };
     try {
-      const q = query({ prompt, options });
+      // Stopped while its process was still coming up: nothing to ask.
+      if (run.stopped) return ahead?.close();
+      const q = ahead ? ahead.query(prompt) : query({ prompt, options: this.options(run, tools, forkFrom) });
       run.q = q;
-      for await (const m of q) this.onMessage(run, m);
+      for await (const m of q) {
+        this.onMessage(run, m);
+        if (m.type === "result") end(null);
+      }
     } catch (e) {
       errored = (e as Error).message;
     } finally {
       await tools?.revoke().catch(() => undefined);
-      run.q = null;
-      run.pages.clear();
-      this.finish(run, errored);
+      end(errored);
     }
   }
 
@@ -251,6 +351,7 @@ export class ClaudeSideRuns implements SideRunner {
     }
     if (m.type === "stream_event") {
       const e = (m as { event: any }).event;
+      if (e?.type === "content_block_start") run.rec?.pi({ type: "message_update", assistantMessageEvent: { type: "text_start" } });
       if (e?.type === "content_block_delta" && e.delta?.type === "text_delta") {
         run.text += String(e.delta.text ?? "");
         this.bump(run);
@@ -269,7 +370,7 @@ export class ClaudeSideRuns implements SideRunner {
   }
 
   /** vault-chat's read-only tools for this run, bound and revoked with it. */
-  private async bind(run: Run): Promise<{ servers: Record<string, unknown>; allowed: string[]; revoke: () => Promise<void> } | null> {
+  private async bind(run: Run): Promise<Bound | null> {
     const h = this.o.handlers();
     const specs = run.meta.hostTools;
     if (!specs.length) return null;
@@ -331,17 +432,33 @@ export class ClaudeSideRuns implements SideRunner {
     };
   }
 
+  /** His edit is showing: that was the answer, so the model is not asked again only to say "Done." (0.6 to 4 s). */
+  private endAtEdit(run: Run): HookCallback {
+    return async (input) => {
+      const calls = (input as { tool_calls?: { tool_name: string; tool_input: unknown }[] }).tool_calls ?? [];
+      const fix = run.toFix;
+      run.toFix = false;
+      const over = calls.length > 0 && !fix && calls.every((c) => c.tool_name === `mcp__vault_chat__${PROPOSE_EDIT}` && (c.tool_input as { more?: unknown } | null)?.more !== true);
+      return over ? { continue: false } : {};
+    };
+  }
+
   /** The agent's ProposeEdit: kept on the run for the popover to show. */
   private async propose(run: Run, args: unknown): Promise<ToolAnswer> {
-    const r = resolveProposal(run.doc, args);
+    let r = resolveProposal(run.doc, args);
+    const was = run.shown?.length === 1 ? run.shown[0]! : null;
+    if (r.ok && was && was.newText === r.proposal.newText && was.from === r.proposal.from && was.to === r.proposal.to) {
+      r = { ok: false, error: "that is the edit he already sees, and he has just asked for it to be different. Read his last message again and propose the edit it asks for." };
+    }
     run.refused = !r.ok;
+    if (!r.ok) run.toFix = true;
     if (!r.ok) return { ok: false, text: `Not proposed: ${r.error}` };
     // Several make one edit; one for the same text replaces the earlier.
     const p = r.proposal;
     const same = (q: EditProposal) => p.from === undefined || q.from === undefined || (q.from === p.from && q.to === p.to) || (q.from < p.to! && p.from < q.to!);
     run.proposals = [...run.proposals.filter((q) => !same(q)), p];
     this.bump(run);
-    return { ok: true, text: "Proposed. Carl sees it in the text and accepts or rejects it; the file is unchanged until then. Propose any other places it needs, then reply with only: Done." };
+    return { ok: true, text: "Proposed. Carl sees it in the text and accepts or rejects it; the file is unchanged until then." };
   }
 
   /** What Carl did elsewhere, as of the conversation this was opened from. */
@@ -385,8 +502,13 @@ export class ClaudeSideRuns implements SideRunner {
   }
 }
 
+/** What a process is started with: a request with the same takes one started ahead. */
+const keyOf = (o: SideStart, forkFrom: string | null): string =>
+  JSON.stringify([o.side ?? null, forkFrom, o.cwd, o.model, o.instr ?? "", o.system ?? "", !!o.ephemeral, o.you?.convId ?? null, (o.hostTools ?? []).map((t) => t.name)]);
+
 /** "Done." after an edit that was refused is not an answer: nothing changed, and he is told what would. */
 function answerOf(run: Run): string {
+  if (run.done && run.proposals.length && !run.text.trim()) return "Done.";
   if (!run.refused || run.proposals.length || !/^\s*done\b[.!]?\s*$/i.test(run.text)) return run.text;
   return run.doc && run.doc.from === run.doc.to ? SELECT_FIRST : "Nothing was changed. Select all the text it should change, or say it another way.";
 }

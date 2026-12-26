@@ -265,4 +265,48 @@ describe("a side thread on Claude Code", () => {
   it("health counts its runs", () => {
     expect(side.health()).toMatchObject({ runs: expect.any(Number), busy: expect.any(Number) });
   });
+
+  it("a process started ahead answers the request it was started for, once, and only that one", async () => {
+    const o = base({ kind: "inline", hostTools: READ_ONLY, system: "Be brief.", you: { convId: "the-chat" } });
+    side.warm(o);
+    expect(side.health().warm).toBe(true);
+    // Another chat's request starts its own; this one still waits.
+    const other = await side.start({ ...o, you: { convId: "another" }, text: "SIDE-OTHER: hi" });
+    expect(side.health().warm).toBe(true);
+    const r = await side.start({ ...o, text: "SIDE-AHEAD: hi" });
+    expect(side.health().warm).toBe(false);
+    expect((await side.wait(r.id)).text).toContain("SIDE-AHEAD");
+    expect((await side.wait(other.id)).text).toContain("SIDE-OTHER");
+    // Its follow-up too, in the same session.
+    side.warm({ ...o, side: r.id });
+    expect(side.health().warm).toBe(true);
+    await side.start({ ...o, side: r.id, text: "SIDE-AHEAD: and more" });
+    expect(side.health().warm).toBe(false);
+    expect((await side.wait(r.id)).text).toContain("and more");
+    expect(JSON.stringify(last().messages)).toContain("SIDE-AHEAD: hi");
+    side.warm(o);
+    side.dropWarm();
+    expect(side.health().warm).toBe(false);
+  }, 180_000);
+
+  it("an edit is the whole answer: the model is not asked again, unless a call was refused or it says more is to come", async () => {
+    const o = base({ kind: "inline", hostTools: [...READ_ONLY, proposeEditSpec], doc: { text: "one\ntwo\n", from: 0, to: 4 } });
+    const ask = async (args: object) => {
+      const n = api.requests.length;
+      const r = await side.start({ ...o, text: `CALL mcp__vault_chat__ProposeEdit ${JSON.stringify(args)}` });
+      const s = await side.wait(r.id);
+      expect(s.error).toBeNull();
+      return { s, n: api.requests.length - n };
+    };
+    const edit = await ask({ action: "replace", newText: "uno\n" });
+    expect(edit.n).toBe(1);
+    expect(edit.s.text).toBe("Done.");
+    expect(edit.s.proposals).toHaveLength(1);
+    expect((await ask({ action: "replace", newText: "uno\n", more: true })).n).toBe(2);
+    expect((await ask({ action: "replace", startLine: 2, newText: "dos\n" })).n).toBe(2);
+    // The next request wants something else than the edit he sees.
+    await side.start({ ...o, side: edit.s.id, text: 'CALL mcp__vault_chat__ProposeEdit {"action":"replace","newText":"uno\\n"}' });
+    expect((await side.wait(edit.s.id)).proposals).toBeUndefined();
+    expect(JSON.stringify(last().messages)).toContain("the edit he already sees");
+  }, 180_000);
 });
