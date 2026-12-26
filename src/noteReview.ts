@@ -2,8 +2,8 @@
 // read-only editor over the first, with the same extensions, holding the text with the changes in it: rendered as the
 // note is, tinted by decorations. It has no way to save. The note's own editor stays as it was underneath and takes the
 // edit, as one step, only on accept.
-import { StateEffect, StateField, Facet, Prec, ChangeSet, EditorState, type Text, type Extension, type Range } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
+import { StateEffect, StateField, Facet, Prec, ChangeSet, EditorSelection, EditorState, type Text, type Extension, type Range } from "@codemirror/state";
+import { Decoration, EditorView, RectangleMarker, WidgetType, layer, type DecorationSet } from "@codemirror/view";
 import { isolateHistory } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
 import type { SyntaxNode } from "@lezer/common";
@@ -152,6 +152,28 @@ const askedField = StateField.define<Asked | null>({
   provide: (f) => EditorView.decorations.from(f, (v) => (v && v.from < v.to ? Decoration.set(Decoration.mark({ class: "vc-asked" }).range(v.from, v.to)) : Decoration.none)),
 });
 
+/** His cursor, drawn in the review: the editor under it that has the keyboard is out of sight, and its cursor with it. */
+const setCursor = StateEffect.define<number | null>();
+export const cursorField = StateField.define<number | null>({
+  create: () => null,
+  update(v, tr) {
+    for (const e of tr.effects) if (e.is(setCursor)) return e.value;
+    return v === null ? v : tr.changes.mapPos(v, 1);
+  },
+});
+const cursorLayer: Extension = [
+  cursorField,
+  layer({
+    above: true,
+    class: "vc-cursors",
+    update: (u) => u.docChanged || u.geometryChanged || u.state.field(cursorField) !== u.startState.field(cursorField),
+    markers: (v) => {
+      const at = v.state.field(cursorField);
+      return at === null ? [] : RectangleMarker.forRange(v, "vc-cursor", EditorSelection.cursor(at));
+    },
+  }),
+];
+
 /** What both editors need, the note's own and the review's. */
 export const reviewMarks: Extension = [shownField, tintField, askedField];
 
@@ -181,6 +203,15 @@ export class NoteSurface implements AskSurface {
   changed(): void {
     // (After this update: the review draws in this editor too.)
     if (!this.busy) queueMicrotask(() => this.on?.changed());
+  }
+
+  /** His cursor moved, or the keyboard came or went (`moved`: he moved it, so it stays on screen). */
+  cursor(moved = false): void {
+    const o = this.over;
+    if (!o || o.base !== this.view.state.doc) return;
+    const at = this.view.hasFocus ? this.set(o.changes).mapPos(this.view.state.selection.main.head, 1) : null;
+    if (at === o.view.state.field(cursorField)) return;
+    o.view.dispatch({ effects: [setCursor.of(at), ...(moved && at !== null ? [EditorView.scrollIntoView(at)] : [])] });
   }
 
   anchor() {
@@ -255,6 +286,7 @@ export class NoteSurface implements AskSurface {
       const was = shownAt(o.changes);
       o.view.dispatch({ changes: changes.flatMap((c, i) => (!c.off === !o.changes[i]!.off ? [] : [{ ...was[i]!, insert: shownText(c) }])), effects });
       o.changes = changes;
+      this.cursor();
       return;
     }
     const top = o?.view.scrollDOM.scrollTop;
@@ -262,7 +294,7 @@ export class NoteSurface implements AskSurface {
     const el = document.createElement("div");
     el.className = "vc-review";
     const view = new EditorView({
-      state: EditorState.create({ doc: this.view.state.doc, extensions: [reviewing.of(true), EditorView.editable.of(false), EditorState.readOnly.of(true), this.look(), EditorView.updateListener.of((u) => u.geometryChanged && queueMicrotask(() => this.on?.moved()))] }),
+      state: EditorState.create({ doc: this.view.state.doc, extensions: [reviewing.of(true), EditorView.editable.of(false), EditorState.readOnly.of(true), cursorLayer, this.look(), EditorView.updateListener.of((u) => u.geometryChanged && queueMicrotask(() => this.on?.moved()))] }),
       parent: el,
       scrollTo: this.view.scrollSnapshot(),
     });
@@ -291,6 +323,7 @@ export class NoteSurface implements AskSurface {
     this.over = { el, view, changes, base: this.view.state.doc };
     view.dispatch({ changes: this.set(changes), effects });
     if (top !== undefined) view.scrollDOM.scrollTop = top;
+    this.cursor();
   }
 
   reveal(i: number, end: number, smooth: boolean): void {
@@ -334,11 +367,16 @@ export class NoteSurface implements AskSurface {
     if (!o || o.base !== this.view.state.doc) return;
     const changes = this.set(o.changes);
     const spots = shownAt(o.changes);
-    const last = o.changes.map((c) => !c.off).lastIndexOf(true);
+    const kept = spots.flatMap((r, i) => (o.changes[i]!.off ? [] : [r.to]));
+    const page = o.view.scrollDOM.getBoundingClientRect();
+    const seen = (at: number) => {
+      const c = o.view.coordsAtPos(at);
+      return !!c && c.top >= page.top && c.bottom <= page.bottom;
+    };
     const shown = this.shown(o.changes, -1, []).filter((_, i) => !o.changes[i]!.off).map((s) => ({ ...s, cls: "vc-settle" }));
     const scroll = o.view.scrollSnapshot();
-    // The cursor after the last change; a rendered block stays rendered.
-    let at = last < 0 ? null : spots[last]!.to;
+    // The cursor after the last change he sees; a rendered block stays rendered.
+    let at = [...kept].reverse().find(seen) ?? kept[kept.length - 1] ?? null;
     if (at !== null) {
       for (let n: { name: string; to: number; parent: unknown } | null = syntaxTree(o.view.state).resolveInner(at, -1); n; n = n.parent as never) {
         if (/^(Table|FencedCode|DisplayMath|HTMLBlock)$/.test(n.name)) at = Math.min(n.to + 1, o.view.state.doc.length);

@@ -364,6 +364,7 @@ export function LiveEditor({
           const l = u.state.doc.lineAt(m.head);
           setCaret(currentFileRef.current, l.number, m.head - l.from + 1, Math.abs(m.to - m.from));
         }
+        if (u.selectionSet || u.focusChanged) surfaceRef.current?.cursor(u.selectionSet);
         if (!u.docChanged) return;
         surfaceRef.current?.changed();
         for (const t of u.transactions) if (!t.annotation(ExternalSet)) endsRef.current.update(t.changes, t.startState.doc);

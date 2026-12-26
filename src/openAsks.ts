@@ -11,6 +11,12 @@ export type OpenAsk = { id: number; file: File; request: InlineEditRequest; surf
 
 let seq = 0;
 
+/** The keyboard is somewhere he types outside the box (the chat, a page): a box that closes leaves it there. */
+const typingElsewhere = (): boolean => {
+  const el = typeof document === "undefined" ? null : document.activeElement;
+  return !!el?.matches("input, textarea, [contenteditable=true], iframe") && !el.closest(".vc-ask");
+};
+
 export class OpenAsks {
   private list: readonly OpenAsk[] = [];
   private fns = new Set<() => void>();
@@ -46,9 +52,10 @@ export class OpenAsks {
   close(id: number): void {
     const a = this.list.find((x) => x.id === id);
     if (!a) return;
+    const away = typingElsewhere();
     a.surface?.leave();
     this.set(this.list.filter((x) => x !== a));
-    a.surface?.focus();
+    if (!away) a.surface?.focus();
   }
 
   /** He closed the file. */

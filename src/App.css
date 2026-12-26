@@ -908,6 +908,9 @@ input[type="number"]::-webkit-outer-spin-button {
 .live-editor { position: relative; }
 .vc-review { position: absolute; inset: 0; z-index: 2; background: hsl(var(--background)); }
 .vc-review .cm-content { padding-bottom: 220px; }
+.vc-cursors { pointer-events: none; }
+.vc-cursor { border-left: 1px solid hsl(var(--foreground)); animation: vc-cursor 1.06s steps(1) infinite; }
+@keyframes vc-cursor { 50% { opacity: 0; } }
 .vc-w { --t: var(--edit); --e: var(--edit-edge); background: var(--t); box-shadow: 0 0 0 2px var(--t), 0 0 0 3px var(--e); border-radius: 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .vc-w.now { --t: var(--edit-now); }
 .vc-w.old { --t: var(--edit-old); --e: var(--edit-old-edge); }
