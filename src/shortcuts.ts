@@ -120,7 +120,7 @@ export const SHORTCUTS = [
   { id: "web.select", keys: ["Esc"], label: "Stop selecting", group: "Editing", where: "a web pane while Select is on", files: ["src/plugins/viewer/WebPane.tsx", "src/webDrive.ts"] },
   { id: "edit.inline", keys: ["Mod+K"], label: "Ask or edit", group: "Editing", where: "a file", files: ["src/LiveEditor.tsx", "src/MonacoEditor.tsx", "src/plugins/viewer/Pane.tsx"] },
   { id: "code.out", keys: ["Mod+Enter"], label: "Write on below", group: "Editing", where: "a note's code block (Enter on its second empty last line does it too)", files: ["src/codeBlocks.ts"] },
-  { id: "code.keys", keys: ["Enter", "Backspace", "Delete", "Mod+A"], label: "Edit code", group: "Editing", where: "a note's code block: new line, join lines, select the code", files: ["src/codeBlocks.ts"] },
+  { id: "code.keys", keys: ["Enter", "Backspace", "Delete", "Mod+A"], label: "Edit code", group: "Editing", where: "a note's code block: new line, join lines (Backspace at its very start: the box goes, the words stay), select the code", files: ["src/codeBlocks.ts"] },
   { id: "list.keys", keys: ["Enter", "Shift+Enter", "Tab", "Shift+Tab", "Backspace", "Delete", "ArrowLeft"], label: "Edit list or quote", group: "Editing", where: "a note's list item or quote: next item, line in it, in / out a level, join", files: ["src/liveLists.ts"] },
   { id: "list.move", keys: ["Alt+ArrowUp", "Alt+ArrowDown"], label: "Move item or row", group: "Editing", where: "a note's list or table", files: ["src/liveLists.ts", "src/liveKeys.ts"] },
   { id: "list.tick", keys: ["Mod+Enter"], label: "Tick or make box", group: "Editing", where: "a note's line", files: ["src/liveLists.ts"] },

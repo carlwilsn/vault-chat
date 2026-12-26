@@ -3,6 +3,7 @@
 // What a fence is comes from the markdown parse (src/livePreview.ts collects them); this file draws them and gives them
 // their keys: in and out with the arrows, Enter / Tab as in a code editor, and nothing he types can break a fence.
 import { Annotation, EditorSelection, EditorState, Prec, type ChangeSpec, type Extension, type Range, type Text, type TransactionSpec } from "@codemirror/state";
+import { isolateHistory } from "@codemirror/commands";
 import { BlockWrapper, Decoration, EditorView, ViewPlugin, WidgetType, keymap, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { common, createLowlight } from "lowlight";
@@ -381,6 +382,16 @@ export function codeBlocks(fences: At): Extension {
     return true;
   };
 
+  /** The box goes and its words stay, as text of the note (or of the list item or quote it is in). One undo brings it back.
+   *  (Not a "delete": the numbers of a list above are not looked at again.) */
+  const unwrap = (v: EditorView, f: Fence, p: number) => {
+    const { doc } = v.state, first = doc.line(f.first).from, shut = f.close ? [{ from: doc.line(f.close).from - 1, to: f.to }] : [];
+    const [from, to] = f.own ? [f.from, first] : [f.markAt, p];
+    v.dispatch({ changes: [{ from, to }, ...shut], selection: { anchor: from + p - to }, userEvent: "input.unwrap", annotations: [ours.of(true), isolateHistory.of("full")], scrollIntoView: true });
+  };
+  /** Backspace is being held down: it stops at the code's start. */
+  let held = false;
+
   const backspace = (v: EditorView): boolean => {
     const { doc, selection } = v.state, m = selection.main, list = fences(v.state);
     if (!m.empty || !list.length) return false;
@@ -399,7 +410,8 @@ export function codeBlocks(fences: At): Extension {
         return true;
       }
       if (f.first === f.last && line.to === p) v.dispatch({ changes: { from: f.own ? f.from : f.markAt, to: f.to }, selection: { anchor: f.own ? f.from : f.markAt }, userEvent: "delete.backward", scrollIntoView: true });
-      return true; // at the start of code: nothing to join it to
+      else if (!held) unwrap(v, f, p);
+      return true;
     }
     // The opening line he is writing: its last ` takes the closing line that came with it.
     const own = list.find((x) => x.open === line.number);
@@ -617,6 +629,7 @@ export function codeBlocks(fences: At): Extension {
       const m = state.selection.main, f = inCode(state.doc, fences(state), m.from);
       return f?.prefix && inCode(state.doc, [f], m.to) ? text.split("\n").map((l, i) => (i ? l.slice(prefixLength(f, l)) : l)).join("\n") : text;
     }),
+    Prec.highest(EditorView.domEventHandlers({ keydown: (e) => void (held = e.repeat) })),
     Prec.high(
       keymap.of([
         { key: "ArrowDown", run: (v) => vertical(v, true, false) },
