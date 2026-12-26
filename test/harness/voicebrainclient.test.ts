@@ -3,7 +3,7 @@
 // barge-in the box never takes does not silence the rest of the reply.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BARGE_MS, BrainConversation, DUCK_GAIN, DUCK_MAX_MS, MOVE_HUSH_MAX_MS, RECONNECT_EVERY_MS, REPLAY_EVERY_MS, SPEECH_WINDOW, TICK_MS, voiced } from "../../src/voiceBrainClient.ts";
+import { BARGE_MS, BrainConversation, DUCK_GAIN, DUCK_MAX_MS, MOVE_HUSH_MAX_MS, PLAYOUT_EVERY_MS, RECONNECT_EVERY_MS, REPLAY_EVERY_MS, SPEECH_WINDOW, TICK_MS, voiced } from "../../src/voiceBrainClient.ts";
 import { SHIPPED } from "../../src/voiceShip.ts";
 
 /** Levels a tick at a time (25 ms): true = above SPEECH_RMS. Returns how many ticks counted as his voice. */
@@ -170,7 +170,7 @@ async function playingCall(o: { play: () => Promise<void>; paused: () => boolean
   const c = await BrainConversation.start({ post: async (path, body) => (await o.post?.(path, body)) ?? f.post(path, body), convId: "main", device: "laptop", deps, log: (ev, data) => logs.push({ ev, data }) });
   f.pcs[0]!.set("connected");
   (f.pcs[0]!.ontrack as (ev: unknown) => void)({ streams: [{}], track: {} });
-  return { c, now, logs, el, posts: f.posts };
+  return { c, now, logs, el, posts: f.posts, pc: f.pcs[0]! };
 }
 
 const ticks = (n = 4) => new Promise((r) => setTimeout(r, TICK_MS * n));
@@ -211,6 +211,28 @@ test("a reply the WebView refused to play is asked again while its audio arrives
   const stretch = p.logs.find((l) => l.ev === "voice brain playback");
   assert.ok(stretch, "the reply's playback is said when the call ends");
   assert.ok(Number(stretch!.data.pausedTicks) > 0);
+});
+
+test("the reply's delay to his ears is the last seconds', not the call's average, and its parts are said with the playback", async () => {
+  const p = await playingCall({ play: async () => {}, paused: () => false, mic: { level: 0 } });
+  // The receive buffer's running totals, as WebRTC counts them (seconds waited, samples played).
+  const rtp = { type: "inbound-rtp", kind: "audio", jitterBufferDelay: 0.05 * 480_000, jitterBufferEmittedCount: 480_000 };
+  (p.pc as unknown as { getStats: () => Promise<unknown> }).getStats = async () => new Map<string, unknown>([["a", { ...rtp }], ["b", { type: "candidate-pair", nominated: true, currentRoundTripTime: 0.02 }]]);
+  const ms = () => (p.c as unknown as { playoutMs: number | null }).playoutMs;
+  try {
+    await ticks();
+    assert.equal(ms(), 60, "50 ms of buffer and half of the 20 ms round trip");
+    // Two seconds on a buffer grown to 250 ms: over the whole call that is 83 ms, which hid it.
+    rtp.jitterBufferDelay += 0.25 * 96_000;
+    rtp.jitterBufferEmittedCount += 96_000;
+    p.now.t += PLAYOUT_EVERY_MS;
+    await ticks();
+    assert.equal(ms(), 260);
+  } finally {
+    await p.c.endSession();
+  }
+  const said = p.logs.find((l) => l.ev === "voice brain playback")!.data;
+  assert.deepEqual([said.bufferMs, said.outputMs, said.rttMs], [250, 0, 20]);
 });
 
 test("a barge-in ducks the reply and tells the box; one the box never takes gives the sound back after DUCK_MAX_MS, for the rest of it", async () => {

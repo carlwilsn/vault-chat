@@ -177,6 +177,9 @@ export class BrainConversation {
   /** The device's playout delay behind the box (ms), last read from the connection's stats, and when. */
   private playoutMs: number | null = null;
   private playoutAt = -Infinity;
+  /** Its parts at that reading, and the receive buffer's running totals then (WebRTC only counts up). */
+  private playoutParts: { bufferMs: number; outputMs: number; rttMs: number } | null = null;
+  private jitterSeen = { delay: 0, count: 0 };
   /** While ducked: a click or a key here confirms the interruption (removes itself). */
   private unConfirm: (() => void) | null = null;
   /** Offering the dropped connection again (reconnect), and when that last happened. */
@@ -359,6 +362,7 @@ export class BrainConversation {
       ms: now - s.at, ducks: s.ducks, duckedMs: s.duckedMs, capped: s.capped, pausedTicks: s.pausedTicks,
       paused: el.paused ?? null, muted: el.muted ?? null, volume: el.volume, sink: el.sinkId ? "pinned" : "default",
       ctx: (this.ctx as { state?: string }).state ?? null, playError: this.playError,
+      ...this.playoutParts,
     });
   }
 
@@ -390,7 +394,8 @@ export class BrainConversation {
     };
   }
 
-  /** The reply's delay from the box to his ears: the jitter buffer's average, the output's latency, half the round trip. */
+  /** The reply's delay from the box to his ears: the receive buffer since the last reading (the
+   *  call's average hides a buffer that just grew), the output's latency, half the round trip. */
   private readPlayout(now: number): void {
     if (now - this.playoutAt < PLAYOUT_EVERY_MS || typeof this.pc.getStats !== "function") return;
     this.playoutAt = now;
@@ -398,12 +403,17 @@ export class BrainConversation {
       let jitter = 0;
       let rtt = 0;
       stats.forEach((r: any) => {
-        if (r.type === "inbound-rtp" && r.kind === "audio" && r.jitterBufferEmittedCount > 0) jitter = (r.jitterBufferDelay / r.jitterBufferEmittedCount) * 1000;
+        if (r.type === "inbound-rtp" && r.kind === "audio" && r.jitterBufferEmittedCount > 0) {
+          const seen = this.jitterSeen.count < r.jitterBufferEmittedCount ? this.jitterSeen : { delay: 0, count: 0 }; // a new connection counts from 0
+          jitter = ((r.jitterBufferDelay - seen.delay) / (r.jitterBufferEmittedCount - seen.count)) * 1000;
+          this.jitterSeen = { delay: r.jitterBufferDelay, count: r.jitterBufferEmittedCount };
+        }
         if (r.type === "candidate-pair" && r.nominated && typeof r.currentRoundTripTime === "number") rtt = r.currentRoundTripTime * 1000;
       });
       const ctx = this.ctx as AudioContext & { outputLatency?: number; baseLatency?: number };
       const out = ((ctx.outputLatency || 0) + (ctx.baseLatency || 0)) * 1000;
       this.playoutMs = Math.round(jitter + out + rtt / 2);
+      this.playoutParts = { bufferMs: Math.round(jitter), outputMs: Math.round(out), rttMs: Math.round(rtt) };
     }, () => {});
   }
 
