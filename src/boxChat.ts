@@ -1539,7 +1539,7 @@ export async function boxRetry(conv: string | null): Promise<boolean> {
  * opened for discussion): the box writes them (an intent), this client shows
  * them at once under the same ids. False = not box mode.
  */
-export async function boxLines(lines: { role: "user" | "assistant"; text: string; hidden?: boolean; attachments?: ChatAttachment[] }[]): Promise<boolean> {
+export async function boxLines(lines: { role: "user" | "assistant"; text: string; hidden?: boolean; attachments?: ChatAttachment[] }[], title?: string): Promise<boolean> {
   if (!boxChatOn() || !session) return false;
   const sess = session;
   const s = useStore.getState();
@@ -1551,6 +1551,7 @@ export async function boxLines(lines: { role: "user" | "assistant"; text: string
   const r = await intent(sess, {
     type: "lines",
     convId,
+    ...(title ? { title } : {}),
     clientId,
     lines: lines.map((l) => ({ role: l.role, text: l.text, ...(l.hidden ? { hidden: true } : {}), ...(l.attachments?.length ? { images: l.attachments.map((a) => a.imageDataUrl).filter(Boolean) } : {}) })),
   });

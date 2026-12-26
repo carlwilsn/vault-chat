@@ -91,6 +91,20 @@ describe("Main: one conversation, every surface's default", () => {
     expect((await rig.allConvs()).filter((c: any) => !["main", "project-coconut", "project-psych-221"].includes(c.id))).toHaveLength(0);
   });
 
+  it("Continue in chat from a Ctrl+K box: the new chat is named by what he asked, its first line as it was", async () => {
+    const line = "*from @Group project.md*\n\n> - outline\n> - poster\n\nwhat should I do first?";
+    const ask = (convId: string, title?: string) => rig.engine.intent({ type: "lines", convId, ...(title ? { title } : {}), lines: [{ role: "user", text: line }, { role: "assistant", text: "The outline." }] });
+    await ask("sep-ctrlk-1", "what should I do first?");
+    const made = await rig.readConv("sep-ctrlk-1");
+    expect(made.title).toBe("what should I do first?");
+    expect(made.messages[0].content).toBe(line);
+    await ask("sep-ctrlk-2", "w".repeat(80));
+    expect((await rig.readConv("sep-ctrlk-2")).title).toBe(`${"w".repeat(57)}…`);
+    // One that has a title keeps it.
+    await ask("sep-ctrlk-1", "and then?");
+    expect((await rig.readConv("sep-ctrlk-1")).title).toBe("what should I do first?");
+  });
+
   it("a separate chat only when a client asks with its own id; it is kind separate", async () => {
     const s = await turn("A one-off question.", "sep-abc123");
     expect(s.convId).toBe("sep-abc123");

@@ -989,7 +989,8 @@ export class Engine {
         // discussion): written as its items, under the client's ids; no turn runs. No conversation: Main.
         const lines: any[] = Array.isArray(b.lines) ? b.lines.slice(0, 40) : [];
         if (!lines.length) return { error: "no lines" };
-        const first = String(lines.find((l) => l?.role === "user" && !l.hidden)?.text ?? "Chat");
+        // A new chat is named by what he asked (`title`), not by where he asked it, which its first line opens with.
+        const first = String(b.title || (lines.find((l) => l?.role === "user" && !l.hidden)?.text ?? "Chat"));
         const into = await this.target(String(b.convId ?? "") || null, undefined, { source: "manual" }, first);
         if (!into) return { error: "bad conversation id" };
         const id = into.id;

@@ -632,7 +632,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       { role: "user" as const, text: visiblePrefix + first.prompt, attachments: attachments.length > 0 ? attachments : undefined },
       { role: "assistant" as const, text: first.result },
       ...rest.flatMap((t) => [{ role: "user" as const, text: t.prompt }, { role: "assistant" as const, text: t.result }]),
-    ]);
+    ], first.prompt);
     if (!sent) {
       setError("Connect your box to chat — the chat lives on the box.");
       return;

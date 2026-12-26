@@ -311,8 +311,9 @@ test("the box restarts (a new process on the same log): the client goes on from 
 
 test("Ctrl+K into the chat in box mode: the box writes the lines (an intent), shown at once", async () => {
   S().selectConversation(c1);
-  assert.equal(await bc.boxLines([{ role: "user", text: "ctx", hidden: true }, { role: "user", text: "what is mAP50?" }, { role: "assistant", text: "mean average precision" }]), true);
+  assert.equal(await bc.boxLines([{ role: "user", text: "ctx", hidden: true }, { role: "user", text: "what is mAP50?" }, { role: "assistant", text: "mean average precision" }], "what is mAP50?"), true);
   assert.equal(box.intents.at(-1)!.type, "lines");
+  assert.equal((box.intents.at(-1) as any).title, "what is mAP50?");
   await waitFor("lines", () => S().messages.at(-1)?.content === "mean average precision" && !S().messages.at(-1)?.boxPending);
   assert.deepEqual(writes, []);
 });
