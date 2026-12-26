@@ -34,6 +34,7 @@ const UNMARKED: Record<string, string> = {
   "UsagePopover.tsx usage-popover": INSIDE,
   "plugins/chat/Header.tsx chat-menu": INSIDE,
   "plugins/chat/Transcript.tsx Transcript": INSIDE,
+  "plugins/chat-rows/tail.tsx live-thinking": INSIDE,
   "plugins/chats/ChatsList.tsx chat-menu": INSIDE,
   "plugins/chats/ChatsList.tsx project-menu-list": INSIDE,
   "plugins/composer/Composer.tsx Composer": INSIDE,

@@ -924,7 +924,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   return createPortal(
     <div
       ref={popupRef}
-      data-over-web
+      data-over-web={capturing || away ? undefined : ""}
       data-el="ask-box"
       className="vc-ask fixed z-50 flex w-[380px] max-w-[calc(100vw-20px)] flex-col text-[13px] leading-[1.45] text-foreground"
       style={{

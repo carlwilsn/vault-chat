@@ -44,6 +44,8 @@ put("notes/hello.md", "# Hello\n\nA note.\n\n## Second\n\nMore.\n");
 put("pages/site.html", "<h1>Site</h1>");
 put("data/table.csv", "a,b\n1,2\n");
 
+// Nothing is laid out here, so no line of the editor has a place (asked for when the mode switches, src/modePlace.ts).
+(await import("@codemirror/view")).EditorView.prototype.coordsAtPos = () => null;
 const { useStore } = await import("../../src/store.ts");
 const { mountPlugin } = await import("../../src/mountHost.ts");
 const { appHostBackend } = await import("../../src/hostBackend.ts");
