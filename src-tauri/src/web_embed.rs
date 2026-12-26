@@ -530,6 +530,17 @@ pub async fn web_embed_place(app: AppHandle, id: String, x: f64, y: f64, width: 
     .await
 }
 
+/// Zooms the page `id` as a browser does (its viewport is its view's size over `factor`, and it is told: a resize), and
+/// every page it goes to after.
+#[tauri::command]
+pub async fn web_embed_zoom(app: AppHandle, id: String, factor: f64) -> Result<(), String> {
+    check_id(&id)?;
+    if !(0.25..=5.0).contains(&factor) {
+        return Err("a zoom is 0.25 to 5".into());
+    }
+    on_main(&app, move || with_embed(&id, |e| e.view.zoom(factor).map_err(|e| e.to_string()))).await
+}
+
 /// back | forward | reload | focus | blur, or `load` with a new public `url`.
 #[tauri::command]
 pub async fn web_embed_go(app: AppHandle, id: String, action: String, url: Option<String>) -> Result<(), String> {

@@ -96,6 +96,14 @@ export const webEmbedCommands: Record<string, (a: Record<string, any>) => unknow
     if (v) place(v, a);
     return null;
   },
+  // A browser's zoom: the page's viewport is the box over the factor, drawn at the factor.
+  web_embed_zoom: ({ id, factor }) => {
+    webEmbedCalls.push({ cmd: "web_embed_zoom", args: { id, factor } });
+    const v = views.get(id);
+    if (!v) throw "no such inline page";
+    Object.assign(v.frame.style, { width: `${100 / factor}%`, height: `${100 / factor}%`, transformOrigin: "0 0", transform: factor === 1 ? "" : `scale(${factor})` });
+    return null;
+  },
   web_embed_go: ({ id, action, url }) => {
     webEmbedCalls.push({ cmd: "web_embed_go", args: { id, action } });
     const v = views.get(id);

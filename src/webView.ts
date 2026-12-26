@@ -143,15 +143,17 @@ let seq = 0;
 export const newId = () => `w${Date.now().toString(36)}${(seq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 /** The native view `id` kept on its placeholder (src/inlineWeb.ts viewPlacer): made with `open` (web_embed_open, or the
- *  dev variant) at the address `url()` holds when the call runs. `onMoving`: hidden for a drag / resize, and back. */
-export function nativeView(id: string, url: () => string, open = "web_embed_open", onMoving?: (moving: boolean) => void): NativeView {
+ *  dev variant) at the address `url()` holds when the call runs. `onMoving`: hidden for a drag / resize, and back.
+ *  `onOpen`: runs in the view's queue once the shell has it. */
+export function nativeView(id: string, url: () => string, open = "web_embed_open", onMoving?: (moving: boolean) => void, onOpen?: () => Promise<unknown>): NativeView {
   let left = false;
   const placer = viewPlacer(id, {
     open: async (b) => {
       if (left) return; // its pane went before the view was made
       owned.set(id, url);
       viewMade(id);
-      return invoke(open, { id, url: url(), ...b });
+      await invoke(open, { id, url: url(), ...b });
+      await onOpen?.().catch(() => undefined);
     },
     place: (b) => invoke("web_embed_place", { id, ...b }),
     close: () => (owned.delete(id), shellClose(id)), // runs in the view's queue already (viewPlacer)
@@ -194,9 +196,22 @@ export type NativeView = ViewPlacer & {
   handOver(): void;
 };
 
+/** The page's zoom, the browser's own: its viewport is its view's size over `z`, and it hears of it as a resize, so a page
+ *  that lays itself out by script fills its tile (a zoom on its root element is told to no page, and leaves the size
+ *  such a page reads as it was: it draws to `z` of the tile). Kept by the view across loads. A shell from before
+ *  web_embed_zoom has only the root element's, to be set again after each load. Run in the view's queue (inOrder). */
+export async function zoomView(id: string, z: number): Promise<void> {
+  try {
+    await invoke("web_embed_zoom", { id, factor: z });
+  } catch (e) {
+    if (!/web_embed_zoom not found/i.test(String(e))) throw e;
+    await invoke("web_embed_eval", { id, js: `(document.documentElement.style.zoom = ${JSON.stringify(z === 1 ? "" : String(z))}, "1")` });
+  }
+}
+
 /** Where the window's logical pixels are, per CSS pixel: the page zoom (devicePixelRatio over the window's scale
- *  factor, read again when the window's scale changes: another monitor). */
-export function useZoom(onChange: () => void): () => number {
+ *  factor, read again when the window's scale changes, `rescaled`: another monitor). */
+export function useZoom(onChange: (rescaled: boolean) => void): () => number {
   const scale = useRef(0);
   const cb = useRef(onChange);
   cb.current = onChange;
@@ -208,8 +223,8 @@ export function useZoom(onChange: () => void): () => number {
       const s = await w.scaleFactor();
       if (!alive) return;
       scale.current = s;
-      cb.current();
-      const u = await w.onScaleChanged((e) => { scale.current = e.payload.scaleFactor; cb.current(); });
+      cb.current(false);
+      const u = await w.onScaleChanged((e) => { scale.current = e.payload.scaleFactor; cb.current(true); });
       if (alive) off = u; else u();
     }).catch(() => undefined);
     return () => { alive = false; off?.(); };
