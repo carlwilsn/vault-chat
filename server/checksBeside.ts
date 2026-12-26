@@ -206,7 +206,7 @@ export async function checkedBeside(o: { who: string; cwd: string; files?: strin
     }
     if (!w.told.has(o.who)) {
       w.told.set(o.who, "");
-      return `The typecheck of ${name(p.dir, o.cwd)}${ships(p.dir) ? " runs beside you, errors arrive here: run no tsc. Run your change's test files; the ship runs all it reaches." : " runs beside you: it re-checks after every edit and its errors arrive here, so do not run tsc for it yourself."}`;
+      return `The typecheck of ${name(p.dir, o.cwd)}${ships(p.dir) ? " runs beside you, errors arrive here: run no tsc. When the change is done, run once the test files you changed and those that name what you changed or removed (grep server/test and test/harness for it); a pass stands until you edit code it reaches, and the ship runs all the rest. Repeat only a new test that has timing or concurrency in it, or a flake you are chasing." : " runs beside you: it re-checks after every edit and its errors arrive here, so do not run tsc for it yourself."}`;
     }
     return "";
   }));
