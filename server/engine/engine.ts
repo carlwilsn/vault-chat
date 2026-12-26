@@ -2158,6 +2158,38 @@ export class Engine {
   private saying = new Map<string, Saying<Live>>();
   /** A cut reply's record being made: his next turn starts after it. */
   private cutting = new Map<string, Promise<void>>();
+  /** His lines a running turn took (not the ones that began a turn). */
+  private midTurn = new Set<string>();
+  /**
+   * He heard no word of the reply to his line `after` (it waited behind another one, or he took voice elsewhere before it
+   * began). Once its turn is over the agent is told, and the chat drops it if it was only talk; a turn that did work
+   * (any tool, a worker) keeps its reply, to read. The transcript keeps every reply.
+   */
+  unheard(convId: string, after: string): void {
+    const prev = this.cutting.get(convId);
+    const l = this.live.get(convId) ?? null;
+    const work = (async () => {
+      await prev;
+      while (l && !l.finished && this.live.get(convId) === l) await new Promise((r) => setTimeout(r, 100));
+      const items = this.picture(convId)?.items ?? [];
+      const at = items.findIndex((x) => x.id === after);
+      const end = items.findIndex((x, i) => i > at && x.kind === "user");
+      const reply = at < 0 ? [] : items.slice(at + 1, end < 0 ? undefined : end);
+      if (!reply.some((x) => x.kind === "assistant" && x.text?.trim())) return;
+      // The whole turn, across the lines it took on its way.
+      let from = at;
+      while (from > 0 && this.midTurn.has(items[from]!.id)) do from--;
+      while (from > 0 && items[from]!.kind !== "user");
+      const stop = items.findIndex((x, i) => i > at && x.kind === "user" && !this.midTurn.has(x.id));
+      const worked = items.slice(Math.max(0, from), stop < 0 ? undefined : stop).some((x) => x.kind === "tool");
+      if (!worked) await this.note(convId, [{ kind: "said", text: "", after, cut: true }]);
+      this.handover.set(convId, [this.handover.get(convId), `[Carl never heard your reply to "${String(items[at]!.text ?? "").slice(0, 200)}": no word of it was said. ${worked ? "It is in the chat for him to read." : "It is not in the chat either: treat it as never said."}]`].filter(Boolean).join("\n"));
+    })().catch((e) => this.log(`unheard on ${convId}: ${(e as Error).message}`));
+    this.cutting.set(convId, work);
+    void work.finally(() => {
+      if (this.cutting.get(convId) === work) this.cutting.delete(convId);
+    });
+  }
   /** A voice is saying this chat's reply now. */
   sayingNow(convId: string): boolean {
     return this.saying.has(convId);
@@ -2513,6 +2545,7 @@ export class Engine {
             rec.q("delivered", id);
           }
           // A call's voice speaks what answers his newest words from here on (server/voiceBrain.ts).
+          if (id !== clientId) this.midTurn.add(id);
           if (this.taps.has(convId)) this.tapEmit(convId, { type: "vc_delivered", clientId: id, origin });
         },
       });

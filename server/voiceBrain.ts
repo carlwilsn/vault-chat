@@ -51,6 +51,8 @@ export type BrainEngine = {
   voiceNote?(convId: string, patch: Record<string, unknown>): void;
   /** A voice is saying the reply: captions as it goes, its record when it ends (server/engine/engine.ts said). */
   said?(convId: string, b: { add?: string; ms?: number; end?: "done" | "cut"; text?: string; after?: string }): void;
+  /** He heard no word of the reply to this line of his: the chat drops it, the agent is told. */
+  unheard?(convId: string, after: string): void;
   /** The reply points at a vault file (a link to it) and the voice has reached it: open it on his screen. */
   open?(convId: string, target: string, device: Device): void;
   /** Stop the running turn and the work started since `since` (his previous line; server/engine stopWork). */
@@ -456,6 +458,7 @@ function retarget(c: Call, convId: string, ev: string): void {
   const moved = ev === "call.move";
   // What he heard of the old chat's reply is recorded there, before the call is the new chat's.
   if (moved && c.spoken) voiceCue(c.deps, c, { cut: { words: c.played } });
+  if (moved) dropUnheard(c, Infinity);
   if (moved) c.channelSaid = false; // hushed below
   revokeSpeech(c);
   if (c.sink) endSink(c.sink);
@@ -523,6 +526,7 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
   if (ev?.type === "vc_delivered" || (ev?.type === "message_start" && ev.message?.role === "user")) {
     // pi delivered a message (his steer): what streams from here answers it.
     revokeSpeech(c);
+    if (ev.type === "vc_delivered") newReply(c, ev.clientId);
     // PiFeed supplies the original native queue entry's device, not today's viewer.
     // Only after pi actually delivers a typed input does its reply leave the open
     // spoken completion and take the existing quiet-gap channel instead.
@@ -551,14 +555,7 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
   if (ev?.type === "vc_turn_start") {
     revokeSpeech(c);
     c.pageBlocks = 0;
-    // A new reply: its captions start where the voice's words are now, once those before it are heard.
-    const from = spokenWords(c.spoken).length;
-    const line = typeof ev.clientId === "string" ? ev.clientId : null;
-    if (c.captioned < from) c.nextReplies.push({ from, line });
-    else {
-      c.replyFrom = c.captioned = from;
-      c.replyLine = line;
-    }
+    newReply(c, ev.clientId);
     c.replyEnded = false;
     if (c.sink) c.sink.utt = c.utt;
     c.steer = null;
@@ -649,6 +646,8 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
     if (c.armed) {
       c.replyEnded = true;
       captions(c);
+      // It said nothing (stopped, or only work): there is no reply to be heard.
+      if (!c.nextReplies.length && spokenWords(c.spoken).length <= c.replyFrom) c.replyLine = null;
     }
     if (c.sink) {
       log(d, { ev: "turn.end", call: c.id, req: c.sink.id, firstMs: c.sink.tFirst != null ? c.sink.tFirst - c.sink.t0 : null, deltaMs: c.sink.tDelta != null ? c.sink.tDelta - c.sink.t0 : null, deltas: c.sink.deltas, ms: Date.now() - c.sink.t0, chars: c.sink.text.length });
@@ -1009,13 +1008,13 @@ function voiceCue(d: Pick<BrainDeps, "logDir">, c: Call, b: any): { status: numb
     }
     // What he heard is the reply's record, in the chat and in the agent's context (engine said()).
     if (cut || c.engine.isRunning(c.convId)) c.engine.said?.(c.convId, { end: "cut", text: captionSpan(words, c.visuals, Math.min(c.replyFrom, heard), heard, true).text.trim() });
+    dropUnheard(c, words.length);
     c.cues.clear();
     c.visuals = [];
     c.heldCues = [];
     c.ducked = null;
     c.spoken = "";
     c.replyFrom = c.played = c.captioned = 0;
-    c.nextReplies = [];
     log(d, { ev: "voice.cut", call: c.id, heard, of: words.length, pending, at: b.cut.at ?? null });
     return { status: 200, body: { ok: true } };
   }
@@ -1059,6 +1058,28 @@ function captions(c: Call): void {
     c.replyEnded = false;
     c.engine.said?.(c.convId, { end: "done" });
   }
+}
+
+/** What the voice is given from here answers his line `id`: its captions start here, once those before it are heard. */
+function newReply(c: Call, id: unknown): void {
+  const from = spokenWords(c.spoken).length;
+  const line = typeof id === "string" ? id : null;
+  if (line && line === (c.nextReplies.at(-1)?.line ?? c.replyLine)) return; // the turn's own line, delivered
+  if (c.captioned < from) return void c.nextReplies.push({ from, line });
+  // (What was heard before a line taken mid-turn is its own reply's record.)
+  if (c.captioned > c.replyFrom && c.replyLine) c.engine.said?.(c.convId, { end: "done" });
+  c.replyFrom = c.captioned = from;
+  c.replyLine = line;
+}
+
+/** The replies cut off before he heard a word of them, of those whose words begin before `end` (a cut: the ones the voice
+ *  had, as what it did not have yet may still be said; a move: also one not written yet, nobody will say it). */
+function dropUnheard(c: Call, end: number): void {
+  const now = c.nextReplies.at(-1)?.line ?? c.replyLine;
+  const waiting = [...(c.captioned <= c.replyFrom ? [{ from: c.replyFrom, line: c.replyLine }] : []), ...c.nextReplies];
+  c.nextReplies = [];
+  c.replyLine = waiting.some((r) => r.line === now && r.from >= end) ? now : null;
+  for (const r of waiting) if (r.line && r.from < end) c.engine.unheard?.(c.convId, r.line);
 }
 
 /** The captions up to word `upto`, each reply's words under his line it answers: one heard to its end is its record. */

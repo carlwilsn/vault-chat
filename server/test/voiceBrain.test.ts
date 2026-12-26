@@ -11,7 +11,7 @@ import { speechReady } from "../speakMath";
 import { toSpeech } from "../speakable";
 import { TURN_FAILED, HOLD_MS, NO_SPOIL_NOTE, captionSpan, spokenWords, isUnfinished, OPENER_MS, STOP_RE, isThinkingAloud, workCalibration, brainRoute, lastUserText, resetBrainForTests, voiceCallRules, sayLocal, type BrainDeps, type BrainEngine } from "../voiceBrain";
 
-type Fake = BrainEngine & { emit(ev: any): void; messages: any[]; talker: any; interrupted: number; running: boolean; stopped: number; notes: any[]; saids: any[]; opens: string[] };
+type Fake = BrainEngine & { emit(ev: any): void; messages: any[]; talker: any; interrupted: number; running: boolean; stopped: number; notes: any[]; saids: any[]; unheards: string[]; opens: string[] };
 
 function fakeEngine(): Fake {
   const taps = new Set<(ev: any) => void>();
@@ -19,6 +19,7 @@ function fakeEngine(): Fake {
     messages: [],
     notes: [],
     saids: [],
+    unheards: [],
     opens: [],
     open(_c, target) {
       f.opens.push(target);
@@ -28,6 +29,9 @@ function fakeEngine(): Fake {
     },
     said(_c, b) {
       f.saids.push(b);
+    },
+    unheard(_c, line) {
+      f.unheards.push(line);
     },
     talker: null,
     interrupted: 0,
@@ -1044,6 +1048,60 @@ describe("a page's blocks, in step with the voice", () => {
     await reply(b, "Oil based ink.");
     await post(c, "cue", { cut: { words: 3, pending: 0 } });
     expect(eng.saids).toEqual([{ add: "Johannes Gutenberg was", after: a }, { end: "cut", text: "Johannes Gutenberg was" }]);
+  });
+
+  it("a reply he hears no word of is dropped: waiting when he cuts in, or left before it began; one he heard some of, or that may still be said, is not", async () => {
+    const { moveCall } = await import("../voiceBrain");
+    const c = await cueCall();
+    eng.unheards.length = 0;
+    const ask = async (line: string, text: string | null) => {
+      const n = eng.messages.length;
+      const p = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: line }] }) });
+      await until(() => eng.messages.length > n);
+      eng.emit({ type: "vc_turn_start", kind: "user", origin: "voice", clientId: line });
+      if (text === null) return void p.then((r) => r.text()).catch(() => {});
+      eng.emit({ type: "message_start", message: { role: "assistant" } });
+      eng.emit(delta(text));
+      eng.emit({ type: "message_end", message: { role: "assistant" } });
+      eng.emit({ type: "vc_turn_end", status: "completed" });
+      await sse(await p);
+    };
+    const [a, b, d] = ["tell me how printing was invented", "and what about the ink he used", "why does bread rise in the oven"];
+    await ask(a, "Johannes Gutenberg was a goldsmith.");
+    await ask(b, "Oil based ink.");
+    await post(c, "cue", { cut: { words: 3, pending: 0 } });
+    expect(eng.unheards).toEqual([b]);
+    // The same cut told twice drops nothing more.
+    await post(c, "cue", { cut: { words: 0, pending: 0 } });
+    expect(eng.unheards).toEqual([b]);
+    // Heard whole, then he moves away while the next one is thought about: that one only.
+    await ask(a, "Johannes Gutenberg was a goldsmith.");
+    await post(c, "cue", { said: 5 });
+    await ask(d, null);
+    // A noise now stops nothing for good: the reply may still be said.
+    await post(c, "cue", { cut: { words: 5, pending: 0 } });
+    expect(eng.unheards).toEqual([b]);
+    expect(moveCall(c.id, "conv-cue2")).toBe(true);
+    expect(eng.unheards).toEqual([b, d]);
+  });
+
+  it("a line the running turn takes: what is said after it is that line's reply", async () => {
+    const c = await cueCall();
+    const n = eng.messages.length;
+    const p = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: "look at the slides for me please" }] }) });
+    await until(() => eng.messages.length > n);
+    eng.emit({ type: "vc_turn_start", kind: "user", origin: "voice", clientId: "first" });
+    eng.emit({ type: "vc_delivered", clientId: "second" });
+    eng.emit({ type: "message_start", message: { role: "assistant" } });
+    eng.emit(delta("Slide four has it."));
+    eng.emit({ type: "message_end", message: { role: "assistant" } });
+    eng.emit({ type: "vc_turn_end", status: "completed" });
+    void p.then((r) => r.text()).catch(() => {});
+    for (let i = 0; i < 50 && !eng.saids.length; i++) {
+      await post(c, "cue", { said: 4 });
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(eng.saids[0]).toMatchObject({ after: "second" });
   });
 
   it("his device's local barge-in holds the cues: they wait, and go on if the voice comes back", async () => {

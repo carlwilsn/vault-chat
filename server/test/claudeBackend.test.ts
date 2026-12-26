@@ -247,6 +247,15 @@ const answered = async (convId: string, text: string) => {
 const shown = async (convId: string) =>
   ((await readConv(vault, convId))?.messages ?? []).filter((m: any) => !m.system).map((m: any) => [m.role, m.content]);
 
+/** The id of his line in the chat, once it is there. */
+const lineId = async (convId: string, text: string): Promise<string | undefined> => {
+  const find = () => (engine as any).picture(convId)?.items.find((i: any) => i.kind === "user" && i.text === text)?.id;
+  await until(() => !!find());
+  return find();
+};
+/** The chat's stored transcript, whole. */
+const transcriptText = async (convId: string) => readFileSync((await readConv(vault, convId)).threadPath, "utf8");
+
 describe("a conversation on Claude Code", () => {
   it("answers a message, and the feed the clients read is the one a pi turn gives", async () => {
     const r = await engine.message({ text: "say something", convId: "cc-conv-1" });
@@ -556,6 +565,33 @@ describe("a conversation on Claude Code", () => {
       expect((await shown(convId)).filter(([, c]: any) => c === `the word is ${word}`)).toEqual([["user", `the word is ${word}`]]);
       expect(sentText(`which word, ${convId}`)).toContain(`the word is ${word}`);
     }
+  }, 240_000);
+
+  it("a reply he never heard: only talk leaves the chat, one whose turn did work stays; his line stays, the transcript keeps both, Claude is told", async () => {
+    const convId = "cc-unheard";
+    const kept = () => transcriptText(convId);
+    // He took voice elsewhere while it thought.
+    api.script.push({ delayMs: 1_500 });
+    await engine.message({ text: "why is the sea salty", convId });
+    await until(() => engine.isRunning(convId));
+    engine.unheard(convId, (await lineId(convId, "why is the sea salty"))!);
+    await answered(convId, "why is the sea salty");
+    await until(async () => (await shown(convId)).length === 1);
+    expect(await shown(convId)).toEqual([["user", "why is the sea salty"]]);
+    expect(await kept()).toContain("REPLY to: why is the sea salty");
+
+    // The next one did work: its result stays, to read.
+    api.script.push({ call: { name: "Bash", args: { command: "echo hi", description: "Say hi" } } });
+    await engine.message({ text: "count my files", convId });
+    await answered(convId, "count my files");
+    expect(sentText("count my files")).toContain('[Carl never heard your reply to "why is the sea salty": no word of it was said. It is not in the chat either');
+    engine.unheard(convId, (await lineId(convId, "count my files"))!);
+    await engine.message({ text: "and now", convId });
+    await answered(convId, "and now");
+    expect(sentText("and now")).toContain('[Carl never heard your reply to "count my files": no word of it was said. It is in the chat for him to read.]');
+    const all = await shown(convId);
+    expect(all.filter(([r]: any) => r === "user").map(([, c]: any) => c)).toEqual(["why is the sea salty", "count my files", "and now"]);
+    expect(all.filter(([r, c]: any) => r === "assistant" && String(c).trim() && !String(c).includes("and now")).length).toBe(1);
   }, 240_000);
 
   it("a session Claude Code turns out not to have, or that ended while a message was on its way: the same turn, once, in a new one", async () => {

@@ -328,7 +328,8 @@ function saidReply(d: Draft, after: string | null, text: string, cut: boolean, a
   const reply = d.items.slice(from + 1, to).filter((x) => x.kind === "assistant");
   if (!reply.length) return;
   const keep = reply[0]!;
-  const drop = new Set(reply.slice(1).map((x) => x.id));
+  // Cut before a word of it was heard: nothing of it stays.
+  const drop = new Set((cut && !text.trim() ? reply : reply.slice(1)).map((x) => x.id));
   // The captions are the record whole: what a call showed at a word (a table, an image, a page) is in them, in its place.
   d.items = d.items.filter((x) => !drop.has(x.id)).map((x) => (x === keep ? { ...x, text, said: cut ? "cut" : "done", at: x.at || at } : x));
 }
