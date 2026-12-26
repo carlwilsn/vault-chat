@@ -678,11 +678,26 @@ pub(crate) fn sync_hooks_skippable(vault: &str) -> bool {
     any
 }
 
+/// core.hooksPath for the sync's own git while the hooks are skipped: a FILE in .git, never a folder. git finds
+/// no hook under a file, and git-lfs cannot install into it: its clean filter installs its hooks into whatever
+/// core.hooksPath names, so the old empty folder (.git/vault-chat-no-hooks) filled with git-lfs's four hooks on
+/// the first file over 50 MB and every "hooks off" commit, merge, checkout and push ran them again.
+const HOOKS_OFF: &str = "vault-chat-hooks-off";
+
+/// The HOOKS_OFF file exists (written when missing); false when it can't be (the hooks then simply run).
+fn hooks_off_file(vault: &str) -> Option<PathBuf> {
+    let f = git_dir(vault).join(HOOKS_OFF);
+    if f.is_file() {
+        return Some(f);
+    }
+    let _ = std::fs::write(&f, "vault-chat: core.hooksPath for the sync's own git (a file, so no hook is found or installed here)\n");
+    f.is_file().then_some(f)
+}
+
 /// `args` with the hooks switched off when `sync_hooks_skippable`.
 fn sync_args(vault: &str, args: &[&str]) -> Vec<String> {
     let mut v: Vec<String> = Vec::with_capacity(args.len() + 2);
-    if sync_hooks_skippable(vault) {
-        let none = git_dir(vault).join("vault-chat-no-hooks");
+    if let Some(none) = sync_hooks_skippable(vault).then(|| hooks_off_file(vault)).flatten() {
         v.push("-c".into());
         v.push(format!("core.hooksPath={}", none.to_string_lossy().replace('\\', "/")));
     }
@@ -2017,6 +2032,9 @@ fn cycle(vault: &str, push: bool) -> BoxSyncReport {
                 fail(&mut r, e);
             }
         }
+        // The gate may have committed again (a file edited since step 1) and recorded a new file over 50 MB in
+        // lfs_owed: keep that list, or 4a would push commits whose LFS objects never reach the box (the hooks are off).
+        st.lfs_owed = load_state(vault).lfs_owed;
         save_state(vault, &st);
     }
     r.conflict = st.conflict.clone();
