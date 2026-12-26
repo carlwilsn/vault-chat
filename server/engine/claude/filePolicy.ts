@@ -260,17 +260,50 @@ export function ruleOnToolUse(tool: string, input: Record<string, unknown>, wall
 /**
  * Waiting is Claude Code's own (Carl 11-22: trust the harness): a wait on a ship result or a CI run runs in the
  * background (Bash with run_in_background, or Monitor), and Claude Code wakes the session when it ends; the backend
- * keeps a session with background work running warm. Only a FOREGROUND loop is refused: it would hold the turn, and
- * Carl could not talk to the chat meanwhile. Reading a result once (cat, ls, gh run view) still runs.
+ * keeps a session with background work running warm. Only a FOREGROUND wait is refused: it would hold the turn, and
+ * Carl could not talk to the chat meanwhile. Reading a result once (cat, ls, gh run view) still runs, after a short
+ * sleep too. Only what the shell runs counts: a "while" in a commit message, in code a heredoc writes or in a search
+ * pattern is not a wait (most of the 70 refusals of 12-22 to 12-25 were that; each made the model write its command again).
  */
 const WAITED_ON = /ship-results|\bgh\s+(run|pr)\s+(watch|checks|view)\b|actions\/runs/;
-const LOOPS = /\b(sleep|until|while|watch|inotifywait)\b|\bgh\s+run\s+watch\b|--watch\b/;
+/** Plain sleeps in one command that add up to this many seconds are a wait. */
+const LONG_SLEEP_S = 20;
+/** Where the shell reads a command's name: after a separator or a keyword, and past timeout, nice and the like. */
+const AT = "(?:^|[\\n;&|({`]|\\b(?:do|then|else|if|time)\\s|!\\s)\\s*(?:(?:timeout|nice|nohup|env|sudo|exec|command)\\s+(?:-\\S+\\s+|[\\d.]+[smh]?\\s+|\\w+=\\S*\\s+)*)*";
+const WATCHES = new RegExp(AT + String.raw`(?:watch|inotifywait)\s|\bgh\s+run\s+watch\b|--watch\b`);
+const LOOP = new RegExp(AT + String.raw`(?:until|while|for)\s`);
+/** A loop on a condition waits, unless it reads lines. */
+const ON_CONDITION = new RegExp(AT + String.raw`(?:until|while(?!\s+(?:IFS=\S*\s+)?read\b))\s`);
+const SLEEP = new RegExp(AT + String.raw`sleep\s+([^\s;&|)]+)`, "g");
+
+/** A command without the text it only carries: heredoc bodies (one a shell reads stays) and, with `quotes`, quoted
+ *  strings and comments (`bash -c "…"` and a "$(…)" stay: they run). */
+function shellCode(command: string, quotes: boolean): string {
+  const code = command.replace(/^([^\n]*)<<-?[ \t]*(["']?)(\w+)\2([^\n]*)\n(?:[\s\S]*?\n)??[ \t]*\3(?=[ \t]*(?:[\n);]|$(?![\s\S])))/gm, (all, before: string, _q, _end, after: string) =>
+    /\b(?:ba|z|da)?sh\b[^\n;&|]*$/.test(before) ? all : before + after);
+  if (!quotes) return code;
+  return code.replace(/\\[\s\S]|(?<=^|[\s;])#[^\n]*|'[^']*'|"(?:\\[\s\S]|[^"\\])*"/gm, (q, at: number) => {
+    if (q[0] === "\\" || q[0] === "#") return " ";
+    if (/(?:\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c|\beval)\s*$/.test(code.slice(0, at))) return `\n${q.slice(1, -1)}\n`;
+    return q[0] === '"' && /\$\(|`/.test(q) ? q.slice(1, -1) : "_";
+  });
+}
+
+/** Seconds of a sleep's argument; one the text does not say counts as long. */
+function sleeps(arg: string): number {
+  const m = /^(\d*\.?\d+)([smh]?)$/.exec(arg);
+  return m ? Number(m[1]) * (m[2] === "h" ? 3600 : m[2] === "m" ? 60 : 1) : LONG_SLEEP_S;
+}
+
 export const WAIT_LOOP_REASON =
   "vault-chat: run this wait in the background (Bash with run_in_background: true, or Monitor), not in the foreground: " +
   "Claude Code wakes you when it ends, and Carl can still talk to this chat meanwhile. Reading a result once (cat, ls) is fine.";
 export function waitLoopReason(tool: string, input: Record<string, unknown>): string | null {
   if (tool !== "Bash" || input.run_in_background === true) return null;
   const text = [input.command, input.script].filter((x) => typeof x === "string").join("\n");
-  if (!text || !WAITED_ON.test(text) || !LOOPS.test(text)) return null;
-  return WAIT_LOOP_REASON;
+  if (!text || !WAITED_ON.test(shellCode(text, false))) return null;
+  const code = shellCode(text, true);
+  const slept = [...code.matchAll(SLEEP)].map((m) => sleeps(m[1]!));
+  const waits = WATCHES.test(code) || ON_CONDITION.test(code) || (LOOP.test(code) && slept.length > 0) || slept.reduce((a, b) => a + b, 0) >= LONG_SLEEP_S;
+  return waits ? WAIT_LOOP_REASON : null;
 }

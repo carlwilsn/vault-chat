@@ -6,7 +6,7 @@
 import { describe, it, expect, afterAll } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CALL_STEP_MS, onCallStep, readOnlyShell, ruleOnToolUse, touchesOf, wallsOf } from "../engine/claude/filePolicy";
+import { CALL_STEP_MS, onCallStep, readOnlyShell, ruleOnToolUse, touchesOf, wallsOf, waitLoopReason } from "../engine/claude/filePolicy";
 import { tmp, cleanup } from "./helpers";
 
 const root = tmp("filepolicy");
@@ -142,4 +142,47 @@ describe("the shell on a live call: reading runs, writing is held", () => {
     expect(onCallStep("Edit", { file_path: "a.md" })).toBe(null);
   });
 
+  it("refuses a foreground wait on a ship result or a CI run, and only a wait", () => {
+    const R = "~/agent-work/vault-chat/ship-results";
+    const refused = (command: string, more = {}) => waitLoopReason("Bash", { command, ...more }) !== null;
+    const waits = [
+      `until [ -e ${R}/x.result ]; do sleep 5; done; cat ${R}/x.result`,
+      `until [ -e "${R}/x.result" ]; do :; done`,
+      `while [ ! -e ${R}/x.result ]\ndo\n  sleep 5\ndone`,
+      `while ! ls ${R}/x.result; do sleep 1; done`,
+      `for i in $(seq 100); do [ -e ${R}/x.result ] && break; sleep 1; done; ls ${R}`,
+      `cd /a && timeout 600 bash -c 'until [ -e ${R}/x.result ]; do sleep 5; done'`,
+      `bash -lc "while ! test -e ${R}/x.result; do sleep 5; done"`,
+      `bash <<'E'\nuntil [ -e ${R}/x.result ]; do sleep 5; done\nE`,
+      `out="$(until [ -e ${R}/x.result ]; do sleep 5; done; cat ${R}/x.result)"`,
+      `sleep 420; cat log; ls -t ${R} | head -3`,
+      `sleep 2m && ls ${R}`,
+      `sleep $N; ls ${R}`,
+      `echo a; sleep 12; echo b; sleep 12; tail ${R}/x.log`,
+      `timeout 300 watch -n 5 ls ${R}`,
+      `inotifywait -e create ${R}/`,
+      `gh run watch 123 -R a/b`,
+      `gh pr checks 12 --watch`,
+      `until gh run view 1 --json conclusion | grep -q success; do sleep 10; done`,
+      `# it doesn't matter\nuntil [ -e ${R}/x.result ]; do sleep 5; done`,
+    ];
+    expect(waits.filter((c) => !refused(c))).toEqual([]);
+    const others = [
+      `cat ${R}/x.result`,
+      `gh run view 123 --log | tail`,
+      `git commit -qm "A chat holds its place while the box answers" && ls ${R}`,
+      `git commit -qF - <<'E'\nThe test holds until it is mounted\n\nuntil then nothing\nwhile it waits\nE\nls ${R}`,
+      `python3 - <<'E'\nwhile i < n:\n  sleep(1)\nE\ncat ${R}/x.log`,
+      `cat > a.mts <<E && node a.mts; tail ${R}/x.log\nwhile (x) await sleep(1500);\nE`,
+      `grep -n "sleep\\|until \\|while" server/a.ts; ls ${R}`,
+      `find . -name '*.jsonl' | while read f; do head -1 "$f"; done; ls ${R}`,
+      `find . | while IFS= read -r f; do echo "$f"; done; ls ${R}`,
+      `cat ${R}/worker-watch-true.result; cd wt-worker-watch-true`,
+      `journalctl --since "13:50" --until "13:52" | tail; ls ${R}`,
+      `kill 12; sleep 2; ps; ls ${R}`,
+      `until curl -s localhost:3000; do sleep 1; done`,
+    ];
+    expect(others.filter((c) => refused(c))).toEqual([]);
+    expect(refused(waits[0]!, { run_in_background: true })).toBe(false);
+  });
 });
