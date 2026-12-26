@@ -81,6 +81,11 @@ export type SyncOpResult = {
 /** How often the autosave-for-history pass commits a vault without a box. */
 export const AUTOSAVE_INTERVAL_MS = 12_000;
 
+/** How often a vault on plain autosave asks again whether it has a box (tests shorten it). */
+export const syncTiming = { boxRecheckMs: 60_000 };
+/** Vaults whose box cycle found no box: said in the log, and again when it is back. */
+const boxLost = new Set<string>();
+
 const CONFIG_DIR = ".vault-chat";
 const CONFIG_FILE = "config.json";
 
@@ -180,6 +185,13 @@ function appendSyncLog(
   })();
 }
 
+/** What makes a failure the same one next cycle: git's words without the numbers that change every time ("after 2049
+ *  ms", "timed out after 240s"). Compared as they stand, one outage wrote a line every 15 s and pushed the rest of the
+ *  log out of its 512 KB. */
+export function incidentSig(message: string): string {
+  return message.replace(/\b\d+(?:\.\d+)?(?=\s*(?:ms|milliseconds|s|seconds|bytes|out of)\b)/g, "#");
+}
+
 /** The GitHub backup's durable log line, if this cycle's report changes its story: git's full message the first
  *  time a failure is seen (it lived only in memory before, in Settings' "What git said", and was gone once the retry
  *  worked: school2's failure of 2026-10-29 01:09Z could not be read back), one line when it works again.
@@ -190,7 +202,7 @@ export function githubLogLine(
 ): { sig: string | null; line: { level: SyncLogLevel; message: string; extra: Record<string, unknown> } | null } {
   // A cycle that failed before the backup's turn says nothing about it.
   if (!r.ok && !r.github_warning) return { sig: prev, line: null };
-  const sig = r.github_warning ? `github|${r.github_warning}` : null;
+  const sig = r.github_warning ? `github|${incidentSig(r.github_warning)}` : null;
   if (sig === prev) return { sig, line: null };
   if (sig)
     return { sig, line: { level: "error", message: r.github_warning!, extra: { problem: r.github_problem ?? null, pending: r.github_pending ?? null } } };
@@ -430,6 +442,20 @@ function startAutosaveLoop(vault: string): void {
   const commitInterval = window.setInterval(() => {
     void commitPass();
   }, AUTOSAVE_INTERVAL_MS);
+  // A box config that could not be read (sync.json half-written, a locked file) or that arrived since must not leave
+  // the vault on autosave, unsynced, until the app restarts.
+  let checking = false;
+  const boxCheck = window.setInterval(async () => {
+    if (cancelled || checking) return;
+    checking = true;
+    try {
+      boxConfigCache.delete(vault);
+      if (!(await readBoxConfig(vault)) || cancelled) return;
+      void startVaultSyncLoop(vault);
+    } finally {
+      checking = false;
+    }
+  }, syncTiming.boxRecheckMs);
   // Initial pass on open — at launch once the vault is on screen (≤ 4 s), so its
   // git runs don't compete with the file walk and the chats load.
   void afterVaultReady()
@@ -440,6 +466,7 @@ function startAutosaveLoop(vault: string): void {
     cancel: () => {
       cancelled = true;
       window.clearInterval(commitInterval);
+      window.clearInterval(boxCheck);
     },
   });
 }
@@ -943,6 +970,8 @@ function startBoxSyncLoop(vault: string, cfg: BoxConfig): void {
   let inFlight = false;
   let lastFailSig: string | null = null;
   let lastGithubSig: string | null = null;
+  let lastBigSig: string | null = null;
+  let lastOriginSig: string | null = null;
   const vaultName = vault.split("/").filter(Boolean).pop() ?? cfg.vault;
   // Tailscale is asked only when a cycle finds the box unreachable, and at
   // most every 30 s while it stays so.
@@ -1055,18 +1084,23 @@ function startBoxSyncLoop(vault: string, cfg: BoxConfig): void {
         }),
       );
       if (cancelled) return;
-      if (!r.configured) {
-        // sync.json lost its box: fall back to the ordinary loop.
-        boxConfigCache.delete(vault);
-        void startVaultSyncLoop(vault);
-        return;
-      }
-      if (r.error && (await folderGone(vault))) {
-        // Moved away while the app runs: nothing to sync, nothing to log into it, no alert.
+      if ((r.error || !r.configured) && (await folderGone(vault))) {
+        // Moved away while the app runs: nothing to sync, nothing to log into it, no alert (its sync.json went with it).
         stopVaultSyncLoop(vault);
         untrackVault(vault);
         return;
       }
+      if (!r.configured) {
+        // The config lost its box, or could not be read just now: fall back to the ordinary loop, which keeps asking.
+        boxConfigCache.delete(vault);
+        if (!boxLost.has(vault)) appendSyncLog(vault, "error", "box-config", "no box could be read from the config; not syncing with the box until it can");
+        boxLost.add(vault);
+        // A project is not the vault's to autosave: its loop ends, and the folder's next pass (src/master.ts) starts it.
+        if (logDirs.has(vault)) stopVaultSyncLoop(vault);
+        else void startVaultSyncLoop(vault);
+        return;
+      }
+      if (boxLost.delete(vault)) appendSyncLog(vault, "recovered", "box-config", "the box config is back; syncing with the box again");
       const tailscale = await tailscaleAfter(r);
       if (cancelled) return;
       const prev = boxStates.get(vault);
@@ -1082,7 +1116,7 @@ function startBoxSyncLoop(vault: string, cfg: BoxConfig): void {
         githubFailingSince: r.github_warning ? prev?.githubFailingSince ?? now : null,
       });
       // Durable log: one line per distinct incident (full stderr), one on recovery.
-      const sig = r.error ? `error|${r.error}` : r.conflict ? `conflict|${r.conflict.files.join(",")}` : null;
+      const sig = r.error ? `error|${incidentSig(r.error)}` : r.conflict ? `conflict|${r.conflict.files.join(",")}` : null;
       if (sig !== lastFailSig) {
         if (sig) {
           appendSyncLog(vault, "error", r.error ? "box-sync" : "box-gate", r.error ?? r.message, {
@@ -1098,9 +1132,23 @@ function startBoxSyncLoop(vault: string, cfg: BoxConfig): void {
       const gh = githubLogLine(lastGithubSig, r);
       lastGithubSig = gh.sig;
       if (gh.line) appendSyncLog(vault, gh.line.level, "github-backup", gh.line.message, gh.line.extra);
+      // Files over 50 MB whose upload fails hold back every commit after them. A cycle that failed before the upload's
+      // turn, or a pull (it uploads nothing), says nothing about it.
+      if (r.big_upload_error || (r.ok && !pull)) {
+        const big = r.big_upload_error ? incidentSig(r.big_upload_error) : null;
+        if (big && big !== lastBigSig) appendSyncLog(vault, "error", "big-upload", r.big_upload_error!, { files: r.big_files.map((f) => f.path), ahead: r.changes_waiting });
+        else if (!big && lastBigSig) appendSyncLog(vault, "recovered", "big-upload", "the big files reached the box", { from: lastBigSig });
+        lastBigSig = big;
+      }
       // A project with its own remote: the laptop pushed (or could not push) the box's change there. Said in the log.
-      if (r.origin_push) appendSyncLog(vault, "push-origin", "box-sync", r.origin_push);
-      if (r.origin_warning) appendSyncLog(vault, "error", "push-origin", r.origin_warning);
+      if (r.origin_push) {
+        appendSyncLog(vault, "push-origin", "box-sync", r.origin_push);
+        lastOriginSig = null;
+      }
+      if (r.origin_warning && incidentSig(r.origin_warning) !== lastOriginSig) {
+        appendSyncLog(vault, "error", "push-origin", r.origin_warning);
+        lastOriginSig = incidentSig(r.origin_warning);
+      }
       if (r.merged) {
         appendSyncLog(vault, "merge", "box-sync", r.message);
         void refreshFileTreeIfChanged(vault);
