@@ -12,6 +12,7 @@
 import { createRoot } from "react-dom/client";
 import type { PluginApi } from "../../mountHost";
 import { useStore } from "../../store";
+import { callWords } from "../../dictation/call";
 import { onVoicePanelChanged, voicePanel } from "./panel";
 import { endVoiceCall, isVoiceCallPending, isVoiceSessionActive, moveVoiceTo, sendVoiceUserText, toggleVoiceMute, toggleVoice } from "../../voiceCall";
 import { registerVoiceParts } from "../../voiceParts";
@@ -30,6 +31,7 @@ const callOf = (s: S) => ({
   error: s.voiceError,
   notice: s.voiceNotice,
   chat: s.voiceMode ? s.voiceChatId : null,
+  words: callWords(),
 });
 
 /** The plugin's offers (exported for tests). */
@@ -45,7 +47,7 @@ export function voiceOffers() {
     },
     state: {
       call: {
-        description: "The voice call: on, connecting, listening, speaking, thinking, muted (the mic: nothing is sent), tool (what the voice agent runs now), error (why it failed), notice (voice moved to another device), chat (the one conversation voice is in: 'main', the title bar's own, or a chat's; only that place's bars move).",
+        description: "The voice call: on, connecting, listening, speaking, thinking, muted (the mic: nothing is sent), tool (what the voice agent runs now), error (why it failed), notice (voice moved to another device), chat (the one conversation voice is in: 'main', the title bar's own, or a chat's; only that place's bars move), words (while he sends his words himself, setting voiceSend: the chat whose text box they go into, and whether it is on screen; null: a call that sends them at each pause).",
         read: () => callOf(S()),
       },
       textPanel: {

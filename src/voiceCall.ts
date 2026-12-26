@@ -8,6 +8,8 @@ import { VoiceLogShipper } from "./voiceShip";
 import { MicPin, canPickOutput, listAudioDevices } from "./voiceMic";
 import { BrainConversation, type BrainPost } from "./voiceBrainClient";
 import { MAIN_ID } from "./threads";
+import { setting } from "./settings";
+import { callMic, endCallWords, hearCall } from "./dictation/call";
 import { claudeSignedIn } from "./claudeAuth";
 import { askVoiceSignIn, claudeSignedInNow, readClaudeHealth } from "./claudeAuthLive";
 
@@ -66,6 +68,33 @@ function goWanted(): void {
   const to = wanted;
   wanted = null;
   void moveVoiceTo(to, "pressed while connecting");
+}
+
+const live = (): BrainConversation | null => (active instanceof BrainConversation ? active : null);
+
+/** What the voice has said in its chat of the reply now playing, and the one before (an echo comes a moment later). */
+function saidNow(): string {
+  const s = useStore.getState();
+  const c = s.conversations.find((x) => x.id === s.voiceChatId);
+  const last = [...(c?.messages ?? [])].reverse().find((m) => m.role === "assistant" && !!(m as { caption?: unknown }).caption);
+  return `${last?.content ?? ""} ${c?.saying?.text ?? ""}`;
+}
+
+/** What was heard, cleaned, edited and sent, for the call's record on the box (it keeps the call's sound itself). */
+function callRecord(post: BrainPost): (callId: string | null, ev: string, fields?: Record<string, unknown>) => void {
+  let queue: Record<string, unknown>[] = [];
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  return (callId, ev, fields) => {
+    queue.push({ at: Date.now() / 1000, ev, ...fields });
+    timer ??= setTimeout(() => {
+      timer = null;
+      const id = callId ?? live()?.callId;
+      if (!id) return;
+      const events = queue;
+      queue = [];
+      void post(`/api/v1/brain/call/${encodeURIComponent(id)}/tape`, { events }).catch(() => {});
+    }, 500);
+  };
 }
 
 /** Start a call on `convId` (left out: Main, the title bar's own conversation, whichever chat is open). Errors end it with one
@@ -158,8 +187,34 @@ export async function startVoiceCall(convId?: string): Promise<void> {
     const outId = canPickOutput() ? await outPin.atStart(listed) : (outPin.reset(), undefined);
     step("devicesMs");
     if (cancelled()) return; // Ended while the devices were read: no microphone opens.
+    // His words go into the text box and he sends them (setting voiceSend); an older box does not know this way and
+    // listens itself: then nothing is heard here. So does the box while the chat is popped out: its text box is in the
+    // other window.
+    const deaf = setting("voiceSend") !== "auto" && !useStore.getState().popoutOpen;
+    let hearing = false;
+    const record = callRecord(post);
     const conv: BrainConversation = await BrainConversation.start({
       post,
+      deaf,
+      onMic: (mic) => {
+        if (!deaf || cancelled()) return;
+        if (hearing) return callMic(mic);
+        hearing = true;
+        return hearCall(mic, {
+          chat: () => useStore.getState().voiceChatId ?? chat,
+          soundedAt: () => performance.now() - Date.now() + (live()?.soundedAt() ?? -Infinity),
+          said: () => saidNow(),
+          level: () => live()?.recentLevel() ?? 0,
+          silence: (why) => {
+            vlog("voice brain silenced", { why });
+            live()?.silence();
+          },
+          talking: (on) => live()?.talking(on),
+          sent: () => live()?.awaitReply(),
+          record: (ev, fields) => record(live()?.callId ?? null, ev, fields),
+          log: (ev, data) => vlog(ev, data),
+        });
+      },
       convId: chat,
       device: "laptop",
       ...(micId ? { inputDeviceId: micId } : {}),
@@ -193,6 +248,7 @@ export async function startVoiceCall(convId?: string): Promise<void> {
       return;
     }
     active = conv;
+    if (deaf && !conv.deaf) void endCallWords();
     // A mute asked for while it connected (Mute, Ctrl+Shift+M, app/voice mute, the text box): applied now.
     if (useStore.getState().voiceMicMuted) setVoiceMicMuted(true);
     goWanted();
@@ -214,6 +270,7 @@ export async function startVoiceCall(convId?: string): Promise<void> {
 export async function endVoiceCall(by = "app"): Promise<void> {
   if (active) vlog("voice end", { by });
   const conv = active;
+  void endCallWords();
   active = null;
   liveCall++;
   if (conv) {

@@ -586,6 +586,7 @@ class Gate:
         self.user_turns = 0  # his turns so far (a result he talks over stops there)
         self.turn_at = -1e9  # when his last turn started (his first word)
         self.changed = now
+        self.talking_until = -1e9  # his device heard a word of his (a call that does not listen itself)
 
     def on_frame(self, frame: Frame, now: float) -> None:
         if isinstance(frame, VADUserStartedSpeakingFrame):
@@ -613,7 +614,7 @@ class Gate:
 
     def idle(self, now: float) -> bool:
         owed = self.owed is not None and now - self.owed < self.OWED_MAX_SECS
-        return not (self.voice or self.user or self.bot or owed) and now - self.changed >= self.QUIET_SECS
+        return not (self.voice or self.user or self.bot or owed or now < self.talking_until) and now - self.changed >= self.QUIET_SECS
 
 
 class ResultFlow:
@@ -680,6 +681,17 @@ def clean_noise(text: str) -> str:
     out = NOISE_MARK.sub(" ", text)
     out = re.sub(r"\s{2,}", " ", out).strip()
     return out
+
+
+class Deaf(FrameProcessor):
+    """In the transcriber's place on a call that does not listen (call["hears"] False: his device puts his words in the
+    text box and he sends them): his sound is kept (tape.py) and goes no further, so no turn, no hold and no interruption
+    comes from it."""
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if not isinstance(frame, InputAudioRawFrame):
+            await self.push_frame(frame, direction)
 
 
 class SttWatch:
@@ -1304,6 +1316,15 @@ async def speak_channel(call: dict, task: PipelineTask, quiet: Quiet, cut=None, 
                                 if not line.startswith("data:"):
                                     continue
                                 msg = json.loads(line[5:])
+                                if isinstance(msg.get("talking"), (int, float)):
+                                    quiet.gate.talking_until = time.monotonic() + msg["talking"]
+                                    continue
+                                if isinstance(msg.get("tape"), dict):
+                                    t = dict(msg["tape"])
+                                    ev, at = str(t.pop("ev", ""))[:40], t.pop("at", None)
+                                    if ev:
+                                        tape.event(call["id"], ev, laptopAt=at, **{k: v for k, v in t.items() if k != "call_id"})
+                                    continue
                                 if "hold" in msg:
                                     # His device ducked the voice (a sound over it): hold the playhead while the word
                                     # gate decides. "confirm": a click or a key on his device while it is held cuts it.
@@ -1637,6 +1658,8 @@ async def run_call(connection, call: dict):
     if ears is not None:
         ears._receiver._enabled = True
     stt, tts = providers(call)
+    if call.get("hears") is False:
+        stt = "none"
     # Local models: downloaded and loaded once per process (a first call waits for them; later calls start at once).
     if stt == "whisper" or tts == "kokoro":
         await asyncio.to_thread(local_voice.ensure, stt == "whisper", tts == "kokoro")
@@ -1664,7 +1687,7 @@ async def run_call(connection, call: dict):
         [
             transport.input(),
             StageCount(stats, {InputAudioRawFrame: "audio_in"}),
-            make_stt(call),
+            Deaf() if stt == "none" else make_stt(call),
             StageCount(stats, {TranscriptionFrame: "finals", InterimTranscriptionFrame: "partials"}),
             after_stt,
             pair.user(),

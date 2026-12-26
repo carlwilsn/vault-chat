@@ -52,6 +52,13 @@ def test_words_the_vad_never_marked_are_his_line_once_they_stay_the_same():
     assert not q.due(15.0)
 
 
+def test_a_call_that_does_not_listen_waits_while_his_device_hears_him_talk():
+    g = fresh()
+    g.talking_until = 5.0
+    assert not g.idle(4.9)
+    assert g.idle(5.1)  # his device stopped saying so (or was lost): it never waits for good
+
+
 def test_idle_when_nobody_talks():
     g = fresh()
     assert not g.idle(Q - 0.1)

@@ -169,6 +169,9 @@ type Call = {
   thinking: string;
   convId: string;
   device: Device;
+  /** Whether the call listens to him. False: his device puts his words in the text box and he sends them (the setting
+   *  voiceSend); the call only speaks. */
+  hears: boolean;
   model: string;
   startedAt: number;
   /** The completion request now answering (the pipeline's LLM call for what Carl just said). */
@@ -311,7 +314,7 @@ function log(d: BrainDeps | { logDir: string | null }, o: Record<string, unknown
 }
 
 /** Start a call on `convId`: its turns go to the talker model, its pi events to the call. One call per conversation. */
-export async function startCall(d: BrainDeps, b: { convId?: unknown; device?: unknown; model?: unknown; thinking?: unknown }): Promise<{ status: number; body: Record<string, unknown> }> {
+export async function startCall(d: BrainDeps, b: { convId?: unknown; device?: unknown; model?: unknown; thinking?: unknown; hears?: unknown }): Promise<{ status: number; body: Record<string, unknown> }> {
   const convId = typeof b.convId === "string" ? b.convId.trim() : "";
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(convId)) return { status: 400, body: { error: "convId required" } };
   const device: Device = DEVICES.includes(b.device as Device) ? (b.device as Device) : "phone";
@@ -331,6 +334,7 @@ export async function startCall(d: BrainDeps, b: { convId?: unknown; device?: un
     thinking,
     convId,
     device,
+    hears: b.hears !== false,
     // Devices cannot introduce another voice model or enable thinking.
     model,
     startedAt: Date.now(),
@@ -377,7 +381,7 @@ export async function startCall(d: BrainDeps, b: { convId?: unknown; device?: un
   log(d, { ev: "call.start", call: call.id, convId, device, model: call.model });
   // Warm start: the chat's session comes up now, not on his first line.
   void engine.prepare?.(convId);
-  return { status: 200, body: { ok: true, callId: call.id, model: call.model, token: token.toString("base64url") } };
+  return { status: 200, body: { ok: true, callId: call.id, model: call.model, hears: call.hears, token: token.toString("base64url") } };
 }
 
 export function endCall(d: { logDir: string | null }, id: string, why = "ended"): boolean {
@@ -521,11 +525,29 @@ function revokeSpeech(c: Call): void {
   for (const ch of c.channels) ch.write(`data: ${JSON.stringify({ interrupt: true, utt: c.utt })}\n\n`);
 }
 
+/** He typed, sent or (his device heard his words) talks while the voice does: it stops now, and its cut report says what
+ *  he heard. False: nothing was being said. */
+function hushReply(d: Pick<BrainDeps, "logDir">, c: Call, why: string): boolean {
+  if (!c.channelSaid && !(c.sink && !c.sink.done && c.sink.sent > 0)) return false;
+  // A call that does not hear him has no next request to end it: the rest of a reply still being written is not said.
+  if (!c.hears && c.msg) c.dropping = true;
+  revokeSpeech(c);
+  for (const ch of c.channels) ch.write(`data: ${JSON.stringify({ interrupt: true, utt: c.utt })}\n\n`);
+  c.channelSaid = false;
+  if (c.sink) finishSink(c, c.sink);
+  log(d, { ev: "turn.hush", call: c.id, why });
+  return true;
+}
+
+/** Nothing new is said over him: the pipeline holds it this long after his device last heard a word of his. */
+const TALKING_SECS = 2.5;
+
 function onPi(d: BrainDeps, c: Call, ev: any): void {
   if (ev?.type === "vc_delivered" && c.steer?.clientId === ev.clientId) c.steer = null;
   if (ev?.type === "vc_delivered" || (ev?.type === "message_start" && ev.message?.role === "user")) {
     // pi delivered a message (his steer): what streams from here answers it.
     revokeSpeech(c);
+    if (!c.hears) c.dropping = false;
     if (ev.type === "vc_delivered") newReply(c, ev.clientId);
     // PiFeed supplies the original native queue entry's device, not today's viewer.
     // Only after pi actually delivers a typed input does its reply leave the open
@@ -544,16 +566,12 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
   }
   if (ev?.type === "vc_hush") {
     // He typed while it talks: the voice stops now (its cut report says what he heard). Nothing is said: nothing to stop.
-    if (!c.channelSaid && !(c.sink && !c.sink.done && c.sink.sent > 0)) return;
-    revokeSpeech(c);
-    for (const ch of c.channels) ch.write(`data: ${JSON.stringify({ interrupt: true, utt: c.utt })}\n\n`);
-    c.channelSaid = false;
-    if (c.sink) finishSink(c, c.sink);
-    log(d, { ev: "turn.hush", call: c.id });
+    hushReply(d, c, "sent");
     return;
   }
   if (ev?.type === "vc_turn_start") {
     revokeSpeech(c);
+    if (!c.hears) c.dropping = false;
     c.pageBlocks = 0;
     newReply(c, ev.clientId);
     c.replyEnded = false;
@@ -573,6 +591,8 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
   // Only the reply is spoken, never the agent's progress commentary (src/convlog/commentary.ts): a message's sentences
   // wait for its end and are said only when it called no tool; the first tool call drops what it said so far.
   if (ev?.type === "message_start" && ev.message?.role === "assistant") {
+    // What he silenced was the message before this one.
+    if (!c.hears) c.dropping = false;
     c.msg = { pieces: [], commentary: false };
   } else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "text_delta") {
     if (c.sink && !c.sink.done) {
@@ -715,8 +735,14 @@ function sentToVoice(c: Call, text: string): void {
   add(text.slice(at));
 }
 
+/** Into the call's record (voice-pipeline/tape.py), through the pipeline, which keeps it. */
+function toTape(c: Call, ev: Record<string, unknown>): void {
+  for (const ch of c.channels) ch.write(`data: ${JSON.stringify({ tape: ev })}\n\n`);
+}
+
 function toChannel(c: Call, p: string, utt: number): void {
   if (c.channels.size) sentToVoice(c, p);
+  if (!c.hears) toTape(c, { ev: "reply.text", text: p.replace(/\u27E6c\d+\u27E7/g, "") });
   const line = `data: ${JSON.stringify({ text: p, utt, at: Date.now() })}\n\n`;
   for (const ch of c.channels) ch.write(line);
   if (c.channels.size) c.channelSaid = true;
@@ -1196,7 +1222,7 @@ async function offer(d: BrainDeps, b: any): Promise<{ status: number; body: Reco
         sdp: b.sdp,
         type: b.type,
         pc_id: b.pc_id ?? null,
-        call: { id: c.id, token: c.token.toString("base64url"), base: d.selfUrl, provider, ...(provider === "elevenlabs" ? { elKey: key, voiceId: d.voiceId() } : {}) },
+        call: { id: c.id, token: c.token.toString("base64url"), base: d.selfUrl, provider, ...(c.hears ? {} : { hears: false }), ...(provider === "elevenlabs" ? { elKey: key, voiceId: d.voiceId() } : {}) },
       }),
     });
     const out = (await r.json().catch(() => ({}))) as Record<string, unknown>;
@@ -1350,6 +1376,21 @@ export async function brainRoute(
     const b = await readJson();
     const r = voiceDuck(d, c, b?.on === true, b?.resumed === true, { playoutMs: Number(b?.playoutMs), confirm: typeof b?.confirm === "string" ? b.confirm.slice(0, 20) : undefined });
     json(res, r.status, r.body);
+    return true;
+  }
+  // A call that does not listen: his device heard him talk (nothing new is said over him) or wants the voice silent.
+  const hand = /^\/api\/v1\/brain\/call\/([^/]+)\/(hand|tape)$/.exec(path);
+  if (hand && method === "POST") {
+    const c = calls.get(decodeURIComponent(hand[1]!));
+    if (!c || c.hears) return json(res, 404, { error: "no such call" }), true;
+    const b = await readJson();
+    c.lastActive = Date.now();
+    if (hand[2] === "tape") {
+      for (const e of (Array.isArray(b?.events) ? b.events : []).slice(0, 200)) if (e && typeof e === "object" && typeof e.ev === "string") toTape(c, e);
+      return json(res, 200, { ok: true }), true;
+    }
+    if (typeof b?.talking === "boolean") for (const ch of c.channels) ch.write(`data: ${JSON.stringify({ talking: b.talking ? TALKING_SECS : 0 })}\n\n`);
+    json(res, 200, { ok: true, ...(b?.silence === true ? { silenced: hushReply(d, c, "words") } : {}) });
     return true;
   }
   const sp = /^\/api\/v1\/brain\/call\/([^/]+)\/speak$/.exec(path);

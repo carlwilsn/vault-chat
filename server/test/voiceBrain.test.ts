@@ -432,6 +432,59 @@ describe("voice with one brain", () => {
     expect(m.context).toContain('Stopped in code as he said it: the background worker "Lecture 7 flashcards"');
   });
 
+  it("a call that does not hear him (he sends his words himself): the pipeline is told, his words silence the reply being written and nothing more of it is said, the next one is", async () => {
+    const { startCall } = await import("../voiceBrain");
+    const r = await startCall({ vault: "/v", engine: async () => eng, elKey: () => "k", voiceId: () => "v", botUrl: "", selfUrl: "", logDir }, { convId: "conv-123456", device: "laptop", hears: false });
+    expect(r.body.hears).toBe(false);
+    const id = String(r.body.callId);
+    const ac = new AbortController();
+    const res = await fetch(`${base}/api/v1/brain/call/${id}/speak`, { headers: { authorization: `Bearer ${r.body.token}` }, signal: ac.signal });
+    const reader = res.body!.getReader();
+    const got: any[] = [];
+    void (async () => {
+      let rest = "";
+      for (;;) {
+        const x = await reader.read().catch(() => ({ done: true, value: undefined }));
+        if (x.done) return;
+        const lines = (rest + new TextDecoder().decode(x.value)).split("\n");
+        rest = lines.pop()!;
+        for (const l of lines) if (l.startsWith("data: ")) got.push(JSON.parse(l.slice(6)));
+      }
+    })();
+    const said = () => got.filter((m) => m.text).map((m) => m.text);
+    const hand = (path: string, body: object) => fetch(`${base}/api/v1/brain/call/${id}/${path}`, { method: "POST", headers: { "x-device": "1" }, body: JSON.stringify(body) }).then((x) => x.json());
+    const long = "The first sentence of the answer is long enough to be said as it streams, before the rest is written. ";
+    eng.running = true;
+    eng.emit({ type: "vc_turn_start", kind: "user", origin: "laptop", clientId: "m1" });
+    eng.emit({ type: "message_start", message: { role: "assistant" } });
+    eng.emit(delta(long));
+    eng.emit(delta("And a second one. "));
+    await until(() => said().length > 0);
+    await hand("hand", { talking: true });
+    expect((await hand("hand", { silence: true })).silenced).toBe(true);
+    await until(() => got.some((m) => m.interrupt));
+    expect(got.find((m) => "talking" in m).talking).toBeGreaterThan(1);
+    const before = said().length;
+    eng.emit(delta("What he never hears. "));
+    eng.emit({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: `${long}And a second one. What he never hears.` }] } });
+    eng.emit({ type: "vc_turn_end", status: "completed" });
+    // His message, sent: its reply is said.
+    eng.emit({ type: "vc_turn_start", kind: "user", origin: "laptop", clientId: "m2" });
+    eng.emit({ type: "message_start", message: { role: "assistant" } });
+    eng.emit(delta("The second answer. "));
+    eng.emit({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "The second answer." }] } });
+    await until(() => said().length > before);
+    expect(said().slice(before)).toEqual(["The second answer."]);
+    // For the call's record: what his device heard and sent, and what the voice was given.
+    await hand("tape", { events: [{ at: 1, ev: "sent", text: "hi" }] });
+    await until(() => got.some((m) => m.tape?.ev === "sent"));
+    expect(got.some((m) => m.tape?.ev === "reply.text")).toBe(true);
+    // A call that hears him takes none of this.
+    const other = await call();
+    expect((await fetch(`${base}/api/v1/brain/call/${other.id}/hand`, { method: "POST", body: "{}" })).status).toBe(404);
+    ac.abort();
+  });
+
   it("a cut with no words after it (a noise): what the turn says is said after all, a moment later", async () => {
     const c = await call();
     const ac = new AbortController();

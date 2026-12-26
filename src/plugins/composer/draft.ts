@@ -302,11 +302,35 @@ function createDraft(convId: string | null) {
    * agent at once (it reads it at its next step). Returns null when it went, else why not.
    */
   async function sendDraft(): Promise<string | null> {
-    const st = useStore.getState();
     if (aiBlockedNow()) return "signed out of Claude";
-    if (!chatGateOf(scopedState(st, convId)).ready) return "the chat can't take a message now (no box, the box out of reach, or a read-only chat)";
-    // Words still being dictated here are finished first (at most a few seconds).
-    await finishDictationIn(convId);
+    if (!chatGateOf(scopedState(useStore.getState(), convId)).ready) return "the chat can't take a message now (no box, the box out of reach, or a read-only chat)";
+    // A second Enter while the first is still on its way is the same send.
+    if (sendingNow) return sendingNow;
+    const run = (async () => {
+      // Words still being dictated here are finished first (at most a few seconds).
+      const spoken = await finishDictationIn(convId);
+      if (typeof spoken === "string") {
+        setAttachError(spoken);
+        return spoken;
+      }
+      let went: string | null = null;
+      try {
+        return await sendNow((text) => (went = text));
+      } finally {
+        spoken.sent(went);
+      }
+    })();
+    sendingNow = run;
+    try {
+      return await run;
+    } finally {
+      sendingNow = null;
+    }
+  }
+  let sendingNow: Promise<string | null> | null = null;
+
+  async function sendNow(went: (text: string) => void): Promise<string | null> {
+    const st = useStore.getState();
     const draft = store.getState();
     let text = draft.input.trim();
     const { mentions, images: pendingImages, files: pendingFiles, picks } = draft;
@@ -379,7 +403,18 @@ function createDraft(convId: string | null) {
       const filesLn = filesLine(uploads.map((u) => u.name));
       // Only a selection: the message names it (what it is goes in the context).
       if (!text && picks.length) text = `Selected: ${picks.map(pickName).join(", ")}`;
-      clearDraft();
+      // What came in since (typed, or a picture pasted, while a file was read) stays for the next message.
+      const now = store.getState();
+      const later = <T,>(is: T[], was: T[]) => is.filter((x) => !was.includes(x));
+      store.setState({
+        input: now.input.startsWith(draft.input) ? now.input.slice(draft.input.length).trimStart() : "",
+        mentions: later(now.mentions, draft.mentions),
+        images: later(now.images, draft.images),
+        files: later(now.files, draft.files),
+        picks: later(now.picks, draft.picks),
+        attachError: null,
+      });
+      went(text);
       dispatchChatAction({
         kind: "send",
         ...(convId ? { convId } : {}),

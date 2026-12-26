@@ -17,6 +17,8 @@ export type Target = {
    *  once, as dictated; nothing changed. */
   fixEdited(was: string, now: string): boolean;
   close(): void;
+  /** The place is moving (a chat put on screen or taken off it): resolves when it can be written to again. */
+  ready?(): Promise<void>;
 };
 export type Heard = {
   /** The place is going (the note closed, or its editor opened another file): listen no more. `put` still works. */

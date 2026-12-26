@@ -63,6 +63,24 @@ test("persisted Classic is inert: the laptop starts only New, in Main whichever 
   assert.equal(ended, 1);
 });
 
+test("who sends his words: he does, in the chat's text box; the box does when the setting says so, or the chat is popped out", async () => {
+  const { settingSignal } = await import("../../src/settings.ts");
+  const deaf = async () => {
+    starts.length = 0;
+    useStore.setState({ vaultPath: vault, voiceMode: true });
+    await voice.startVoiceCall();
+    await voice.endVoiceCall();
+    return starts[0].deaf;
+  };
+  assert.equal(await deaf(), true);
+  useStore.setState({ popoutOpen: true });
+  assert.equal(await deaf(), false);
+  useStore.setState({ popoutOpen: false });
+  settingSignal({ key: "voiceSend", value: "auto" });
+  assert.equal(await deaf(), false);
+  settingSignal({ key: "voiceSend", value: null });
+});
+
 test("unavailable New refuses before opening media; no Classic fallback or second connector", async () => {
   ready = false;
   starts = [];

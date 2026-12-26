@@ -50,6 +50,7 @@ function uiSettingsActions(): { actions: Set<string>; exempt: string[] } {
 
 /** Settings the app has no control for (each named, with why). */
 const SETTINGS_MODEL_ONLY: Record<string, string> = {
+  voiceSend: "who sends his words on a call (a try-out, 2026-12-26): set by asking the agent (box:settings)",
   corePublish: "the box's core building: set by asking the agent (box:settings); the Ready card shows its effect",
   pushAutomatic: "the legacy automatic pushes: set by asking the agent (box:settings); the phone's Settings no longer shows it",
 };

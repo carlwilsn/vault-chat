@@ -77,6 +77,13 @@ export const SETTINGS = {
     description: "The voice ElevenLabs speaks with on every call while the ElevenLabs voice plugin (app/elevenlabs-voice) is on with a key: an ElevenLabs voice id (set it here; the plugin draws nothing). The core local voice (Kokoro, af_heart) has no setting.",
     legacy: { where: "box", key: "vault_chat_elevenlabs_voice" },
   },
+  voiceSend: {
+    applies: "box",
+    kind: "enum",
+    options: ["manual", "auto"],
+    default: "manual",
+    description: "Who sends what Carl says on a voice call: manual (his words go live into the text box of the chat voice is in and he sends them himself, with Enter or Send) or auto (the call hears when he is done and sends it). Applies from the next call. No control in the app: set it here when he asks.",
+  },
   pushAutomatic: {
     applies: "box",
     kind: "boolean",

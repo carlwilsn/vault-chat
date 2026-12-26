@@ -140,6 +140,25 @@ test("the mic and the box open side by side; connected is said once both are the
   await c.endSession();
 });
 
+test("a call whose words are heard here is connected only once they are: his first word is not lost", async () => {
+  const now = { t: 0 };
+  const f = fakes(now);
+  let connects = 0;
+  let hears!: () => void;
+  const post = async (path: string, body?: Record<string, unknown>) => {
+    const r = await f.post(path, body as never);
+    return path === "/api/v1/brain/call" ? { ...(r as object), hears: false } : r;
+  };
+  const starting = BrainConversation.start({ post: post as never, convId: "main", device: "laptop", deps: f.deps, deaf: true, onMic: () => new Promise<void>((r) => (hears = r)), onConnect: () => connects++ });
+  await new Promise((r) => setTimeout(r, 30));
+  f.pcs[0]!.set("connected");
+  assert.equal(connects, 0);
+  hears();
+  const c = await starting;
+  assert.equal(connects, 1);
+  await c.endSession();
+});
+
 test("a refused mic ends the call the box already started", async () => {
   const f = fakes({ t: 1 });
   await assert.rejects(BrainConversation.start({ post: f.post, convId: "main", device: "laptop", deps: { ...f.deps, getUserMedia: async () => { await new Promise((r) => setTimeout(r, 20)); throw new Error("denied"); } } }), /denied/);

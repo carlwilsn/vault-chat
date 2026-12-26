@@ -27,6 +27,10 @@ export type BrainOptions = {
   device: BrainDevice;
   inputDeviceId?: string;
   outputDeviceId?: string;
+  /** The box does not listen: his words are heard here and go into the text box (src/dictation/call.ts). */
+  deaf?: boolean;
+  /** The call's microphone is open, or another one took its place. A promise: when his words are heard from it (deaf). */
+  onMic?: (mic: MediaStream) => void | Promise<void>;
   onConnect?: () => void;
   onMode?: (mode: BrainMode) => void;
   /** The call ended without endSession (the network, the box). */
@@ -85,6 +89,8 @@ export const PLAYOUT_EVERY_MS = 2_000;
 export const REPLAY_EVERY_MS = 1_000;
 /** How often the levels are read. */
 export const TICK_MS = 25;
+/** On a call whose words are heard here: "connected" waits for that, this long at most. */
+const HEARD_MS = 2000;
 /** The window his level is measured over: longer than a tick, so every sample counts. At 512 (10.7 ms read every
  *  25 ms) more than half his voice went unseen, a gap between syllables reset the barge-in clock, and the reply went
  *  silent late (replayed over the recorded questions: p90 0.36 s → 0.21 s at 2048; the same threshold and the same
@@ -159,6 +165,10 @@ export class BrainConversation {
   /** A move silenced the old chat's reply: since when, and when the box answered (null: not yet). */
   private hush: { at: number; answeredAt: number | null } | null = null;
   private volume = 1;
+  /** The box does not listen: nothing here takes his sound for a turn or an interruption (BrainOptions.deaf). */
+  readonly deaf: boolean;
+  /** His loudest level of the last second (deaf). */
+  private peaks: { at: number; level: number }[] = [];
   /** The reply is silenced here because Carl started talking over it (local barge-in). */
   private ducked = false;
   private bargeSince: number | null = null;
@@ -189,8 +199,9 @@ export class BrainConversation {
   private constructor(
     private o: BrainOptions,
     private d: BrainDeps,
-    parts: { callId: string; pc: RTCPeerConnection; mic: MediaStream; ctx: AudioContext; el: HTMLAudioElement; inAn: AnalyserNode; levelAn: AnalyserNode },
+    parts: { callId: string; pc: RTCPeerConnection; mic: MediaStream; ctx: AudioContext; el: HTMLAudioElement; inAn: AnalyserNode; levelAn: AnalyserNode; deaf: boolean },
   ) {
+    this.deaf = parts.deaf;
     this.callId = parts.callId;
     this.chat = o.convId;
     this.pc = parts.pc;
@@ -212,6 +223,7 @@ export class BrainConversation {
     const opened = step("micMs", d.getUserMedia({
       audio: { ...(o.inputDeviceId ? { deviceId: { exact: o.inputDeviceId } } : {}), echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     }));
+    const heard = opened.then(o.onMic, () => {});
     let pc: RTCPeerConnection | null = null;
     let ctx: AudioContext | null = null;
     let callId: string | null = null;
@@ -223,7 +235,7 @@ export class BrainConversation {
       let track: RTCTrackEvent | null = null;
       offered.ontrack = (ev) => (track = ev);
       const answered = (async () => {
-        const call = await step("callMs", o.post("/api/v1/brain/call", { convId: o.convId, device: o.device }));
+        const call = await step("callMs", o.post("/api/v1/brain/call", { convId: o.convId, device: o.device, ...(o.deaf ? { hears: false } : {}) }));
         if (!call?.callId) throw new Error(call?.error ?? "the box did not start the call");
         callId = String(call.callId);
         await offered.setLocalDescription(await offered.createOffer());
@@ -255,7 +267,9 @@ export class BrainConversation {
       if (o.outputDeviceId && typeof (el as any).setSinkId === "function") await (el as any).setSinkId(o.outputDeviceId).catch(() => {});
       await sender.replaceTrack(mic.getAudioTracks()[0] ?? null);
       const call = await answered;
-      conv = new BrainConversation(o, d, { callId: String(call.callId), pc, mic, ctx, el, inAn, levelAn });
+      // Not "connected" before his first word would be heard.
+      if (call.hears === false) await Promise.race([heard, new Promise((r) => setTimeout(r, HEARD_MS))]);
+      conv = new BrainConversation(o, d, { callId: String(call.callId), pc, mic, ctx, el, inAn, levelAn, deaf: call.hears === false });
       conv.wire();
       o.log?.("voice brain offer", { ms: d.now() - t0, ...steps, model: call.model ?? null });
       // What happened on the connection while the mic opened.
@@ -463,7 +477,10 @@ export class BrainConversation {
     }
     // What he hears: a reply a move silenced is not playing.
     const lastHeard = this.hush ? -Infinity : this.lastPlaying;
-    if (!this.muted) {
+    if (this.deaf && !this.muted) {
+      this.levelAn.getFloatTimeDomainData(lbuf);
+      this.peaks = [...this.peaks.filter((p) => now - p.at < 1000), { at: now, level: rms(lbuf) }];
+    } else if (!this.muted) {
       this.levelAn.getFloatTimeDomainData(lbuf);
       const level = rms(lbuf);
       // Local barge-in: he talks over the reply → it ducks now and the box holds it, not when the box's stop arrives.
@@ -513,6 +530,35 @@ export class BrainConversation {
       this.mode = m;
       this.o.onMode?.(m);
     }
+  }
+
+  /** Deaf: his loudest level of the last second. */
+  recentLevel(): number {
+    return this.muted ? 0 : Math.max(0, ...this.peaks.map((p) => p.level));
+  }
+
+  /** When the reply was last audible to him. */
+  soundedAt(): number {
+    return this.hush ? Math.min(this.hush.at, this.lastPlaying) : this.lastPlaying;
+  }
+
+  /** Stop the reply being spoken: silent here at once, and the box stops it and what is left of it. */
+  silence(): void {
+    if (this.ended) return;
+    this.hush = { at: this.d.now(), answeredAt: null };
+    this.applyVolume();
+    const mine = this.hush;
+    void this.o.post(`/api/v1/brain/call/${encodeURIComponent(this.callId)}/hand`, { silence: true }).catch(() => {}).then(() => (mine.answeredAt = this.d.now()));
+  }
+
+  /** He is talking (nothing new is said over him), or done. */
+  talking(on: boolean): void {
+    void this.o.post(`/api/v1/brain/call/${encodeURIComponent(this.callId)}/hand`, { talking: on }).catch(() => {});
+  }
+
+  /** He sent a message: "thinking" until its reply sounds. */
+  awaitReply(): void {
+    this.thinkingSince = this.d.now();
   }
 
   private lost(reason: string): void {
@@ -649,6 +695,7 @@ export class BrainConversation {
     await sender?.replaceTrack(track);
     for (const t of this.mic.getTracks()) t.stop();
     this.mic = next;
+    void this.o.onMic?.(next);
     const src = this.ctx.createMediaStreamSource(next);
     src.connect(this.inAn);
     src.connect(this.levelAn);
