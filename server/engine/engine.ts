@@ -176,6 +176,8 @@ type Live = {
   /** pi accepted the prompt. */
   started: boolean;
   finished: boolean;
+  /** How it ended, once finished. */
+  endedAs?: string;
   /** What started the turn (for the silent retry). */
   input: string;
   /** Carl started it: his message, or a wake or job a turn of his set (server/pushGate.ts: only his finishes buzz). */
@@ -1323,6 +1325,12 @@ export class Engine {
         ...(e.via && e.via !== "steer" && e.via !== "queue" ? { via: e.via } : {}),
       }).catch((err) => this.log(`send now on ${convId}: ${err}`));
     if (undelivered.includes(first)) void again(first);
+    // The turn took it and ended by itself before the stop came: it is answered. A turn to "carry on" would only write a
+    // second answer (on a call it was said late, over his next words). What still waits goes on.
+    else if (l.endedAs === "completed") {
+      const next = rest.shift();
+      if (next) void again(next);
+    }
     else void this.run(convId, SEND_NOW_TEXT, "resume", { byCarl: l.byCarl, replay: rest, shown: SEND_NOW_SHOWN }).catch(err => this.log(`send now continuation on ${convId}: ${err}`));
     return { ok: true, convId, now: id };
   }
@@ -3098,6 +3106,7 @@ export class Engine {
   private async finishTurn(l: Live, status: string, error: any, limited = false, transient = false): Promise<void> {
     if (l.finished) return;
     l.finished = true;
+    l.endedAs = status;
     // A turn that ended on its own terms means the session is not in the loop
     // onThreadLost counts (a stop is Carl's, not a failure to make progress).
     if (status !== "interrupted") this.resumes.delete(l.convId);

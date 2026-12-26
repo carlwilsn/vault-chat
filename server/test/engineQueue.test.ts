@@ -327,6 +327,32 @@ describe("steer and queue", () => {
     expect(pendingOf(engine.picture(convId))).toEqual([]);
   });
 
+  it("Send now that lands as the agent has just answered that message: no second answer to it; one still waiting goes on", async () => {
+    // His voice call of 12-26: three such turns wrote replies nobody asked for, and the voice said them late.
+    for (const other of [false, true]) {
+      const before = backend.turns.length;
+      const convId = `sep-now-answered-${other}`;
+      await engine.message({ convId, text: "Hold this step", clientMsgId: "hold" });
+      await until(() => backend.turns.length === before + 1);
+      const tid = backend.turns[before].threadId;
+      await engine.message({ convId, text: "Can you confirm?", queue: true, clientMsgId: "confirm" });
+      if (other) await engine.message({ convId, text: "And the colours?", queue: true, clientMsgId: "other" });
+      const interrupted = backend.interrupts.length;
+      const now = engine.intent({ type: "now", convId, id: "confirm" });
+      await until(() => backend.interrupts.length === interrupted + 1);
+      backend.pi(tid, [...userMsg("Can you confirm?"), ...assistant([{ text: "Yes, confirmed." }])]);
+      backend.ev(tid, { kind: "turnCompleted", status: "completed" });
+      expect(await now).toMatchObject({ ok: true });
+      await new Promise((r) => setTimeout(r, 150));
+      expect(backend.turns.slice(before + 1).map((t) => t.texts.join("\n"))).toEqual(other ? ["And the colours?"] : []);
+      if (!other) continue;
+      const next = backend.turns[before + 1].threadId;
+      backend.pi(next, assistant([{ text: "White." }]));
+      backend.ev(next, { kind: "turnCompleted", status: "completed" });
+      await until(async () => (await readConv(vault, convId))?.state === "idle");
+    }
+  });
+
   it("queue with nothing running is an ordinary message", async () => {
     const before = backend.turns.length;
     const r = await engine.message({ text: "Hello" });
