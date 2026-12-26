@@ -439,8 +439,8 @@ export class ClaudeSideRuns implements SideRunner {
       const fix = run.toFix;
       run.toFix = false;
       const over = calls.length > 0 && !fix && calls.every((c) => c.tool_name === `mcp__vault_chat__${PROPOSE_EDIT}` && (c.tool_input as { more?: unknown } | null)?.more !== true);
-      // (The reason stands in the thread before his next words: without one it reads "Execution stopped".)
-      return over ? { continue: false, stopReason: "the edit is on his screen, so this request was done" } : {};
+      // (The reason stands in the thread just before his next words. It must say it is over for the last request only: "so this request was done" had "even shorter" after Accept refused as already done.)
+      return over ? { continue: false, stopReason: "that request ended with its edit shown to him. His next message is a new request, not done yet: answer it, with a new edit when it asks for a change" } : {};
     };
   }
 
