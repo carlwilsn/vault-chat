@@ -56,6 +56,33 @@ test("a cleaning may lose fillers, stumbles and what a correction replaced, neve
   for (const [said, cleaned] of lost) expect(lostWords(said, cleaned), said).not.toEqual([]);
 });
 
+test("a word he broke off is no lost word, and because for 'cause no new one; the words around it still count", async () => {
+  // From live transcripts of people talking (AMI meetings), 12-26: half of their cleanings were thrown away over these.
+  const fine: [string, string][] = [
+    ["I think it was just the produc- uh, just the production cost of the phone.", "I think it was just the production cost of the phone."],
+    ["'Cause I took it from the feedback from y- from y- your report.", "Because I took it from the feedback from your report."],
+    ["Double curved ca- curved cases.", "Double curved cases."],
+    ["On new phones n- now they have pictures.", "On new phones now they have pictures."],
+    ["Either some- something fairly neutral.", "Either something fairly neutral."],
+    ["So that that's where we stop.", "So that's where we stop."],
+    ["There will be a aged person.", "There will be an aged person."],
+  ];
+  for (const [said, cleaned] of fine) expect(await cleanDictation("", said, "k", answers(cleaned)), said).toBe(cleaned);
+  const lost: [string, string][] = [
+    ["It says simple here, but it should be advanced.", "It says advanced here, but it should be advanced."],
+    ["Uh, they like recognisable shapes.", "They recognisable shapes."],
+    ["Run the pre- and post-tests.", "Run the post-tests."],
+    ["Use the red- light one.", "Use the light one."],
+    ["We go on- off the main road.", "We go off the main road."],
+    ["Run a T-test on it.", "Run a test on it."],
+    ["Solve x - 3 for y.", "Solve 3 for y."],
+    ["Give it its name.", "Give its name."],
+    ["Find the cause of it.", "Find because of it."],
+    ["Is any d- if you click off that square now. Is any difference?", "Is any difference?"],
+  ];
+  for (const [said, cleaned] of lost) await expect(cleanDictation("", said, "k", answers(cleaned)), said).rejects.toThrow(/dropped|added/);
+});
+
 const HANGS = (() => new Promise(() => {})) as unknown as typeof fetch;
 /** Each call in turn gets the next of `ways` (the last one from then on). */
 const inTurn = (...ways: (typeof fetch)[]) => {
