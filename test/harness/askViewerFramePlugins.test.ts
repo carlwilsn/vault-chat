@@ -123,7 +123,7 @@ test("the three are registered app plugins with live copies, each mounted throug
   assert.match(mv, /placeModule\(VIEWER_PLUGIN, \(\) => viewerPlugin\.pane, "pane"\)/);
   assert.doesNotMatch(mv, /editorWrites|registerDirty|Keep mine/, "the pane's code is the plugin's");
   const pane = fs.readFileSync("src/plugins/viewer/Pane.tsx", "utf8");
-  for (const here of [/editorWrites\.queue/, /registerDirty/, /Keep mine/, /<ViewerBody chain=/, /hit\(e, "edit\.ask"\)/]) assert.match(pane, here, String(here));
+  for (const here of [/editorWrites\.queue/, /registerDirty/, /Keep mine/, /<ViewerBody chain=/, /hit\(e, "edit\.inline"\)/]) assert.match(pane, here, String(here));
   const fsc = fs.readFileSync("src/FullscreenChat.tsx", "utf8");
   assert.match(fsc, /<PlaceMount place="chat\.frame"/);
   assert.match(fsc, /placeModule\(CHAT_PLUGIN, \(\) => chatPlugin\.frame, "frame"\)/);
