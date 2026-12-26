@@ -6,6 +6,8 @@
 //     small the menu and wherever over the page it is (src/webView.ts measure). That every menu says it is one:
 //     menuOverWeb.test.ts.
 //  3. The same for the app's small boxes that are not menus and hold something to press or type in (data-over-web).
+//  4. A public page that lays itself out by script fills its tile, zoomed or not (Carl 12-26: a tile at 75 % had a Google
+//     Doc in three quarters of it).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
@@ -26,7 +28,7 @@ import { createRoot } from "react-dom/client";
 import { TileArea } from "./TileArea";
 import { ContextMenu } from "./ui";
 import { useStore } from "./store";
-import { useTiles } from "./tiles";
+import { useTiles, zoomTile } from "./tiles";
 import { Notices } from "./UpdateBanner";
 import { publishReady } from "./coreReady";
 import { AskFallback } from "./InlineEditPrompt";
@@ -38,12 +40,13 @@ const roots = [];
 const draw = (el) => { const at = document.body.appendChild(document.createElement("div")); at.style.cssText = roots.length ? "" : "position:absolute;inset:0"; const r = createRoot(at); r.render(el); roots.push([r, at]); };
 window.T = {
   /** These pages side by side, one tile each. */
-  tiles(files) {
+  tiles(files, zoom) {
     for (const [r, at] of roots.splice(0)) (r.unmount(), at.remove());
     useStore.setState({ vaultPath: "/v", panes: files.map((file, i) => ({ id: "p" + i, file, content: "", mode: "view" })), activePaneId: "p0" });
-    useTiles.setState({ slots: files.map((_, i) => ({ id: "t" + i, rect: files.length > 1 ? { x: i, y: 0, w: 1, h: 2 } : { x: 0, y: 0, w: 2, h: 2 }, content: { type: "file", paneId: "p" + i } })), focused: "t0" });
+    useTiles.setState({ slots: files.map((_, i) => ({ id: "t" + i, rect: files.length > 1 ? { x: i, y: 0, w: 1, h: 2 } : { x: 0, y: 0, w: 2, h: 2 }, content: { type: "file", paneId: "p" + i }, zoom })), focused: "t0" });
     draw(createElement(TileArea));
   },
+  zoom: (z) => zoomTile("t0", z),
   menu: (x, y) => draw(createElement(ContextMenu, { at: { x, y }, onClose() {}, children: createElement("button", { role: "menuitem" }, "Go") })),
   /** One of the app's small boxes, at a height where it can be put at one. */
   box: {
@@ -106,9 +109,9 @@ before(async () => {
   await page.call("Runtime.enable");
   await page.call("Emulation.setDeviceMetricsOverride", { width: 1000, height: 600, deviceScaleFactor: 1, mobile: false });
   // The desktop shell, as far as a web page's view needs it: what it was last told of the view.
-  const shell = `window.isTauri=true;window.shell={place:null,opened:0};window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}};
-    window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:"main"},currentWebview:{windowLabel:"main",label:"main"}},transformCallback:()=>1,unregisterCallback(){},convertFileSrc:s=>s,
-    invoke:async(c,a)=>{if(c==="web_embed_open"){shell.opened++;shell.place=a}if(c==="web_embed_place")shell.place=a;if(c==="plugin:window|scale_factor")return 1;if(c==="vault_box_config")return{box:"https://box.tail1234.ts.net",vault:"v"};return null}};`;
+  const shell = `window.isTauri=true;window.shell={place:null,opened:0,heard:[],on:{}};window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}};
+    window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:"main"},currentWebview:{windowLabel:"main",label:"main"}},transformCallback:f=>shell.heard.push(f),unregisterCallback(){},convertFileSrc:s=>s,
+    invoke:async(c,a)=>{if(c==="web_embed_open"){shell.opened++;shell.place=a}if(c==="web_embed_place")shell.place=a;if(c==="plugin:event|listen"){shell.on[a.event]=shell.heard[a.handler-1];return 1}if(shell.page&&c.startsWith("web_embed_"))return shell.page(c,a);if(c==="plugin:window|scale_factor")return 1;if(c==="vault_box_config")return{box:"https://box.tail1234.ts.net",vault:"v"};return null}};`;
   // From an address of its own: a page made in place has no localStorage. Nothing moves, so a picture is of the end.
   const files: Record<string, [string, string]> = {
     "/": ["text/html", `<!doctype html><html class="dark"><head><link rel="stylesheet" href="app.css"><style>*,::before,::after{transition:none!important;animation:none!important}</style><script>${shell}</script></head><body><script src="app.js"></script></body></html>`],
@@ -203,3 +206,46 @@ for (const [name, el] of [["the Ready card", '[data-offer="app/titlebar.acceptRe
     }
     assert.deepEqual(thrown, []);
   });
+
+test("a public page that lays itself out by script fills its tile: opened zoomed, zoomed in and out, resized, hidden and back", async () => {
+  // The browser's view: a frame at the bounds the shell was told. Its own zoom is a browser's: a viewport of the bounds
+  // over the factor, drawn at the factor. The page is red where it laid itself out, by the size it reads.
+  await ev(`(()=>{let f=null,z=1;
+    const fit=()=>{const b=shell.place;f.style.cssText="position:fixed;border:0;pointer-events:none;background:#fff;transform-origin:0 0;z-index:9;left:"+b.x+"px;top:"+b.y+"px;width:"+b.width/z+"px;height:"+b.height/z+"px;transform:scale("+z+");visibility:"+(b.visible?"visible":"hidden")};
+    shell.page=async(c,a)=>{
+      if(c==="web_embed_open"){f?.remove();z=1;f=document.body.appendChild(document.createElement("iframe"));fit();
+        f.onload=()=>shell.on["web-embed"]({event:"web-embed",id:1,payload:{id:a.id,kind:"load",loading:false}});
+        f.srcdoc='<body style="margin:0;overflow:hidden"><div id="laid" style="background:rgb(255,0,0)"></div><script>const lay=()=>{laid.style.width=innerWidth+"px";laid.style.height=innerHeight+"px"};addEventListener("resize",lay);lay()</'+'script>'}
+      if(c==="web_embed_place")fit();
+      if(c==="web_embed_zoom"){z=a.factor;fit()}
+      if(c==="web_embed_eval")return JSON.stringify(f.contentWindow.eval(a.js)??null);
+      if(c==="web_embed_url")return ${JSON.stringify(PUBLIC)};
+      return null};})()`);
+  /** Red to within 3 px of the view's far corner, for a while (nothing takes it back); else how far it came. */
+  const fills = async (when: string) => {
+    let red = [0, 0], good = 0;
+    for (const end = Date.now() + 5000; Date.now() < end && good < 4; ) {
+      const { x, y, width, height, visible } = await ev("shell.place");
+      const line = await shot(x, y + height - 3, width, 1), side = await shot(x + width - 3, y, 1, height);
+      red = await ev(`(async()=>{${PX}const n=async d=>{const p=await px(d);let k=0;for(let i=0;i<p.length;i+=4)if(p[i]===255&&p[i+1]===0)k++;return k/(p.length/4)};return [await n("${line}"),await n("${side}")]})()`);
+      good = visible && red.every((r) => r > 0.98) ? good + 1 : 0;
+      await new Promise((ok) => setTimeout(ok, 100));
+    }
+    assert.ok(good >= 4, `${when}: the page fills its tile (its last row ${Math.round(red[0]! * 100)} %, its last column ${Math.round(red[1]! * 100)} %)`);
+  };
+  const size = (width: number, height: number) => page.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+  await size(1000, 600);
+  await ev(`T.tiles(${JSON.stringify([PUBLIC])},0.75)`);
+  await until("the page's view, on screen", `shell.place?.visible===true&&shell.on["web-embed"]`);
+  await fills("opened at 75 %");
+  for (const z of [1, 0.75, 1.5, 0.5]) (await ev(`T.zoom(${z})`), await fills(`zoomed to ${z}`));
+  await size(820, 700);
+  await fills("the window resized");
+  await ev("T.menu(300,300)");
+  await until("the view hidden", "shell.place.visible===false");
+  await size(1100, 640);
+  await ev("T.noMenu()");
+  await fills("resized while hidden, then shown");
+  assert.equal(await ev("document.querySelectorAll('body>iframe').length"), 1, "the page was never loaded again");
+  assert.deepEqual(thrown, []);
+});

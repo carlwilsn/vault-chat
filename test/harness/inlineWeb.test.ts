@@ -132,6 +132,18 @@ test("after a split change, a resize or a swap the view follows its own pane; a 
   assert.deepEqual(flaky.at.get("q"), box(400, 300));
 });
 
+test("the window's scale changed (another monitor): the same bounds are told to the shell again, and only once", async () => {
+  const shell = fakeShell(1);
+  const v = viewPlacer("scaled", shell.calls("scaled"));
+  v.to(box(0, 300));
+  await settle();
+  assert.equal(v.to(box(0, 300)), null);
+  v.again();
+  await v.to(box(0, 300));
+  assert.equal(v.to(box(0, 300)), null);
+  assert.deepEqual(shell.log, ["open 0,300", "place 0,300"]);
+});
+
 test("a pane that goes while its view is still being made leaves no view behind; a hidden pane makes none", async () => {
   const shell = fakeShell(5);
   const v = viewPlacer("gone", shell.calls("gone"));

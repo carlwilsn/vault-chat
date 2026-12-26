@@ -407,6 +407,10 @@
   "sig": "web_embed_url(id:String)->Result<String,String>",
   "v": "1e0a7ab8"
  },
+ "web_embed_zoom": {
+  "sig": "web_embed_zoom(id:String,factor:f64)->Result<(),String>",
+  "v": "c1426b21"
+ },
  "web_profile_clear": {
   "sig": "web_profile_clear()->Result<u32,String>",
   "v": "54a6a498"

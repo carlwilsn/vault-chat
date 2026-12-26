@@ -18,7 +18,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ArrowLeft, ArrowRight, ExternalLink, Globe, RotateCw, SquareMousePointer, X } from "lucide-react";
 import { useStore } from "../../store";
 import { openUrl } from "../../opener";
-import { adoptSwapView, followPlaceholder, inOrder, measure, native, nativeView, newId, useZoom, type NativeView } from "../../webView";
+import { adoptSwapView, followPlaceholder, inOrder, measure, native, nativeView, newId, useZoom, zoomView, type NativeView } from "../../webView";
 import { downloadNote } from "../../webProfile";
 import { takeAdoption } from "../../webBackground";
 import { displayHost, WEB_EMBED_EVENT, type WebEmbedEvent } from "../../inlineWeb";
@@ -394,17 +394,19 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
   const view = useRef<NativeView | null>(null);
   /** Hidden while the pane is being resized (a sash, the split divider, the window's edge): it shows again at rest. */
   const [moving, setMoving] = useState(false);
-  if (!view.current) view.current = nativeView(id, () => viewUrl.current, "web_embed_open", setMoving);
+  // The tile's zoom (Ctrl+= / Ctrl+- / Ctrl+0, src/tiles.ts zoomTile) is the page's own, from the start.
+  const tileId = useFileTile(paneId);
+  const tileZoom = useTiles((t) => t.slots.find((s) => s.id === tileId)?.zoom ?? 1);
+  const zoomNow = useRef(tileZoom);
+  zoomNow.current = tileZoom;
+  if (!view.current) view.current = nativeView(id, () => viewUrl.current, "web_embed_open", setMoving, () => zoomView(id, zoomNow.current));
 
   const setAddress = useSetAddress(paneId, viewUrl);
 
-  // The tile's zoom (Ctrl+= / Ctrl+- / Ctrl+0, src/tiles.ts zoomTile): the page's own, set again after every load.
-  const tileId = useFileTile(paneId);
-  const tileZoom = useTiles((t) => t.slots.find((s) => s.id === tileId)?.zoom ?? 1);
+  // The tile's zoom changed; or a load ended (an older shell's zoom goes with the page: src/webView.ts zoomView).
   useEffect(() => {
-    if (failed || loading || !view.current?.open) return;
-    const js = `(document.documentElement.style.zoom = ${JSON.stringify(tileZoom === 1 ? "" : String(tileZoom))}, "1")`;
-    void inOrder(id, () => invoke<string>("web_embed_eval", { id, js })).catch(() => undefined);
+    if (failed || !view.current?.open) return;
+    void inOrder(id, () => zoomView(id, tileZoom)).catch(() => undefined);
   }, [tileZoom, loading, failed, id]);
 
   const loadingRef = useRef(!adopted.current);
@@ -514,7 +516,10 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
   // Where the view goes: this pane's own body, measured when the call runs (never another pane's, never a layout
   // from before the split settled).
   const placeRef = useRef<() => void>(() => undefined);
-  const zoom = useZoom(() => placeRef.current());
+  const zoom = useZoom((rescaled) => {
+    if (rescaled) view.current?.again();
+    placeRef.current();
+  });
   /** The view went to the background (detach): this pane no longer places or closes it. */
   const detached = useRef(false);
   const place = useCallback(() => {

@@ -5770,6 +5770,7 @@ pub fn run() {
             web_embed::web_embed_open,
             web_embed::web_embed_open_dev,
             web_embed::web_embed_place,
+            web_embed::web_embed_zoom,
             web_embed::web_embed_go,
             web_embed::web_embed_url,
             web_embed::web_embed_eval,

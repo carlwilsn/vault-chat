@@ -8,6 +8,8 @@
 //     the main window's browser arguments, windows-check.yml),
 //     and the window is snapped left and right, put in a quarter, made small, maximized, minimized and restored with
 //     Win32 calls. After each, the page must fill the window, not overflow it, and throw nothing.
+//     Then a web page in its own view (src-tauri/src/web_embed.rs): one that lays itself out by script must read its
+//     view's true size and hear of every change of it (made, moved while it loads, resized, hidden, zoomed, reloaded).
 //
 //   node preview/tools/windows-app.mjs --exe src-tauri/target/debug/vault-chat.exe --out <dir>
 // Writes <out>/summary.md (a table, also the job summary) and <out>/results.json; exits 1 when anything failed.
@@ -172,6 +174,75 @@ const SW = { MAXIMIZE: 3, MINIMIZE: 6, RESTORE: 9 };
 const show = (h, c) => ps(`[W]::ShowWindow([IntPtr]${h}, ${c}) | Out-Null; [W]::SetForegroundWindow([IntPtr]${h}) | Out-Null`);
 const place = (h, r) => ps(`[W]::ShowWindow([IntPtr]${h}, ${SW.RESTORE}) | Out-Null; [W]::SetWindowPos([IntPtr]${h}, [IntPtr]0, ${r.x}, ${r.y}, ${r.w}, ${r.h}, 0x0044) | Out-Null`);
 
+/** A public page's native view, driven by the shell's own commands, with a script in the page that lays it out as a site
+ *  does: once, and on every resize. */
+async function webViewChecks(page, hwnd) {
+  const call = (cmd, a) => page.evaluate(([c, x]) => window.__TAURI_INTERNALS__.invoke(c, x), [cmd, a]);
+  const url = "https://example.com/";
+  const run = async (id, js) => JSON.parse(await call("web_embed_eval", { id, js }));
+  const box = (width, height, visible = true) => ({ x: 20, y: 60, width, height, visible });
+  const LAY = `(window.__laid = [0, 0], window.__lay = function () { __laid = [innerWidth, innerHeight]; }, addEventListener("resize", __lay), __lay(), 1)`;
+  const scale = await call("plugin:window|scale_factor", { label: "main" });
+  /** The page's layout is its view's size over the zoom, within 3 px, in 3 s. */
+  const check = async (name, id, w, h, z = 1) => {
+    let s = null, ok = false;
+    for (let i = 0; i < 30 && !ok; i++) {
+      await sleep(100);
+      s = await run(id, "({ laid: window.__laid, view: [innerWidth, innerHeight], dpr: devicePixelRatio })").catch(() => null);
+      ok = !!s?.laid && [w, h].every((n, k) => Math.abs(s.laid[k] - n / z) <= 3) && Math.abs(s.dpr - scale * z) < 0.02;
+    }
+    row("web page", name, ok, `view ${w}x${h} at ${z}: laid out for ${s?.laid?.join("x")}, viewport ${s?.view?.join("x")} @${s?.dpr}`);
+  };
+  const loaded = async (id) => {
+    for (let i = 0; i < 100; i++) {
+      if ((await run(id, "document.readyState === 'complete' && location.href !== 'about:blank'").catch(() => false)) === true) return;
+      await sleep(100);
+    }
+  };
+  show(hwnd, SW.MAXIMIZE);
+  await sleep(1000);
+  await call("web_embed_open", { id: "wcheck", url, ...box(300, 240) });
+  await call("web_embed_place", { id: "wcheck", ...box(640, 480) }); // while it loads
+  await loaded("wcheck");
+  await run("wcheck", LAY);
+  await check("made small, moved while it loads", "wcheck", 640, 480);
+  await call("web_embed_place", { id: "wcheck", ...box(420, 380) });
+  await check("made smaller", "wcheck", 420, 380);
+  await call("web_embed_place", { id: "wcheck", ...box(420, 380, false) });
+  await sleep(500);
+  await call("web_embed_place", { id: "wcheck", ...box(700, 500) });
+  await check("hidden, then shown at another size", "wcheck", 700, 500);
+  show(hwnd, SW.MINIMIZE);
+  await sleep(1000);
+  await call("web_embed_place", { id: "wcheck", ...box(560, 440) });
+  show(hwnd, SW.RESTORE);
+  await check("resized while the window is minimized", "wcheck", 560, 440);
+  await call("web_embed_open", { id: "wcheck2", url, ...box(400, 300) });
+  await loaded("wcheck2");
+  await run("wcheck2", LAY);
+  for (const z of [0.75, 1.5]) {
+    await call("web_embed_zoom", { id: "wcheck", factor: z });
+    await check(`zoomed to ${z}`, "wcheck", 560, 440, z);
+  }
+  await check("another page of that site keeps its own zoom", "wcheck2", 400, 300);
+  await call("web_embed_place", { id: "wcheck", ...box(660, 520) });
+  await check("resized while zoomed", "wcheck", 660, 520, 1.5);
+  await run("wcheck", "(window.__laid = null, 1)");
+  await call("web_embed_go", { id: "wcheck", action: "reload" });
+  await sleep(1500);
+  await loaded("wcheck");
+  await run("wcheck", LAY);
+  await check("reloaded: the zoom stays", "wcheck", 660, 520, 1.5);
+  await call("web_embed_zoom", { id: "wcheck", factor: 1 });
+  await check("zoom reset", "wcheck", 660, 520);
+  // What zooming the root element does (every tile before 12-26): the page is not told, and keeps its old layout.
+  await run("wcheck", `(document.documentElement.style.zoom = "0.75", 1)`);
+  await sleep(500);
+  const css = await run("wcheck", "({ laid: window.__laid, view: [innerWidth, innerHeight] })");
+  console.log(`(root element at 0.75, view 660x520: laid out for ${css.laid.join("x")}, viewport ${css.view.join("x")})`);
+  for (const id of ["wcheck", "wcheck2"]) await call("web_embed_close", { id });
+}
+
 async function windowChecks() {
   if (only?.length && !only.includes("window")) return;
   await freshAppData();
@@ -260,6 +331,7 @@ async function windowChecks() {
       await page.screenshot({ path: join(OUT, `window-${name.replace(/\W+/g, "-")}.png`) }).catch(() => {});
       row("window", name, problems.length === 0, problems.length ? problems.join("; ") : `window ${r.w}x${r.h}${r.maximized ? " maximized" : ""}, page ${m.iw}x${m.ih} @${m.dpr}x`);
     }
+    await webViewChecks(page, hwnd).catch((e) => row("web page", "checks", false, String(e?.message ?? e).split("\n")[0]));
   } catch (e) {
     row("window", "checks", false, String(e?.message ?? e).split("\n")[0]);
   } finally {

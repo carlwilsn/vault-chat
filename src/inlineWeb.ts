@@ -180,6 +180,9 @@ export function viewPlacer(id: string, calls: ViewCalls, before: () => Promise<u
   return {
     get open() { return open; },
     get moving() { return moving; },
+    /** What the shell was told no longer holds (the window's scale changed: the same bounds are other pixels): the next
+     *  `to` tells it again, the same bounds or not. */
+    again() { sent = null; },
     to(b: Bounds): Promise<unknown> | null {
       want = b;
       if (b.visible) {
