@@ -50,7 +50,7 @@ export type BrainEngine = {
    *  a page's block): what a page that follows the chat reads (src/pageChat.ts). */
   voiceNote?(convId: string, patch: Record<string, unknown>): void;
   /** A voice is saying the reply: captions as it goes, its record when it ends (server/engine/engine.ts said). */
-  said?(convId: string, b: { add?: string; ms?: number; end?: "done" | "cut"; text?: string }): void;
+  said?(convId: string, b: { add?: string; ms?: number; end?: "done" | "cut"; text?: string; after?: string }): void;
   /** The reply points at a vault file (a link to it) and the voice has reached it: open it on his screen. */
   open?(convId: string, target: string, device: Device): void;
   /** Stop the running turn and the work started since `since` (his previous line; server/engine stopWork). */
@@ -220,6 +220,10 @@ type Call = {
   played: number;
   captioned: number;
   replyEnded: boolean;
+  /** Replies begun while an earlier one is still to be heard: where each starts in `spoken`, and his line it answers. */
+  nextReplies: { from: number; line: string | null }[];
+  /** His line the reply now playing answers. */
+  replyLine: string | null;
   cueSeq: number;
   /** A page's blocks (a fenced JSON block, vc.speak.follow) in the reply now playing, in order: the k-th is drawn
    *  when the voice reaches it (the conversation's voiceCue). */
@@ -358,6 +362,8 @@ export async function startCall(d: BrainDeps, b: { convId?: unknown; device?: un
     played: 0,
     captioned: 0,
     replyEnded: false,
+    nextReplies: [],
+    replyLine: null,
     moveN: 0,
   };
   engine.setTalker(convId, { model: call.model, rules: voiceCallRules(device), thinking });
@@ -545,8 +551,14 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
   if (ev?.type === "vc_turn_start") {
     revokeSpeech(c);
     c.pageBlocks = 0;
-    // A new reply: its captions start where the voice's words are now.
-    c.replyFrom = c.captioned = spokenWords(c.spoken).length;
+    // A new reply: its captions start where the voice's words are now, once those before it are heard.
+    const from = spokenWords(c.spoken).length;
+    const line = typeof ev.clientId === "string" ? ev.clientId : null;
+    if (c.captioned < from) c.nextReplies.push({ from, line });
+    else {
+      c.replyFrom = c.captioned = from;
+      c.replyLine = line;
+    }
     c.replyEnded = false;
     if (c.sink) c.sink.utt = c.utt;
     c.steer = null;
@@ -989,6 +1001,7 @@ function voiceCue(d: Pick<BrainDeps, "logDir">, c: Call, b: any): { status: numb
   if (b?.cut && typeof b.cut === "object") {
     const words = spokenWords(c.spoken);
     const heard = typeof b.cut.words === "number" && b.cut.words >= 0 ? Math.min(b.cut.words, words.length) : words.length;
+    if (c.nextReplies.length) caption(c, words, heard);
     const pending = c.cues.size;
     const cut = heard < words.length || pending > 0;
     if (cut) {
@@ -1002,6 +1015,7 @@ function voiceCue(d: Pick<BrainDeps, "logDir">, c: Call, b: any): { status: numb
     c.ducked = null;
     c.spoken = "";
     c.replyFrom = c.played = c.captioned = 0;
+    c.nextReplies = [];
     log(d, { ev: "voice.cut", call: c.id, heard, of: words.length, pending, at: b.cut.at ?? null });
     return { status: 200, body: { ok: true } };
   }
@@ -1040,15 +1054,29 @@ function captions(c: Call): void {
   if (c.ducked !== null) return;
   const words = spokenWords(c.spoken);
   const upto = Math.min(c.played, words.length);
-  if (upto > c.captioned) {
-    const span = captionSpan(words, c.visuals, Math.max(c.captioned, c.replyFrom), upto, c.captioned <= c.replyFrom);
-    c.captioned = upto;
-    if (span.text) c.engine.said?.(c.convId, { add: span.text });
-    for (const o of span.open) c.engine.open?.(c.convId, o, c.device);
-  }
-  if (c.replyEnded && upto >= words.length && words.length > c.replyFrom) {
+  caption(c, words, upto);
+  if (c.replyEnded && !c.nextReplies.length && upto >= words.length && words.length > c.replyFrom) {
     c.replyEnded = false;
     c.engine.said?.(c.convId, { end: "done" });
+  }
+}
+
+/** The captions up to word `upto`, each reply's words under his line it answers: one heard to its end is its record. */
+function caption(c: Call, words: readonly string[], upto: number): void {
+  for (;;) {
+    const next = c.nextReplies[0];
+    const to = next ? Math.min(upto, next.from) : upto;
+    if (to > c.captioned) {
+      const span = captionSpan(words, c.visuals, Math.max(c.captioned, c.replyFrom), to, c.captioned <= c.replyFrom);
+      c.captioned = to;
+      if (span.text) c.engine.said?.(c.convId, { add: span.text, ...(c.replyLine ? { after: c.replyLine } : {}) });
+      for (const o of span.open) c.engine.open?.(c.convId, o, c.device);
+    }
+    if (!next || upto < next.from) return;
+    c.engine.said?.(c.convId, { end: "done" });
+    c.nextReplies.shift();
+    c.replyFrom = c.captioned = next.from;
+    c.replyLine = next.line;
   }
 }
 

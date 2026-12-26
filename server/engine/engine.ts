@@ -2091,15 +2091,15 @@ export class Engine {
    * it starts playing (spoken form). The chat shows only these captions while it talks (meta `saying`), and keeps them
    * as the reply's record when it ends (a "said" note: the reply's text is what was said). `end: "cut"`: he cut it off
    * (`text`, when given, is exactly what he heard): the agent is told so in a note in front of his next turn (append
-   * only; run() waits for it).
+   * only; run() waits for it). `after`: his line the reply answers (default his last: two quick lines have two replies).
    */
-  said(convId: string, b: { add?: string; ms?: number; end?: "done" | "cut"; text?: string }): void {
+  said(convId: string, b: { add?: string; ms?: number; end?: "done" | "cut"; text?: string; after?: string }): void {
     let s = this.saying.get(convId);
     if (b.add?.trim()) {
       if (!s) {
         const items = this.picture(convId)?.items ?? [];
         const lastUser = [...items].reverse().find((it) => it.kind === "user");
-        s = { text: "", after: lastUser?.id ?? null, live: this.live.get(convId) ?? null, timer: null, last: null };
+        s = { text: "", after: b.after ?? lastUser?.id ?? null, live: this.live.get(convId) ?? null, timer: null, last: null };
         this.saying.set(convId, s);
       }
       // A shown block (a table, an image: the call's captions place it at its word) keeps its lines.
@@ -2123,7 +2123,7 @@ export class Engine {
       const l = old.live;
       for (let i = 0; l && !l.finished && i < 80; i++) await new Promise((r) => setTimeout(r, 100));
       await this.note(convId, [{ kind: "said", text, after: old.after, ...(cut ? { cut: true } : {}) }]);
-      this.emit(convId, { type: "meta", patch: { saying: null } });
+      if (!this.saying.has(convId)) this.emit(convId, { type: "meta", patch: { saying: null } });
       if (!cut) return;
       // Append-only: Claude Code owns its transcript (an edited history is refused, and restarting the session to
       // rewrite it cost his next answer a cold start). The agent is told, in front of his next turn, what was heard.
@@ -2581,7 +2581,7 @@ export class Engine {
       const texts = [kind === "wake" ? input : body].filter(Boolean);
       if (!opts.adopt) live.feed.expect({ kind: "prompt", text: texts.join("\n\n"), clientId: kind === "user" ? clientId : undefined, ...shownInput, ...(opts.itemImages?.length ? { images: opts.itemImages } : {}), ...(kind === "user" && (opts.device ?? validDevice(opts.origin)) ? { device: opts.device ?? opts.origin } : {}) });
       // A live call learns where this turn came from (a call speaks only its own surface's exchange).
-      if (this.taps.has(convId)) this.tapEmit(convId, { type: "vc_turn_start", kind, origin: opts.origin ?? null });
+      if (this.taps.has(convId)) this.tapEmit(convId, { type: "vc_turn_start", kind, origin: opts.origin ?? null, ...(kind === "user" && clientId ? { clientId } : {}) });
       try {
         // Pi owns the waiting messages. Reinsert the existing undelivered feed
         // BEFORE starting the replacement prompt: a fast response can settle

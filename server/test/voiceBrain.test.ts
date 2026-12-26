@@ -1011,6 +1011,41 @@ describe("a page's blocks, in step with the voice", () => {
     await q;
   });
 
+  it("two quick lines: the first reply still plays when the second's turn starts; each reply's record is its own words, under its own line", async () => {
+    const c = await cueCall();
+    const reply = async (line: string, text: string) => {
+      const n = eng.messages.length;
+      const p = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: line }] }) });
+      await until(() => eng.messages.length > n);
+      eng.emit({ type: "vc_turn_start", kind: "user", origin: "voice", clientId: line });
+      eng.emit({ type: "message_start", message: { role: "assistant" } });
+      eng.emit(delta(text));
+      eng.emit({ type: "message_end", message: { role: "assistant" } });
+      eng.emit({ type: "vc_turn_end", status: "completed" });
+      await sse(await p);
+    };
+    await reply("tell me how printing was invented", "Johannes Gutenberg was a goldsmith.");
+    await post(c, "cue", { said: 2 });
+    await reply("and what about the ink he used", "Oil based ink.");
+    await post(c, "cue", { said: 6 });
+    // He takes voice elsewhere, or cuts in, one word into the second reply.
+    expect((await post(c, "cue", { cut: { words: 6, pending: 0 } })).status).toBe(200);
+    const [a, b] = ["tell me how printing was invented", "and what about the ink he used"];
+    expect(eng.saids).toEqual([
+      { add: "Johannes Gutenberg", after: a },
+      { add: "was a goldsmith.", after: a },
+      { end: "done" },
+      { add: "Oil", after: b },
+      { end: "cut", text: "Oil" },
+    ]);
+    // Cut in the first reply, with the second one waiting: what he heard is the first's.
+    eng.saids.length = 0;
+    await reply(a, "Johannes Gutenberg was a goldsmith.");
+    await reply(b, "Oil based ink.");
+    await post(c, "cue", { cut: { words: 3, pending: 0 } });
+    expect(eng.saids).toEqual([{ add: "Johannes Gutenberg was", after: a }, { end: "cut", text: "Johannes Gutenberg was" }]);
+  });
+
   it("his device's local barge-in holds the cues: they wait, and go on if the voice comes back", async () => {
     const c = await cueCall();
     const p = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${c.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: "sketch x squared" }] }) });
