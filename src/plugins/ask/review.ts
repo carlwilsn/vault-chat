@@ -1,5 +1,5 @@
 // What a Ctrl+K edit changes, worked out in code (no DOM; the box, both editors and the box's ProposeEdit share it):
-//  - fitScope: what Carl selected is what the agent may change (nothing selected: it may only add at the cursor), unless his words ask for more;
+//  - fitScope: what Carl selected is what the agent may change (nothing selected: it adds at the cursor), unless his words ask for more or name other text;
 //  - changesOf: the proposals as separate changes, a long replacement split per paragraph, so each has its own Before / After;
 //  - rebase: the same changes on the file as it is now, or null when what they change is gone;
 //  - diffMarks: which words of a change to tint.
@@ -24,9 +24,10 @@ const lineEnd = (t: string, at: number): number => {
 
 /** What an ask may change, as the agent is told it; fitScope below holds it to it. */
 export const SCOPE_RULE =
-  "An edit stays inside what he selected; with nothing selected it is only new text at his cursor. " +
-  'Only when his words clearly ask for more ("organize this file", "add it at the end"; not "this", "these", "each line") may it reach that far: then pass ProposeEdit those words of his, exactly as he wrote them, as wider. ' +
-  `When he asks to change text he has not selected and his words do not say so ("fix this", nothing selected), propose nothing and answer exactly: "${SELECT_FIRST}"`;
+  "With text selected, an edit stays inside it, unless his words clearly ask for more (\"organize this file\", \"add it at the end\"; not \"this\", \"these\", \"each line\"). " +
+  "With nothing selected, his words say where: when they name the text, by what it is, what it says, its place or its order (\"delete the first check\", \"tick the train one\", \"fix the typo in the heading\", \"organize this file\"), change exactly that, taking the plain reading of a loose name; when they ask for new text, it goes at his cursor, or where they say. " +
+  "Whenever the edit is not in his selection or new text at his cursor, pass ProposeEdit the words of his that say so, exactly as he wrote them, as wider. " +
+  `Only when he asks to change existing text, nothing is selected, and nothing he says tells you which ("fix this", "make it shorter"), propose nothing and answer exactly: "${SELECT_FIRST}"`;
 
 const said = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
 /** `wider`: the words the agent goes by; they must be in what he asked. */

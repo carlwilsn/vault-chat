@@ -32,7 +32,7 @@ export const proposeEditSpec: ToolSpec = {
       afterLine: { type: "integer", description: "insert: put newText after this line (0 = at the very top)." },
       beforeLine: { type: "integer", description: "insert: put newText before this line." },
       more: { type: "boolean", description: "Only when another tool call he asked for must come after this step. Never to explain the edit: left out, it is your whole answer and your turn ends." },
-      wider: { type: "string", description: "Only to reach past his selection (or cursor): the words of his message that clearly ask for it, copied exactly." },
+      wider: { type: "string", description: "Needed for any edit past his selection (or, with nothing selected, any but new text at his cursor): the words of his message that name that text or ask for it, copied exactly." },
       assumed: { type: "string", description: "Usually left out. The value you had to guess or choose because he did not give it, or the fact in the file that contradicts what he asked, as one short sentence (\"Four of the five are due Dec 2, not Nov 30.\"). Shown to him as a warning. Not for what you corrected or why: he sees the edit." },
     },
     required: ["action"],
@@ -47,7 +47,7 @@ const lineOf = (t: string, at: number): number => t.slice(0, at).split("\n").len
 /** Why an edit reaches too far, said to the agent. */
 const outOfScope = (d: EditDoc): string =>
   (d.from === d.to
-    ? `Nothing is selected (his cursor is on line ${lineOf(d.text, d.from)}), so this reaches too far. `
+    ? `Nothing is selected (his cursor is on line ${lineOf(d.text, d.from)}), so this needs wider: his words that name this text. `
     : `That reaches outside his selection (lines ${lineOf(d.text, d.from)}-${lineOf(d.text, d.to - 1)}); leave text around it out of newText. `) + SCOPE_RULE;
 
 export type Resolved = { ok: true; proposal: EditProposal } | { ok: false; error: string };

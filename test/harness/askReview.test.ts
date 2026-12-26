@@ -47,6 +47,10 @@ test("past the selection only by his own words", () => {
   assert.equal(fitScope(at, e), null);
   assert.equal(fitScope({ ...at, ask: "fix this" }, { ...e, wider: "this file" }), null, "words he did not say");
   assert.deepEqual(fitScope({ ...at, ask: "can you Organize  this file pls" }, { ...e, wider: "organize this file" })?.newText, "All.\n");
+  // 12-26: "delete the first check" with nothing selected was refused; words that name the text are enough.
+  const list = { text: "- [x] Email\n- [ ] Train\n", from: 24, to: 24, ask: "delete the first check" };
+  assert.deepEqual(fitScope(list, { from: 0, to: 12, newText: "", wider: "the first check" }), { from: 0, to: 12, newText: "", wider: "the first check" });
+  assert.equal(fitScope(list, { from: 0, to: 12, newText: "" }), null, "without his words, as before");
 });
 
 test("each change keeps what shows: Before on one leaves only that one as it was", () => {
