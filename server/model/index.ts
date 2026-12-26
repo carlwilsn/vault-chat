@@ -48,7 +48,7 @@ export type NounCtx = {
 };
 
 /** Every moved noun. */
-export const nouns = (ctx: NounCtx): Noun[] => [settingsNoun, notesNoun(ctx.vault), alertsNoun(ctx.vault), pagesNoun(ctx.vault), workspaceNoun(ctx), historyNoun(ctx), ...(ctx.apps ? [appsNoun(ctx.apps)] : []), ...(ctx.jobs ? [jobsNoun(ctx.jobs)] : []), ...(ctx.chats ? [chatsNoun(ctx.chats)] : [])];
+export const nouns = (ctx: NounCtx): Noun[] => [settingsNoun, notesNoun(ctx.vault), alertsNoun(ctx.vault), pagesNoun(ctx.vault), workspaceNoun(ctx), historyNoun(ctx), ...(ctx.apps ? [appsNoun(ctx.apps, ctx)] : []), ...(ctx.jobs ? [jobsNoun(ctx.jobs)] : []), ...(ctx.chats ? [chatsNoun(ctx.chats)] : [])];
 
 export const noun = (id: string, ctx: NounCtx): Noun | null => nouns(ctx).find((n) => n.id === id) ?? null;
 

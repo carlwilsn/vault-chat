@@ -60,6 +60,7 @@ import { startJobWith, claudeRunCommand, jobStatus, jobList, jobStop, reapJobs, 
 import { formatWorker, formatWorkers } from "./claude/workers";
 import { devProxies, exposedNote, jobPorts } from "../devProxy";
 import { appsAt } from "../apps";
+import { appsSection } from "../model/apps";
 import { recordUITool, RECORD_DESCRIPTION, RECORD_SCHEMA } from "../recordUI";
 import { externalRecordUI } from "../mcp/recordUI";
 import { loadConfig } from "../config";
@@ -2735,7 +2736,8 @@ export class Engine {
     // A runtime that is given the vault's memory by its own means (Claude Code
     // imports it in the session) must not be told it again in front of the turn.
     const ownMemory = !!this.d.backend.carriesMemory?.(threadId);
-    for (const x of [...turnSections(conv as any, { folder: this.folderOf(conv) }), files]) {
+    for (const x of [...turnSections(conv as any, { folder: this.folderOf(conv) }), files, { key: "apps", text: appsSection(appsAt(this.d.vault)) }]) {
+      if (!x.text) continue;
       if (ownMemory && x.key === "memory") continue;
       if (sent.get(x.key) === x.text) continue;
       sent.set(x.key, x.text);

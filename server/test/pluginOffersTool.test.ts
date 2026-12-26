@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { makeRig, type Rig } from "./longRig";
 import { cleanup } from "./helpers";
+import { Apps, setApps } from "../apps";
 import { agentToolSpecs, sideToolSpecs, voiceSideToolSpecs } from "../engine/engine";
 import { offersText, pluginOfferTool } from "../pluginOffersTool";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -36,6 +37,23 @@ describe("PluginRead / PluginAct", () => {
     expect(voiceSideToolSpecs(true).some((t) => t.name === "PluginAct")).toBe(true);
     const act = agentToolSpecs().find((t) => t.name === "PluginAct")!;
     expect((act.inputSchema as any).required).toEqual(["plugin", "action"]);
+  });
+
+  it("a chat's first turn names the vault's apps, once", async () => {
+    mkdirSync(join(rig.vault, ".apps/Mockup"), { recursive: true });
+    writeFileSync(join(rig.vault, ".apps/Mockup/app.html"), '<script type="application/json" id="app">{"name":"Mockup","about":"the next one","url":"https://mock.example/"}</script>');
+    const apps = new Apps({ stateDir: join(rig.root, "apps-state"), vaults: () => [{ name: "v", path: rig.vault }], wrote: () => {} });
+    setApps(apps);
+    try {
+      const { tid } = await rig.start("open the mock-up for me");
+      const got = () => JSON.stringify(rig.backend.turns.filter((t) => t.threadId === tid));
+      expect(got().match(/<apps>/g)).toHaveLength(1);
+      expect(got()).toMatch(/<apps>[^<]*Mockup/);
+    } finally {
+      setApps(null);
+      apps.close();
+      rmSync(join(rig.vault, ".apps"), { recursive: true, force: true });
+    }
   });
 
   it("with no laptop on the feed, both answer that the laptop is offline, and nothing is assumed", async () => {

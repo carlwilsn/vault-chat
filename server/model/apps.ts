@@ -2,7 +2,9 @@
 // in it by the same actions, opens one on his screen, and makes one. A page itself it writes and edits with its file
 // tools: `.apps/<Name>/app.html`.
 import type { AppHost } from "../apps/host";
-import type { ActResult, Noun } from "./index";
+import { controlDown, laptopElsewhere, vaultName } from "../deviceLink";
+import { keptWindows, layoutTool } from "../layoutTool";
+import type { ActResult, Noun, NounCtx } from "./index";
 
 const app = { type: "string", description: "its name" };
 const obj = (properties: Record<string, unknown>, required: string[]) => ({ type: "object", properties, required, additionalProperties: false });
@@ -10,7 +12,46 @@ const say = async (f: () => unknown): Promise<ActResult> => {
   try { const r = await f(); return { ok: true, text: typeof r === "string" ? r : r == null ? "Done." : JSON.stringify(r) }; }
   catch (e) { return { ok: false, text: String((e as Error)?.message ?? e) }; }
 };
-export function appsNoun(host: AppHost): Noun {
+
+/** What a turn is told of the vault's apps (sent again only when it changes): their names, and that one is opened, not looked for. */
+export function appsSection(host: AppHost | undefined): string {
+  let names: string[] = [];
+  try { names = (host?.apps() ?? []).flatMap((l) => (l.m?.name ? [{ name: l.m.name, any: !!l.m.bar }] : [])).sort((a, b) => +a.any - +b.any).slice(0, 40).map((x) => (x.any ? `${x.name} (any web page)` : x.name)); } catch { /* no apps to name */ }
+  return names.length ? `<apps>Carl's apps in this vault (apps, not files): ${names.join(", ")}. When his message asks for one, however loosely ("the app"), open the likeliest at once: PluginAct {plugin: "box:apps", action: "open", args: {app}}.</apps>` : "";
+}
+/** The app he means by a word: "mock-up", "the Mockup app". Its name as it is always wins; two that fit: neither. */
+export function appCalled(host: AppHost, word: string): string {
+  const bare = (s: string) => s.toLowerCase().replace(/^app:|^the\s+|\s+app$/g, "").replace(/[^\p{L}\p{N}]/gu, "");
+  const names = host.apps().flatMap((l) => (l.m?.name ? [l.m.name] : [])), w = word.trim();
+  if (names.some((n) => n.toLowerCase() === w.toLowerCase())) return w;
+  const fit = names.filter((n) => bare(n) === bare(w));
+  return fit.length === 1 ? fit[0]! : w;
+}
+type Tile = { app?: string; file?: string; spot?: string; empty?: boolean };
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Open an app on his laptop, and say so only once the laptop's own layout shows its tile: a window takes the request
+ *  before it opens anything, and with four tiles open nothing opens. */
+async function openApp(host: AppHost, word: string, ctx: Pick<NounCtx, "vault" | "emit" | "ackMs">): Promise<string> {
+  const { id, m } = host.find(appCalled(host, word)), name = m!.name;
+  if (!(await host.show(id)).shown) {
+    const other = laptopElsewhere(ctx.vault);
+    throw new Error(controlDown("laptop") ?? (other ? `Not opened: his laptop has the vault ${vaultName(other)} open, and ${name} is in ${vaultName(ctx.vault)}.` : "Not opened: no window is open to show it."));
+  }
+  if (!ctx.emit) return `A window was asked to show ${name}; whether it did is not known.`;
+  let full = false;
+  for (let i = 0; i < 5; i++) {
+    if (i) await pause(300);
+    const r = await layoutTool({ vault: ctx.vault, emit: ctx.emit, ackMs: ctx.ackMs ?? 5_000, brief: true }, { action: "get" });
+    if (!r.ok) throw new Error(`The laptop was asked to show ${name} but did not say what is on its screen, so it is not known to be open.`);
+    // (Either window may have taken it: the main one, just read, or a New window, as it last said.)
+    const tiles = keptWindows().map((w) => (w.layout as { tiles?: Tile[] } | null)?.tiles).filter(Array.isArray) as Tile[][];
+    const t = tiles.flat().find((x) => x.app === id || x.file === id);
+    if (t) return `${name} is open on his screen${t.spot ? ` (${t.spot})` : ""}.`;
+    full = tiles.some((w) => w.filter((x) => !x.empty).length >= 4);
+  }
+  throw new Error(`${name} did not open${full ? ": four tiles are open, so there is no room. Ask him which to close" : "; its tile is not on his screen"}.`);
+}
+export function appsNoun(host: AppHost, ctx: Pick<NounCtx, "vault" | "emit" | "ackMs"> = { vault: "" }): Noun {
   return {
     id: "apps",
     name: "Apps",
@@ -19,7 +60,7 @@ export function appsNoun(host: AppHost): Noun {
       about: { description: "what an app keeps and does: its actions with their args", readOnly: true, args: obj({ app }, ["app"]), run: (a) => say(() => host.describe(String(a.app))) },
       do: { description: "one of an app's actions, as Carl's click does it (see about).", args: obj({ app, action: { type: "string" }, args: { type: "object" } }, ["app", "action"]), run: (a) => say(async () => (await host.act(String(a.app), String(a.action), a.args ?? {}, { who: "agent" })).result) },
       undo: { description: "take back the last thing you did in an app (Carl's changes since stay)", args: obj({ app }, ["app"]), run: (a) => say(async () => `${(await host.undo(String(a.app), null, "agent")).undone.action} was taken back`) },
-      open: { description: "show an app on Carl's screen beside what is open. Only when he asks to see it", args: obj({ app }, ["app"]), run: (a) => say(async () => { if (!(await host.show(String(a.app))).shown) throw new Error("No window is open to show it."); return "It is on his screen."; }) },
+      open: { description: "show an app on Carl's screen beside what is open. Only when he asks to see it", args: obj({ app }, ["app"]), run: (a) => say(() => openApp(host, String(a.app), ctx)) },
       guide: { description: "how to write an app; read it once before writing or changing a page", readOnly: true, run: () => say(async () => (await import("../apps/GUIDE.md?raw")).default) },
       make: { description: "a new app's folder; then write its app.html (see guide), then check. Only when Carl asks for an app", args: obj({ name: { type: "string" }, about: { type: "string" } }, ["name", "about"]), run: (a) => say(() => `${host.make(String(a.name), String(a.about)).app} is there; write it whole.`) },
       check: { description: "whether an app is sound: its declaration, its actions, and what a window that shows it said", readOnly: true, args: obj({ app }, ["app"]), run: (a) => say(async () => { const r = await host.check(String(a.app)); if (!r.ok) throw new Error(r.problems.join("\n")); return `Sound. Actions: ${r.actions.join(", ")}.${r.seen ? "" : " No window shows it, so its look is not checked."}`; }) },
