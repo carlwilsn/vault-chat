@@ -31,7 +31,8 @@ const MIN_VERTICAL_SPACE = 160;
 const ANSWER_HEIGHT = 210;
 /** More changes than this: the box docks at the bottom of the note. */
 const DOCK_OVER = 4;
-const ICON = "grid shrink-0 place-items-center rounded hover:bg-accent hover:text-foreground";
+// (.vc-ask-*: the box in Classic and in Soft, App.css.)
+const ICON = "vc-ask-btn grid shrink-0 place-items-center rounded hover:text-foreground";
 
 type Placed = { left: number; top?: number; bottom?: number; maxHeight?: number };
 
@@ -925,7 +926,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       ref={popupRef}
       data-over-web
       data-el="ask-box"
-      className="vc-ask fixed z-50 flex w-[380px] max-w-[calc(100vw-20px)] flex-col rounded-[11px] bg-popover text-[13px] leading-[1.45] text-foreground"
+      className="vc-ask fixed z-50 flex w-[380px] max-w-[calc(100vw-20px)] flex-col text-[13px] leading-[1.45] text-foreground"
       style={{
         left: first.left,
         top: first.top ?? "auto",
@@ -968,7 +969,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
           ))}
         </div>
       )}
-      <div className="flex shrink-0 items-start gap-1 p-2 pl-3">
+      <div className="vc-ask-row flex shrink-0 items-start gap-1 p-2 pl-3">
         <textarea data-offer="app/ask.type"
           data-perf-target="ctrl-k"
           data-asked={!streaming && (review || result || error) && asked ? (review ? "edit" : "answer") : undefined}
@@ -986,7 +987,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
           </button>
         )}
         {answered && asked && (
-          <button data-offer="app/ask.sendToChat" onClick={() => void sendToChat()} className="mt-[3px] h-6 shrink-0 rounded-[5px] px-2 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground">
+          <button data-offer="app/ask.sendToChat" onClick={() => void sendToChat()} className="vc-ask-btn vc-ask-word mt-[3px] h-6 shrink-0 px-2 text-[11px] text-muted-foreground hover:text-foreground">
             Continue in chat
           </button>
         )}
@@ -1042,10 +1043,10 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
                 <span className="pl-1">{review.i + 1} of {review.changes.length}</span>
               </div>
             )}
-            <button data-offer="app/ask.flip" onClick={flip} className="ml-auto h-6 w-[48px] rounded-[5px] hover:bg-accent hover:text-foreground">
+            <button data-offer="app/ask.flip" onClick={flip} className="vc-ask-btn vc-ask-word ml-auto h-6 w-[48px] hover:text-foreground">
               {review.changes[review.i]!.off ? "After" : "Before"}
             </button>
-            <button data-offer="app/ask.accept" onClick={accept} className="h-6 rounded-[5px] bg-foreground px-2 text-background hover:opacity-90">
+            <button data-offer="app/ask.accept" onClick={accept} className="vc-ask-word vc-ask-accept h-6 px-2">
               Accept
             </button>
           </div>

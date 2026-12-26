@@ -930,8 +930,21 @@ input[type="number"]::-webkit-outer-spin-button {
 .vc-gone::before, .vc-gone-line::before { content: ""; position: absolute; left: 0; top: -1px; width: 22px; height: 2px; border-radius: 2px; background: hsl(var(--muted-foreground) / 0.5); }
 .vc-gone.now::before, .vc-gone-line.now::before { background: hsl(var(--foreground)); }
 
-.vc-ask { box-shadow: 0 0 0 1px #00000014, 0 2px 6px #0000000f, 0 14px 36px #00000024; animation: vc-pop 0.16s ease-out; }
-:root:not([data-theme="light"]) .vc-ask { box-shadow: 0 0 0 1px hsl(var(--border)), 0 2px 6px #0004, 0 14px 36px #0008; }
+/* The box, in Classic's materials: a card with a hairline, its rows parted by one, square-ish buttons. */
+.vc-ask { border: 1px solid hsl(var(--border)); border-radius: calc(var(--radius) - 2px); background: hsl(var(--card)); box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1); animation: vc-pop 0.16s ease-out; }
+.vc-ask-row:not(:last-child) { border-bottom: 1px solid hsl(var(--border) / 0.6); margin-bottom: 8px; }
+.vc-ask-btn:hover { background: hsl(var(--accent) / 0.6); }
+.vc-ask-word { border-radius: 4px; }
+.vc-ask-accept { background: hsl(var(--primary) / 0.9); color: hsl(var(--primary-foreground)); }
+.vc-ask-accept:hover { background: hsl(var(--primary)); }
+/* In Soft (data-look="soft" on <html>): a sheet lifted off the page, no lines. */
+[data-look="soft"] .vc-ask { border: 0; border-radius: 11px; background: hsl(var(--popover)); box-shadow: 0 0 0 1px hsl(var(--border)), 0 2px 6px #0004, 0 14px 36px #0008; }
+[data-look="soft"][data-theme="light"] .vc-ask { box-shadow: 0 0 0 1px #00000014, 0 2px 6px #0000000f, 0 14px 36px #00000024; }
+[data-look="soft"] .vc-ask-row:not(:last-child) { border-bottom: 0; margin-bottom: 0; }
+[data-look="soft"] .vc-ask-btn:hover { background: hsl(var(--accent)); }
+[data-look="soft"] .vc-ask-word { border-radius: 5px; }
+[data-look="soft"] .vc-ask-accept { background: hsl(var(--foreground)); color: hsl(var(--background)); }
+[data-look="soft"] .vc-ask-accept:hover { background: hsl(var(--foreground)); opacity: 0.9; }
 @keyframes vc-pop { from { opacity: 0; transform: translateY(-4px); } }
 .vc-ask[data-slide] { transition: top 0.22s cubic-bezier(0.2, 0.7, 0.2, 1), left 0.22s cubic-bezier(0.2, 0.7, 0.2, 1); }
 .vc-ask[data-drag], .vc-ask[data-drag] * { cursor: grabbing !important; user-select: none; }
