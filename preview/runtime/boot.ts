@@ -201,6 +201,7 @@ export function boot(base: Base): void {
   };
   (window as any).__preview = api;
 
+  if (q.get("lt")) document.documentElement.dataset.lt = q.get("lt")!;
   if (q.get("look")) document.documentElement.dataset.look = q.get("look")!; // a look under design (src/soft.css)
 
   // Tell the harness which scenario this frame is in.

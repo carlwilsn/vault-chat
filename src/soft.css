@@ -149,3 +149,9 @@ html[data-look="soft"] :is(.prose-md input[type="checkbox"], .prose-chat input[t
 }
 html[data-look="soft"] :is(.prose-md input[type="checkbox"], .prose-chat input[type="checkbox"], .vc-checkbox):checked { background: hsl(var(--foreground) / 0.88); border-color: transparent; background-clip: border-box; }
 html[data-look="soft"] :is(.prose-md input[type="checkbox"], .prose-chat input[type="checkbox"], .vc-checkbox)::after { left: 3.5px; top: 0.5px; width: 3px; height: 7px; border-color: hsl(var(--background)); }
+
+/* TRIAL (12-26): light backgrounds Carl is choosing between. Keep his pick as the light tokens, delete the rest and boot.ts's "lt". */
+[data-look="soft"][data-theme="light"][data-lt="paper"] { --s-ground: 0 0% 97%; --background: 0 0% 100%; --card: 0 0% 100%; --s-well: 0 0% 96%; --muted: 0 0% 96%; --accent: 0 0% 93%; --s-sheet: 0 0 0 1px rgb(0 0 0 / 0.085); }
+[data-look="soft"][data-theme="light"][data-lt="white"] { --s-ground: 0 0% 100%; --background: 0 0% 100%; --card: 0 0% 100%; --s-well: 0 0% 96%; --muted: 0 0% 96%; --accent: 0 0% 94.5%; --s-sheet: 0 0 0 1px rgb(0 0 0 / 0.12); }
+[data-look="soft"][data-theme="light"][data-lt="warm"] { --s-ground: 40 18% 94.5%; --background: 40 30% 99.3%; --card: 40 30% 99.3%; --s-well: 40 16% 95.5%; --muted: 40 16% 95.5%; --accent: 40 14% 91.5%; --s-sheet: 0 0 0 1px rgb(60 45 20 / 0.09); }
+[data-look="soft"][data-theme="light"][data-lt="lilac"] { --s-ground: 255 24% 95.8%; --background: 0 0% 100%; --card: 0 0% 100%; --s-well: 255 20% 96.6%; --muted: 255 20% 96.6%; --accent: 255 18% 93%; --s-sheet: 0 0 0 1px rgb(60 40 120 / 0.085); }
