@@ -177,6 +177,33 @@ test("a message while it runs goes in at once (Claude Code): shown as sent, mark
   assert.deepEqual(shown(), boxShows(c1));
 });
 
+test("what another chat's agent posts here is never shown, waiting or read (Carl 12-26); the post that starts a chat is", async () => {
+  const c = "c-posts";
+  box.create(c, "Posts");
+  await waitFor("listed", () => S().conversations.some((x) => x.id === c));
+  S().selectConversation(c);
+  await chat.sendMessage("Work on it.");
+  await waitFor("running", () => S().busy);
+  const seen = shown().length;
+  const words = "From the other chat, written by the agent: mind the lock.";
+  box.emit(c, { type: "meta", patch: { pending: [{ id: "post-1", kind: "queue", text: words, at: Date.now(), via: "handoff" }, { id: "his-1", kind: "queue", text: "from his phone", at: Date.now() }] } } as any);
+  await waitFor("his own waits", () => waitingOf().includes("from his phone"));
+  assert.deepEqual(waitingOf(), ["from his phone"]);
+  assert.deepEqual(S().conversations.find((x) => x.id === c)!.queued!.map((q) => q.text), ["from his phone"]);
+  box.emit(c, { type: "meta", patch: { pending: null } } as any);
+  box.user(c, "post-1", words, "handoff");
+  box.stream(c, "assistant", "Minding it.");
+  await waitFor("the answer", () => S().messages.some((m) => m.content === "Minding it."));
+  assert.ok(!S().messages.some((m) => m.content.includes("mind the lock")));
+  assert.equal(shown().length, seen + 1);
+  box.endTurn(c);
+  await waitFor("idle", () => !S().busy);
+  const post = { role: "user", system: true, content: "\u2197 Do the physics set" } as any;
+  const his = { role: "user", content: "\u2197 is an arrow" } as any;
+  assert.deepEqual(bc.withoutAgentPosts([post, his, { ...post }]), [post, his]);
+  S().selectConversation(c1);
+});
+
 test("Send now on a waiting message: the box cuts the step and the message starts the next turn at once (no Stopped line)", async () => {
   S().selectConversation(c1);
   await chat.sendMessage("Read all the chapters.");

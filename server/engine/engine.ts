@@ -1226,7 +1226,7 @@ export class Engine {
       // remains the explicit interrupt path. Pi owns delivery and ordering.
       const elsewhere = !!origin && !!l.turnOpts.origin && origin !== l.turnOpts.origin;
       const kind = body.source === "voice" && body.continues && !body.queue && !elsewhere ? "steer" : "queue";
-      this.setPending(id, { id: clientId, kind, text: shown, at: Date.now() });
+      this.setPending(id, { id: clientId, kind, text: shown, at: Date.now(), ...(body.via ? { via: body.via } : {}) });
       l.feed.expect({ kind, text: sent, clientId, shown, hostContext, via: body.via ?? kind, images: itemImages, ...(device ? { device } : {}) });
       l.rec.q(kind, clientId);
       // A turn waiting on a `subagent` call would take him up only when its children end (minutes): they move to
@@ -1255,7 +1255,7 @@ export class Engine {
     // The conversation is being summarized (/compact, minutes): his message waits for it, shown waiting on
     // every surface (Cancel takes it back), and runs the moment the summary lands.
     const held = this.compacting.has(id);
-    if (held) this.setPending(id, { id: clientId, kind: "queue", text: shown, at: Date.now() });
+    if (held) this.setPending(id, { id: clientId, kind: "queue", text: shown, at: Date.now(), ...(body.via ? { via: body.via } : {}) });
     void this.run(id, shown, "user", { images: paths, hostContext, itemImages, clientId, origin, device: validDevice(device), ...(body.via ? { via: body.via } : {}), ...(held ? { held: true } : {}) }).catch((e) => this.log(`turn failed: ${e}`));
     return { ok: true, convId: id, ...(held ? { queued: true, qid: clientId } : {}), ...(itemImages.length ? { images: itemImages.length } : {}) };
   }
@@ -2472,7 +2472,7 @@ export class Engine {
             // Ordinary input racing startup still waits for its own native follow-up.
             const id = opts.clientId ?? newMessageId();
             const sent = input;
-            this.setPending(convId, { id, kind: "queue", text: opts.shown ?? input, at: Date.now() });
+            this.setPending(convId, { id, kind: "queue", text: opts.shown ?? input, at: Date.now(), ...(opts.via ? { via: opts.via } : {}) });
             existing.feed.expect({ kind: "queue", text: sent, clientId: id, shown: opts.shown ?? input, via: opts.via ?? "queue", images: opts.itemImages, hostContext: [opts.context, opts.hostContext].filter(Boolean).join("\n\n"), ...(opts.device ?? validDevice(opts.origin) ? { device: opts.device ?? opts.origin } : {}) });
             existing.rec.q("queue", id);
             // Detached workers keep their existing completion/report path.

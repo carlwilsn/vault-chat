@@ -53,6 +53,19 @@ import { probeLaptopReleaseHealth } from "./laptopReleaseHealth";
 export const BOX_UNREACHABLE = "Box unreachable";
 /** The calm words while the app (re)connects to the box: no error, a message sent now waits for it. */
 export const CONNECTING = "Connecting to the box…";
+const cleaned = new WeakMap<ChatMessage[], ChatMessage[]>();
+/** A chat without the messages other chats' agents posted into it ("↗", src/convlog/view.ts): the agents' own talk, which
+ *  Carl does not want to see (12-26). The one that started a chat stays: it says what the chat is about. */
+export function withoutAgentPosts(messages: ChatMessage[]): ChatMessage[] {
+  let out = cleaned.get(messages);
+  if (!out) {
+    out = messages.filter((m, i) => i === 0 || !(m.role === "user" && m.system && m.content.startsWith("↗ ")));
+    if (out.length === messages.length) out = messages;
+    cleaned.set(messages, out);
+  }
+  return out;
+}
+
 /** How long a waiting message may be missing from both the log's pending and its transcript before it is called dropped. */
 const DROP_GRACE_MS = 3000;
 /** No box for this vault, and none could be run here: the chat has nothing to run on. */
@@ -959,10 +972,11 @@ class BoxChatSession {
         const view = p ? this.viewOf(id)(p) : null;
         // What this surface cleared is not shown here (the conversation, and every other surface, still has it).
         const base = (view?.messages ?? prev?.messages.filter((m) => !m.boxPending && !m.boxLocal) ?? []) as ChatMessage[];
-        const messages = this.overlay(id, base, view?.pending ?? (p ? pendingOf(p) : []), !!(view ? view.running : row.running));
+        const waiting = view?.pending ?? (p ? pendingOf(p) : []);
+        const messages = this.overlay(id, withoutAgentPosts(base), waiting.filter((x) => x.via !== "handoff"), !!(view ? view.running : row.running));
         // Sending: running as far as this client knows, until the log says so. One the box holds (sent while
         // it summarizes the conversation) is waiting, not running: that line is what is under way.
-        const held = new Set((view?.pending ?? (p ? pendingOf(p) : [])).map((x) => x.id));
+        const held = new Set(waiting.map((x) => x.id));
         const sending = (this.outgoing.get(id) ?? []).some((o) => !o.failed && (o.role ?? "user") === "user" && !o.line && (!o.steer || !!o.now) && !held.has(o.id));
         const running = (view ? view.running : row.running) || sending;
         const next = {
@@ -982,7 +996,7 @@ class BoxChatSession {
           working: row.working,
           nextWakeAt: row.nextWakeAt,
           costUsd: row.costUsd,
-          queued: (view?.pending ?? []).map((x) => ({ id: x.id, text: x.text, kind: x.kind })),
+          queued: (view?.pending ?? []).filter((x) => x.via !== "handoff").map((x) => ({ id: x.id, text: x.text, kind: x.kind })),
           ...(p
             ? { todos: view?.todos ?? undefined, subagents: (p.meta.subagents ?? []) as Conversation["subagents"], contextWindow: view?.window ?? prev?.contextWindow, contextUsed: view ? (view.context ?? 0) : prev?.contextUsed, threadId: p.meta.threadId, model: p.meta.model as Conversation["model"], effort: p.meta.effort as Conversation["effort"], voiceCall: p.meta.voiceCall === true, voiceCue: (p.meta.voiceCue ?? undefined) as Conversation["voiceCue"], saying: (p.meta.saying ?? undefined) as Conversation["saying"] }
             : {}),

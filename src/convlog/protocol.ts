@@ -60,7 +60,7 @@ export type Todo = { content: string; status: "pending" | "in_progress" | "compl
 export type ItemImage = { path: string; dataUrl?: string };
 
 /** A message Carl sent while a turn ran, not delivered by pi yet. */
-export type PendingInput = { id: string; kind: "steer" | "queue"; text: string; at: number };
+export type PendingInput = { id: string; kind: "steer" | "queue"; text: string; at: number; /** "handoff": another chat's agent sent it, not Carl. */ via?: string };
 
 export type SubagentRec = { threadId: string; [k: string]: unknown };
 
