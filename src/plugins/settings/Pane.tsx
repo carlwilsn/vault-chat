@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { TileHeadActions } from "../../TileTitle";
 import { ArrowLeft, X, Plus } from "lucide-react";
-import { useStore, type Theme } from "../../store";
+import { useStore, type Look, type Theme } from "../../store";
 import { Button, Input } from "../../ui";
 import { cleanKeyName } from "../../keychain";
 import {
@@ -195,59 +195,76 @@ function KeysSection() {
 
 // ---- Appearance --------------------------------------------------------------
 
-// Each theme's own tokens (src/App.css :root, [data-theme="light"], [data-theme="contrast"]): a tile is a small
-// picture of the app in it, so the pick needs no menu (Carl: the dropdown opened past the bottom of the pane).
-const THEME_TILES: { value: Theme; label: string; bg: string; card: string; fg: string; muted: string; border: string }[] = [
-  { value: "graphite", label: "Graphite", bg: "hsl(0 0% 10%)", card: "hsl(0 0% 13%)", fg: "hsl(0 0% 92%)", muted: "hsl(0 0% 60%)", border: "hsl(0 0% 22%)" },
-  { value: "light", label: "Light", bg: "hsl(0 0% 98%)", card: "hsl(0 0% 100%)", fg: "hsl(0 0% 12%)", muted: "hsl(0 0% 42%)", border: "hsl(0 0% 88%)" },
-  { value: "contrast", label: "High contrast", bg: "hsl(0 0% 0%)", card: "hsl(0 0% 0%)", fg: "hsl(0 0% 100%)", muted: "hsl(0 0% 81.6%)", border: "hsl(0 0% 100%)" },
-];
+// A tile is a small picture of the app (Carl: the dropdown opened past the bottom of the pane): the looks drawn in the
+// colour that is on, the colours in the look that is on. Classic's are App.css's own tokens; Soft's picture carries
+// data-look and data-theme itself, so it is drawn from src/soft.css and follows it.
+// High contrast has no tile for now (Carl, 12-26): who is on it stays on it, with no colour marked, until he picks one.
+type Ink = { desk: string; sheet: string; fg: string; muted: string; line: string };
+const CLASSIC: Record<Theme, Ink> = {
+  graphite: { desk: "hsl(0 0% 13%)", sheet: "hsl(0 0% 10%)", fg: "hsl(0 0% 92%)", muted: "hsl(0 0% 60%)", line: "hsl(0 0% 22%)" },
+  light: { desk: "hsl(0 0% 100%)", sheet: "hsl(0 0% 98%)", fg: "hsl(0 0% 12%)", muted: "hsl(0 0% 42%)", line: "hsl(0 0% 88%)" },
+  contrast: { desk: "hsl(0 0% 0%)", sheet: "hsl(0 0% 0%)", fg: "hsl(0 0% 100%)", muted: "hsl(0 0% 81.6%)", line: "hsl(0 0% 100%)" },
+};
+const SOFT: Ink = { desk: "hsl(var(--s-ground))", sheet: "hsl(var(--background))", fg: "hsl(var(--foreground))", muted: "hsl(var(--muted-foreground))", line: "hsl(var(--border))" };
+
+function AppPicture({ look, theme }: { look: Look; theme: Theme }) {
+  const soft = look === "soft";
+  const c = soft ? SOFT : CLASSIC[theme];
+  const words = (x: number, y: number, w: number, ink = c.muted, h = 2) => <rect x={x} y={y} width={w} height={h} rx={1} fill={ink} />;
+  return (
+    <svg width="84" height="52" className="block" aria-hidden data-look={soft ? "soft" : undefined} data-theme={theme}>
+      <rect width="84" height="52" fill={c.desk} />
+      {soft ? (
+        <g fill={c.sheet} stroke={c.line}>
+          <rect x="22.5" y="2.5" width="59" height="30" rx="3" />
+          <rect x="22.5" y="35.5" width="59" height="14" rx="3" />
+        </g>
+      ) : (
+        <>
+          <rect x="22" width="62" height="52" fill={c.sheet} />
+          <path d="M22.5 0V52M22.5 34.5H84" stroke={c.line} />
+        </>
+      )}
+      {[words(5, 8, 12), words(5, 14, 12), words(5, 20, 8), words(29, 8, 26, c.fg, 3), words(29, 16, 40), words(29, 21, 33), words(29, 26, 37), words(29, 41, 30)].map((w, i) => (
+        <Fragment key={i}>{w}</Fragment>
+      ))}
+    </svg>
+  );
+}
+
+function PictureTile({ id, label, on, look, theme, onPick }: { id: string; label: string; on: boolean; look: Look; theme: Theme; onPick: () => void }) {
+  return (
+    <button data-offer="box:settings.set" data-theme-tile={id} aria-pressed={on} onClick={onPick} className="group flex flex-col items-center gap-1.5">
+      <span className={`block h-[52px] w-[84px] overflow-hidden rounded-md ring-offset-2 ring-offset-card ${on ? "ring-2 ring-foreground/80" : "ring-1 ring-border group-hover:ring-muted-foreground"}`}>
+        <AppPicture look={look} theme={theme} />
+      </span>
+      <span className={`text-[11px] ${on ? "text-foreground" : "text-muted-foreground group-hover:text-foreground"}`}>{label}</span>
+    </button>
+  );
+}
 
 function AppearanceSection() {
   const theme = useStore((s) => s.theme);
+  const look = useStore((s) => s.look);
   const setTheme = useStore((s) => s.setTheme);
-  // The pick is the box's settings action (box:settings set theme); what it refuses is shown, not applied.
+  const setLook = useStore((s) => s.setLook);
+  // A pick is the box's settings action (box:settings set look / theme); what it refuses is shown, not applied.
   const [refused, setRefused] = useState<string | null>(null);
+  const pick = (set: () => Promise<string | null>) => () => {
+    setRefused(null);
+    void set().then(setRefused);
+  };
   return (
     <section className="space-y-2">
       <SectionHead title="Appearance" />
       <div className="flex gap-3" data-el="theme-tiles">
-        {THEME_TILES.map((t) => {
-          const on = theme === t.value;
-          return (
-            <button
-              key={t.value}
-              data-offer="box:settings.set"
-              data-theme-tile={t.value}
-              aria-pressed={on}
-              onClick={() => {
-                setRefused(null);
-                void setTheme(t.value).then(setRefused);
-              }}
-              className="group flex flex-col items-center gap-1.5"
-            >
-              <span
-                className={`block h-[52px] w-[84px] overflow-hidden rounded-md ring-offset-2 ring-offset-card ${on ? "ring-2 ring-foreground/80" : "ring-1 ring-border group-hover:ring-muted-foreground"}`}
-                style={{ background: t.bg }}
-              >
-                <span className="flex h-full">
-                  <span className="block h-full w-[22px]" style={{ background: t.card, borderRight: `1px solid ${t.border}` }}>
-                    <span className="mx-[4px] mt-[7px] block h-[2px] rounded-full" style={{ background: t.muted }} />
-                    <span className="mx-[4px] mt-[4px] block h-[2px] rounded-full" style={{ background: t.muted }} />
-                    <span className="mx-[4px] mt-[4px] block h-[2px] w-[8px] rounded-full" style={{ background: t.muted }} />
-                  </span>
-                  <span className="block flex-1 px-[6px] pt-[7px]">
-                    <span className="block h-[3px] w-[28px] rounded-full" style={{ background: t.fg }} />
-                    <span className="mt-[5px] block h-[2px] w-[44px] rounded-full" style={{ background: t.muted }} />
-                    <span className="mt-[3px] block h-[2px] w-[36px] rounded-full" style={{ background: t.muted }} />
-                    <span className="mt-[3px] block h-[2px] w-[40px] rounded-full" style={{ background: t.muted }} />
-                  </span>
-                </span>
-              </span>
-              <span className={`text-[11px] ${on ? "text-foreground" : "text-muted-foreground group-hover:text-foreground"}`}>{t.label}</span>
-            </button>
-          );
-        })}
+        {([["classic", "Classic"], ["soft", "Soft"]] as const).map(([l, label]) => (
+          <PictureTile key={l} id={l} label={label} on={look === l} look={l} theme={theme} onPick={pick(() => setLook(l))} />
+        ))}
+        <span className="mx-2.5 h-[52px] w-px shrink-0 bg-border" />
+        {([["graphite", "Graphite"], ["light", "Light"]] as const).map(([t, label]) => (
+          <PictureTile key={t} id={t} label={label} on={theme === t} look={look} theme={t} onPick={pick(() => setTheme(t))} />
+        ))}
       </div>
       {refused && <p className="text-[11px] text-destructive">{refused}</p>}
     </section>

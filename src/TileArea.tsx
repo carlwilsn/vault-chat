@@ -5,7 +5,7 @@
 // empty spot (plain space). The dividers between spots drag (a Windows Snap group): the line between the sides
 // moves both sides' spots, a side's own line its two; a spot stops at its minimum, or, empty, collapses when dragged
 // past it (the spot across takes its room).
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { readForPane } from "./boxFiles";
 import { domMeasure, dropPage, dropWeb, onSashMoved, resizeColumns } from "./layoutOps";
@@ -469,6 +469,20 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
       window.removeEventListener("resize", read);
     };
   }, [files, chat, areaRef]);
+  // Soft: the panels' own edges (the outer split's sashes) are drawn the same way, through soft.css's masks.
+  useLayoutEffect(() => {
+    const root = document.documentElement.style;
+    const clear = () => (["files", "chat"] as const).forEach((p) => root.removeProperty(`--s-edge-${p}`));
+    if (!soft || slots.length < 2) return clear();
+    const ds = dividersOf(slots, split);
+    for (const p of ["files", "chat"] as const) {
+      const line = panelLine(p, slots, split);
+      const stops = flush(segmentsOf(line, slots, split), line, ds)
+        .map(([a, b]) => { const t = `calc(${a * 100}% + 9px)`, e = `calc(${b * 100}% - 9px)`; return `transparent ${t}, #000 ${t}, #000 ${e}, transparent ${e}`; });
+      root.setProperty(`--s-edge-${p}`, `linear-gradient(${stops.join(", ") || "transparent, transparent"})`);
+    }
+    return clear;
+  }, [soft, slots, split]);
   if (slots.length < 2) return null;
   // One drag moves one divider, or (a corner) every line through it: the tiles' own, and a side panel's edge (its
   // width follows the pointer: resize {leftPanel} / {chat}, as its sash).
@@ -563,6 +577,8 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
       style={{ ...(panel ? { left: box!.left + c.x * w, top: box!.top + c.y * h } : { left: `${c.x * 100}%`, top: `${c.y * 100}%` }), clipPath: cornerClip(c, corners, w, h) }}
     />
   );
+  // Soft: a panel's edge moved with a tile's line is drawn here too, so the two are one shape.
+  const panels = soft ? [...(files ? [panelLine("files", slots, split)] : []), ...(chat ? [panelLine("chat", slots, split)] : [])] : [];
   const panelOf = (c: Corner) => c.ds.find((d) => d.panel)?.panel;
   return (
     <>
@@ -570,6 +586,11 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
           reaches out of the tiles). */}
       {box && createPortal(corners.filter(panelOf).map((c) => grab(c, panelOf(c))), document.body)}
       {corners.filter((c) => !panelOf(c)).map((c) => grab(c, undefined))}
+      {panels.filter((d) => lit?.includes(d.line)).flatMap((d) =>
+        flush(segmentsOf(d, slots, split), d, ds, lit).map(([a, b, clip]) => (
+          <div key={`${d.line}${a}`} data-el="tile-divider-line" data-edge={d.panel} className="absolute z-30 w-[3px] pointer-events-none" style={{ clipPath: clip, top: `${a * 100}%`, height: `${(b - a) * 100}%` }} />
+        )),
+      )}
       {ds.map((d) => {
         const x = d.axis === "x";
         return (
@@ -586,12 +607,12 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
             className={cn("group absolute z-30", x ? "w-2 -ml-1 cursor-col-resize" : "h-2 -mt-1 cursor-row-resize")}
             style={x ? { left: `${d.at * 100}%`, top: `${d.from * 100}%`, height: `${(d.to - d.from) * 100}%` } : { top: `${d.at * 100}%`, left: `${d.from * 100}%`, width: `${(d.to - d.from) * 100}%` }}
           >
-            {(soft ? flush(segmentsOf(d, slots, split), d, ds) : segmentsOf(d, slots, split)).map(([a, b]) => (
+            {(soft ? flush(segmentsOf(d, slots, split), d, [...ds, ...panels], lit) : segmentsOf(d, slots, split)).map(([a, b, clip]: [number, number, string?]) => (
               <div
                 key={a}
                 data-el="tile-divider-line"
                 className={cn("absolute pointer-events-none bg-primary/70 opacity-0 transition-opacity group-hover:opacity-100 group-data-[active]:opacity-100", x ? "w-[3px] left-[2.5px]" : "h-[3px] top-[2.5px]")}
-                style={x ? { top: `${((a - d.from) / (d.to - d.from)) * 100}%`, height: `${((b - a) / (d.to - d.from)) * 100}%` } : { left: `${((a - d.from) / (d.to - d.from)) * 100}%`, width: `${((b - a) / (d.to - d.from)) * 100}%` }}
+                style={x ? { clipPath: clip, top: `${((a - d.from) / (d.to - d.from)) * 100}%`, height: `${((b - a) / (d.to - d.from)) * 100}%` } : { clipPath: clip, left: `${((a - d.from) / (d.to - d.from)) * 100}%`, width: `${((b - a) / (d.to - d.from)) * 100}%` }}
               />
             ))}
           </div>
@@ -601,14 +622,23 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
   );
 }
 
-/** Soft: a line lies only where tiles run flush, so it also stops where another line meets it (their corners are round;
- *  soft.css trims the ends). */
-const flush = (segs: [number, number][], d: Divider, ds: Divider[]): [number, number][] => {
-  const cuts = ds.filter((o) => o.axis !== d.axis && o.from <= d.at + 1e-6 && o.to >= d.at - 1e-6).map((o) => o.at).sort((p, q) => p - q);
+/** Soft: a line lies only where tiles run flush: it stops short of every round corner and where another line meets it.
+ *  Lines dragged together (a T, a cross: `lit`) are one shape, whole through where they meet. The third: its clip. */
+const flush = (segs: [number, number][], d: Divider, ds: Divider[], lit?: string[]): [number, number, string?][] => {
+  const near = (p: number, q: number) => Math.abs(p - q) < 1e-6;
+  const meets = ds.filter((o) => o.axis !== d.axis && o.from <= d.at + 1e-6 && o.to >= d.at - 1e-6);
+  const joined = lit?.includes(d.line) ? meets.filter((o) => lit.includes(o.line)).map((o) => o.at) : [];
+  const cuts = meets.map((o) => o.at).filter((c) => !joined.some((j) => near(j, c))).sort((p, q) => p - q);
+  const end = (p: number) => (joined.some((j) => near(j, p)) ? "0px" : "9px");
   return segs.flatMap(([a, b]) => {
     const at = [a, ...cuts.filter((c) => c > a + 1e-6 && c < b - 1e-6), b];
-    return at.slice(1).map((e, i) => [at[i], e] as [number, number]);
+    return at.slice(1).map((e, i): [number, number, string] => [at[i]!, e, d.axis === "x" ? `inset(${end(at[i]!)} 0 ${end(e)} 0 round 2px)` : `inset(0 ${end(e)} 0 ${end(at[i]!)} round 2px)`]);
   });
+};
+/** A side panel's edge as a line of the tiles: beside it, the spots that touch it. */
+const panelLine = (panel: "files" | "chat", slots: Slot[], split: Split): Divider => {
+  const e = panelEdge(panel);
+  return { ...e, a: slots.filter((s) => { const b = boxOf(s.rect, slots, split); return Math.abs((e.at ? b.l + b.w : b.l) - e.at) < 1e-6; }) };
 };
 
 /** One tile. */

@@ -47,6 +47,7 @@ import { OpenAskBoxes } from "./InlineEditPrompt";
 import { toggleVoice, toggleVoiceMute } from "./voiceCall";
 import { applyHljsTheme } from "./hljsTheme";
 import { showLook } from "./firstTheme";
+import { filesFootRef } from "./filesFoot";
 import {
   ensureVaultSyncLoop,
   stopVaultSyncLoop,
@@ -733,7 +734,7 @@ export default function App() {
     <>
     <div className="relative h-full w-full bg-background flex flex-col">
       <AutoHideTitlebar><Titlebar /></AutoHideTitlebar>
-      <div ref={outerRef} className="flex-1 min-h-0">
+      <div ref={outerRef} data-el="main-split" className="flex-1 min-h-0">
         {/* Viewer navigation cannot replace the conversation's React owner.
             Refit file-tree widths through Allotment, not a React remount. A vault
             key here remounted ChatPane, discarded its draft and reader scroll,
@@ -756,7 +757,14 @@ export default function App() {
           <Allotment.Pane preferredSize={Math.min(fitWidth, panelMax)} minSize={narrow ? 120 : 160} maxSize={leftMax} visible={!leftCollapsed}>
             <div className="flex h-full flex-col">
               <div className="min-h-0 flex-1"><FileTree /></div>
-              <AppsFoot />
+              {look === "soft" ? (
+                <div data-el="files-foot" className="relative z-10 shrink-0 flex items-center">
+                  <AppsFoot />
+                  <div ref={filesFootRef} className="ml-auto" />
+                </div>
+              ) : (
+                <AppsFoot />
+              )}
             </div>
           </Allotment.Pane>
           {/* The tiles: low enough that Files + tiles + Chats fit a narrow window side by side (the strip scrolls). */}

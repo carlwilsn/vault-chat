@@ -10,6 +10,7 @@ import { isExternalFileDrop, copyExternalFilesInto, treeDrag } from "../../dnd";
 import { cn } from "../../lib/utils";
 import { ROW_HOVER, ROW_INSET, ROW_SELECTED, ROW_SHAPE } from "../../lib/rows";
 import { openOutside } from "../../opener";
+import { useFilesFoot } from "../../filesFoot";
 import {
   clickRow,
   createEntry,
@@ -130,6 +131,8 @@ export function Tree() {
   const [confirmDeleteMulti, setConfirmDeleteMulti] = useState<string[] | null>(null);
   // Open state for the header "+" menu (New file / New folder / Upload).
   const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const soft = useStore((s) => s.look === "soft");
+  const foot = useFilesFoot();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const renameRef = useRef<HTMLInputElement | null>(null);
   // Moving files is a pointer drag, not an HTML5 one: over an HTML5 drag
@@ -568,58 +571,66 @@ export function Tree() {
     }
   }
 
+  // The + and its menu: over the tree beside the vault's path, or (Soft) in the row at its foot, with no path.
+  const add = (
+    <>
+      <button data-offer="app/filetree.create"
+        onClick={(e) => {
+          e.stopPropagation();
+          setAddMenuOpen((v) => !v);
+        }}
+        title="Add to vault"
+        className="h-6 w-6 flex items-center justify-center rounded hover:bg-accent/60 text-muted-foreground hover:text-foreground"
+      >
+        <Plus className="h-3.5 w-3.5" />
+      </button>
+      {addMenuOpen && (
+        <div
+          className="absolute right-1 top-7 z-40 rounded-md border border-border bg-card shadow-lg py-1 text-[12.5px] min-w-[140px]"
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <button data-offer="app/filetree.create"
+            className="w-full flex items-center gap-2 px-3 py-1 hover:bg-accent/60 text-left text-foreground whitespace-nowrap"
+            onClick={() => {
+              setAddMenuOpen(false);
+              beginCreate("file");
+            }}
+          >
+            <FilePlus className="h-3.5 w-3.5 opacity-70" /> New file
+          </button>
+          <button data-offer="app/filetree.create"
+            className="w-full flex items-center gap-2 px-3 py-1 hover:bg-accent/60 text-left text-foreground whitespace-nowrap"
+            onClick={() => {
+              setAddMenuOpen(false);
+              beginCreate("folder");
+            }}
+          >
+            <FolderPlus className="h-3.5 w-3.5 opacity-70" /> New folder
+          </button>
+          <div className="my-1 h-px bg-border/60" />
+          <button data-offer="app/filetree.upload"
+            className="w-full flex items-center gap-2 px-3 py-1 hover:bg-accent/60 text-left text-foreground whitespace-nowrap"
+            onClick={() => {
+              setAddMenuOpen(false);
+              beginUpload();
+            }}
+          >
+            <Upload className="h-3.5 w-3.5 opacity-70" /> Upload…
+          </button>
+        </div>
+      )}
+    </>
+  );
+
   return (
     <div data-el="file-tree" className="h-full flex flex-col bg-card border-r border-border">
-      {vaultPath && (
+      {vaultPath && soft && foot && createPortal(add, foot)}
+      {vaultPath && !soft && (
         <div className="flex items-center gap-1 px-2 py-1 border-b border-border/50 shrink-0 relative">
           <div className="flex-1 text-[10px] text-muted-foreground/70 font-mono truncate">
             {vaultPath}
           </div>
-          <button data-offer="app/filetree.create"
-            onClick={(e) => {
-              e.stopPropagation();
-              setAddMenuOpen((v) => !v);
-            }}
-            title="Add to vault"
-            className="h-6 w-6 flex items-center justify-center rounded hover:bg-accent/60 text-muted-foreground hover:text-foreground"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-          {addMenuOpen && (
-            <div
-              className="absolute right-1 top-7 z-40 rounded-md border border-border bg-card shadow-lg py-1 text-[12.5px] min-w-[140px]"
-              onMouseDown={(e) => e.stopPropagation()}
-            >
-              <button data-offer="app/filetree.create"
-                className="w-full flex items-center gap-2 px-3 py-1 hover:bg-accent/60 text-left text-foreground whitespace-nowrap"
-                onClick={() => {
-                  setAddMenuOpen(false);
-                  beginCreate("file");
-                }}
-              >
-                <FilePlus className="h-3.5 w-3.5 opacity-70" /> New file
-              </button>
-              <button data-offer="app/filetree.create"
-                className="w-full flex items-center gap-2 px-3 py-1 hover:bg-accent/60 text-left text-foreground whitespace-nowrap"
-                onClick={() => {
-                  setAddMenuOpen(false);
-                  beginCreate("folder");
-                }}
-              >
-                <FolderPlus className="h-3.5 w-3.5 opacity-70" /> New folder
-              </button>
-              <div className="my-1 h-px bg-border/60" />
-              <button data-offer="app/filetree.upload"
-                className="w-full flex items-center gap-2 px-3 py-1 hover:bg-accent/60 text-left text-foreground whitespace-nowrap"
-                onClick={() => {
-                  setAddMenuOpen(false);
-                  beginUpload();
-                }}
-              >
-                <Upload className="h-3.5 w-3.5 opacity-70" /> Upload…
-              </button>
-            </div>
-          )}
+          {add}
         </div>
       )}
       {vaultPath && filter && (

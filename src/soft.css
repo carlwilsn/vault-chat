@@ -33,23 +33,20 @@
   --divider: var(--s-ground);
 }
 [data-look="soft"][data-theme="light"] {
-  --s-ground: 0 0% 91%;
-  --background: 0 0% 99.2%;
-  --card: 0 0% 99.2%;
-  --s-well: 0 0% 95.3%;
+  /* The light paper: Carl's pick goes in this one line (12-26, working: Paper). */
+  --s-ground: 0 0% 97%; --background: 0 0% 100%; --s-well: 0 0% 96%; --accent: 0 0% 93%; --s-sheet: 0 0 0 1px rgb(0 0 0 / 0.085);
+  --card: var(--background);
   --popover: 0 0% 100%;
   --foreground: 0 0% 14%;
   --card-foreground: 0 0% 14%;
   --popover-foreground: 0 0% 14%;
-  --muted: 0 0% 95.3%;
+  --muted: var(--s-well);
   --muted-foreground: 0 0% 43%;
   --secondary: 0 0% 93%;
-  --accent: 0 0% 92.5%;
   --border: 0 0% 90%;
   --input: 0 0% 90%;
   --s-tint: #dcd0ff;
   --s-rim: 0 0% 0% / 0.07;
-  --s-sheet: 0 0 0 0.5px rgb(0 0 0 / 0.06), 0 1px 2px rgb(0 0 0 / 0.03);
   --s-lift: 0 0 0 1px hsl(var(--s-rim)), 0 2px 6px rgb(0 0 0 / 0.06), 0 14px 36px rgb(0 0 0 / 0.14);
 }
 
@@ -81,31 +78,33 @@
 [data-look="soft"] [data-el="file-tree"] { background: hsl(var(--s-ground)); border-color: transparent; }
 [data-look="soft"] [data-el="file-tree"] > div { border-color: transparent; }
 [data-look="soft"] [class*="allotment-module_splitView__"] { --separator-border: transparent; }
-[data-look="soft"] [data-el="tile-grid"] { inset: 0 calc(var(--s-gap) / 2) calc(var(--s-gap) / 2); }
+[data-look="soft"] [data-el="tile-grid"] { inset: 0 calc(var(--s-gap) / 2) calc(var(--s-gap) / 2); overflow: clip; overflow-clip-margin: 2px; } /* 2px: the lines in the gaps at its edges */
 [data-look="soft"] [data-el="tile-grid"] > [data-spot] { border-width: 0; padding: 1px calc(var(--s-gap) / 2) calc(var(--s-gap) - 1px); overflow: visible; } /* 1px: the sheet's top line, else cut off */
 [data-look="soft"] [data-tile] { border-radius: var(--s-r-sheet); overflow: hidden; box-shadow: var(--s-sheet); }
 [data-look="soft"] [data-tile][data-tile-empty] { background: none; box-shadow: none; }
 [data-look="soft"] [data-el="chat-dock"] { padding: 1px var(--s-gap) calc(var(--s-gap) * 1.5) 0; }
 [data-look="soft"] [data-el="chat-dock"] [data-el="chat-transcript"] { border-width: 0; border-radius: var(--s-r-sheet); overflow: hidden; box-shadow: var(--s-sheet); }
 [data-look="soft"] [data-tile] [data-tile-head] { border-bottom-color: transparent !important; }
-/* Dragging between tiles: the line fills the gap only where the tiles run flush, never round their corners (Carl, 12-26). */
-[data-look="soft"] [data-el="tile-divider-line"] { background: hsl(var(--muted-foreground) / 0.7); clip-path: inset(9px 0 round 2px); }
-[data-look="soft"] .cursor-row-resize > [data-el="tile-divider-line"] { clip-path: inset(0 9px round 2px); }
-[data-look="soft"] { --focus-border: hsl(var(--muted-foreground) / 0.7); }
-[data-look="soft"] [class*="sash-module_sash"][class*="vertical"]::before { clip-path: inset(9px 0 round 2px); }
+/* Dragging between tiles: the line fills the gap only where the tiles run flush, never round their corners (Carl, 12-26).
+   Left / top: the middle of the 3 px gap (the zone is 6.5 px wide; a tile gives its spot's bottom 2 px, the next one's top 1). Its ends: flush(), src/TileArea.tsx. */
+[data-look="soft"] { --s-drag: color-mix(in srgb, hsl(var(--muted-foreground)) 70%, hsl(var(--s-ground))); --focus-border: var(--s-drag); }
+[data-look="soft"] [data-el="tile-divider-line"] { left: 1.75px; background: var(--s-drag); }
+[data-look="soft"] .cursor-row-resize > [data-el="tile-divider-line"] { left: auto; top: 1.25px; }
+[data-look="soft"] [data-el="tile-divider-line"][data-edge="files"] { left: calc(var(--s-gap) / -2); }
+[data-look="soft"] [data-el="tile-divider-line"][data-edge="chat"] { left: auto; right: calc(var(--s-gap) / -2); }
+[data-look="soft"] [class*="sash-module_sash"][class*="vertical"]::before { width: 3px; clip-path: inset(9px 0 round 2px); }
+/* The files' and the chat's edge: in the middle of the gap beside them, and only along the tiles there (--s-edge-*: src/TileArea.tsx). */
+[data-look="soft"] [data-el="main-split"] > div > [class*="sashContainer"] > :first-child::before { left: 4px; mask: var(--s-edge-files, none); }
+[data-look="soft"] [data-el="main-split"] > div > [class*="sashContainer"] > :last-child::before { left: 1px; mask: var(--s-edge-chat, none); }
 
-/* The files: no path over them; the + sits at the bottom right of their panel, its menu opens upward (Carl, 12-26). */
-[data-look="soft"] [data-el="file-tree"] { position: relative; }
-[data-look="soft"] [data-el="file-tree"] > div:has(> [data-offer="app/filetree.create"]) { position: absolute; right: 6px; bottom: 6px; z-index: 10; padding: 0; border: 0; }
-[data-look="soft"] [data-el="file-tree"] > div:has(> [data-offer="app/filetree.create"]) > .font-mono { display: none; }
-[data-look="soft"] [data-el="file-tree"] > div > [data-offer="app/filetree.create"] { background: hsl(var(--s-ground)); }
-[data-look="soft"] [data-el="file-tree"] > div > [data-offer="app/filetree.create"]:hover { background: hsl(var(--accent)); }
-[data-look="soft"] [data-el="file-tree"] > div > [data-offer="app/filetree.create"] + div { top: auto; bottom: 28px; right: 0; border-color: transparent; border-radius: var(--s-r-box); background: hsl(var(--popover)); box-shadow: var(--s-lift); }
-[data-look="soft"] [data-el="file-tree"] > .overflow-auto { padding-bottom: 34px; }
+/* The files' foot (src/App.tsx, Soft only): one row, Apps at the left when there are any, the + at the right, its menu opening up. */
+[data-look="soft"] [data-el="files-foot"] { padding: 3px 6px 5px; background: hsl(var(--s-ground)); }
+[data-look="soft"] [data-el="apps-foot"] { border: 0; padding: 0; background: none; }
+[data-look="soft"] [data-el="files-foot"] [data-offer="app/filetree.create"] + div { inset: auto 6px 100% auto; min-width: min(140px, 100% - 12px); }
 [data-look="soft"] [data-el="tile-drop-preview"] { border-radius: var(--s-r-sheet); border-width: 0; background: hsl(var(--foreground) / 0.1); }
 
 /* ---- Lifted: menus, boxes and dialogs share one shape and one shadow ---- */
-[data-look="soft"] :is([role="menu"], .mention-picker, [data-el$="-menu"], [data-el$="-menu-list"], [data-el="settings-modal"] > div, [data-el="notes-modal"] > div, .shadow-xl, .shadow-2xl) {
+[data-look="soft"] :is([role="menu"], .mention-picker, [data-el$="-menu"], [data-el$="-menu-list"], [data-el="settings-modal"] > div, [data-el="notes-modal"] > div, .shadow-lg, .shadow-xl, .shadow-2xl):not(.vc-ask, .h-full) {
   border-color: transparent; border-radius: var(--s-r-box); background-color: hsl(var(--popover)); box-shadow: var(--s-lift);
 }
 [data-look="soft"] [role="menu"] > button { border-radius: var(--s-r-row); }
@@ -145,7 +144,7 @@
 
 /* Less air around a note, so a tile holds more of it (Carl, 12-26). View and Edit alike. */
 html[data-look="soft"] [data-look-scroll]:has(> .prose-md), html[data-look="soft"] .cm-editor .cm-content { padding: 2px 20px 16px; }
-html[data-look="soft"] :is(.prose-md, .cm-code-block) pre:has(> code.hljs) { padding: 0; }
+html[data-look="soft"] :is(.prose-md:not(.note-flow), .cm-code-block) pre:has(> code.hljs) { padding: 0; }
 
 /* ---- Names are words, not paths ---- */
 [data-look="soft"] :is([data-tile-head], [data-el="file-tree"]) .font-mono { font-family: inherit; }
@@ -163,8 +162,34 @@ html[data-look="soft"] :is(.prose-md input[type="checkbox"], .prose-chat input[t
 html[data-look="soft"] :is(.prose-md input[type="checkbox"], .prose-chat input[type="checkbox"], .vc-checkbox):checked { background: hsl(var(--foreground) / 0.88); border-color: transparent; background-clip: border-box; }
 html[data-look="soft"] :is(.prose-md input[type="checkbox"], .prose-chat input[type="checkbox"], .vc-checkbox)::after { left: 3.5px; top: 0.5px; width: 3px; height: 7px; border-color: hsl(var(--background)); }
 
-/* TRIAL (12-26): light backgrounds Carl is choosing between. Keep his pick as the light tokens, delete the rest and boot.ts's "lt". */
-[data-look="soft"][data-theme="light"][data-lt="paper"] { --s-ground: 0 0% 97%; --background: 0 0% 100%; --card: 0 0% 100%; --s-well: 0 0% 96%; --muted: 0 0% 96%; --accent: 0 0% 93%; --s-sheet: 0 0 0 1px rgb(0 0 0 / 0.085); }
-[data-look="soft"][data-theme="light"][data-lt="white"] { --s-ground: 0 0% 100%; --background: 0 0% 100%; --card: 0 0% 100%; --s-well: 0 0% 96%; --muted: 0 0% 96%; --accent: 0 0% 94.5%; --s-sheet: 0 0 0 1px rgb(0 0 0 / 0.12); }
-[data-look="soft"][data-theme="light"][data-lt="warm"] { --s-ground: 40 18% 94.5%; --background: 40 30% 99.3%; --card: 40 30% 99.3%; --s-well: 40 16% 95.5%; --muted: 40 16% 95.5%; --accent: 40 14% 91.5%; --s-sheet: 0 0 0 1px rgb(60 45 20 / 0.09); }
-[data-look="soft"][data-theme="light"][data-lt="lilac"] { --s-ground: 255 24% 95.8%; --background: 0 0% 100%; --card: 0 0% 100%; --s-well: 255 20% 96.6%; --muted: 255 20% 96.6%; --accent: 255 18% 93%; --s-sheet: 0 0 0 1px rgb(60 40 120 / 0.085); }
+/* ---- Lines between a surface's parts go; its space already parts them. A menu keeps its thin one. ---- */
+[data-look="soft"] :is(.border-b, .border-t, .border-l, .border-r):not(td, th, .animate-spin, .cm-editor *) { border-color: transparent; }
+[data-look="soft"] :is([role="menu"], [data-el$="-menu"], .shadow-lg) .h-px { background: hsl(var(--foreground) / 0.08); }
+
+/* ---- Fields and outlined buttons are wells ---- */
+[data-look="soft"] :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select, details).border { border-color: transparent; background-color: hsl(var(--s-well)); box-shadow: inset 0 0 0 1px hsl(var(--s-rim)); }
+[data-look="soft"] button.border { border-color: transparent; background-color: hsl(var(--s-well)); }
+[data-look="soft"] button.border:hover:not(:disabled) { background-color: hsl(var(--accent)); }
+[data-look="soft"] .focus-visible\:ring-1:focus-visible { box-shadow: 0 0 0 2px hsl(var(--ring)); }
+
+/* ---- One red, one purple, and no other colour: amber was a failure (red), green a success (quiet) ---- */
+[data-look="soft"] { --s-changed: color-mix(in srgb, var(--s-tint) 60%, hsl(var(--foreground))); }
+[data-look="soft"] :is(.text-amber-500, .text-amber-500\/90, .text-amber-600) { color: hsl(var(--destructive)); }
+[data-look="soft"] .bg-amber-500 { background: hsl(var(--destructive)); }
+[data-look="soft"] [data-el="file-tree"] .bg-amber-500 { background: var(--s-changed); }
+[data-look="soft"] .bg-amber-500\/5 { background: hsl(var(--destructive) / 0.08); border-color: transparent; }
+[data-look="soft"] :is(.bg-emerald-500, .bg-emerald-600, .bg-emerald-600\/70) { background: hsl(var(--muted-foreground)); }
+[data-look="soft"] .text-emerald-500 { color: hsl(var(--muted-foreground)); }
+[data-look="soft"] .bg-red-600 { background: hsl(var(--destructive)); }
+[data-look="soft"] [data-el="context-ring"] [stroke^="hsl(40"] { stroke: hsl(var(--foreground)); }
+[data-look="soft"] .vc-line-flash { background: var(--s-tint); }
+[data-look="soft"] .vc-cell-flash { outline-color: var(--s-tint); }
+
+/* ---- Dragging: the chip is lifted ---- */
+[data-look="soft"] [data-el="tile-drag-ghost"] { border-color: transparent !important; border-radius: var(--s-r-row) !important; box-shadow: var(--s-lift) !important; }
+
+/* ---- Code and notebooks: the same thin scrollbar as everywhere, no ruler beside it ---- */
+[data-look="soft"] .monaco-editor .decorationsOverviewRuler { display: none; }
+[data-look="soft"] .monaco-editor .scrollbar > .slider { border-radius: 9999px; background: hsl(var(--border)); }
+[data-look="soft"] .monaco-editor .scrollbar > .slider:is(:hover, .active) { background: hsl(var(--muted-foreground) / 0.4); }
+[data-look="soft"] .monaco-editor { --vscode-editor-lineHighlightBackground: hsl(var(--s-well)); --vscode-editorGutter-background: hsl(var(--background)); --vscode-editorStickyScroll-background: hsl(var(--background)); --vscode-editorWidget-background: hsl(var(--popover)); }

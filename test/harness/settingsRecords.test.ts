@@ -116,3 +116,17 @@ test("a value the box refuses (a core newer than its server) is shown as refused
   assert.equal(await S().setTheme("contrast"), null, "a box that knows it takes it");
   assert.equal(S().theme, "contrast");
 });
+
+test("the look is a setting of its own beside the theme: Carl's pick and the agent's are the same record", async () => {
+  const theme = S().theme;
+  assert.equal(S().look, "classic", "the default");
+  assert.equal(await S().setLook("soft"), null);
+  assert.equal(S().look, "soft");
+  assert.deepEqual([readSettings().values.look, readSettings().set.look!.by], ["soft", "carl"]);
+  assert.equal(localStorage.getItem("vault_chat_look"), "soft", "the next start paints it first");
+  assert.equal(S().theme, theme, "the colour stays");
+  assert.equal(agentSet({ key: "look", value: "round" }).ok, false);
+  assert.equal(agentSet({ key: "look", value: "classic" }).ok, true);
+  await waitFor("the app's look follows the agent", () => S().look === "classic");
+  assert.equal(S().theme, theme);
+});

@@ -80,6 +80,11 @@ function seedLocalStorage(vault: string, sc: Scenario): void {
     // Already "migrated" so the one-shot wipe doesn't run.
     vault_chat_voice_v2_cleared: "1",
   };
+  // ?apps=1: a vault with apps (their button at the foot of the files).
+  if (new URLSearchParams(location.search).get("apps")) {
+    const app = (name: string) => ({ id: name.toLowerCase(), name, about: "", file: null, on: true, open: 0, process: null, background: { clock: [], follow: [] }, last: null });
+    ls[`vc-apps:${vault}`] = JSON.stringify(["Tracker", "Timer", "Cards"].map(app));
+  }
   if (sc.activeConversation) ls[`vault_chat_active_conv:${vault}`] = sc.activeConversation;
   for (const [k, v] of Object.entries({ ...ls, ...(sc.localStorage ?? {}) })) localStorage.setItem(k, v.replace(/\{vault\}/g, vault));
   // Keys removed in Settings stay removed across a reload (backend/host.ts removedKeys).
