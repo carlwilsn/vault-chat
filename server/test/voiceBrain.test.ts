@@ -201,58 +201,17 @@ describe("voice with one brain", () => {
     }
   });
 
-  it("the talker's opening clause is said first, and the agent is told it was already said (glue: no tools, no memory)", async () => {
+  it("his line reaches the agent at once, and only the agent's own words are said (a fast model's opener used to hold his line back ~1 s and make things up)", async () => {
     const { startCall } = await import("../voiceBrain");
     const real = globalThis.fetch;
-    const enc = new TextEncoder();
+    const outside: string[] = [];
     globalThis.fetch = (async (u: any, init?: any) => {
-      if (!String(u).includes("generativelanguage")) return real(u, init);
-      const body = new ReadableStream({ start(c) { c.enqueue(enc.encode(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "Softmax turns scores into probabilities." }] } }] })}\n\n`)); c.close(); } });
-      return new Response(body, { status: 200 });
+      if (String(u).startsWith("http://127.0.0.1")) return real(u, init);
+      outside.push(String(u));
+      await new Promise((ok) => setTimeout(ok, 400));
+      return new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "It benefits both the mother and child." }] } }] })}\n\n`, { status: 200 });
     }) as typeof fetch;
-    try {
-      const deps = { vault: "/v", engine: async () => eng, elKey: () => "k", voiceId: () => "v", botUrl: "", selfUrl: "", logDir, talkerKeys: () => ({ google: "g", openai: null }) };
-      const r = await startCall(deps, { convId: "conv-123456", device: "laptop" });
-      const srv = createServer(async (req, res) => {
-        const url = new URL(req.url ?? "/", "http://x");
-        const body = async () => { const ch: Buffer[] = []; for await (const c of req) ch.push(c as Buffer); return JSON.parse(Buffer.concat(ch).toString() || "{}"); };
-        await brainRoute(deps, req, res, url.pathname, req.method ?? "GET", true, body);
-      });
-      await new Promise<void>((ok) => srv.listen(0, "127.0.0.1", () => ok()));
-      const b2 = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
-      const p = fetch(`${b2}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${r.body.token}`, "content-type": "application/json" }, body: JSON.stringify({ messages: [{ role: "user", content: "what does softmax do" }], stream: true }) });
-      await until(() => eng.messages.length);
-      expect(eng.messages[0].context).toContain("«Softmax turns scores into probabilities.»");
-      eng.emit({ type: "vc_turn_start", kind: "user", origin: "voice" });
-      eng.emit(delta("It exponentiates each score and divides by the sum, so they add to one. "));
-      eng.emit({ type: "message_end", message: { role: "assistant" } });
-      eng.emit({ type: "vc_turn_end", status: "completed" });
-      const said = (await sse(await p)).filter((l) => l !== "[DONE]").map((l) => JSON.parse(l).choices[0].delta.content ?? "").join("");
-      expect(said.startsWith("Softmax turns scores into probabilities.")).toBe(true);
-      expect(said).toContain("It exponentiates each score");
-      expect(brainEvents().some((e) => e.ev === "talker" && e.provider === "gemini")).toBe(true);
-      // The agent's part fails after the opener was said: he hears that it did, once.
-      const n = eng.messages.length;
-      const q = fetch(`${b2}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${r.body.token}`, "content-type": "application/json" }, body: JSON.stringify({ messages: [{ role: "user", content: "and what does argmax do" }], stream: true }) });
-      await until(() => eng.messages.length > n);
-      eng.emit({ type: "vc_turn_start", kind: "user", origin: "voice" });
-      eng.emit({ type: "vc_turn_end", status: "failed", kind: "user", failed: true });
-      const failed = (await sse(await q)).filter((l) => l !== "[DONE]").map((l) => JSON.parse(l).choices[0].delta.content ?? "").join("");
-      expect(failed).toBe(`Softmax turns scores into probabilities. ${TURN_FAILED}`);
-      await new Promise((ok) => srv.close(ok));
-    } finally {
-      globalThis.fetch = real;
-    }
-  });
-
-  it("a short line ('Hey there.') gets the talker's opener after its wait; cut before it reached the agent, its words go with the rest of the line; on a chat at other work the opener is said and cutting it stops nothing", async () => {
-    const { startCall } = await import("../voiceBrain");
-    const real = globalThis.fetch;
-    globalThis.fetch = (async (u: any, init?: any) => {
-      if (!String(u).includes("generativelanguage")) return real(u, init);
-      return new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "I'm here, Carl." }] } }] })}\n\n`, { status: 200 });
-    }) as typeof fetch;
-    const deps = { vault: "/v", engine: async () => eng, elKey: () => "k", voiceId: () => "v", botUrl: "", selfUrl: "", logDir, talkerKeys: () => ({ google: "g", openai: null }) };
+    const deps = { vault: "/v", engine: async () => eng, elKey: () => "k", voiceId: () => "v", botUrl: "", selfUrl: "", logDir, talkerKeys: () => ({ google: "g", openai: null }) } as BrainDeps;
     const srv = createServer(async (req, res) => {
       const ch: Buffer[] = [];
       for await (const c of req) ch.push(c as Buffer);
@@ -261,50 +220,18 @@ describe("voice with one brain", () => {
     try {
       const r = await startCall(deps, { convId: "conv-123456", device: "laptop" });
       await new Promise<void>((ok) => srv.listen(0, "127.0.0.1", () => ok()));
-      const ask = (t: string, signal?: AbortSignal) => real(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${r.body.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: t }] }), signal });
-      // He goes on inside the wait: nothing had reached the agent, and nothing is lost.
-      const cut = new AbortController();
-      const p1 = ask("Hey there.", cut.signal).then((x) => x.text()).catch(() => "");
-      await new Promise((ok) => setTimeout(ok, 300));
-      cut.abort();
-      expect(await p1).not.toContain("I'm here");
-      await until(() => brainEvents().some((e) => e.ev === "turn.cut"));
-      await new Promise((ok) => setTimeout(ok, 50));
-      expect(eng.messages).toHaveLength(0);
       const t0 = Date.now();
-      const p2 = ask("No.");
-      await until(() => eng.messages.length === 1);
-      expect(Date.now() - t0).toBeGreaterThanOrEqual(OPENER_MS - 50);
-      expect(eng.messages[0].text).toBe("Hey there. No.");
-      expect(eng.messages[0].context).toContain("«I'm here, Carl.»");
+      const p = real(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${r.body.token}` }, body: JSON.stringify({ messages: [{ role: "user", content: "what does skin to skin contact do" }] }) });
+      await until(() => eng.messages.length);
+      expect(Date.now() - t0).toBeLessThan(300);
       eng.emit({ type: "vc_turn_start", kind: "user", origin: "voice" });
+      eng.emit(delta("It steadies the baby's temperature, breathing and heart rate in the first hours. "));
+      eng.emit({ type: "message_end", message: { role: "assistant" } });
       eng.emit({ type: "vc_turn_end", status: "completed" });
-      expect((await p2.then((x) => x.text()))).toContain("I'm here, Carl.");
-      // The chat is at other work (a worker's report, a long turn): his line waits for it, the opener does not.
-      eng.running = true;
-      const cut3 = new AbortController();
-      const stopped = eng.interrupted;
-      const p3 = ask("How is the build going now?", cut3.signal);
-      await until(() => eng.messages.length === 2);
-      cut3.abort();
-      await p3.then((x) => x.text()).catch(() => "");
-      await until(() => brainEvents().filter((e) => e.ev === "turn.cut").length === 2);
-      expect(brainEvents().filter((e) => e.ev === "turn.cut")[1].spokenChars).toBeGreaterThan(0);
-      expect(eng.interrupted).toBe(stopped);
-      // Cut before it reached the agent, and nothing follows (a noise cut it): it goes after the hold, never lost.
-      eng.running = false;
-      eng.emit({ type: "vc_turn_end", status: "completed" });
-      const n = eng.messages.length;
-      const cut4 = new AbortController();
-      const p4 = ask("Hey you.", cut4.signal).then((x) => x.text()).catch(() => "");
-      await new Promise((ok) => setTimeout(ok, 100));
-      cut4.abort();
-      await p4;
-      expect(eng.messages).toHaveLength(n);
-      await until(() => eng.messages.length > n);
-      expect(eng.messages[n]).toMatchObject({ text: "Hey you.", source: "voice" });
+      const said = (await sse(await p)).filter((l) => l !== "[DONE]").map((l) => JSON.parse(l).choices[0].delta.content ?? "").join("");
+      expect(said.trim()).toBe("It steadies the baby's temperature, breathing and heart rate in the first hours.");
+      expect(outside).toEqual([]);
     } finally {
-      eng.running = false;
       globalThis.fetch = real;
       srv.close();
     }

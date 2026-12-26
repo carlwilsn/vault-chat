@@ -255,7 +255,7 @@ def make_tts(call: dict):
                 self._vc_pauses.setdefault(context_id, []).append(pause)
                 await super()._send_text(said if said[-1].isspace() else said + " ", context_id)
                 # Each piece is a whole clause or sentence: say it at once. The server otherwise holds text until it has
-                # about 40 characters and 8 words, which is longer than the talker's opener.
+                # about 40 characters and 8 words, which is longer than a short first sentence.
                 await self.flush_audio(context_id)
 
             async def _handle_message(self, msg):

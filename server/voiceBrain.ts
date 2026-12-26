@@ -34,7 +34,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { OPEN_MARK, PAGE_MARK, Speakable, isCuePiece, toSpeech } from "./speakable";
 import { isCommentary } from "../src/convlog/commentary";
 import { speechReady } from "./speakMath";
-import { type TalkerKeys, type TalkerLine, alreadySaidNote, pointsAtScreen, talkerOpener, warmTalker } from "./talker";
 
 export type BrainEngine = {
   message(b: { convId?: string | null; text?: string; context?: string; source?: string; via?: string; client?: string; clientMsgId?: string; continues?: boolean; unqueue?: string }): Promise<Record<string, unknown> | null>;
@@ -57,8 +56,6 @@ export type BrainEngine = {
   /** Stop the running turn and the work started since `since` (his previous line; server/engine stopWork). */
   stopWork?(convId: string, since?: number, stopped?: string[]): Promise<number>;
   /** What a voice on the conversation waits on (the waiting line's inputs). */
-  /** The conversation's last lines (his and the replies said), for the talker's opener (server/talker.ts). */
-  recent?(convId: string, n: number): TalkerLine[];
   /** Warm start: the chat's Claude Code session up now, ahead of its turn (`first`: his first line of a chat not made yet). */
   prepare?(convId: string, first?: string): Promise<void>;
 };
@@ -85,8 +82,6 @@ export type BrainDeps = {
   /** The box's state folder (legacy engine preferences are ignored: there is one voice). */
   stateDir?: string | null;
   pipelineReady?: () => Promise<boolean>;
-  /** The talker's keys (the key store, by name); absent or empty: no talker, the agent speaks first. */
-  talkerKeys?: () => TalkerKeys;
   pipelineState?: () => { wanted: boolean; running: boolean; settingUp: boolean; error: string | null; failure?: unknown };
 };
 
@@ -160,8 +155,6 @@ type Sink = {
   flushT?: NodeJS.Timeout;
   /** The turn ended while its reply was still held: the response ends when it is written. */
   endAfter?: boolean;
-  /** The chat was at other work when he spoke: only the opener is said here, and cutting it never stops that work. */
-  busy?: boolean;
 };
 
 type Call = {
@@ -241,14 +234,6 @@ type Call = {
    *  too (cues reached meanwhile wait in `heldCues`) until the device gives the sound back or the box takes the interruption. */
   ducked: number | null;
   heldCues: { n: number; at: number | null }[];
-  /** The talker's opener of the reply now starting: where its words begin in `spoken` (the reply's captions start there
-   *  once his line's turn starts; until then they wait, so the opener lands after his line in the chat). */
-  openerFrom: number | null;
-  /** His words of a line cut (he went on) before it reached the agent: they go in front of the rest of it. */
-  unsent: string | null;
-  /** The seam after the talker's opener: its last word's index in `spoken` and when that word started playing (the
-   *  gap to the agent's first word is logged: brain.jsonl "seam"). */
-  seam: { last: number; at: number | null } | null;
 };
 
 /** The assistant message streaming now: its pieces not yet said; `live` once it is clearly a reply (it is said as it
@@ -373,9 +358,6 @@ export async function startCall(d: BrainDeps, b: { convId?: unknown; device?: un
     played: 0,
     captioned: 0,
     replyEnded: false,
-    openerFrom: null,
-    unsent: null,
-    seam: null,
     moveN: 0,
   };
   engine.setTalker(convId, { model: call.model, rules: voiceCallRules(device), thinking });
@@ -385,10 +367,8 @@ export async function startCall(d: BrainDeps, b: { convId?: unknown; device?: un
   reapLater(d);
   callByConv.set(callOwner(d.vault, convId), call.id);
   log(d, { ev: "call.start", call: call.id, convId, device, model: call.model });
-  // Warm start: the chat's session and the talker's connection come up now, not on his first line.
+  // Warm start: the chat's session comes up now, not on his first line.
   void engine.prepare?.(convId);
-  const keys = d.talkerKeys?.();
-  if (keys) void warmTalker(keys);
   return { status: 200, body: { ok: true, callId: call.id, model: call.model, token: token.toString("base64url") } };
 }
 
@@ -475,7 +455,7 @@ function retarget(c: Call, convId: string, ev: string): void {
   if (c.sink) endSink(c.sink);
   c.sink = null;
   if (moved) hush(c);
-  c.unsent = c.cutNote = c.lastText = c.steer = c.openerFrom = null;
+  c.cutNote = c.lastText = c.steer = null;
   c.dropping = false;
   c.armed = false;
   c.ownTurn = true;
@@ -537,12 +517,6 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
   if (ev?.type === "vc_delivered" || (ev?.type === "message_start" && ev.message?.role === "user")) {
     // pi delivered a message (his steer): what streams from here answers it.
     revokeSpeech(c);
-    if (c.openerFrom !== null) {
-      // Its opener was said while the chat was at other work: the reply's captions start there.
-      c.replyFrom = c.captioned = c.openerFrom;
-      c.openerFrom = null;
-      c.replyEnded = false;
-    }
     // PiFeed supplies the original native queue entry's device, not today's viewer.
     // Only after pi actually delivers a typed input does its reply leave the open
     // spoken completion and take the existing quiet-gap channel instead.
@@ -571,9 +545,8 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
   if (ev?.type === "vc_turn_start") {
     revokeSpeech(c);
     c.pageBlocks = 0;
-    // A new reply: its captions start where the voice's words are now (or where the talker's opener of it began).
-    c.replyFrom = c.captioned = c.openerFrom ?? spokenWords(c.spoken).length;
-    c.openerFrom = null;
+    // A new reply: its captions start where the voice's words are now.
+    c.replyFrom = c.captioned = spokenWords(c.spoken).length;
     c.replyEnded = false;
     if (c.sink) c.sink.utt = c.utt;
     c.steer = null;
@@ -654,7 +627,7 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
     c.msg = null;
     const rest = c.speak.flush();
     if (!m?.commentary) say(c, [...(m?.pieces ?? []), ...rest]);
-    // It failed: he hears that, never a silence (12-26: a whole call of the talker's openers with nothing behind them).
+    // It failed: he hears that, never a silence (12-26: a whole call with no answers).
     if (ev.failed) {
       if (c.sink) c.sink.utt = c.utt;
       say(c, [TURN_FAILED]);
@@ -744,14 +717,6 @@ function releaseHeld(c: Call): void {
   if (!h) return;
   clearTimeout(h.timer);
   c.held = null;
-  // Cut before his line reached the agent, and nothing followed: it goes now, and its answer comes on the channel.
-  if (c.unsent) {
-    const text = c.unsent;
-    c.unsent = null;
-    log(c.deps, { ev: "turn.sent-late", call: c.id });
-    void c.engine.message({ convId: c.convId, text, source: "voice", via: "voice", client: c.device, clientMsgId: `v-late-${rid(6)}` }).catch(() => {});
-    return;
-  }
   if (h.utt === c.utt && c.armed && !c.dropping && c.ownTurn) for (const p of h.pieces) toChannel(c, p, h.utt);
 }
 
@@ -764,18 +729,6 @@ function writeChunk(s: Sink, text: string): void {
   }
   // The first SPOKEN words (a cue mark alone says nothing): brain.jsonl firstMs, what he waits for.
   if (s.tFirst == null && !/^\s*(?:\u27E6c\d+\u27E7\s*)*$/.test(text)) s.tFirst = Date.now();
-  const piece = (s.sent > 0 ? " " : "") + text;
-  s.sent++;
-  s.text += piece;
-  s.sentTo?.(text);
-  s.res.write(`data: ${JSON.stringify({ id: s.id, object: "chat.completion.chunk", created: s.created, model: "pi", choices: [{ index: 0, delta: { content: piece }, finish_reason: null }] })}\n\n`);
-}
-
-/** The talker's opener: said into his request at once (his line's turn is not armed yet; nothing else is in the
- *  response before it). */
-function speakNow(s: Sink, text: string): void {
-  if (s.done) return;
-  s.tFirst ??= Date.now();
   const piece = (s.sent > 0 ? " " : "") + text;
   s.sent++;
   s.text += piece;
@@ -887,7 +840,6 @@ async function completions(d: BrainDeps, req: IncomingMessage, res: ServerRespon
   const c = callOf(req);
   if (!c) return void json(res, 401, { error: { message: "unknown call" } });
   const t0 = Date.now();
-  const conv = c.convId;
   const text = lastUserText(body);
   res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
   res.flushHeaders();
@@ -929,15 +881,15 @@ async function completions(d: BrainDeps, req: IncomingMessage, res: ServerRespon
       s.done = true;
       if (c.sink === s) c.sink = null;
       if (s.flushT) clearTimeout(s.flushT);
-      if (s.sent > 0 && !s.busy) {
+      if (s.sent > 0) {
         revokeSpeech(c);
         c.dropping = true;
         c.stopping = c.engine.interrupt(c.convId, false).catch(() => false);
-      } else if (!c.held && !s.busy) {
+      } else if (!c.held) {
         // Cut before a word was said: he may be going on (a pause ended his turn mid-thought). Hold what it says.
         c.held = { utt: c.utt, pieces: [...(s.queued ?? [])], timer: setTimeout(() => releaseHeld(c), HOLD_MS) };
       } else if (s.queued?.length && c.held) c.held.pieces.push(...s.queued);
-      log(d, { ev: "turn.cut", call: c.id, req: s.id, afterMs: Date.now() - t0, spokenChars: s.text.length, stopped: s.sent > 0 && !s.busy });
+      log(d, { ev: "turn.cut", call: c.id, req: s.id, afterMs: Date.now() - t0, spokenChars: s.text.length, stopped: s.sent > 0 });
     }
   });
   if (again) {
@@ -953,8 +905,7 @@ async function completions(d: BrainDeps, req: IncomingMessage, res: ServerRespon
   }
   // He went on after a pause that ended his turn: the answer to the first half is not said (it stays in the chat), and
   // if that turn is still running his words steer it — what it says from their delivery on is the answer.
-  // (A first half that never reached the agent has no answer to hold: the line is one new line, `unsent` in front.)
-  const wentOn = !!c.held && !c.unsent;
+  const wentOn = !!c.held;
   if (c.held) {
     clearTimeout(c.held.timer);
     log(d, { ev: "turn.merge", call: c.id, req: s.id, dropped: c.held.pieces.length });
@@ -965,8 +916,7 @@ async function completions(d: BrainDeps, req: IncomingMessage, res: ServerRespon
   if (c.engine.isRunning(c.convId)) c.armed = false;
   // The first half is still waiting to be delivered as a steer: take it back and send the whole line as he said it
   // (pi answered each half as its own message: "Make the component graph." / "Topologically sort it." / …).
-  let said = c.unsent ? `${c.unsent} ${text}` : text;
-  c.unsent = null;
+  let said = text;
   if (wentOn && c.steer) {
     const back = await c.engine.message({ convId: c.convId, unqueue: c.steer.clientId }).catch(() => null);
     if (back?.ok) said = `${c.steer.text} ${said}`;
@@ -975,7 +925,6 @@ async function completions(d: BrainDeps, req: IncomingMessage, res: ServerRespon
   // "Stop" / "never mind": the running work stops first (in code, not left to the model), then the words go to pi
   // like any line, so the conversation records them and it can answer in a word.
   const notes: string[] = [];
-  const cutNote = c.cutNote;
   if (c.cutNote) {
     notes.push(c.cutNote);
     c.cutNote = null;
@@ -994,40 +943,8 @@ async function completions(d: BrainDeps, req: IncomingMessage, res: ServerRespon
   else if (SPOIL_OK_RE.test(text)) c.noSpoil = false;
   if (c.noSpoil) notes.push(NO_SPOIL_NOTE);
   if (isThinkingAloud(said)) notes.push(THINKING_ALOUD_NOTE);
-  // The talker: its opening clause is said now, while the agent thinks; the agent is told it and continues from it.
-  // Not for the rest of a line he paused in (`wentOn`), a stop, thinking aloud, or a pointer at his screen it can't see.
-  // A short line ("Hello?") or half a line gets it after its wait for the rest: on a long chat the agent's own first word
-  // is 2-9 s away. So does a line said while the chat is at work, his own last question too: that answer can be 8 s off,
-  // and he has said something new. Cutting such an opener leaves the work alone (`busy`).
-  const running = c.engine.isRunning(c.convId);
-  const keys = d.talkerKeys?.();
-  if (keys && (keys.google || keys.openai) && process.env.VC_TALKER !== "off" && !wentOn && !c.noSpoil && !STOP_RE.test(text) && !isThinkingAloud(said) && !pointsAtScreen(said)) {
-    const ac = new AbortController();
-    res.once("close", () => ac.abort());
-    const preMs = Date.now() - t0;
-    // (Not warmed here: the session's start-up work blocked the loop the talker's stream is read on, and the opener came
-    // 0.5-0.9 s later on a new chat. The call's start warms an existing chat; a new one claims its parked process.)
-    const r = await talkerOpener({ line: said, recent: c.engine.recent?.(c.convId, 6) ?? [], keys, signal: ac.signal });
-    log(d, { ev: "talker", call: c.id, req: s.id, provider: r.provider, preMs, firstMs: r.firstMs, ms: r.ms, text: r.text, ...(r.error ? { error: r.error } : {}) });
-    // A short line's opener waits for the rest of it, as its reply does.
-    const wait = (s.holdUntil ?? 0) - Date.now();
-    if (wait > 0 && !s.done) await new Promise<void>((ok) => { const t = setTimeout(ok, wait); res.once("close", () => { clearTimeout(t); ok(); }); });
-    if (calls.get(c.id) !== c || c.sink !== s || s.done) {
-      // He went on before this line reached the agent: it goes with the rest of what he says.
-      if (calls.get(c.id) === c && c.convId === conv && (!c.sink || c.sink === s)) {
-        c.unsent = said;
-        c.cutNote ??= cutNote;
-      }
-      return;
-    }
-    if (r.text) {
-      s.busy = running;
-      c.openerFrom = spokenWords(c.spoken).length;
-      speakNow(s, r.text);
-      c.seam = { last: spokenWords(c.spoken).length - 1, at: null };
-      notes.push(alreadySaidNote(r.text));
-    }
-  }
+  // His line goes to the agent at once, and only the agent's own words are said. (Until 12-26 a fast model said an opening
+  // clause first: the agent got his line 0.8-1 s later, its words queued behind the clause, and the clause made things up.)
   const out = await c.engine.message({ convId: c.convId, text: said, source: "voice", ...(notes.length ? { context: notes.join("\n") } : {}), via: "voice", client: c.device, clientMsgId: `v-${s.id}`, ...(wentOn ? { continues: true } : {}) }).catch((e): Record<string, unknown> => ({ error: (e as Error).message }));
   // A newer completion/call may have overtaken native interrupt/acceptance.
   // The old input remains in pi's history, but cannot mutate the new transport.
@@ -1070,9 +987,6 @@ export const spokenWords = (t: string): string[] => t.split(/\s+/).filter((w) =>
 function voiceCue(d: Pick<BrainDeps, "logDir">, c: Call, b: any): { status: number; body: Record<string, unknown> } {
   c.lastActive = Date.now();
   if (b?.cut && typeof b.cut === "object") {
-    if (c.openerFrom !== null) c.replyFrom = c.openerFrom;
-    c.openerFrom = null;
-    c.seam = null;
     const words = spokenWords(c.spoken);
     const heard = typeof b.cut.words === "number" && b.cut.words >= 0 ? Math.min(b.cut.words, words.length) : words.length;
     const pending = c.cues.size;
@@ -1093,18 +1007,7 @@ function voiceCue(d: Pick<BrainDeps, "logDir">, c: Call, b: any): { status: numb
   }
   if (typeof b?.said === "number" && b.cue === undefined) {
     // The voice has played this many words since the last cut: the chat's captions follow it.
-    const before = c.played;
     c.played = Math.max(c.played, Math.floor(b.said));
-    const sm = c.seam;
-    if (sm && c.played > before) {
-      const at = typeof b.at === "number" ? b.at * 1000 : Date.now();
-      // Word k starts playing when the count passes k: the opener's last word, then the agent's first.
-      if (sm.at === null && c.played > sm.last && before <= sm.last) sm.at = at;
-      if (sm.at !== null && c.played > sm.last + 1) {
-        log(d, { ev: "seam", call: c.id, gapMs: Math.round(at - sm.at) });
-        c.seam = null;
-      }
-    }
     captions(c);
     return { status: 200, body: { ok: true } };
   }
@@ -1136,7 +1039,7 @@ function voiceCue(d: Pick<BrainDeps, "logDir">, c: Call, b: any): { status: numb
 function captions(c: Call): void {
   if (c.ducked !== null) return;
   const words = spokenWords(c.spoken);
-  const upto = Math.min(c.played, words.length, c.openerFrom ?? Infinity);
+  const upto = Math.min(c.played, words.length);
   if (upto > c.captioned) {
     const span = captionSpan(words, c.visuals, Math.max(c.captioned, c.replyFrom), upto, c.captioned <= c.replyFrom);
     c.captioned = upto;
