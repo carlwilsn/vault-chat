@@ -66,6 +66,7 @@ export function ChatsOverlay() {
     <div className="fixed inset-0 z-30 flex justify-end pointer-events-none">
       <div
         ref={panelRef}
+        data-el="chats-panel"
         className="h-full w-[272px] max-w-[92vw] bg-card border-l border-border shadow-xl flex flex-col pointer-events-auto"
       >
         <ThreadsList data-offer="app/chats.closePanel"

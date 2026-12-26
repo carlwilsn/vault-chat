@@ -116,6 +116,9 @@
 }
 /* Graphite's lifted paper is the well's own grey: there a well is the sheet's darker one. */
 [data-look="soft"][data-theme="graphite"] :is([data-el="notes-modal"] > div, .shadow-lg, .shadow-xl, .shadow-2xl):not(.vc-ask, .h-full, [data-el="settings-modal"] > div) { --s-well: 0 0% 14.5%; --muted: 0 0% 14.5%; }
+/* The chats and projects, over the docked chat: lifted like the rest, under the title bar and clear of the window's edges. */
+[data-look="soft"] :has(> [data-el="chats-panel"]) { padding: 34px 6px 6px 0; }
+[data-look="soft"] [data-el="chats-panel"] { border-color: transparent; border-radius: var(--s-r-box); overflow: hidden; background: hsl(var(--popover)); box-shadow: var(--s-lift); }
 [data-look="soft"] [role="menu"] > button { border-radius: var(--s-r-row); }
 [data-look="soft"] .fixed.inset-0[class*="bg-black/"] { background: hsl(var(--s-ground) / 0.72); backdrop-filter: none; } /* behind every dialog */
 [data-look="soft"] :is([data-el="settings-modal"], [data-el="notes-modal"]) > div { border-radius: 9px; }
