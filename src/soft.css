@@ -33,18 +33,18 @@
   --divider: var(--s-ground);
 }
 [data-look="soft"][data-theme="light"] {
-  /* The light paper: Carl's pick goes in this one line (12-26, working: Paper). */
-  --s-ground: 0 0% 97%; --background: 0 0% 100%; --s-well: 0 0% 96%; --accent: 0 0% 93%; --s-sheet: 0 0 0 1px rgb(0 0 0 / 0.085);
+  /* Light: white everywhere, a thin line round each sheet (Carl's pick, 12-26). */
+  --s-ground: 0 0% 100%; --background: 0 0% 100%; --s-well: 0 0% 92%; --accent: 0 0% 91%; --s-sheet: 0 0 0 1px rgb(0 0 0 / 0.13);
   --card: var(--background);
   --popover: 0 0% 100%;
-  --foreground: 0 0% 14%;
-  --card-foreground: 0 0% 14%;
-  --popover-foreground: 0 0% 14%;
+  --foreground: 0 0% 19%;
+  --card-foreground: 0 0% 19%;
+  --popover-foreground: 0 0% 19%;
   --muted: var(--s-well);
-  --muted-foreground: 0 0% 43%;
-  --secondary: 0 0% 93%;
-  --border: 0 0% 90%;
-  --input: 0 0% 90%;
+  --muted-foreground: 0 0% 38%;
+  --secondary: 0 0% 91%;
+  --border: 0 0% 89%;
+  --input: 0 0% 89%;
   --s-tint: #dcd0ff;
   --s-rim: 0 0% 0% / 0.07;
   --s-lift: 0 0 0 1px hsl(var(--s-rim)), 0 2px 6px rgb(0 0 0 / 0.06), 0 14px 36px rgb(0 0 0 / 0.14);
@@ -86,7 +86,7 @@
 [data-look="soft"] [data-el="markdown-area"]:not(:has(> [data-el="tile-grid"])) .h-full.bg-background { border-radius: var(--s-r-sheet); box-shadow: var(--s-sheet); }
 /* Nothing there, a spot without a tile or the whole viewer: a slight dent in the desk where a tile would sit (Carl, 12-26). */
 [data-look="soft"] { --s-dent: 0 0% 7.6%; --s-dent-edge: inset 0 1px 2px rgb(0 0 0 / 0.23), 0 1px 0 rgb(255 255 255 / 0.03); }
-[data-look="soft"][data-theme="light"] { --s-dent: 0 0% 95.4%; --s-dent-edge: inset 0 1px 2px rgb(0 0 0 / 0.055), 0 1px 0 rgb(255 255 255 / 0.35); }
+[data-look="soft"][data-theme="light"] { --s-dent: 0 0% 97.6%; --s-dent-edge: inset 0 1px 2px rgb(0 0 0 / 0.07); }
 [data-look="soft"][data-theme="contrast"] { --s-dent: 0 0% 0%; --s-dent-edge: none; }
 [data-look="soft"] :is([data-tile][data-tile-empty], [data-el="markdown-area"]:not(:has(> [data-el="tile-grid"])) .h-full.bg-background:empty) { background: hsl(var(--s-dent)); box-shadow: var(--s-dent-edge); }
 /* The docked chat: round where it meets the tiles, square and flush at the window's edge (Carl, 12-26). */
@@ -128,6 +128,9 @@
 /* On the desk, the row you are on is a slip of the sheet's own paper; inside a sheet it is a well. */
 [data-look="soft"] [data-el="file-tree"] .bg-accent { background: hsl(var(--background)); box-shadow: var(--s-sheet); }
 [data-look="soft"] [data-el="file-tree"] .hover\:bg-accent\/60:hover { background: hsl(var(--background) / 0.6); }
+/* Light's desk is white too: there the row is a light grey. */
+[data-look="soft"][data-theme="light"] [data-el="file-tree"] .bg-accent { background: hsl(0 0% 94%); box-shadow: none; }
+[data-look="soft"][data-theme="light"] [data-el="file-tree"] .hover\:bg-accent\/60:hover { background: hsl(0 0% 96.5%); }
 
 /* ---- Your message is pressed into the page, not stamped on it ---- */
 [data-look="soft"] .prose-user { background: hsl(var(--s-well)); color: hsl(var(--foreground)); border-radius: 8px; }
