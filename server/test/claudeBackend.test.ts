@@ -542,6 +542,22 @@ describe("a conversation on Claude Code", () => {
     expect(sentText("and thanks").split("<earlier_conversation>").length).toBe(2);
   }, 240_000);
 
+  it("a message stopped before Claude began it stays in the chat, once, and Claude knows it was said", async () => {
+    for (const [convId, word] of [["cc-stopped-warm", "GUAVA"], ["cc-stopped-new", "QUINCE"]] as const) {
+      if (convId === "cc-stopped-warm") {
+        await engine.message({ text: "first of all", convId });
+        await answered(convId, "first of all");
+      }
+      await engine.message({ text: `the word is ${word}`, convId });
+      await engine.interrupt(convId, true);
+      await until(async () => (await readConv(vault, convId))?.state === "idle" && !engine.isRunning(convId));
+      await engine.message({ text: `which word, ${convId}`, convId });
+      await answered(convId, `which word, ${convId}`);
+      expect((await shown(convId)).filter(([, c]: any) => c === `the word is ${word}`)).toEqual([["user", `the word is ${word}`]]);
+      expect(sentText(`which word, ${convId}`)).toContain(`the word is ${word}`);
+    }
+  }, 240_000);
+
   it("a session Claude Code turns out not to have, or that ended while a message was on its way: the same turn, once, in a new one", async () => {
     // Its transcript is there but not a conversation: only the CLI can tell, a second into the turn.
     const convId = "cc-refused";

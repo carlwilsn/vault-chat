@@ -927,6 +927,30 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     return { steering, followUp };
   }
 
+  /** The turn is stopped before Claude Code said it took his message: it stays in the chat, and Claude knows he said it.
+   *  True: taken back, so Claude Code runs no turn for it and will report no end. */
+  private async keepOpener(threadId: string, live: Live): Promise<boolean> {
+    const id = live.opener ?? "";
+    const said = live.pending.get(id);
+    const t = this.threads[threadId];
+    if (!said || !t) return false;
+    live.pending.delete(id);
+    this.writeUserEntry(t, said.text, said.request, said.images);
+    // One it does not give back, it keeps in its session or drops, by timing (2.1.358): said with his next one either way.
+    live.earlier = `[Carl's message just before this one, stopped before you began it (not answered): "${said.text.slice(0, 4000)}"]`;
+    return live.session.withdraw(id);
+  }
+
+  /** What a stop takes back; a turn whose own message is among it ends here, as nothing else will say it did. */
+  private async takeBack(threadId: string, live: Live): Promise<void> {
+    const { turnId } = live;
+    const unbegun = await this.keepOpener(threadId, live);
+    await this.clearQueue(threadId);
+    if (!unbegun || !turnId || live.turnId !== turnId) return;
+    live.turnId = null;
+    this.ev({ kind: "turnCompleted", threadId, turnId, status: "interrupted", error: null });
+  }
+
   async interrupt(threadId: string, _turnId: string): Promise<void> {
     let live = this.live.get(threadId);
     if (!live) {
@@ -934,6 +958,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       live = (await this.opening.get(threadId)?.catch(() => null)) ?? undefined;
       if (!live?.turnId) return;
     }
+    const { turnId } = live;
     // A stop means stop: what Claude Code has not taken yet is taken back BEFORE
     // the turn is aborted — otherwise it takes the queued message itself the
     // moment the turn ends, and a message Carl's stop should have held is
@@ -941,12 +966,13 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     // may be the very reason he pressed stop, so it never holds the abort up for
     // more than a moment.
     await Promise.race([
-      this.clearQueue(threadId).catch(() => undefined),
+      this.takeBack(threadId, live).catch(() => undefined),
       new Promise<void>((r) => {
         const t = setTimeout(r, 2_000);
         t.unref?.();
       }),
     ]);
+    if (turnId && live.turnId !== turnId) return; // it ended meanwhile (a /compact has no turn id)
     // Its end is a stop, not a failure (translate.ts expectInterrupt).
     live.translator.expectInterrupt();
     await live.session.interrupt();
