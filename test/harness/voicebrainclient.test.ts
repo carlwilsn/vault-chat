@@ -3,7 +3,7 @@
 // barge-in the box never takes does not silence the rest of the reply.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BARGE_MS, BrainConversation, DUCK_GAIN, DUCK_MAX_MS, RECONNECT_EVERY_MS, REPLAY_EVERY_MS, SPEECH_WINDOW, TICK_MS, voiced } from "../../src/voiceBrainClient.ts";
+import { BARGE_MS, BrainConversation, DUCK_GAIN, DUCK_MAX_MS, MOVE_HUSH_MAX_MS, RECONNECT_EVERY_MS, REPLAY_EVERY_MS, SPEECH_WINDOW, TICK_MS, voiced } from "../../src/voiceBrainClient.ts";
 import { SHIPPED } from "../../src/voiceShip.ts";
 
 /** Levels a tick at a time (25 ms): true = above SPEECH_RMS. Returns how many ticks counted as his voice. */
@@ -148,7 +148,7 @@ test("a refused mic ends the call the box already started", async () => {
 });
 
 /** A call whose reply track is playing (its analyser hears it) and whose mic level is `mic.level`. */
-async function playingCall(o: { play: () => Promise<void>; paused: () => boolean; mic: { level: number } }) {
+async function playingCall(o: { play: () => Promise<void>; paused: () => boolean; mic: { level: number }; reply?: { level: number }; post?: (path: string, body: Record<string, unknown>) => Promise<unknown> | null }) {
   const now = { t: 2_000_000 };
   const f = fakes(now);
   const logs: { ev: string; data: Record<string, unknown> }[] = [];
@@ -163,11 +163,11 @@ async function playingCall(o: { play: () => Promise<void>; paused: () => boolean
       createAnalyser: () => {
         const which = made++;
         return { fftSize: 512, frequencyBinCount: 256, connect() {}, getByteFrequencyData() {},
-          getFloatTimeDomainData(a: Float32Array) { a.fill(which >= 2 ? 0.2 : which === 1 ? o.mic.level : 0); } };
+          getFloatTimeDomainData(a: Float32Array) { a.fill(which >= 2 ? (o.reply?.level ?? 0.2) : which === 1 ? o.mic.level : 0); } };
       },
     }) as unknown as AudioContext,
   };
-  const c = await BrainConversation.start({ post: f.post, convId: "main", device: "laptop", deps, log: (ev, data) => logs.push({ ev, data }) });
+  const c = await BrainConversation.start({ post: async (path, body) => (await o.post?.(path, body)) ?? f.post(path, body), convId: "main", device: "laptop", deps, log: (ev, data) => logs.push({ ev, data }) });
   f.pcs[0]!.set("connected");
   (f.pcs[0]!.ontrack as (ev: unknown) => void)({ streams: [{}], track: {} });
   return { c, now, logs, el, posts: f.posts };
@@ -277,4 +277,159 @@ test("a move: a dropped or slow request is asked again and the call goes on; onl
   assert.deepEqual(ended, []);
   assert.equal(f.pcs[0]!.closed, false, "the call is alive");
   await c.endSession();
+});
+
+/** A live call in Main with a reply playing; the box answers a move when `answer` does. The clock is the test's. */
+async function movingCall(reply = { level: 0.2 }) {
+  const box = { answer: async (): Promise<unknown> => ({ ok: true }) };
+  const mic = { level: 0 };
+  const p = await playingCall({ play: async () => {}, paused: () => false, mic, reply, post: (path) => (path.endsWith("/move") ? box.answer() : null) as Promise<unknown> | null });
+  await ticks();
+  /** The clock goes on with the levels read all along. */
+  const pass = async (ms: number) => {
+    for (let t = 0; t < ms; t += 100) {
+      p.now.t += 100;
+      await ticks(2);
+    }
+  };
+  return { ...p, box, mic, reply, pass, pressed: (to: string) => { const m = p.c.move(to); m.catch(() => {}); return m; } };
+}
+
+test("a move while nothing plays: the next reply sounds in full", async () => {
+  const p = await movingCall({ level: 0 });
+  try {
+    await p.pass(1000);
+    await p.pressed("c-a");
+    // The soonest a new chat's reply has come is 1.4 s after his line.
+    await p.pass(900);
+    assert.equal(p.el.volume, 1);
+    p.reply.level = 0.2;
+    await p.pass(300);
+    assert.equal(p.el.volume, 1);
+    assert.equal(p.c.getMode(), "speaking");
+  } finally {
+    await p.c.endSession();
+  }
+});
+
+test("a move in the middle of a reply: silent at the press, through what was already sent and its pauses; the new chat's reply is whole", async () => {
+  const p = await movingCall();
+  try {
+    assert.equal(p.c.getMode(), "speaking");
+    const done = p.pressed("c-a");
+    assert.equal(p.el.volume, 0, "at the press, not at the box's answer");
+    assert.equal(await done, true);
+    await p.pass(1200);
+    assert.equal(p.el.volume, 0, "the rest of the old reply, already here");
+    assert.notEqual(p.c.getMode(), "speaking", "what he cannot hear is not shown as speaking");
+    // A pause between its sentences, then more of it.
+    p.reply.level = 0;
+    await p.pass(500);
+    p.reply.level = 0.2;
+    await p.pass(400);
+    assert.equal(p.el.volume, 0, "a pause is not its end");
+    // He talks over the silence: nothing to duck, nothing for the box to hold.
+    p.mic.level = 0.1;
+    await p.pass(200);
+    p.mic.level = 0;
+    assert.equal(p.posts.some((x) => /\/duck$/.test(x.path)), false);
+    p.reply.level = 0;
+    await p.pass(900);
+    assert.equal(p.el.volume, 1, "sound back before the new chat speaks");
+    p.reply.level = 0.2;
+    await p.pass(200);
+    assert.equal(p.el.volume, 1);
+    assert.equal(p.c.getMode(), "speaking");
+  } finally {
+    await p.c.endSession();
+  }
+});
+
+test("a move over his own barge-in: silent, then the full volume, not the turned-down one; his volume is kept", async () => {
+  const p = await movingCall();
+  try {
+    p.mic.level = 0.1;
+    await p.pass(200);
+    assert.equal(p.el.volume, DUCK_GAIN);
+    await p.pressed("c-a");
+    p.c.setVolume({ volume: 0.5 });
+    assert.equal(p.el.volume, 0, "setting the volume does not bring the old reply back");
+    p.mic.level = p.reply.level = 0;
+    await p.pass(1000);
+    assert.equal(p.el.volume, 0.5);
+  } finally {
+    await p.c.endSession();
+  }
+});
+
+test("a move asked again stays silent; one that fails gives the sound back, and going back to that chat keeps it", async () => {
+  const p = await movingCall();
+  try {
+    let asked = 0;
+    p.box.answer = async () => { if (++asked === 1) throw new Error("connection reset"); return { ok: true }; };
+    const done = p.pressed("c-a");
+    await ticks(2);
+    assert.equal(p.el.volume, 0);
+    assert.equal(await done, true);
+    assert.equal(asked, 2);
+    assert.equal(p.el.volume, 0, "the old reply's rest");
+    p.reply.level = 0;
+    await p.pass(900);
+    assert.equal(p.el.volume, 1);
+
+    p.reply.level = 0.2;
+    await p.pass(200);
+    p.box.answer = async () => { throw new Error("connection refused"); };
+    await assert.rejects(p.pressed("c-b"), /refused/);
+    assert.equal(p.el.volume, 1, "the reply goes on where it was, heard");
+    assert.equal(p.c.isEnded, false);
+    // src/voiceCall.ts then tells the box to stay in the chat it was in: nothing to silence.
+    p.box.answer = async () => ({ ok: true });
+    const back = p.pressed("c-a");
+    assert.equal(p.el.volume, 1);
+    await back;
+    await p.pass(300);
+    assert.equal(p.el.volume, 1);
+  } finally {
+    await p.c.endSession();
+  }
+});
+
+test("two quick moves, there and back too: silent from the first press until the old reply is over", async () => {
+  for (const second of ["c-b", "main"]) {
+    const p = await movingCall();
+    try {
+      const answers: (() => void)[] = [];
+      p.box.answer = () => new Promise((r) => answers.push(() => r({ ok: true })));
+      const one = p.pressed("c-a");
+      const two = p.pressed(second);
+      answers[0]!();
+      assert.equal(await one, true);
+      p.reply.level = 0;
+      await p.pass(900);
+      assert.equal(p.el.volume, 0, "the newest move is not answered yet");
+      answers[1]!();
+      assert.equal(await two, true);
+      await p.pass(100);
+      assert.equal(p.el.volume, 1, `sound back in ${second}`);
+      p.reply.level = 0.2;
+      await p.pass(200);
+      assert.equal(p.el.volume, 1);
+    } finally {
+      await p.c.endSession();
+    }
+  }
+});
+
+test("a track that never goes quiet after a move: the sound is back anyway", async () => {
+  const p = await movingCall();
+  try {
+    await p.pressed("c-a");
+    await p.pass(MOVE_HUSH_MAX_MS - 300);
+    assert.equal(p.el.volume, 0);
+    await p.pass(500);
+    assert.equal(p.el.volume, 1);
+  } finally {
+    await p.c.endSession();
+  }
 });

@@ -113,6 +113,12 @@ export const RECONNECT_MS = 10_000;
 export const MOVE_TRY_MS = 1_500;
 export const MOVE_GAP_MS = 300;
 export const MOVE_MS = 6_000;
+/** A move silences the old chat's reply here at the press: the box stops it in about 75 ms, but up to 2.2 s already
+ *  sent went on sounding. The sound is back once the box has answered and the track has been quiet this long: longer
+ *  than a pause inside a reply (at most 0.6 s), shorter than any new reply takes (1.4 s at best). */
+export const MOVE_QUIET_MS = 700;
+/** Still no such quiet this long after the box's answer: the sound is back anyway, so a call never stays silent. */
+export const MOVE_HUSH_MAX_MS = 4_000;
 
 /** Pure: the call's mode from what the levels did and when. */
 export function brainMode(s: { now: number; lastPlaying: number; lastSpeech: number; speechSince: number | null; thinkingSince: number | null }): BrainMode {
@@ -147,6 +153,11 @@ export class BrainConversation {
   private muted = false;
   /** Moves asked for so far: the newest one counts. */
   private moves = 0;
+  /** The chat the box last had the call in, and whether a move is unanswered. */
+  private chat: string;
+  private moving = false;
+  /** A move silenced the old chat's reply: since when, and when the box answered (null: not yet). */
+  private hush: { at: number; answeredAt: number | null } | null = null;
   private volume = 1;
   /** The reply is silenced here because Carl started talking over it (local barge-in). */
   private ducked = false;
@@ -178,6 +189,7 @@ export class BrainConversation {
     parts: { callId: string; pc: RTCPeerConnection; mic: MediaStream; ctx: AudioContext; el: HTMLAudioElement; inAn: AnalyserNode; levelAn: AnalyserNode },
   ) {
     this.callId = parts.callId;
+    this.chat = o.convId;
     this.pc = parts.pc;
     this.mic = parts.mic;
     this.ctx = parts.ctx;
@@ -395,6 +407,18 @@ export class BrainConversation {
     }, () => {});
   }
 
+  /** The element's volume: his, turned down by a barge-in, off while a move silences the old reply. */
+  private applyVolume(): void {
+    this.el.volume = this.hush ? 0 : this.ducked ? this.volume * DUCK_GAIN : this.volume;
+  }
+
+  private unhush(why: string): void {
+    if (!this.hush) return;
+    this.o.log?.("voice move hush", { ms: this.d.now() - this.hush.at, why });
+    this.hush = null;
+    this.applyVolume();
+  }
+
   private tick(buf: Float32Array, lbuf: Float32Array): void {
     if (this.ended) return;
     const now = this.d.now();
@@ -402,7 +426,7 @@ export class BrainConversation {
       this.outAn.getFloatTimeDomainData(buf);
       if (rms(buf) > PLAYING_RMS) {
         this.lastPlaying = now;
-        this.thinkingSince = null;
+        if (!this.hush) this.thinkingSince = null;
         if (!this.stretch) {
           this.stretch = { at: now, ducks: 0, duckedMs: 0, capped: 0, pausedTicks: 0 };
           // What he waits: the last sound of his voice to the first sound of the reply, both here on his device.
@@ -423,17 +447,23 @@ export class BrainConversation {
       this.duckHeld = false;
       this.endStretch(now);
     }
+    if (this.hush && this.hush.answeredAt !== null) {
+      if (now - Math.max(this.lastPlaying, this.hush.at) >= MOVE_QUIET_MS) this.unhush("quiet");
+      else if (now - this.hush.answeredAt >= MOVE_HUSH_MAX_MS) this.unhush("still playing");
+    }
+    // What he hears: a reply a move silenced is not playing.
+    const lastHeard = this.hush ? -Infinity : this.lastPlaying;
     if (!this.muted) {
       this.levelAn.getFloatTimeDomainData(lbuf);
       const level = rms(lbuf);
       // Local barge-in: he talks over the reply → it ducks now and the box holds it, not when the box's stop arrives.
-      const playing = now - this.lastPlaying < SPEAKING_HANG_MS;
+      const playing = now - lastHeard < SPEAKING_HANG_MS;
       if (playing && level > BARGE_RMS) {
         this.bargeSince ??= now;
         if (!this.ducked && !this.duckHeld && now - this.bargeSince >= BARGE_MS) {
           this.ducked = true;
           this.duckedAt = now;
-          this.el.volume = this.volume * DUCK_GAIN;
+          this.applyVolume();
           if (this.stretch) this.stretch.ducks++;
           this.o.log?.("voice brain barge-in", { level: Math.round(level * 1000) / 1000 });
           this.duck(true);
@@ -446,7 +476,7 @@ export class BrainConversation {
         const capped = playing && now - this.duckedAt >= DUCK_MAX_MS;
         if (!playing || now - this.lastSpeech >= UNDUCK_MS || capped) {
           this.ducked = false;
-          this.el.volume = this.volume;
+          this.applyVolume();
           // Still playing: the box didn't take it (a "yeah"), the voice goes on. Quiet: maybe the box cut the reply.
           this.duck(false, playing);
           if (this.stretch) {
@@ -468,7 +498,7 @@ export class BrainConversation {
         this.thinkingSince = now;
       }
     }
-    const m = brainMode({ now, lastPlaying: this.lastPlaying, lastSpeech: this.lastSpeech, speechSince: this.speechSince, thinkingSince: this.thinkingSince });
+    const m = brainMode({ now, lastPlaying: lastHeard, lastSpeech: this.lastSpeech, speechSince: this.speechSince, thinkingSince: this.thinkingSince });
     if (m !== this.mode) {
       this.mode = m;
       this.o.onMode?.(m);
@@ -560,7 +590,7 @@ export class BrainConversation {
 
   setVolume(o: { volume: number }): void {
     this.volume = Math.max(0, Math.min(1, o.volume));
-    if (!this.ducked) this.el.volume = this.volume;
+    this.applyVolume();
   }
 
   /** What is audible from the reply now (its level × the element's volume): the waves, and the barge-in measure. */
@@ -581,8 +611,8 @@ export class BrainConversation {
   getOutputByteFrequencyData(): Uint8Array {
     const an = this.outAn;
     const a = new Uint8Array(an?.frequencyBinCount ?? 256);
-    // Silenced by a barge-in: the waves go flat with it (never waves over silence).
-    if (!this.ducked) an?.getByteFrequencyData(a);
+    // Silenced by a barge-in or a move: the waves go flat with it (never waves over silence).
+    if (!this.ducked && !this.hush) an?.getByteFrequencyData(a);
     return a;
   }
 
@@ -637,9 +667,22 @@ export class BrainConversation {
   /** The call speaks `convId` from now on, on the same connection. True: the box moved it. False: it cannot (it no longer
    *  has this call, or an older box): the call has to start again there. A request that is lost, slow or meets a box
    *  mid-restart is asked again for MOVE_MS and then throws: the call itself goes on. Each move has a number, so one that
-   *  arrives twice or late changes nothing. */
+   *  arrives twice or late changes nothing. The old chat's reply is silent here from the press (hush); a move that throws
+   *  gives the sound back, and moving back to the chat it never left silences nothing. */
   async move(convId: string): Promise<boolean> {
     const n = ++this.moves;
+    if (this.moving || convId !== this.chat) {
+      this.hush = { at: this.d.now(), answeredAt: null };
+      this.applyVolume();
+    }
+    this.moving = true;
+    /** The newest move is over: only that one says where the call is. */
+    const over = (at?: string) => {
+      if (n !== this.moves) return;
+      this.moving = false;
+      if (at) this.chat = at;
+      if (this.hush) this.hush.answeredAt = this.d.now();
+    };
     const until = Date.now() + MOVE_MS;
     for (;;) {
       if (this.ended) return false;
@@ -650,12 +693,17 @@ export class BrainConversation {
           this.o.post(`/api/v1/brain/call/${encodeURIComponent(this.callId)}/move`, { convId, n }),
           new Promise((_, no) => (late = setTimeout(() => no(new Error("no answer yet")), MOVE_TRY_MS))),
         ]);
+        over(convId);
         return true;
       } catch (e) {
         const status = (e as { status?: number }).status;
-        if (status && status >= 400 && status < 500) return false;
+        if (status && status >= 400 && status < 500) return over(), false;
         this.o.log?.("voice move again", { to: convId, n, error: String((e as Error)?.message ?? e).slice(0, 120) });
-        if (Date.now() + MOVE_GAP_MS >= until) throw e;
+        if (Date.now() + MOVE_GAP_MS >= until) {
+          over();
+          if (n === this.moves) this.unhush("the box did not answer");
+          throw e;
+        }
       } finally {
         clearTimeout(late);
       }
