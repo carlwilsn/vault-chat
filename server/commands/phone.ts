@@ -2,8 +2,9 @@
 // voice_server.rs). Push subscriptions live in one JSON file, the same file
 // the desktop app's voice server used (voice_server.rs:1435 subs_path); a
 // missing file is simply "no subscriptions yet".
-import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs";
+import { readFileSync, mkdirSync, appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { writeAtomic } from "../atomic";
 import { respondTo } from "../bus";
 import { signal } from "../convlog/log";
 import { loadConfig } from "../config";
@@ -40,7 +41,7 @@ function readSubs(): any[] {
 function writeSubs(list: any[]): void {
   const p = subsPath();
   mkdirSync(dirname(p), { recursive: true });
-  writeFileSync(p, JSON.stringify(list, null, 2));
+  writeAtomic(p, JSON.stringify(list, null, 2));
   alertsChanged();
 }
 

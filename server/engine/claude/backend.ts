@@ -46,6 +46,7 @@ import {
 } from "../backend";
 import { EFFORTS, FALLBACK_MODELS, isEffort, modelName, pickerModels } from "./models";
 import type { UserRequest } from "../piFeed";
+import { writeAtomic } from "../../atomic";
 import { appendEntries, newSessionFile } from "../../convlog/piSession";
 import { McpRuntime, type ProcessServices } from "../../mcp/runtime";
 import { CLAUDE_BUILTINS_OFF, askModels, ClaudeSession, type SessionSend } from "./session";
@@ -1425,7 +1426,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     // Kept, so a box that has run a turn once shows the real names from boot
     // rather than the fallback until the first session of the day.
     try {
-      writeFileSync(modelsFile(this.o.paths.threadsFile), JSON.stringify(picked, null, 1));
+      writeAtomic(modelsFile(this.o.paths.threadsFile), JSON.stringify(picked, null, 1));
     } catch (e) {
       this.log(`could not save the model list: ${(e as Error).message}`);
     }
@@ -1788,7 +1789,8 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
   private save(): void {
     try {
       mkdirSync(dirname(this.o.paths.threadsFile), { recursive: true });
-      writeFileSync(this.o.paths.threadsFile, JSON.stringify(this.threads, null, 1));
+      // Whole or not at all: a piece of it reads as no threads, and every chat would start over.
+      writeAtomic(this.o.paths.threadsFile, JSON.stringify(this.threads, null, 1), `${this.o.paths.threadsFile}.${process.pid}.tmp`);
     } catch (e) {
       this.log(`could not save thread ids: ${(e as Error).message}`);
     }

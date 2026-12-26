@@ -1,7 +1,8 @@
 // Existing ship-result event delivery only. General continuation belongs to Pi.
 // No idle/ASKS reader, nudge, synthetic phone input, or second work loop.
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeAtomic } from "./atomic";
 
 export type KeepGoingOptions = {
   /** Existing native engine wake/follow-up path; never a fake human message. */
@@ -25,7 +26,7 @@ export function startKeepGoing(o: KeepGoingOptions): { tick: () => Promise<void>
     // First start: what is there now was already read.
     state = { seen: resultNames() };
   }
-  const save = () => writeFileSync(stateFile, JSON.stringify(state));
+  const save = () => writeAtomic(stateFile, JSON.stringify(state));
   save();
 
   const tick = async () => {

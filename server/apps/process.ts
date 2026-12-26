@@ -12,6 +12,7 @@
 //     much to spare; 512 processes, files of 1 GB, a /tmp of 256 MB, and a lower share of the processor than the server;
 // Nothing is asked: opening the app runs it, inside these limits.
 import { spawn, execFile, type ChildProcess } from "node:child_process";
+import { writeAtomic } from "../atomic";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
@@ -104,7 +105,7 @@ export class Programs {
     this.timer.unref();
   }
   private kept(f: string): Record<string, string> { try { return JSON.parse(readFileSync(join(this.o.stateDir, f), "utf8")); } catch { return {}; } }
-  private keep(f: string, id: string, v: string | null): void { const all = this.kept(f); if (v === null) delete all[id]; else all[id] = v; writeFileSync(join(this.o.stateDir, f), JSON.stringify(all)); }
+  private keep(f: string, id: string, v: string | null): void { const all = this.kept(f); if (v === null) delete all[id]; else all[id] = v; writeAtomic(join(this.o.stateDir, f), JSON.stringify(all)); }
   /** What a program keeps between runs and could make again: outside the vault, so no commit and no sync ever has it. */
   private cache(id: string): string { return join(this.o.stateDir, `cache-${createHash("sha1").update(id).digest("hex").slice(0, 8)}`); }
   /** The apps with something kept here: a cache, a version picked. */

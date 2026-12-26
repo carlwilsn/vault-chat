@@ -3,8 +3,9 @@
 // ("@agent …", "agent: …", "claude, …") becomes an ask in the work ledger and starts a fresh short session with it,
 // once. Other notes stay notes. Which notes were already seen is kept beside the ledger
 // (<vault>/.vault-chat/local/notes-to-agent.json); the first look only marks what exists, so old notes never fire.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeAtomic } from "./atomic";
 
 export const ADDRESSED = /^\s*(?:@agent|@claude|agent|claude|hey,?\s+(?:agent|claude))\b\s*[,:\-–—]?\s*/i;
 
@@ -44,7 +45,7 @@ export function newNotesForAgent(vault: string, notes: NoteLike[]): { id: string
   }
   if (first || out.length || s.size !== (seen?.size ?? -1)) {
     mkdirSync(join(vault, ".vault-chat", "local"), { recursive: true });
-    writeFileSync(fileOf(vault), JSON.stringify({ seen: [...s].slice(-2000) }));
+    writeAtomic(fileOf(vault), JSON.stringify({ seen: [...s].slice(-2000) }));
   }
   return out;
 }
