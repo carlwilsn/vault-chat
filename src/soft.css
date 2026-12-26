@@ -109,6 +109,8 @@
 [data-look="soft"] :is([role="menu"], .mention-picker, [data-el$="-menu"], [data-el$="-menu-list"], [data-el="settings-modal"] > div, [data-el="notes-modal"] > div, .shadow-lg, .shadow-xl, .shadow-2xl):not(.vc-ask, .h-full) {
   border-color: transparent; border-radius: var(--s-r-box); background-color: hsl(var(--popover)); box-shadow: var(--s-lift);
 }
+/* Graphite's lifted paper is the well's own grey: there a well is the sheet's darker one. */
+[data-look="soft"][data-theme="graphite"] :is([data-el="notes-modal"] > div, .shadow-lg, .shadow-xl, .shadow-2xl):not(.vc-ask, .h-full, [data-el="settings-modal"] > div) { --s-well: 0 0% 14.5%; --muted: 0 0% 14.5%; }
 [data-look="soft"] [role="menu"] > button { border-radius: var(--s-r-row); }
 [data-look="soft"] .fixed.inset-0[class*="bg-black/"] { background: hsl(var(--s-ground) / 0.72); backdrop-filter: none; } /* behind every dialog */
 [data-look="soft"] :is([data-el="settings-modal"], [data-el="notes-modal"]) > div { border-radius: 9px; }
