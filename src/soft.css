@@ -82,10 +82,10 @@
 [data-look="soft"] [data-el="file-tree"] > div { border-color: transparent; }
 [data-look="soft"] [class*="allotment-module_splitView__"] { --separator-border: transparent; }
 [data-look="soft"] [data-el="tile-grid"] { inset: 0 calc(var(--s-gap) / 2) calc(var(--s-gap) / 2); }
-[data-look="soft"] [data-el="tile-grid"] > [data-spot] { border-width: 0; padding: 0 calc(var(--s-gap) / 2) var(--s-gap); overflow: visible; }
+[data-look="soft"] [data-el="tile-grid"] > [data-spot] { border-width: 0; padding: 1px calc(var(--s-gap) / 2) calc(var(--s-gap) - 1px); overflow: visible; } /* 1px: the sheet's top line, else cut off */
 [data-look="soft"] [data-tile] { border-radius: var(--s-r-sheet); overflow: hidden; box-shadow: var(--s-sheet); }
 [data-look="soft"] [data-tile][data-tile-empty] { background: none; box-shadow: none; }
-[data-look="soft"] [data-el="chat-dock"] { padding: 0 var(--s-gap) calc(var(--s-gap) * 1.5) 0; }
+[data-look="soft"] [data-el="chat-dock"] { padding: 1px var(--s-gap) calc(var(--s-gap) * 1.5) 0; }
 [data-look="soft"] [data-el="chat-dock"] [data-el="chat-transcript"] { border-width: 0; border-radius: var(--s-r-sheet); overflow: hidden; box-shadow: var(--s-sheet); }
 [data-look="soft"] [data-tile] [data-tile-head] { border-bottom-color: transparent !important; }
 /* Dragging between tiles: the line fills the gap only where the tiles run flush, never round their corners (Carl, 12-26). */
