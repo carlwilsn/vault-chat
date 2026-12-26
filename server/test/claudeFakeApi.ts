@@ -162,7 +162,8 @@ function decide(body: any): { tool?: { name: string; input: any }; text?: string
   let di = -1;
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i];
-    if (m.role !== "user" || isToolResult(m)) continue;
+    // (The words after a turn a hook ended come in one message with that turn's last tool result, since CLI 2.1.35x.)
+    if (m.role !== "user" || (isToolResult(m) && !m.content.some((b: any) => b?.type === "text" && DIRECTIVE.test(asked([b]))))) continue;
     if (DIRECTIVE.test(asked(m.content))) {
       di = i;
       break;

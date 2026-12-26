@@ -439,7 +439,8 @@ export class ClaudeSideRuns implements SideRunner {
       const fix = run.toFix;
       run.toFix = false;
       const over = calls.length > 0 && !fix && calls.every((c) => c.tool_name === `mcp__vault_chat__${PROPOSE_EDIT}` && (c.tool_input as { more?: unknown } | null)?.more !== true);
-      return over ? { continue: false } : {};
+      // (The reason stands in the thread before his next words: without one it reads "Execution stopped".)
+      return over ? { continue: false, stopReason: "the edit is on his screen, so this request was done" } : {};
     };
   }
 
