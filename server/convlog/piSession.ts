@@ -42,7 +42,7 @@ function parseLines(raw: string): PiEntry[] {
 
 // Native sessions belong to pi, not our canonical-root writer. Preserve native
 // history semantics; only a single JSON string's actual V8 ceiling bounds a record.
-const MAX_NATIVE_RECORD_BYTES = bufferConstants.MAX_STRING_LENGTH;
+export const MAX_NATIVE_RECORD_BYTES = bufferConstants.MAX_STRING_LENGTH;
 
 /** Explicit OFFLINE tooling only: sequential native decoding. Caller holds event
  * exclusion and verifies native-file identities. Yields one entry at a time,

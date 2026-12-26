@@ -28,7 +28,7 @@ import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { modelCallOpen, readWorkers, recentRows, sessionDirs, stallOf, subagentDirs, transcriptFacts, type WorkerRow } from "./workers";
+import { fileFacts, modelCallOpen, readWorkers, recentRows, sessionDirs, stallOf, subagentDirs, transcriptFacts, type WorkerRow } from "./workers";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   ThreadUnknownError,
@@ -1636,12 +1636,12 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     return sessionDirs(this.o.paths.configDir, sessionId).map((d) => (existsSync(join(d, "subagents")) ? join(d, "subagents") : d));
   }
 
-  /** One worker's transcript, read from its own file (null: no transcript yet). */
-  private workerFile(sessionId: string, id: string): { raw: string; mtimeMs: number } | null {
+  /** What `read` makes of one worker's own transcript file (null: no transcript yet). */
+  private workerFile<T>(sessionId: string, id: string, read: (file: string) => T): T | null {
     for (const dir of subagentDirs(this.o.paths.configDir, sessionId)) {
       const file = join(dir, `agent-${id}.jsonl`);
       try {
-        if (existsSync(file)) return { raw: readFileSync(file, "utf8"), mtimeMs: statSync(file).mtimeMs };
+        if (existsSync(file)) return read(file);
       } catch {
         /* torn or gone: next tick */
       }
@@ -1663,9 +1663,8 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         if (w.view.status === "failed" || w.view.status === "stopped") continue;
         const refused = this.refused.get(w.id) ?? null;
         if (w.view.status === "completed" && !refused) continue;
-        const file = this.workerFile(t.sessionId, w.id);
-        if (!file) continue;
-        const f = transcriptFacts(file.raw, file.mtimeMs);
+        const f = this.workerFile(t.sessionId, w.id, fileFacts);
+        if (!f) continue;
         const why = stallOf({ ...w, refused }, f, now);
         const key = `${t.sessionId}:${w.id}:${f.lastAt}`;
         if (!why || this.flagged.has(key)) continue;
@@ -1705,7 +1704,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
    */
   shipWaiter(threadId: string, agentId: string, needle: string, since: number): "busy" | "saw" | null {
     const sessionId = this.threads[threadId]?.sessionId;
-    const file = sessionId ? this.workerFile(sessionId, agentId) : null;
+    const file = sessionId ? this.workerFile(sessionId, agentId, (f) => ({ raw: readFileSync(f, "utf8"), mtimeMs: statSync(f).mtimeMs })) : null;
     if (!file) return null;
     for (const line of file.raw.split("\n")) {
       if (!line.includes(needle)) continue;

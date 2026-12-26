@@ -2,8 +2,10 @@
 // transcript (<config>/projects/<cwd>/<session>/subagents/agent-<id>.jsonl) and what this process saw of its
 // task notices. The agent asks (JobList / JobStatus) and gets a state it can trust: a stop notice alone is not
 // proof (a worker marked stopped by a restart had already shipped), and a "completed" notice can be interim.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { MAX_NATIVE_RECORD_BYTES } from "../../convlog/piSession";
+import { lines } from "../../convlog/reader";
 
 /** A worker quiet this long while it should be working is idle: flagged to the chat and in the list. */
 export const IDLE_MS = 10 * 60_000;
@@ -50,66 +52,147 @@ function brief(name: string, input: any): string {
   return clip(typeof v === "string" ? v : "", 100);
 }
 
-/** Facts from a transcript's text. Never throws: a torn last line (the file is being written) is skipped. */
-export function transcriptFacts(raw: string, mtimeMs: number): TranscriptFacts {
-  const f: TranscriptFacts = { startedAt: 0, lastAt: 0, toolCalls: 0, lastTool: null, pending: null, files: [], lastSaid: "", endedClean: false, inferring: false, calledAt: 0, task: "" };
-  const open = new Map<string, { name: string; at: number; brief: string }>();
-  let reply = { id: "", began: 0 };
-  let last: "model" | "tool" | "other" = "other";
-  let requests = false, answers = false, asked = false; // request lines seen; answers seen; the newest entry is one the model answers
-  for (const line of raw.split("\n")) {
-    if (!line) continue;
-    let e: any;
-    try {
-      e = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    const at = Date.parse(e?.timestamp ?? "") || 0;
-    if (at) {
-      if (!f.startedAt) f.startedAt = at;
-      if (at > f.lastAt) f.lastAt = at;
-    }
-    const content = Array.isArray(e?.message?.content) ? e.message.content : [];
-    if (e?.type === "api-request") f.inferring = requests = true;
-    else if (e?.type === "assistant" || e?.type === "user") (f.inferring = false), (asked = e.type === "user");
-    if (e?.type === "assistant") answers = true;
-    if (at > f.calledAt && (e?.type === "api-request" || e?.subtype === "compact_boundary")) f.calledAt = at;
-    if (e?.type === "assistant") {
-      let called = false;
-      const id = String(e.message?.id ?? "");
-      if (!id || id !== reply.id) reply = { id, began: at };
-      for (const b of content) {
-        if (b?.type === "tool_use") {
-          called = true;
-          f.toolCalls += 1;
-          const t = { name: String(b.name ?? ""), at, brief: brief(String(b.name ?? ""), b.input), began: reply.began };
-          f.lastTool = t;
-          open.set(String(b.id ?? ""), t);
-          const p = b.input?.file_path ?? b.input?.notebook_path;
-          if (/^(Write|Edit|NotebookEdit)$/.test(t.name) && typeof p === "string") f.files = [...f.files.filter((x) => x !== p), p];
-        } else if (b?.type === "text" && String(b.text ?? "").trim()) f.lastSaid = clip(String(b.text), 400);
-      }
-      last = !called && e.message?.stop_reason === "end_turn" ? "model" : "other";
-    } else if (e?.type === "user") {
-      if (!f.task) {
-        const c = e?.message?.content;
-        const t = typeof c === "string" ? c : content.map((b: any) => (b?.type === "text" ? String(b.text ?? "") : "")).join("\n");
-        if (t.trim()) f.task = t.trim().slice(0, 2500);
-      }
-      let answered = false;
-      for (const b of content) if (b?.type === "tool_result") (answered = true), open.delete(String(b.tool_use_id ?? ""));
-      last = answered ? "tool" : "other";
-    }
+/** The facts of a transcript read so far, and what the next line needs to know of the ones before it. */
+type Reading = {
+  f: TranscriptFacts;
+  open: Map<string, { name: string; at: number; brief: string }>;
+  reply: { id: string; began: number };
+  last: "model" | "tool" | "other";
+  /** Request lines seen; answers seen; the newest entry is one the model answers. */
+  requests: boolean;
+  answers: boolean;
+  asked: boolean;
+};
+const unread = (): Reading => ({
+  f: { startedAt: 0, lastAt: 0, toolCalls: 0, lastTool: null, pending: null, files: [], lastSaid: "", endedClean: false, inferring: false, calledAt: 0, task: "" },
+  open: new Map(), reply: { id: "", began: 0 }, last: "other", requests: false, answers: false, asked: false,
+});
+
+/** Take one more line in. Never throws: a torn line (the file is being written) is skipped. */
+function readLine(s: Reading, line: string): void {
+  if (!line) return;
+  const { f, open } = s;
+  let e: any;
+  try {
+    e = JSON.parse(line);
+  } catch {
+    return;
   }
+  const at = Date.parse(e?.timestamp ?? "") || 0;
+  if (at) {
+    if (!f.startedAt) f.startedAt = at;
+    if (at > f.lastAt) f.lastAt = at;
+  }
+  const content = Array.isArray(e?.message?.content) ? e.message.content : [];
+  if (e?.type === "api-request") f.inferring = s.requests = true;
+  else if (e?.type === "assistant" || e?.type === "user") (f.inferring = false), (s.asked = e.type === "user");
+  if (e?.type === "assistant") s.answers = true;
+  if (at > f.calledAt && (e?.type === "api-request" || e?.subtype === "compact_boundary")) f.calledAt = at;
+  if (e?.type === "assistant") {
+    let called = false;
+    const id = String(e.message?.id ?? "");
+    if (!id || id !== s.reply.id) s.reply = { id, began: at };
+    for (const b of content) {
+      if (b?.type === "tool_use") {
+        called = true;
+        f.toolCalls += 1;
+        const t = { name: String(b.name ?? ""), at, brief: brief(String(b.name ?? ""), b.input), began: s.reply.began };
+        f.lastTool = t;
+        open.set(String(b.id ?? ""), t);
+        const p = b.input?.file_path ?? b.input?.notebook_path;
+        if (/^(Write|Edit|NotebookEdit)$/.test(t.name) && typeof p === "string") f.files = [...f.files.filter((x) => x !== p), p];
+      } else if (b?.type === "text" && String(b.text ?? "").trim()) f.lastSaid = clip(String(b.text), 400);
+    }
+    s.last = !called && e.message?.stop_reason === "end_turn" ? "model" : "other";
+  } else if (e?.type === "user") {
+    if (!f.task) {
+      const c = e?.message?.content;
+      const t = typeof c === "string" ? c : content.map((b: any) => (b?.type === "text" ? String(b.text ?? "") : "")).join("\n");
+      if (t.trim()) f.task = t.trim().slice(0, 2500);
+    }
+    let answered = false;
+    for (const b of content) if (b?.type === "tool_result") (answered = true), open.delete(String(b.tool_use_id ?? ""));
+    s.last = answered ? "tool" : "other";
+  }
+}
+
+/** The facts as of the lines read (`s` is left as it is: more lines may follow). */
+function factsOf(s: Reading, mtimeMs: number): TranscriptFacts {
+  const f = { ...s.f, files: [...s.f.files] };
   if (!f.lastAt) f.lastAt = mtimeMs;
   if (!f.startedAt) f.startedAt = f.lastAt;
   // A file touched after its last entry (a write the entry has not caught up with) counts as activity.
   if (mtimeMs > f.lastAt) f.lastAt = mtimeMs;
-  f.pending = [...open.values()].pop() ?? null;
-  f.endedClean = last === "model" && !f.pending;
-  if (answers && !requests) f.inferring = asked && !f.pending;
+  f.pending = [...s.open.values()].pop() ?? null;
+  f.endedClean = s.last === "model" && !f.pending;
+  if (s.answers && !s.requests) f.inferring = s.asked && !f.pending;
   return f;
+}
+
+/** Facts from a transcript's text. */
+export function transcriptFacts(raw: string, mtimeMs: number): TranscriptFacts {
+  const s = unread();
+  for (const line of raw.split("\n")) readLine(s, line);
+  return factsOf(s, mtimeMs);
+}
+
+/** A transcript as far as it was read: `at` is the end of its last whole line, `seam` the bytes just before it, `now` the
+ *  reading with the unfinished last line taken in (as the whole text would have it). */
+type Kept = { id: string; stamp: string; at: number; seam: Buffer; whole: Reading; now: Reading };
+const kept = new Map<string, Kept>();
+const KEPT_MAX = 500;
+const SEAM = 1024;
+
+function bytes(file: string, from: number, to: number): Buffer {
+  const b = Buffer.alloc(Math.max(0, to - from));
+  const fd = openSync(file, "r");
+  try {
+    let n = 0;
+    for (let got = 1; got && n < b.length; n += got) got = readSync(fd, b, n, b.length - n, from + n);
+    return b.subarray(0, n);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * transcriptFacts of a file, reading only what was added since the last time: a transcript is only ever appended to, runs
+ * to tens of MB, and is asked for every 15 s per worker (watchWorkers) and whole chats at a time (box:jobs); reading it
+ * all held the server up for 0.1 to 9 s. Another file in its place, a shorter one, or other bytes before where it
+ * stopped: read from the start. Throws when the file is gone, as reading it does.
+ */
+export function fileFacts(file: string): TranscriptFacts {
+  for (let tries = 0; ; tries++) {
+    try {
+      const st = statSync(file);
+      const id = `${st.dev}:${st.ino}:${st.birthtimeMs}`, stamp = `${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+      let k = kept.get(file);
+      if (k?.id !== id || k.stamp !== stamp) {
+        const on = k?.id === id && st.size >= k.at && bytes(file, k.at - k.seam.length, k.at).equals(k.seam) ? k : null;
+        const whole = on?.whole ?? unread();
+        let at = on?.at ?? 0;
+        kept.delete(file); // (a read that fails half way leaves nothing behind)
+        for (const l of lines(file, at, st.size, MAX_NATIVE_RECORD_BYTES)) {
+          readLine(whole, l.text);
+          at = l.end;
+        }
+        const rest = bytes(file, at, st.size).toString("utf8");
+        let now = whole;
+        if (rest) readLine((now = { ...whole, f: { ...whole.f }, open: new Map(whole.open) }), rest);
+        k = { id, stamp, at, seam: bytes(file, Math.max(0, at - SEAM), at), whole, now };
+      }
+      const after = statSync(file);
+      // Swapped for another file while it was read: once more, from the start.
+      if (`${after.dev}:${after.ino}:${after.birthtimeMs}` !== id && tries < 3) continue;
+      kept.delete(file);
+      kept.set(file, k); // the newest asked for is last
+      if (kept.size > KEPT_MAX) kept.delete(kept.keys().next().value!);
+      return factsOf(k.now, after.mtimeMs);
+    } catch (e) {
+      kept.delete(file);
+      throw e;
+    }
+  }
 }
 
 /**
@@ -270,7 +353,7 @@ export function readWorkers(configDir: string, sessionId: string, task: (id: str
       if (!m) continue;
       const file = join(dir, name);
       try {
-        const facts = transcriptFacts(readFileSync(file, "utf8"), statSync(file).mtimeMs);
+        const facts = fileFacts(file);
         let title = "";
         try {
           title = String(JSON.parse(readFileSync(file.replace(/\.jsonl$/, ".meta.json"), "utf8")).description ?? "");
