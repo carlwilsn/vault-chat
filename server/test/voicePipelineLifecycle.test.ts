@@ -31,6 +31,8 @@ it('free owned port passes configured ports to child, readiness waits for actual
   const first = fake.children[0];
   expect(pipelineState().running).toBe(false);
   expect(fake.env).toMatchObject({ VC_VOICE_PORT: String(options.port), VC_VOICE_HTTP_PORT: String(options.serverPort) });
+  // Calls are kept beside the state folder, never in it: a copy of the state does not carry his voice.
+  expect(fake.env.VC_VOICE_CALLS).toBe(`${root}-calls`);
   first.stdout.write('[voice ready]\n'); expect(pipelineState().running).toBe(true);
   stopPipeline(); expect(first.kill).toHaveBeenCalledWith('SIGTERM');
   const next = { ...options, port: await freePort() };

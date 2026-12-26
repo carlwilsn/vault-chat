@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { voicePort } from "./voicePorts";
 import LISTENER_PY from "../voice-pipeline/listener.py?raw";
+import TAPE_PY from "../voice-pipeline/tape.py?raw";
 import BOT_PY from "../voice-pipeline/bot.py?raw";
 import REQUIREMENTS from "../voice-pipeline/requirements.txt?raw";
 import LOCAL_VOICE_PY from "../voice-pipeline/local_voice.py?raw";
@@ -90,8 +91,11 @@ let current: { o: PipelineOptions; dir: string } | null = null;
 
 /** How long a version not yet proven has to say "[voice ready]" (after its environment is made) before it is dropped. */
 export const READY_WAIT_MS = 180_000;
+/** Where calls are kept (voice-pipeline/tape.py): beside the state folder, not in it, so no copy of the state (a ship's
+ *  check, a backup) carries his voice. */
+export const callsDir = (stateDir: string): string => `${stateDir.replace(/\/+$/, "")}-calls`;
 /** The pipeline's files, by name. */
-const PIPELINE_FILES: [string, string][] = [["bot.py", BOT_PY], ["listener.py", LISTENER_PY], ["local_voice.py", LOCAL_VOICE_PY], ["requirements.txt", REQUIREMENTS], ["requirements-local.txt", LOCAL_REQUIREMENTS]];
+const PIPELINE_FILES: [string, string][] = [["bot.py", BOT_PY], ["listener.py", LISTENER_PY], ["tape.py", TAPE_PY], ["local_voice.py", LOCAL_VOICE_PY], ["requirements.txt", REQUIREMENTS], ["requirements-local.txt", LOCAL_REQUIREMENTS]];
 /** This server's pipeline version: the first 8 hex of the sha256 over its files (names and bytes). */
 export function pipelineVersion(files: [string, string][] = PIPELINE_FILES): string {
   const h = createHash("sha256");
@@ -294,6 +298,7 @@ function launch(o: PipelineOptions, dir: string, session: number, forced?: strin
       VC_VOICE_BRAIN_MODE: "pi",
       VC_VOICE_LOG: join(o.stateDir, "logs", "voice-turns.jsonl"),
       VC_VOICE_MODELS: join(dir, "models"),
+      VC_VOICE_CALLS: process.env.VC_VOICE_CALLS ?? callsDir(o.stateDir),
       ...(o.wantsLocal?.() && localInstalled(dir) ? { VC_VOICE_LOCAL_PREFETCH: "1" } : {}),
       ...(libs.length ? { LD_LIBRARY_PATH: [...libs, process.env.LD_LIBRARY_PATH].filter(Boolean).join(":") } : {}),
     },

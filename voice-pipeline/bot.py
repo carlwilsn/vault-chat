@@ -99,6 +99,7 @@ from pipecat.transports.smallwebrtc.request_handler import (
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 
 import local_voice
+import tape
 
 PORT = int(os.environ["VC_VOICE_PORT"])
 BRAIN = os.environ.get("VC_VOICE_BRAIN_MODE", "pi")  # pi | echo
@@ -119,6 +120,8 @@ TURN_STOP_TIMEOUT_SECS = float(os.environ.get(
 
 
 def jlog(**o: Any) -> None:
+    if o.get("ev") and o.get("call"):
+        tape.event(o["call"], **{k: v for k, v in o.items() if k != "call"})
     if not LOG:
         return
     with open(LOG, "a", encoding="utf8") as f:
@@ -340,6 +343,16 @@ def _patch_audio_track() -> None:
     orig = track.recv
 
     async def recv(self):
+        frame = await played(self)
+        rec = getattr(self, "vc_tape", None)
+        if rec is not None:
+            try:
+                rec.out(frame.to_ndarray().tobytes(), frame.sample_rate)
+            except Exception:
+                self.vc_tape = None
+        return frame
+
+    async def played(self):
         if not getattr(self, "vc_hold", False) or not self._auto_silence:
             return await orig(self)
         if self._timestamp > 0:
@@ -527,6 +540,7 @@ class Hold(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, InterruptionFrame):
+            tape.event(self.call_id, "interrupt")
             self.release("confirmed")
         await self.push_frame(frame, direction)
 
@@ -779,11 +793,13 @@ class AfterStt(FrameProcessor):
             if self.quiet.hold is not None:
                 self.quiet.hold.voice(isinstance(frame, VADUserStartedSpeakingFrame), now)
         if isinstance(frame, VADUserStartedSpeakingFrame):
+            tape.event(self.call_id, "voice.on")
             self.watch.voice_start(now)
             self.soft.on_voice(True)
             if self.stats:
                 self.stats.add("vad")
         elif isinstance(frame, VADUserStoppedSpeakingFrame):
+            tape.event(self.call_id, "voice.off")
             self.watch.voice_stop(now)
             self.soft.on_voice(False)
             if self.stats:
@@ -815,6 +831,8 @@ class CallStats:
     MAX_ERRORS = 5
 
     def __init__(self, secrets: tuple = ()):
+        self.tape: tape.Tape | None = None
+        self.track = lambda: None  # the WebRTC track the voice plays on, once there is one
         self.n = {k: 0 for k in self.STAGES}
         self.mic_peak = 0  # the loudest sample his device sent (0-32767): a silent mic and a quiet room differ
         self.errors: list[dict] = []
@@ -891,10 +909,40 @@ class StageCount(FrameProcessor):
                     self.stats.add(stage)
                     if stage == "bot_spoke" and (ms := self.stats.reply_stages()):
                         jlog(ev="reply.stages", call=self.call_id, ms=ms)
+                    if self.stats.tape is not None:
+                        try:
+                            self._keep(stage, frame)
+                        except Exception as e:  # the call goes on without its record
+                            self.stats.tape = None
+                            logger.warning(f"the call's recording stopped: {type(e).__name__}: {e}")
                     if stage == "audio_in" and frame.audio:
                         self.stats.mic_peak = max(self.stats.mic_peak, int(np.abs(np.frombuffer(frame.audio, dtype=np.int16).astype(np.int32)).max()))
                     break
         await self.push_frame(frame, direction)
+
+    def _keep(self, stage: str, frame: Frame) -> None:
+        """The call's recording (tape.py)."""
+        rec = self.stats.tape
+        if stage == "audio_in":
+            track = self.stats.track()
+            if track is not None and getattr(track, "vc_tape", None) is not rec:
+                track.vc_tape = rec
+            rec.mic(frame.audio, frame.sample_rate)
+        elif stage in ("partials", "finals"):
+            rec.event("partial" if stage == "partials" else "final", text=frame.text)
+        elif stage == "requests":
+            rec.event("sent", text=_line_sent(frame))
+        elif stage == "text":
+            rec.event("reply.text", text=frame.text)
+        elif stage in ("replies", "bot_spoke"):
+            rec.event("reply.end" if stage == "replies" else "reply.sounds")
+
+
+def _line_sent(frame) -> str:
+    """The words of his a request carries (its newest line)."""
+    last = next((m for m in reversed(frame.context.get_messages()) if m.get("role") == "user"), None)
+    c = (last or {}).get("content") or ""
+    return c if isinstance(c, str) else " ".join(p.get("text", "") for p in c if isinstance(p, dict))
 
 
 def turn_settled(voice: bool, voice_off_at: float, now: float, settle: float) -> bool:
@@ -1600,6 +1648,7 @@ async def run_call(connection, call: dict):
     user_params = await EARS.take()
     pair = LLMContextAggregatorPair(context, user_params=user_params)
     stats = CallStats((call.get("elKey"), call.get("token")))
+    rec = stats.tape = tape.start(call["id"])
     quiet = Quiet()
     speech_cut = SpeechCut()
     after_stt = AfterStt(quiet, stats, call["id"])
@@ -1607,6 +1656,7 @@ async def run_call(connection, call: dict):
     cues = CueTrack(send_cue)
     clock = HoldClock()
     hold = quiet.hold = Hold(transport, clock, quiet, cues, call["id"])
+    stats.track = hold._track
     for strat in user_params.user_turn_strategies.start or []:
         if isinstance(strat, FreshWordsStartStrategy):
             strat.hold = hold
@@ -1688,6 +1738,8 @@ async def run_call(connection, call: dict):
         if not replaced:
             RUNS.pop(call["id"], None)
         jlog(ev="call.end", call=call["id"], replaced=replaced, stages=stats.summary())
+        if rec is not None:
+            rec.close()
         EARS.refill_soon()  # a second press right after this call finds its models loaded
         # The device is gone: the call ends on the box too (its turns go back to the conversation's own model) —
         # unless a reconnect took it over.
