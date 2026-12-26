@@ -24,7 +24,7 @@ export class McpRuntime {
   private handler: ReturnType<typeof createMcpHttpHandler> | null = null;
   private origin = "";
 
-  private start(): Promise<void> {
+  private start(port = 0): Promise<void> {
     return this.starting ??= new Promise((resolve, reject) => {
       const server = createServer((req, res) => { void (async () => {
         if (req.url === "/mcp") return this.handler!(req, res);
@@ -59,21 +59,27 @@ export class McpRuntime {
       this.server = server;
       server.requestTimeout = 15_000;
       server.headersTimeout = 10_000;
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", () => {
-        server.off("error", reject);
+      // The last server's port, when a session of it is taken over; any other when something else has it by now.
+      const failed = (e: Error) => { if (!port) return reject(e); port = 0; server.listen(0, "127.0.0.1"); };
+      server.on("error", failed);
+      server.once("listening", () => {
+        server.off("error", failed);
         const host = `127.0.0.1:${(server.address() as { port: number }).port}`;
         server.unref();
         this.origin = `http://${host}`;
         this.handler = createMcpHttpHandler({ version: "1", allowedHosts: new Set([host]), bind: async (req) => this.scopes.get(String(req.headers.authorization ?? ""))?.binding ?? null });
         resolve();
       });
+      server.listen(port, "127.0.0.1");
     });
   }
 
-  async bind(binding: Omit<HttpBinding, "scopeId">, services: ProcessServices): Promise<{ bootstrap: ProcessBootstrap; revoke: () => Promise<void>; refresh: () => Promise<boolean> }> {
-    await this.start();
-    const authorization = `Bearer ${randomBytes(32).toString("base64url")}`;
+  /** `was`: the address a session taken over from the last server has. It is kept when its port is still free, so what
+   *  already runs in that session (its workers hold on to the connection they started with) reaches this server by it. */
+  async bind(binding: Omit<HttpBinding, "scopeId">, services: ProcessServices, was?: ProcessBootstrap | null): Promise<{ bootstrap: ProcessBootstrap; revoke: () => Promise<void>; refresh: () => Promise<boolean> }> {
+    await this.start(Number(/^http:\/\/127\.0\.0\.1:(\d+)\/mcp$/.exec(was?.url ?? "")?.[1] ?? 0));
+    const kept = was?.url === `${this.origin}/mcp` && /^Bearer [\w-]{43}$/.test(was.authorization) && !this.scopes.has(was.authorization);
+    const authorization = kept ? was!.authorization : `Bearer ${randomBytes(32).toString("base64url")}`;
     const scopeId = randomUUID();
     this.scopes.set(authorization, { binding: { ...binding, scopeId }, services: { you: services.you, continuationWait: services.continuationWait } });
     return {

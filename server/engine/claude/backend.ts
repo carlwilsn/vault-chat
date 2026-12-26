@@ -48,7 +48,7 @@ import { EFFORTS, FALLBACK_MODELS, isEffort, modelName, pickerModels } from "./m
 import type { UserRequest } from "../piFeed";
 import { writeAtomic } from "../../atomic";
 import { appendEntries, newSessionFile } from "../../convlog/piSession";
-import { McpRuntime, type ProcessServices } from "../../mcp/runtime";
+import { McpRuntime, type ProcessBootstrap, type ProcessServices } from "../../mcp/runtime";
 import { CLAUDE_BUILTINS_OFF, askModels, ClaudeSession, type SessionSend } from "./session";
 import { authRefused, loginChangedAt, loginLost, SIGN_IN_AGAIN } from "./auth";
 import { ruleOnToolUse, onCallStep, externalPath as rulePath } from "./filePolicy";
@@ -1070,7 +1070,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
    * bearer it issues is handed to Claude Code only in the session's HTTP
    * headers, so it is never in argv, the environment or a file.
    */
-  private async bindTools(threadId: string, t: ThreadState, w?: { workers: true }): Promise<{ servers: Record<string, unknown>; allowed: string[]; revoke: () => Promise<void>; refresh: () => Promise<boolean> } | null> {
+  private async bindTools(threadId: string, t: ThreadState, w?: { workers: true } | null, was?: ProcessBootstrap | null): Promise<{ servers: Record<string, unknown>; allowed: string[]; revoke: () => Promise<void>; refresh: () => Promise<boolean> } | null> {
     if (!this.o.mcp || !this.h) return null;
     const catalog = async () => (await this.h!.toolCatalog("conversation", threadId)).filter((s) => !w || !NOT_FOR_WORKERS.has(s.name));
     const specs = await catalog();
@@ -1100,6 +1100,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
               : Promise.resolve({ ok: false, text: "Engine not ready." }),
       },
       services,
+      was,
     );
     // An http server is told to always load here; an in-process one carries it
     // on its own tools (createSdkMcpServer's alwaysLoad). Either way it must:
@@ -1172,7 +1173,8 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     }
     if (existing) this.live.delete(threadId);
     this.makeRoom();
-    const tools = await this.bindTools(threadId, t);
+    // (One handed over says where its tools are once it is attached, below.)
+    let tools = attach ? null : await this.bindTools(threadId, t);
     // Rewritten at each session start, so a near-cap reminder and the import are current.
     const memory = writeClaudeMd(this.o.paths.configDir, this.o.vault);
     const translator = new ClaudeTranslator();
@@ -1298,8 +1300,14 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     const live: Live = { id: threadId, session, translator, turnId: null, lastUsed: Date.now(), pending: new Map(), revoke: tools?.revoke ?? null, refreshTools: tools?.refresh ?? null, memory, envAt };
     this.live.set(threadId, live);
     if (session !== spare) session.start();
-    // Attached, the CLI still has the last server's tools (its MCP server is gone with it): this server's, in their place.
-    if (attach && tools) await session.setMcpServers(tools.servers as Record<string, unknown>);
+    // Attached, the CLI still has the last server's tools: this server's, at the same address. At another one Claude Code
+    // drops the old connection, and a worker already running keeps that one for good (12-25: "not connected" until it
+    // was resumed, after every update).
+    if (attach) {
+      tools = await this.bindTools(threadId, t, null, await session.mcpAddress(MCP_SERVER));
+      Object.assign(live, { revoke: tools?.revoke ?? null, refreshTools: tools?.refresh ?? null });
+      if (tools) await session.setMcpServers(tools.servers as Record<string, unknown>);
+    }
     // The next new chat in this folder gets a spare too.
     void this.warmSpare(t.cwd);
     // What the runtime calls its models, asked once per box: the picker shows

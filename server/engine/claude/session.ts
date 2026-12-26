@@ -541,6 +541,12 @@ export class ClaudeSession {
     await q.setMaxThinkingTokens?.(off ? 0 : null).catch(() => undefined);
   }
 
+  /** Where the running CLI reaches an http MCP server, and with what (it says so over its own pipe; null: it does not). */
+  async mcpAddress(name: string): Promise<{ url: string; authorization: string } | null> {
+    const c = (await this.q?.mcpServerStatus().catch(() => []))?.find((s) => s.name === name)?.config as { url?: string; headers?: Record<string, string> } | undefined;
+    return c?.url && c.headers?.Authorization ? { url: c.url, authorization: c.headers.Authorization } : null;
+  }
+
   /** Replace the MCP servers this session can reach, without restarting it. */
   async setMcpServers(servers: Record<string, unknown>): Promise<void> {
     const set = (this.q as unknown as { setMcpServers?: (s: Record<string, unknown>) => Promise<unknown> } | null)?.setMcpServers;

@@ -37,6 +37,13 @@ const alive = (pid: number) => {
 
 const MARK = `vc-kept-worker-${process.pid}`;
 const firstUser = (body: any): string => chatText({ messages: (body?.messages ?? []).filter((m: any) => m.role === "user").slice(0, 1) });
+/** What the tool answered (Claude Code may add a note of its own after it, so not only the last message is looked at). */
+const answered = (body: any, tool: string): string => {
+  const parts = (body?.messages ?? []).flatMap((m: any) => (Array.isArray(m.content) ? m.content : []));
+  const id = parts.filter((b: any) => b?.type === "tool_use" && b.name === tool).at(-1)?.id;
+  const c = parts.find((b: any) => b?.type === "tool_result" && b.tool_use_id === id)?.content;
+  return typeof c === "string" ? c : (c ?? []).map((x: any) => x?.text ?? "").join("\n");
+};
 const called = (body: any, tool: string): boolean =>
   (body?.messages ?? []).some((m: any) => m.role === "assistant" && Array.isArray(m.content) && m.content.some((b: any) => b?.type === "tool_use" && b.name === tool));
 
@@ -59,6 +66,7 @@ describe.skipIf(process.platform !== "linux")("a hand-over with a background wor
     api = await fakeAnthropic();
     let handedOver = false;
     let workerResult = "";
+    let workerLookup = "";
     let chatHeard = "";
     let lookupResult = "";
     api.respond = (body) => {
@@ -66,7 +74,12 @@ describe.skipIf(process.platform !== "linux")("a hand-over with a background wor
       const result = lastToolResult(body);
       if (mine.includes("WORKER-TASK")) {
         if (!called(body, "Bash")) return { toolCall: { name: "Bash", args: { command: `'${process.execPath}' -e 'setTimeout(() => {}, 600000)' ${MARK}`, description: "a long step", timeout: 600000 } } };
-        workerResult = result ?? chatText({ messages: body.messages.slice(-1) });
+        // vault-chat's tools in the worker, started before the hand-over and never resumed since.
+        if (!called(body, "mcp__vault_chat__Lookup")) {
+          workerResult = result ?? chatText({ messages: body.messages.slice(-1) });
+          return { toolCall: { name: "mcp__vault_chat__Lookup", args: { query: "anything" } } };
+        }
+        workerLookup = answered(body, "mcp__vault_chat__Lookup");
         return { text: handedOver ? "WORKER DONE after the hand-over." : "WORKER DONE early (never expected)." };
       }
       if (mine.includes("Start the slow worker") && !called(body, "Agent")) {
@@ -79,7 +92,7 @@ describe.skipIf(process.platform !== "linux")("a hand-over with a background wor
         return { toolCall: { name: "mcp__vault_chat__Lookup", args: { query: "anything" } } };
       }
       if (chatHeard && called(body, "mcp__vault_chat__Lookup") && !lookupResult) {
-        lookupResult = result ?? "(no result)";
+        lookupResult = answered(body, "mcp__vault_chat__Lookup") || "(no result)";
         return { text: "The worker reported." };
       }
       return { text: "Started it." };
@@ -152,9 +165,11 @@ describe.skipIf(process.platform !== "linux")("a hand-over with a background wor
       throw new Error(`${e.message}\nworker got: ${workerResult.slice(0, 800)}\n${b.logs().slice(-4000)}`);
     });
     expect(workerResult).not.toBe("");
+    // The running worker's own vault-chat tools answer from B too (12-25: every worker lost them at every update, for good).
+    expect(workerLookup).toMatch(/^Lookup needs a few words/);
     // Its vault-chat tools answer from B (the last server's MCP endpoint went with it).
     await waitFor(() => !!lookupResult, 60_000, 200);
-    expect(lookupResult).not.toMatch(/ECONNREFUSED|fetch failed|not connected|No such tool/i);
+    expect(lookupResult).toMatch(/^Lookup needs a few words/);
     await waitFor(async () => {
       const rows = (await (await fetch(B + "/api/v2/conversations")).json()).rows as any[];
       const row = rows.find((x) => x.id === sent.convId);
