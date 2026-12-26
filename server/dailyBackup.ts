@@ -13,6 +13,15 @@ export type BackupReport = { day: string; files: number; copied: number; linked:
 
 const day = (t: number) => new Date(t).toISOString().slice(0, 10);
 
+/** One file or folder that could not be copied: gone meanwhile is fine (the next day has it), any other failure is said and
+ * the rest goes on. A full or read-only disk ends this try: a day with holes is not kept in place of a good one. */
+function missed(e: unknown, r: BackupReport): void {
+  const code = (e as NodeJS.ErrnoException)?.code;
+  if (code === "ENOENT") return;
+  if (code === "ENOSPC" || code === "EDQUOT" || code === "EROFS") throw e;
+  r.error ??= (e as Error)?.message ?? String(e);
+}
+
 function copyTree(src: string, dst: string, prev: string | null, r: BackupReport): void {
   mkdirSync(dst, { recursive: true });
   for (const name of readdirSync(src)) {
@@ -20,13 +29,18 @@ function copyTree(src: string, dst: string, prev: string | null, r: BackupReport
     let st;
     try {
       st = statSync(s);
-    } catch {
+    } catch (e) {
+      missed(e, r);
       continue;
     }
     const d = join(dst, name);
     const p = prev ? join(prev, name) : null;
     if (st.isDirectory()) {
-      copyTree(s, d, p && existsSync(p) ? p : null, r);
+      try {
+        copyTree(s, d, p && existsSync(p) ? p : null, r);
+      } catch (e) {
+        missed(e, r);
+      }
       continue;
     }
     if (!st.isFile()) continue;
@@ -42,14 +56,15 @@ function copyTree(src: string, dst: string, prev: string | null, r: BackupReport
         r.copied++;
         r.bytesCopied += st.size;
       }
-    } catch {
-      /* a file that went away mid-copy: the next day has it */
+    } catch (e) {
+      rmSync(d, { force: true }); // never half a file
+      missed(e, r);
     }
   }
 }
 
-/** Make today's backup unless it exists; drop days past KEEP_DAYS. Never throws. */
-export function runDailyBackup(root: string, sources: BackupSource[], now = Date.now()): BackupReport {
+/** Make today's backup unless it exists; drop days past KEEP_DAYS. Never throws: `error` says what failed. */
+export function runDailyBackup(root: string, sources: BackupSource[] | (() => BackupSource[]), now = Date.now()): BackupReport {
   const today = day(now);
   const r: BackupReport = { day: today, files: 0, copied: 0, linked: 0, bytesCopied: 0, skipped: false };
   try {
@@ -59,7 +74,7 @@ export function runDailyBackup(root: string, sources: BackupSource[], now = Date
     const prev = days.length ? join(root, days[days.length - 1]!) : null;
     const tmp = join(root, `.${today}.partial`);
     rmSync(tmp, { recursive: true, force: true });
-    for (const s of sources) if (existsSync(s.dir)) copyTree(s.dir, join(tmp, s.label), prev && existsSync(join(prev, s.label)) ? join(prev, s.label) : null, r);
+    for (const s of typeof sources === "function" ? sources() : sources) if (existsSync(s.dir)) copyTree(s.dir, join(tmp, s.label), prev && existsSync(join(prev, s.label)) ? join(prev, s.label) : null, r);
     renameSync(tmp, join(root, today));
     for (const old of [...days, today].sort().slice(0, -KEEP_DAYS)) rmSync(join(root, old), { recursive: true, force: true });
   } catch (e) {
@@ -72,7 +87,7 @@ export function runDailyBackup(root: string, sources: BackupSource[], now = Date
 export function startDailyBackup(stateDir: string, sources: () => BackupSource[], log: (s: string) => void = console.log): () => void {
   const root = join(stateDir, "backups", "daily");
   const tick = () => {
-    const r = runDailyBackup(root, sources());
+    const r = runDailyBackup(root, sources);
     if (!r.skipped) log(`[backup] ${r.day}: ${r.files} files, ${r.copied} copied (${Math.round(r.bytesCopied / 1e6)} MB), ${r.linked} linked${r.error ? `; error: ${r.error}` : ""}`);
   };
   const first = setTimeout(tick, 5 * 60_000);
