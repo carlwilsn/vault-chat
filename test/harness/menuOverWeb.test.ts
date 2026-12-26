@@ -15,7 +15,9 @@ const PART = "a part of the tiles or the title bar, not something that opens";
 const INSIDE = "opens inside its own panel, tile or dialog, which no page is in";
 const WIDE = "hangs from the title bar over the page's top edge, wider than the gaps between the points measure() looks at";
 /** Hiding the whole page is all that can be done for a small box, and too much for a line that goes by itself in a few
- *  seconds with nothing to press: a page can cover it. (So is the toast, src/hostBackend.ts notify: no JSX, not seen here.) */
+ *  seconds with nothing to press: a page can cover it. (So are two boxes made without JSX, not seen here: the toast,
+ *  src/hostBackend.ts notify, and the recording badge, src/liveBridge.ts, which would keep the page hidden as long as
+ *  the recording runs.) */
 const PASSING = "its cards are marked (NoticeCard); the \"Updated\" line is not, it only passes by";
 /** By file and the box's data-el, or the component that draws it. */
 const UNMARKED: Record<string, string> = {

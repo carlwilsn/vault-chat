@@ -210,7 +210,11 @@ export function mountPlugin(
     const card = doc.createElement("div");
     card.setAttribute("data-el", "plugin-error");
     // An app plugin has no box of its own in the layout (a panel floats over the app): its card floats where it would.
-    if (light) card.setAttribute("style", "position:fixed;top:48px;right:12px;z-index:40;max-width:420px");
+    // (data-over-web: a web page it lies over makes way, src/webView.ts measure.)
+    if (light) {
+      card.setAttribute("style", "position:fixed;top:48px;right:12px;z-index:40;max-width:420px");
+      card.setAttribute("data-over-web", "");
+    }
     const title = doc.createElement("b");
     title.textContent = `${parts?.name ?? opts.path} stopped`;
     const pre = doc.createElement("pre");

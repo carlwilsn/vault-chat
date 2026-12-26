@@ -31,6 +31,7 @@ import { Notices } from "./UpdateBanner";
 import { publishReady } from "./coreReady";
 import { AskFallback } from "./InlineEditPrompt";
 import { AskPrompt } from "./plugins/ask/Prompt";
+import { hostTheme, mountPlugin } from "./mountHost";
 import { VoiceTextPanel } from "./plugins/voice/TextPanel";
 const ask = (y) => ({ request: { anchor: { left: 300, top: y - 20, bottom: y }, selection: "", before: "", after: "" }, onAccept() {}, onCancel() {} });
 const roots = [];
@@ -49,6 +50,12 @@ window.T = {
     "the Ready card": () => (publishReady({ shown: true, version: "1", commit: null, what: ["A change"], phase: "ready" }), draw(createElement(Notices))),
     "the Ctrl+K box": (y) => draw(createElement(AskPrompt, ask(y))),
     "the Ctrl+K box's fallback": (y) => draw(createElement(AskFallback, { info: { error: "x", retry() {} }, props: ask(y) })),
+    "the card of a part that stopped": () => {
+      const at = document.body.appendChild(document.createElement("div"));
+      const part = mountPlugin(at, { name: "Part", module: { mount() { throw "it broke"; } } }, { path: "app/part", theme: () => hostTheme() });
+      roots.push([part, at]);
+      return part.ready;
+    },
     "the voice text panel": async (y) => {
       useStore.setState({ voiceMode: true, voiceTextPanelOpen: true });
       draw(createElement(VoiceTextPanel));
@@ -181,14 +188,14 @@ test("a public page's view is hidden while a menu lies over it, however small, a
   assert.equal(await ev("shell.opened"), 1, "the page was never loaded again");
 });
 
-for (const [name, el] of [["the Ready card", '[data-offer="app/titlebar.acceptReady"]'], ["the Ctrl+K box", "textarea"], ["the Ctrl+K box's fallback", '[data-el="ask-fallback"]'], ["the voice text panel", '[title="Drag to reposition"]']] as const)
+for (const [name, el] of [["the Ready card", '[data-offer="app/titlebar.acceptReady"]'], ["the Ctrl+K box", "textarea"], ["the Ctrl+K box's fallback", '[data-el="ask-fallback"]'], ["the voice text panel", '[title="Drag to reposition"]'], ["the card of a part that stopped", '[data-el="plugin-reload"]']] as const)
   test(`a public page's view is hidden while ${name} lies over it, wherever that is, and back after`, async () => {
     await ev(`T.tiles(${JSON.stringify([PUBLIC])})`);
     await until("the page's view, on screen", `shell.place?.visible===true`);
-    // Heights less than a box apart, over more than one gap between the points measure() looks at. (The card is always at
-    // the bottom: the window's height moves those points under it.)
+    // Heights less than a box apart, over more than one gap between the points measure() looks at. (Two are always in
+    // one place: the window's height moves those points under them.)
     for (const y of [200, 235, 270, 305, 340]) {
-      await page.call("Emulation.setDeviceMetricsOverride", { width: 1000, height: name === "the Ready card" ? 300 + y : 600, deviceScaleFactor: 1, mobile: false });
+      await page.call("Emulation.setDeviceMetricsOverride", { width: 1000, height: name === "the Ready card" ? 300 + y : name === "the card of a part that stopped" ? 600 + y : 600, deviceScaleFactor: 1, mobile: false });
       await ev(`T.box[${JSON.stringify(name)}](${y})`);
       await until(`the view hidden under ${name} at ${y}`, `document.querySelector(${JSON.stringify(el)})&&shell.place.visible===false`);
       await ev("T.noMenu()");
