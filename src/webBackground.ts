@@ -23,7 +23,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useStore } from "./store";
 import { holdView, inOrder, letGo, native, newId, ready, viewGone, viewMade } from "./webView";
-import { answerOf, driveScript, seenOf, type DriveOp } from "./webDrive";
+import { answerOf, seenOf, type DriveOp } from "./webDrive";
+import { shellReach, viewDrive } from "./webFrames";
 import { BACKGROUND_KEY, publicWebUrl, WEB_EMBED_EVENT, type WebEmbedEvent } from "./inlineWeb";
 import { isWebAddress, openWebInPane, paneAt, webPaneHandle, type WebPaneHandle } from "./webPane";
 import type { BackgroundPage, PaneSide } from "./layoutTypes";
@@ -102,12 +103,15 @@ function save(next: BackgroundPage[]): void {
   }
   if (next.length) start();
 }
+/** The steps in each page (src/webFrames.ts), kept from one action to the next. */
+const drives = new Map<string, ReturnType<typeof viewDrive>>();
 const update = (id: string, f: (p: BackgroundPage) => BackgroundPage) => {
   const cur = list();
   const next = cur.map((p) => (p.id === id ? f(p) : p));
   if (JSON.stringify(next) !== JSON.stringify(cur)) save(next);
 };
 const drop = (id: string) => {
+  drives.delete(id);
   if (list().some((p) => p.id === id)) save(list().filter((p) => p.id !== id));
 };
 
@@ -348,11 +352,8 @@ export async function restoreBackground(): Promise<void> {
 export function backgroundHandle(id: string): (WebPaneHandle & { url: string }) | string {
   const p = list().find((x) => x.id === id);
   if (!p) return `no page "${id}" in the background (${list().length ? list().map((x) => x.id).join(", ") : "none"})`;
-  const drive = async (op: DriveOp & { hold?: string }) => {
-    const a = await evalIn(id, driveScript(op));
-    if (!a) throw new Error("the page did not answer (it may be between pages: read it again)");
-    return a;
-  };
+  if (!drives.has(id)) drives.set(id, viewDrive(shellReach(id, (js) => evalIn(id, js))));
+  const drive = (op: DriveOp & { hold?: string }) => drives.get(id)!(op);
   const read = async (settled?: boolean) => {
     if (settled) {
       await wait(350);

@@ -364,7 +364,8 @@ async function runStep(h: WebPaneHandle, s: WebStep, hold: string, until: number
       await glide(spot);
       return String((await send({ op: "type", ...spot, value: s.value, ...(s.enter ? { enter: true } : {}) })).did ?? "typed");
     case "write": {
-      if (placed) {
+      // (Text selected in that very field, by the step before, is typed over: a click there would drop the selection.)
+      if (placed && !(spot.x === undefined && (await h.drive!({ op: "selected", ...spot, hold }).catch(() => null))?.selected)) {
         await glide(spot);
         await press(1);
         if (spot.x === undefined) await send({ op: "caretEnd" });

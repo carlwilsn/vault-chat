@@ -10,6 +10,7 @@
 //     Win32 calls. After each, the page must fill the window, not overflow it, and throw nothing.
 //     Then a web page in its own view (src-tauri/src/web_embed.rs): one that lays itself out by script must read its
 //     view's true size and hear of every change of it (made, moved while it loads, resized, hidden, zoomed, reloaded).
+//     And the frames inside a page, another site's (windows-frames.mjs).
 //
 //   node preview/tools/windows-app.mjs --exe src-tauri/target/debug/vault-chat.exe --out <dir>
 // Writes <out>/summary.md (a table, also the job summary) and <out>/results.json; exits 1 when anything failed.
@@ -19,6 +20,7 @@ import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { webFrameChecks } from "./windows-frames.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const argv = process.argv.slice(2);
@@ -332,6 +334,7 @@ async function windowChecks() {
       row("window", name, problems.length === 0, problems.length ? problems.join("; ") : `window ${r.w}x${r.h}${r.maximized ? " maximized" : ""}, page ${m.iw}x${m.ih} @${m.dpr}x`);
     }
     await webViewChecks(page, hwnd).catch((e) => row("web page", "checks", false, String(e?.message ?? e).split("\n")[0]));
+    await webFrameChecks(page, row, ROOT).catch((e) => row("frames", "checks", false, String(e?.message ?? e).split("\n")[0]));
   } catch (e) {
     row("window", "checks", false, String(e?.message ?? e).split("\n")[0]);
   } finally {

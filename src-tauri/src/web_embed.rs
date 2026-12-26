@@ -19,14 +19,19 @@
 //! origin, and nowhere else private.
 //! The app can take a picture of a view (`web_embed_picture`), as it can run its script in one: the picture goes to the
 //! app's window and nowhere else, and the page is not told.
+//! The frames inside a page (a sign-in, a share dialog: pages of other sites) are reached the same way, from the app
+//! into each frame (`web_embed_frames`, `web_embed_devtools`): the browser's own debugging protocol, cut down to running
+//! the app's script in a frame and finding which frame an element holds. No frame is given a way to the page around it,
+//! to another frame or to the app, and nothing of the protocol that reads cookies, storage or the network is let through.
 //! The page's bytes come straight from the site: nothing is proxied through the box, no credentials are added.
 //!
 //! Every wry call happens on the main thread (wry views are not Send), in `EMBEDS`.
 use serde::Serialize;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, Url};
 use wry::dpi::{LogicalPosition, LogicalSize};
@@ -42,6 +47,15 @@ struct Embed {
     view: WebView,
     /// The one non-public origin this view may go to (a dev server through the box), or None.
     origin: Option<String>,
+    frames: Frames,
+}
+
+/// The frames of a view that run in a process of their own: frame id → its debugging session, kept by the browser's
+/// events once `web_embed_frames` has asked for them.
+#[derive(Clone, Default)]
+struct Frames {
+    sessions: Rc<RefCell<HashMap<String, String>>>,
+    heard: Rc<Cell<bool>>,
 }
 
 thread_local! {
@@ -446,7 +460,7 @@ async fn open_embed(
                 .build_as_child(&window)
                 .map_err(|e| e.to_string())
         })?;
-        EMBEDS.with(|m| m.borrow_mut().insert(id, Embed { window: label, view, origin }));
+        EMBEDS.with(|m| m.borrow_mut().insert(id, Embed { window: label, view, origin, frames: Frames::default() }));
         Ok(())
     })
     .await
@@ -677,6 +691,144 @@ fn capture(_view: &WebView, _done: impl FnOnce(Result<Vec<u8>, String>) + 'stati
     Err("a picture of a page's own view needs the Windows app".into())
 }
 
+/// What the app may ask of the debugging protocol: run its script in a frame, and find the frame an element holds.
+const DEVTOOLS: [&str; 4] = ["Runtime.evaluate", "Runtime.callFunctionOn", "DOM.describeNode", "DOM.resolveNode"];
+/// Every frame below this one that has a process of its own gets a session (its own frames: asked again on that session).
+const ATTACH: &str = r#"{"autoAttach":true,"waitForDebuggerOnStart":false,"flatten":true,"filter":[{"type":"iframe"}]}"#;
+
+/// The page `id`'s frames that run in a process of their own (another site's): frame id → session, for
+/// `web_embed_devtools`. A frame that shares its page's process is not here: it is reached on that page's session.
+/// Windows only.
+#[tauri::command]
+pub async fn web_embed_frames(app: AppHandle, id: String) -> Result<HashMap<String, String>, String> {
+    check_id(&id)?;
+    let of = id.clone();
+    on_main(&app, move || with_embed(&of, |e| hear_frames(&e.view, &e.frames))).await?;
+    devtools(&app, id.clone(), None, "Target.setAutoAttach", ATTACH.into()).await?;
+    on_main(&app, move || with_embed(&id, |e| Ok(e.frames.sessions.borrow().clone()))).await
+}
+
+/// One call of the debugging protocol (DEVTOOLS only) in the page `id`, or in a frame of it (`session`, from
+/// `web_embed_frames`); params and answer are JSON text. Windows only.
+#[tauri::command]
+pub async fn web_embed_devtools(app: AppHandle, id: String, session: Option<String>, method: String, params: String) -> Result<String, String> {
+    check_id(&id)?;
+    if !DEVTOOLS.contains(&method.as_str()) {
+        return Err(format!("{method} is not let through"));
+    }
+    if params.len() > 400_000 {
+        return Err("script too long".into());
+    }
+    devtools(&app, id, session, &method, params).await
+}
+
+async fn devtools(app: &AppHandle, id: String, session: Option<String>, method: &str, params: String) -> Result<String, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
+    let method = method.to_string();
+    on_main(app, move || with_embed(&id, |e| call_devtools(&e.view, session.as_deref(), &method, &params, move |r| drop(tx.send(r))))).await?;
+    match tokio::time::timeout(std::time::Duration::from_secs(10), rx).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(_)) => Err("the page did not answer".into()),
+        Err(_) => Err("the page did not answer within 10 s".into()),
+    }
+}
+
+/// Asks the view (on the main thread; `done` is called there, later, at most once).
+#[cfg(target_os = "windows")]
+fn call_devtools(view: &WebView, session: Option<&str>, method: &str, params: &str, done: impl FnOnce(Result<String, String>) + 'static) -> Result<(), String> {
+    use wry::WebViewExtWindows;
+    call_session(&view.webview(), session, method, params, done).map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn call_session(
+    page: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2,
+    session: Option<&str>,
+    method: &str,
+    params: &str,
+    done: impl FnOnce(Result<String, String>) + 'static,
+) -> windows::core::Result<()> {
+    use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, Microsoft::Web::WebView2::Win32::ICoreWebView2_11};
+    use windows::core::{Interface, HSTRING};
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |r, json| {
+        // (A refused call says why in the JSON.)
+        done(r.map(|()| json.clone()).map_err(|e| if json.is_empty() { e.to_string() } else { json }));
+        Ok(())
+    }));
+    // SAFETY: COM calls on the thread the view was made on; the strings outlive the call.
+    unsafe {
+        match session {
+            None => page.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(params), &handler),
+            Some(s) => page.cast::<ICoreWebView2_11>()?.CallDevToolsProtocolMethodForSession(&HSTRING::from(s), &HSTRING::from(method), &HSTRING::from(params), &handler),
+        }
+    }
+}
+
+/// Keeps `frames` as the browser says frames come and go (once per view).
+#[cfg(target_os = "windows")]
+fn hear_frames(view: &WebView, frames: &Frames) -> Result<(), String> {
+    use webview2_com::{take_pwstr, DevToolsProtocolEventReceivedEventHandler};
+    use windows::core::{HSTRING, PWSTR};
+    use wry::WebViewExtWindows;
+    if frames.heard.get() {
+        return Ok(());
+    }
+    let page = view.webview();
+    for event in ["Target.attachedToTarget", "Target.detachedFromTarget"] {
+        let sessions = frames.sessions.clone();
+        let handler = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |page, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut json = PWSTR::null();
+            // SAFETY: the browser gives a string of its own, which take_pwstr frees.
+            let text = unsafe {
+                args.ParameterObjectAsJson(&mut json)?;
+                take_pwstr(json)
+            };
+            let new = frame_event(&mut sessions.borrow_mut(), &text);
+            if let (Some(session), Some(page)) = (new, page) {
+                call_session(&page, Some(&session), "Target.setAutoAttach", ATTACH, |_| ())?;
+            }
+            Ok(())
+        }));
+        let mut token = 0i64;
+        // SAFETY: COM calls on the thread the view was made on; the view keeps the handler.
+        unsafe {
+            let from = page.GetDevToolsProtocolEventReceiver(&HSTRING::from(event)).map_err(|e| e.to_string())?;
+            from.add_DevToolsProtocolEventReceived(&handler, &mut token).map_err(|e| e.to_string())?;
+        }
+    }
+    frames.heard.set(true);
+    Ok(())
+}
+
+/// A frame that got a session (its session comes back) or lost it, from the event's own JSON.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn frame_event(sessions: &mut HashMap<String, String>, json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let session = v["sessionId"].as_str()?;
+    let Some(info) = v.get("targetInfo") else {
+        // (By its session: a frame that moved to another process has its new one already.)
+        sessions.retain(|_, s| s != session);
+        return None;
+    };
+    if info["type"] != "iframe" {
+        return None;
+    }
+    sessions.insert(info["targetId"].as_str()?.to_string(), session.to_string());
+    Some(session.to_string())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn call_devtools(_view: &WebView, _session: Option<&str>, _method: &str, _params: &str, _done: impl FnOnce(Result<String, String>) + 'static) -> Result<(), String> {
+    Err("only the Windows app reaches the frames inside a page".into())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn hear_frames(_view: &WebView, frames: &Frames) -> Result<(), String> {
+    frames.heard.set(false);
+    Err("only the Windows app reaches the frames inside a page".into())
+}
+
 /// Closes one page (`id`), or with no id every page in the calling window (the chat starting over: a reload must
 /// never leave a native view stranded on screen).
 #[tauri::command]
@@ -785,6 +937,24 @@ mod tests {
         assert_eq!(unique_path(dir, "a.pdf", t), dir.join("a (2).pdf"));
         assert_eq!(unique_path(dir, "README", t), dir.join("README (1)"));
         assert_eq!(source_host("https://drive.google.com/x?token=abc").as_deref(), Some("drive.google.com"));
+    }
+
+    #[test]
+    fn frames_come_and_go() {
+        let mut m = HashMap::new();
+        let on = |id: &str, s: &str, t: &str| format!(r#"{{"sessionId":"{s}","targetInfo":{{"targetId":"{id}","type":"{t}","url":"https://x.com/"}},"waitingForDebugger":false}}"#);
+        assert_eq!(frame_event(&mut m, &on("F1", "S1", "iframe")).as_deref(), Some("S1"));
+        assert_eq!(frame_event(&mut m, &on("W1", "S2", "worker")), None);
+        // It moved to another process: the old session's end does not take the new one.
+        assert_eq!(frame_event(&mut m, &on("F1", "S3", "iframe")).as_deref(), Some("S3"));
+        assert_eq!(frame_event(&mut m, r#"{"sessionId":"S1","targetId":"F1"}"#), None);
+        assert_eq!(m.get("F1").map(String::as_str), Some("S3"));
+        assert_eq!(frame_event(&mut m, r#"{"sessionId":"S3"}"#), None);
+        assert!(m.is_empty());
+        assert_eq!(frame_event(&mut m, "not json"), None);
+        for no in ["Network.getAllCookies", "Storage.getCookies", "Page.navigate", "Input.dispatchKeyEvent", "Target.setAutoAttach"] {
+            assert!(!DEVTOOLS.contains(&no));
+        }
     }
 
     #[test]

@@ -379,9 +379,17 @@
   "sig": "web_embed_close(id:Option<String>)->Result<(),String>",
   "v": "a7863220"
  },
+ "web_embed_devtools": {
+  "sig": "web_embed_devtools(id:String,session:Option<String>,method:String,params:String)->Result<String,String>",
+  "v": "961f8ef7"
+ },
  "web_embed_eval": {
   "sig": "web_embed_eval(id:String,js:String)->Result<String,String>",
   "v": "9445d346"
+ },
+ "web_embed_frames": {
+  "sig": "web_embed_frames(id:String)->Result<HashMap<String,String>,String>",
+  "v": "68c3294f"
  },
  "web_embed_go": {
   "sig": "web_embed_go(id:String,action:String,url:Option<String>)->Result<(),String>",

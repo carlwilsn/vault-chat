@@ -131,6 +131,13 @@ export const webEmbedCommands: Record<string, (a: Record<string, any>) => unknow
   web_embed_picture: () => {
     throw "no picture of a view in the preview";
   },
+  // Nor has its way into the frames of a page: they are named with why, as with an older app (src/webFrames.ts).
+  web_embed_frames: () => {
+    throw "no way into a frame in the preview";
+  },
+  web_embed_devtools: () => {
+    throw "no way into a frame in the preview";
+  },
   web_embed_url: ({ id }) => {
     const v = views.get(id);
     if (!v) throw "no such inline page";

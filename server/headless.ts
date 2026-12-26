@@ -516,7 +516,7 @@ export async function headless(html: string, o: HeadlessOpts): Promise<HeadlessR
  * `on` speak to that page over the DevTools protocol; `close` ends the browser and removes its profile. Muted,
  * headless, the same flags as every check here.
  */
-export async function openPage(w: number, h: number, timeoutMs = 30_000): Promise<{ call: (method: string, params?: object, deadlineMs?: number) => Promise<any>; on: (ev: string, fn: (p: any) => void) => void; close: () => Promise<void> }> {
+export async function openPage(w: number, h: number, timeoutMs = 30_000): Promise<{ call: (method: string, params?: object, deadlineMs?: number, sessionId?: string) => Promise<any>; on: (ev: string, fn: (p: any) => void, sessionId?: string) => void; close: () => Promise<void> }> {
   const bin = findBrowser();
   if (!bin) throw new Error("no headless browser on this machine (install Chromium, or set VC_HEADLESS_BROWSER)");
   const dir = mkdtempSync(join(tmpdir(), "vc-page-"));
@@ -538,8 +538,8 @@ export async function openPage(w: number, h: number, timeoutMs = 30_000): Promis
   }
   const c = cdp;
   return {
-    call: (m, p, ms = 45_000) => c.call(m, p ?? {}, undefined, Date.now() + ms),
-    on: (ev, fn) => c.on(ev, fn),
+    call: (m, p, ms = 45_000, sessionId) => c.call(m, p ?? {}, sessionId, Date.now() + ms),
+    on: (ev, fn, sessionId) => c.on(ev, fn, sessionId),
     close: async () => {
       await c.call("Browser.close", {}, undefined, Date.now() + 1000).catch(() => {});
       c.close();

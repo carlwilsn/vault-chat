@@ -15,8 +15,9 @@
 // frame such a page writes itself) runs the same script, and ROUTE_JS passes a step on to it, at any depth: its refs read
 // "e5.e12", its points are translated, and keys go to the frame the agent last clicked in. A frame answers its own parent
 // window only, and nothing is passed up but answers.
-// Not reached: the clipboard, a native select's open list, browser shortcuts, :focus styling, a frame with no bridge
-// (another site's), and any frame of a public page (web_embed_eval's answer can't wait for one).
+// A public page's frames, other sites' too, are reached from outside, by the app (src/webFrames.ts): they have no bridge.
+// Not reached: the clipboard, a native select's open list, browser shortcuts, :focus styling, and another site's frame
+// inside a page of ours (it has no bridge).
 //
 // Between the agent's decisions (a game, anything that does not wait) a routine acts: a short program of the agent's that
 // runs in the frame, once a drawn frame, and presses keys, looks and reads (routine below). Only in a frame, which is
@@ -34,7 +35,7 @@ import { inputRecorderJs, SECRET_FIELD_JS } from "./pageInput";
 
 /** What the pane's view can be asked: one step of the drive script. */
 export type DriveOp =
-  | { op: "read" }
+  | { op: "read"; /** its frames named, not looked into (src/webFrames.ts) */ shallow?: boolean }
   /** button 2: the right button (a menu of the page's own). press: only the pointer's way there and that press of count
    *  (1, 2); its up comes as the next step, so what the page does at a press (a render) is done before the release, as
    *  with a hand: two events made in one script run leave it no moment for that. (A script from before it knew press
@@ -61,6 +62,10 @@ export type DriveOp =
   /** ROUTE_JS's own questions: the frames shown, and the frame at a spot with the point in it. */
   | { op: "frames" }
   | ({ op: "frame" } & Spot)
+  /** Where a frame is (ref), or the frame the page's keys go to (none: no answer in it). */
+  | { op: "frameBox"; ref?: string }
+  /** Is this spot's field the one with the caret, some of its text selected. */
+  | ({ op: "selected" } & Spot)
   /** Nothing, but the run goes on (a wait): Carl's input is heard, the sign stays. release: the run is over. */
   | { op: "keep" }
   | { op: "release" }
@@ -92,7 +97,7 @@ export const APP_ELEMENTS_MAX = 250;
 const PAGE_JS = String.raw`
 var TEXT_MAX = __TEXT_MAX__, ELEMENTS_MAX = __ELEMENTS_MAX__;
 var w = window, d = document;
-var st = w.__vcDrive || (w.__vcDrive = { n: 0, byRef: new Map(), refOf: new WeakMap(), pick: null, stop: null });
+var st = w.__vcDrive || (w.__vcDrive = { n: 0, page: Math.random(), byRef: new Map(), refOf: new WeakMap(), pick: null, stop: null });
 // vault-chat's own window: what the agent may not touch there (the reason, thrown), checked on the element itself.
 function may(el) { var why = st.app && st.app.refuse(el, !!st.btn); if (why) throw new Error(why); }
 function sq(s, n) { s = String(s == null ? "" : s).replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
@@ -219,6 +224,8 @@ function click(o) {
 function type(o) {
   var el = find(o), v = String(o.value == null ? "" : o.value);
   may(el);
+  if (el.tagName === "IFRAME") throw new Error("that is a frame with a page of its own: say which field in it");
+  st.clicked = 1;
   el.scrollIntoView({ block: "center", inline: "nearest" });
   el.focus();
   var tag = el.tagName.toLowerCase(), away = virtual();
@@ -229,7 +236,7 @@ function type(o) {
   } else if (el.editContext) {
     key("Control+a"); insert(el, v);
   } else if (el.isContentEditable) {
-    if (st.app) getSelection().selectAllChildren(el); else exec("selectAll"); exec("insertText", false, v);
+    if (st.app || away) getSelection().selectAllChildren(el); else exec("selectAll"); exec("insertText", false, v);
   } else {
     if (el.select) el.select();
     if (away || !exec("insertText", false, v) || el.value !== v) {
@@ -267,7 +274,7 @@ function describe(el) {
   var c = el.cloneNode(true), F = "input,textarea,select,[contenteditable]", list = function (x) { return [x].concat(Array.prototype.slice.call(x.querySelectorAll(F))); }, copies = list(c);
   list(el).forEach(function (x, i) { if ((i || x.matches(F)) && secret(x)) { copies[i].removeAttribute("value"); copies[i].textContent = ""; } });
   var text = secret(el) ? "" : sq(el.innerText || el.textContent || (el.value != null ? el.value : ""), 300);
-  return { url: location.href, ref: ref(el), tag: el.tagName.toLowerCase(), label: label(el) || el.tagName.toLowerCase(), text: text, html: sq(c.outerHTML, 400) };
+  return { url: location.href, ref: (o.pre || "") + ref(el), tag: el.tagName.toLowerCase(), label: label(el) || el.tagName.toLowerCase(), text: text, html: sq(c.outerHTML, 400) };
 }
 // Real focus belongs to Carl: in a frame that does not have it (he is in the chat, or another tile), el.focus() would
 // take his keys. There the page is told an element has focus (activeElement, hasFocus, the focus events) and nothing
@@ -431,7 +438,7 @@ function down(at, count) {
   may(el);
   if (el.tagName === "IFRAME") throw new Error("that is a frame with a page of its own, which can't be reached from here");
   if (el.closest && el.closest(":disabled")) throw new Error(said(el.closest(":disabled")) + " can't be clicked: it is disabled");
-  st.btn = { hit: el, path: chain(el) };
+  st.btn = { hit: el, path: chain(el) }; st.clicked = 1;
   pulse();
   var go = fire(el, "pointerdown", at);
   // A prevented pointerdown takes the mouse events with it, as in a browser.
@@ -766,7 +773,7 @@ function write(c) {
 }
 
 // For ROUTE_JS. The point in the frame's own pixels (a frame drawn smaller has more of them than it takes up here).
-function frames() { return { frames: Array.prototype.slice.call(d.querySelectorAll("iframe")).filter(function (f) { var r = f.getBoundingClientRect(); return shown(f) && (!st.app || onTop(f, r)) && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; }).slice(0, 12).map(function (f) { return { ref: ref(f), title: sq(f.title, 80) }; }) }; }
+function frames() { return { frames: Array.prototype.slice.call(d.querySelectorAll("iframe")).filter(function (f) { var r = f.getBoundingClientRect(); return shown(f) && r.width >= 8 && r.height >= 8 && (!st.app || onTop(f, r)) && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; }).slice(0, 12).map(function (f) { return { ref: ref(f), title: sq(f.title, 80) }; }) }; }
 function frameAt(o) {
   var f = o.ref ? find(o) : null, r;
   if (f && f.tagName !== "IFRAME") return {};
@@ -774,6 +781,21 @@ function frameAt(o) {
   else { f = topAt(o.x, o.y); if (!f || f.tagName !== "IFRAME") return {}; r = f.getBoundingClientRect(); }
   if (f.parentElement) may(f.parentElement);
   return { frame: ref(f), x: (o.x - r.left) * (f.offsetWidth / r.width) - f.clientLeft, y: (o.y - r.top) * (f.offsetHeight / r.height) - f.clientTop };
+}
+// With no ref: the frame the page's keys go to now. (A page that does not have the focus says only what had it last: that
+// counts until the agent has clicked in the page itself.)
+function frameBox(o) {
+  var f = o.ref ? st.byRef.get(String(o.ref)) : virtual() ? st.vf || (st.app || st.clicked ? null : d.activeElement) : active();
+  if (!f || !f.isConnected || f.tagName !== "IFRAME") { if (o.ref) throw new Error("no frame " + o.ref + " on the page now (read it again)"); return { page: st.page }; }
+  var r = f.getBoundingClientRect();
+  return { page: st.page, frame: ref(f), title: sq(f.title, 80), shown: shown(f), box: { left: r.left, top: r.top, kx: f.offsetWidth / r.width || 1, ky: f.offsetHeight / r.height || 1, cl: f.clientLeft, ct: f.clientTop, w: f.clientWidth, h: f.clientHeight } };
+}
+function selected(o) {
+  var el = find(o), a = active(), s;
+  if (a !== el) return { selected: false };
+  if (text(el)) return { selected: el.selectionStart !== el.selectionEnd };
+  s = getSelection();
+  return { selected: el.isContentEditable && !s.isCollapsed && el.contains(s.anchorNode) && el.contains(s.focusNode) };
 }
 
 // The agent's cursor, so Carl watches it act: a purple arrow that glides to where it acts, with a small
@@ -872,6 +894,8 @@ try {
   else if (o.op === "stop") { if (!st.run) throw new Error("no routine runs here"); endRoutine("the agent stopped it"); out = { did: "stopped the routine" }; }
   else if (o.op === "frames") out = frames();
   else if (o.op === "frame") out = frameAt(o);
+  else if (o.op === "frameBox") out = frameBox(o);
+  else if (o.op === "selected") out = selected(o);
   else if (o.op === "over" || o.op === "drag") { var m = spot(o); over(m, o.op === "drag"); out = { did: said(m.el || m.hit) }; }
   else if (o.op === "caretEnd") { caretEnd(); out = { did: "caret at the end" }; }
   else if (o.op === "has") out = { has: sq(d.body ? d.body.innerText : "", 1e6).toLowerCase().indexOf(sq(o.text, 500).toLowerCase()) >= 0 };
@@ -963,7 +987,7 @@ const ROUTE_JS = String.raw`function R(D, up) {
     if (kid && !kid.isConnected) kid = null;
     if (grip && !grip.isConnected) grip = null;
     if (dot > 0) return go(at(o.ref.slice(0, dot)), o, { ref: o.ref.slice(dot + 1) });
-    if (o.ref && /^(routine|scroll|keys|key)$/.test(o.op)) { var s = st(), fe = s.byRef && s.byRef.get(o.ref); if (fe && fe.tagName === "IFRAME") return go(fe, o, { ref: undefined }); }
+    if (o.ref && /^(routine|scroll|keys|key)$/.test(o.op)) { var s = st(), fe = s.byRef && s.byRef.get(o.ref); if (fe && fe.tagName === "IFRAME") return go(fe, o, { ref: undefined, self: o.op === "scroll" }); }
     // A press that began on this page (st.btn) stays its own until the button is up, over a frame too, as a real mouse's.
     if (st().btn && /^(over|drag|up|where)$/.test(o.op) && typeof o.x === "number") return own(o);
     // One that began in a frame stays that frame's, wherever the pointer goes.
@@ -978,7 +1002,9 @@ const ROUTE_JS = String.raw`function R(D, up) {
       if (a.frame) return go(at(a.frame), o, { ref: undefined, x: a.x, y: a.y });
     }
     if (kid && /^(key|keys|write|caretEnd|routine|tell|stop)$/.test(o.op)) return go(kid, o, {});
-    if (kid && o.op === "scroll" && !o.ref) return go(kid, o, {});
+    if (kid && o.op === "scroll" && !o.ref && !o.self) return go(kid, o, {});
+    // No click of the agent's says where the keys go: where the page's focus is, a frame too, or they are lost there.
+    if (/^(key|keys|write|caretEnd)$/.test(o.op)) { a = await own({ op: "frameBox" }); if (a.frame) return go(at(a.frame), o, {}); }
     if (o.op === "release") {
       a = await own(o);
       for (i = 0; i < used.length; i++) { b = used[i].isConnected ? await send(used[i], o) : null; if (b && b.still) a.still = true; else (function (f) { clearTimeout(f.__vcT); f.__vcT = setTimeout(function () { mark(f, false); }, 1000); })(used[i]); }
@@ -1002,7 +1028,7 @@ const ROUTE_JS = String.raw`function R(D, up) {
       return a;
     }
     if (o.op === "has" && !a.has) { fs = await shownFrames(); for (i = 0; i < fs.length; i++) { b = await send(fs[i].f, o); if (b && b.has) return b; } return a; }
-    if (o.text !== undefined && a.error && /^nothing on the page reads/.test(a.error) && /^(click|type|over|down|up|point|where|describe)$/.test(o.op)) {
+    if (o.text !== undefined && a.error && /^nothing on the page reads/.test(a.error) && /^(click|type|over|down|up|point|where|describe|selected)$/.test(o.op)) {
       fs = await shownFrames();
       for (i = 0; i < fs.length; i++) { b = await go(fs[i].f, Object.assign({}, o, { op: o.op }), {}); if (!b.error || !/^(nothing on the page reads|the page in that frame does not answer)/.test(b.error)) return b; }
       return a;
@@ -1062,10 +1088,27 @@ export function answerText(raw: unknown): string | null {
 
 const str = (x: unknown, n: number) => String(x ?? "").slice(0, n);
 
+/** At most `max` lines: a long page leaves its frames up to half of them (a dialog in a frame comes after all the rest). */
+function kept(lines: string[], max: number): string[] {
+  if (lines.length <= max) return lines;
+  const inFrame = (l: string) => /^e\d+(\.e\d+)+ |^e\d+ frame\b/.test(l);
+  const framed = lines.filter(inFrame);
+  const own = lines.filter((l) => !inFrame(l)).slice(0, max - Math.min(framed.length, Math.floor(max / 2)));
+  return [...own, ...framed.slice(0, max - own.length)];
+}
+/** The text at most TEXT_MAX long, its frames' part ("[in e5 frame ...]") up to half of it. */
+function textOf(t: string): string {
+  if (t.length <= TEXT_MAX) return t;
+  const i = t.search(/\n\[in e\d+ frame/);
+  if (i < 0) return t.slice(0, TEXT_MAX);
+  const own = t.slice(0, Math.min(i, TEXT_MAX - Math.min(t.length - i, TEXT_MAX / 2)));
+  return own + t.slice(i, i + TEXT_MAX - own.length);
+}
+
 /** A read as the workspace noun shows it (panes[].page), bounded again: the page is not trusted to keep the caps. */
 export function seenOf(a: Record<string, unknown>, max = ELEMENTS_MAX): WebPageSeen {
-  const text = str(a.text, TEXT_MAX);
-  const elements = Array.isArray(a.elements) ? a.elements.slice(0, max).map((e) => str(e, 240)) : [];
+  const text = textOf(String(a.text ?? ""));
+  const elements = Array.isArray(a.elements) ? kept(a.elements.map((e) => str(e, 240)), max) : [];
   const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? Math.max(0, Math.round(x)) : 0);
   const sc = (a.scroll ?? {}) as { y?: unknown; max?: unknown };
   const vw = (a.view ?? {}) as { width?: unknown; height?: unknown };
@@ -1093,7 +1136,7 @@ export function pickOf(p: unknown, pane: string): WebPick | null {
   const o = p as Record<string, unknown>;
   const own = str(o.url, 2000);
   const url = /^https?:\/\//i.test(own) ? own : pane;
-  return { url, ref: str(o.ref, 16), tag: str(o.tag, 32), label: str(o.label, 80), text: str(o.text, 300), html: str(o.html, 400) };
+  return { url, ref: str(o.ref, 48), tag: str(o.tag, 32), label: str(o.label, 80), text: str(o.text, 300), html: str(o.html, 400) };
 }
 
 /** What the agent asks for, one step (box:workspace webPage: a do of its own, or one of `steps`). */
@@ -1198,7 +1241,7 @@ export function webStepOf(raw: unknown): WebStep | string {
     if (typeof a.value !== "string") return `${what} needs value (the text to put in)`;
     if (what === "write") {
       if (a.speed !== undefined && !(typeof a.speed === "number" && a.speed >= 1 && a.speed <= 200)) return "write's speed is characters a second, 1 to 200";
-      return { do: what, ...at, value: a.value.slice(0, 5000), speed: (a.speed as number | undefined) ?? WRITE_SPEED };
+      return { do: what, ...at, value: a.value.slice(0, 5000) + (a.enter === true ? "\n" : ""), speed: (a.speed as number | undefined) ?? WRITE_SPEED };
     }
     if (!at || at.x !== undefined) return "type needs ref (from the page's elements) or text (the field's label)";
     return { do: what, ...at, value: a.value.slice(0, 5000), ...(a.enter === true ? { enter: true } : {}) };

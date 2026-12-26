@@ -12,7 +12,7 @@
 // Carl's own navigation in the page becomes the pane's address (the store), so the workspace noun's state and watch
 // follow it. Where no view can be made (not the desktop app, Linux, an address it refuses, an older shell for a dev
 // server), the pane says why and links to the page.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ArrowLeft, ArrowRight, ExternalLink, Globe, RotateCw, SquareMousePointer, X } from "lucide-react";
@@ -26,7 +26,8 @@ import type { WebPageSeen } from "../../layoutTypes";
 import { pageInputOf } from "../../pageInput";
 import { lookAt, nativePictures } from "../../pageSnap";
 import { boxDevUrl, embedKind, frameArrived, frameHistory, frameStep, navigateWebPane, openTyped, paneKey, paneSideOf, registerWebPane, setPickingPane, webPageAct, type WebPageDo } from "../../webPane";
-import { answerOf, answerText, driveScript, inputInstallScript, inputPollScript, pickOf, seenOf, type DriveOp } from "../../webDrive";
+import { answerOf, answerText, inputInstallScript, inputPollScript, pickOf, seenOf, type DriveOp } from "../../webDrive";
+import { shellReach, viewDrive } from "../../webFrames";
 import { lookAtView, viewPicture } from "../../viewPicture";
 import { TileHeadActions, useFileTile } from "../../TileTitle";
 import { useAddressAsk, useTiles, webBarHidden } from "../../tiles";
@@ -451,22 +452,23 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
     return () => clearInterval(t);
   }, [failed, syncUrl, pollInput]);
 
-  // Driving the page (src/webDrive.ts): one step of the page script through the native view, its answer bounded.
-  const drive = useCallback(async (op: DriveOp & { hold?: string }) => {
-    if (!view.current?.open) throw new Error("the page's view is not open");
-    const raw = await inOrder(id, () => invoke<string>("web_embed_eval", { id, js: driveScript(op) }));
-    const a = answerOf(raw);
-    if (!a) throw new Error("the page did not answer (it may be between pages: read it again)");
-    return a;
+  // Driving the page and the frames in it (src/webDrive.ts, src/webFrames.ts): one step through the native view, its answer bounded.
+  const drive = useMemo(() => {
+    const step = viewDrive(shellReach(id, (js) => inOrder(id, () => invoke<string>("web_embed_eval", { id, js }))));
+    return async (op: DriveOp & { hold?: string }) => {
+      if (!view.current?.open) throw new Error("the page's view is not open");
+      return step(op);
+    };
   }, [id]);
   // What the page shows, into the store (the workspace noun's panes[].page). settled: after a step, once the page had
   // a moment to answer it and any load it started has ended.
-  const read = useCallback(async (settled?: boolean) => {
+  // shallow: the page's own load, not the agent: its frames are named, not looked into.
+  const read = useCallback(async (settled?: boolean, shallow?: boolean) => {
     if (settled) {
       await new Promise((r) => setTimeout(r, 350));
       for (let i = 0; i < 40 && loadingRef.current; i++) await new Promise((r) => setTimeout(r, 200));
     }
-    const a = await drive({ op: "read" });
+    const a = await drive({ op: "read", ...(shallow ? { shallow } : {}) });
     if (a.error) throw new Error(String(a.error));
     // The browser's own page for a load that failed: an app says it did not open instead.
     if (isApp.current && /^chrome-error:/i.test(String(a.url))) return setRunErr({ url: viewUrl.current, why: "it did not load" });
@@ -477,7 +479,7 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
   // A view taken back from the background had its load long ago: read what it shows once it is placed.
   useEffect(() => {
     if (!adopted.current) return;
-    const t = setTimeout(() => void read().catch(() => undefined), 600);
+    const t = setTimeout(() => void read(false, true).catch(() => undefined), 600);
     return () => clearTimeout(t);
   }, [read]);
   const focusView = useCallback(() => inOrder(id, () => invoke("web_embed_go", { id, action: "focus" })).catch(() => undefined), [id]);
@@ -497,7 +499,7 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
         if (p.loading) setNote(null);
         if (p.url && p.url !== "about:blank" && p.url !== viewUrl.current) setAddress(p.url);
         // Loaded: read what it shows (a script-heavy page may still be drawing; reading again is the agent's).
-        if (!p.loading) setTimeout(() => void read().catch(() => undefined), 400);
+        if (!p.loading) setTimeout(() => void read(false, true).catch(() => undefined), 400);
       } else if (p.kind === "title") {
         // The title of the page it is on now: a same-document change moves the address first (syncUrl).
         const title = p.title ?? null;

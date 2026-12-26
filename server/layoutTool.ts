@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { waitAck, type Ack } from "./show";
 import { loopbackUrl } from "./devProxy";
-import { stepsMs, webStepOf, webStepsOf, WEB_STEP_DO, type WebStepDo } from "../src/webDrive";
+import { REF, stepsMs, webStepOf, webStepsOf, WEB_STEP_DO, type WebStepDo } from "../src/webDrive";
 import { checkScreenImage, type ScreenImage } from "./screenTool";
 import { controlDown, laptopElsewhere, noteAnswer, unansweredNote, vaultName } from "./deviceLink";
 
@@ -165,7 +165,7 @@ function parseOps(a: Record<string, unknown>): Op[] | string {
         if (typeof s === "string") return `webPage: ${s}.`;
         op.steps = o.steps;
         op.took = stepsMs(s);
-      } else if (o.do === "select" && o.ref !== undefined && !(typeof o.ref === "string" && /^e\d{1,6}$/.test(o.ref))) return 'webPage\'s ref is one the page\'s read gave, like "e12".';
+      } else if (o.do === "select" && o.ref !== undefined && !(typeof o.ref === "string" && REF.test(o.ref))) return 'webPage\'s ref is one the page\'s read gave, like "e12".';
       if (o.do !== "steps") for (const k of args) op[k] = o[k];
       if (o.look === true) op.look = true;
     }

@@ -142,8 +142,9 @@ export function missingNeeds(needs: CoreNeeds, shell: { commands: readonly strin
 /** git_run / repo_hold / repo_release / file_sizes: the bundle's box sync (src/boxSync) uses them only when core_status
  *  says the shell has them, else the shell's own vault_box_sync. server_tool: the server slot's follower (src/serverSlotFollow.ts).
  *  web_embed_picture: without it a public page draws its own picture (src/viewPicture.ts).
- *  web_embed_zoom: without it a zoomed web tile zooms the page's root element (src/webView.ts zoomView). */
-export const OPTIONAL_COMMANDS: readonly string[] = ["phone_push_legacy_enabled", "phone_push_result", "safety_beat", "git_run", "repo_hold", "repo_release", "file_sizes", "git_dir_write", "server_tool", "web_embed_picture", "web_embed_zoom"];
+ *  web_embed_zoom: without it a zoomed web tile zooms the page's root element (src/webView.ts zoomView).
+ *  web_embed_frames / web_embed_devtools: without them the frames inside a public page are named, not reached (src/webFrames.ts). */
+export const OPTIONAL_COMMANDS: readonly string[] = ["phone_push_legacy_enabled", "phone_push_result", "safety_beat", "git_run", "repo_hold", "repo_release", "file_sizes", "git_dir_write", "server_tool", "web_embed_picture", "web_embed_zoom", "web_embed_frames", "web_embed_devtools"];
 /** A source file that runs only on the box (its invoke is the box's own command table, server/commands): a line
  *  `// @vc-box-only` in it. The laptop bundle never calls its commands, so they are not needs. */
 export const BOX_ONLY = /^\/\/ @vc-box-only\b/m;
