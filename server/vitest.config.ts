@@ -1,4 +1,7 @@
 import { defineConfig } from "vitest/config";
+import { BaseSequencer, type TestSpecification } from "vitest/node";
+import { readFileSync } from "node:fs";
+import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appCss } from "./appCssGen.mjs";
 import { pageLinkHostJs } from "./pageLinkHostGen.mjs";
@@ -14,6 +17,25 @@ const NIGHTLY = ["server/test/updaterHttpDeadline.test.ts", "server/test/pdfTypi
 const FULL = process.env.VC_FULL_CHECK === "1";
 /** Timing-sensitive files: they pass alone and race under parallel load. */
 const SERIAL = [...(FULL ? NIGHTLY : []), "server/test/windowSnap.test.ts"];
+
+/**
+ * The longest files start first, so none is left running alone at the end: by the times the ship's earlier runs took
+ * (VC_TEST_TIMES, a JSON of file -> ms the gate writes), a file it has no time for counting as 15 s. Without that file,
+ * vitest's own order. Only the order changes.
+ */
+class LongestFirst extends BaseSequencer {
+  override async sort(files: TestSpecification[]) {
+    let times: Record<string, number>;
+    try {
+      times = JSON.parse(readFileSync(process.env.VC_TEST_TIMES ?? "", "utf8"));
+    } catch {
+      return super.sort(files);
+    }
+    const root = fileURLToPath(new URL("..", import.meta.url));
+    const ms = (f: TestSpecification) => times[relative(root, f.moduleId).replace(/\\/g, "/")] ?? 15_000;
+    return [...files].sort((a, b) => ms(b) - ms(a));
+  }
+}
 
 const shim = (f: string) => fileURLToPath(new URL(`./shims/${f}`, import.meta.url));
 
@@ -79,6 +101,7 @@ export default defineConfig({
     maxWorkers: 12,
     // A planned run that names only nightly files runs none.
     passWithNoTests: true,
+    sequence: { sequencer: LongestFirst },
     projects: [
       { extends: true, test: { name: "parallel", include: ["server/test/**/*.test.ts"], exclude: [...SERIAL, ...NIGHTLY, "**/node_modules/**"], sequence: { groupOrder: 0 } } },
       { extends: true, test: { name: "serial", include: SERIAL, poolOptions: { forks: { singleFork: true } }, sequence: { groupOrder: 1 } } },
