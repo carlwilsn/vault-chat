@@ -1,5 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Keyboard } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useStore } from "../../store";
 import { isVoiceCallPending, pressVoice, voiceBarLevels } from "../../voiceCall";
 import { MAIN_ID } from "../../threads";
@@ -391,9 +390,7 @@ function WaitLine() {
   return <div ref={ref} />;
 }
 
-// The titlebar's voice control — the mic, and the keyboard that slides out of
-// it while voice is on. Shared by the titlebar and the fullscreen strip so the
-// two are one control.
+// The titlebar's voice control: its bars, a press starts or ends the call.
 export function VoiceMicGroup() {
   const voiceMode = useStore((s) => s.voiceMode);
   const voiceSignIn = useVoiceSignInAsked();
@@ -403,28 +400,8 @@ export function VoiceMicGroup() {
   // with no call on: a live mic never looks dead.
   const error = useStore((s) => s.voiceError);
   const failed = !!error && !voiceMode;
-  const voiceTextPanelOpen = useStore((s) => s.voiceTextPanelOpen);
-  const setVoiceTextPanelOpen = useStore((s) => s.setVoiceTextPanelOpen);
-  // Right after the click that turns voice on the cursor sits on the mic, so
-  // the keyboard would slide out unprompted: arm hover only once it has left.
-  const ref = useRef<HTMLDivElement | null>(null);
-  const [kbArmed, setKbArmed] = useState(false);
-  useEffect(() => {
-    if (!voiceMode) {
-      setKbArmed(false);
-      return;
-    }
-    const el = ref.current;
-    if (!(el && el.matches(":hover"))) setKbArmed(true);
-  }, [voiceMode]);
   return (
-    <div
-      ref={ref}
-      className="relative flex items-center group"
-      onMouseLeave={() => {
-        if (voiceMode) setKbArmed(true);
-      }}
-    >
+    <div className="relative flex items-center">
       <button data-offer="app/voice.start"
         onClick={() => {
           // A second press with the prompt up puts it away rather than asking again.
@@ -443,23 +420,6 @@ export function VoiceMicGroup() {
         {failed ? <FlatBars colorClass="bg-destructive" /> : <PlaceBars at={at} colorClass="bg-current" />}
       </button>
       <ConnectingStatus on={at.connecting} />
-      {voiceMode && (
-        <div
-          className={`overflow-hidden transition-[max-width] duration-200 ease-out ${
-            voiceTextPanelOpen ? "max-w-7" : kbArmed ? "max-w-0 group-hover:max-w-7" : "max-w-0"
-          }`}
-        >
-          <button data-offer="app/voice.openTextPanel"
-            onClick={() => setVoiceTextPanelOpen(!voiceTextPanelOpen)}
-            className={`h-7 w-7 flex items-center justify-center rounded hover:bg-titlebar-hover ${
-              voiceTextPanelOpen ? "text-titlebar-foreground" : "text-titlebar-muted"
-            }`}
-            title={voiceTextPanelOpen ? "Close text input" : "Type to the voice agent instead of speaking"}
-          >
-            <Keyboard className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
     </div>
   );
 }

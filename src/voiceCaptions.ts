@@ -11,6 +11,9 @@ type Msg = { role: string; content?: unknown; display?: string; system?: boolean
 /** What a voice has said of the reply now (the conversation's `saying`, server/engine said()). */
 export type Saying = { text: string; at: number; ms: number; after: string | null; last?: string };
 
+/** Whether a reply's record is what these captions said: all of them or, cut off, their beginning. */
+const isRecordOf = (record: string, caption: string) => !!record.trim() && caption.trim().startsWith(record.trim());
+
 /**
  * The chat as captions while a voice says its reply (Carl 12-01: the chat shows only what was already said, never the
  * reply ahead of the voice; 12-09: "like closed captions on a show"). `voice`: a voice reads this chat (a call, or a page reading it
@@ -24,6 +27,10 @@ export function captionReply<M extends Msg>(messages: readonly M[], live: string
   if (at < 0) for (let i = messages.length - 1; i >= 0; i--) if (messages[i]!.role === "user" && !messages[i]!.system) { at = i; break; }
   let end = messages.length;
   for (let i = at + 1; i < messages.length; i++) if (messages[i]!.role === "user" && !messages[i]!.system) { end = i; break; }
+  // The reply's record is in (what was said, server/engine said()) and `saying` clears a moment after it: the record is
+  // those captions. Shown live again under it, the whole reply faded in a second time (Carl 12-26).
+  const reply = messages.slice(at + 1, end).filter((m) => m.role === "assistant" && !m.system);
+  if (caption && !live && !reply.some((m) => !m.caption && String(m.content ?? "").trim()) && reply.some((m) => m.caption && isRecordOf(String(m.content ?? ""), caption))) caption = "";
   const out: M[] = [];
   let placed = false;
   for (let i = 0; i < messages.length; i++) {

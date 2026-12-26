@@ -400,7 +400,8 @@ function VoiceMessageRow({ message, voiceCont = false, index }: RowProps) {
 function UserBubble({ message, index }: RowProps) {
   const raw = message.display ?? message.content;
   const files = useStore((s) => s.files);
-  const userText = splitFilesLine(stripAttachedFooter(raw));
+  // A picture sent with no words is stored as "(image)" (server/engine/engine.ts): the picture says it.
+  const userText = splitFilesLine(stripAttachedFooter(message.attachments?.length && raw.trim() === "(image)" ? "" : raw));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const text = useMemo(() => mentionLinks(userText.text, message.content), [userText.text, message.content, files]);
   return (
@@ -760,32 +761,23 @@ function InlineHtmlRow({ src, alt, sizeHint }: { src: string; alt?: string; size
 }
 
 
-// A line said on a voice call looks like the thread around it (Carl, 2026-10-21: the separate "YOU" voice style
-// looked broken next to the bubbles): his spoken words are his bubble, the voice's replies are agent text, each
-// with a tiny mic so a spoken line is still told apart from a typed one. The mic sits in a box exactly one text
-// line tall (13px type, leading-relaxed = 1.625em), centred on the first line; the text keeps at least that
-// height, so an empty or "…" line, or one still streaming, never shifts it.
+// A line said on a voice call looks like the thread around it (Carl, 2026-10-21): his is the bubble a typed one is, with
+// no mic on it (Carl 12-26); the voice's own line (chats from before the voice was the agent) is agent text with a tiny
+// mic. The mic sits in a box exactly one text line tall (13px type, leading-relaxed = 1.625em), centred on the first
+// line; the text keeps at least that height, so an empty or "…" line, or one still streaming, never shifts it.
 function VoiceLine({ message, cont, index }: { message: ChatMessage; cont: boolean; index?: number }) {
-  const isUser = message.role === "user";
-  const mic = (
-    <span className="flex h-[1.625em] w-2.5 shrink-0 items-center" data-el="voice-mic">
-      <Mic className={cn("block h-2.5 w-2.5", isUser ? "opacity-70" : "text-muted-foreground/70")} aria-label="said aloud" />
-    </span>
-  );
-  if (isUser)
+  if (message.role === "user") {
     return (
-      <div className={cn("flex flex-col items-end", cont && "-mt-1")} data-el="voice-line" data-role="user" {...rowAttr(index)}>
-        <div className="max-w-[85%] rounded-2xl rounded-br-md bg-primary/90 text-primary-foreground px-3.5 py-2 text-[13px] leading-relaxed break-words overflow-hidden prose-user flex items-start gap-1.5">
-          {mic}
-          <div className="min-w-0 min-h-[1.625em]">
-            <Markdown source={message.display ?? message.content} profile="user" components={userComponents} />
-          </div>
-        </div>
+      <div className={cn(cont && "-mt-1")} data-el="voice-line" data-role="user">
+        <UserBubble message={message} index={index} />
       </div>
     );
+  }
   return (
     <div className={cn("w-full flex items-start gap-1.5 text-[13px] leading-relaxed", cont && "-mt-1")} data-el="voice-line" data-role={message.role} {...rowAttr(index)}>
-      {mic}
+      <span className="flex h-[1.625em] w-2.5 shrink-0 items-center" data-el="voice-mic">
+        <Mic className="block h-2.5 w-2.5 text-muted-foreground/70" aria-label="said aloud" />
+      </span>
       <div className="min-w-0 flex-1 min-h-[1.625em]">
         <Markdown source={message.display ?? message.content} profile="chat" components={chatComponents} />
       </div>

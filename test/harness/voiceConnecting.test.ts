@@ -289,3 +289,12 @@ test("voice moves between places: the one it leaves settles, the one it enters m
   assert.deepEqual(p.errors, []);
   p.root.unmount();
 });
+
+test("the title bar's voice is its bars alone: no keyboard slides out of it on a call", async () => {
+  useStore.setState({ vaultPath: vault, activeConversationId: "c-a", voiceMode: true, voiceChatId: "main", voiceMicMuted: false, voiceError: null });
+  const p = await places();
+  assert.equal(p.el("bar").parentElement.querySelectorAll("button").length, 1);
+  assert.equal(p.host.querySelector('[data-offer="app/voice.openTextPanel"]'), null);
+  p.root.unmount();
+  useStore.setState({ voiceMode: false, voiceChatId: null });
+});

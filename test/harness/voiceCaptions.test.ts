@@ -53,3 +53,25 @@ test("a reply's record (cut where he barged in) shows as it is", () => {
   const out = captionReply(m, "", null, "", true);
   assert.equal(out.messages.at(-1)!.content, "Here's the comparison:");
 });
+
+test("the voice finished it: its record is in while `saying` clears a moment later, and the reply is on screen once", () => {
+  // As the box writes it (Carl's call, 12-26 09:27:02): the record, then 5 ms later saying: null. In between the whole
+  // reply went to the live row under its record and faded in a second time.
+  const said = "You're right, I mixed those up. I'll look at that list.";
+  for (const [caption, text] of [["done", said], ["cut", "You're right, I mixed"]] as const) {
+    const m: M[] = [...chat().slice(0, 3), { role: "assistant", content: text, mid: "a2", caption }];
+    const out = captionReply(m, "", saying(said), said, true);
+    assert.equal(out.live, "", caption);
+    assert.deepEqual(out.messages, m, "the record as it is");
+    // His next line may be in already.
+    const next = captionReply([...m, { role: "user", content: "ok", mid: "u2" }], "", saying(said), said, true);
+    assert.deepEqual(next.messages.map((x) => x.content), [...m.map((x) => x.content), "ok"]);
+  }
+});
+
+test("more said after a record (the same line, a later step): its captions show, the record stays", () => {
+  const m: M[] = [...chat().slice(0, 3), { role: "assistant", content: "On it.", mid: "a1", caption: "done" }];
+  assert.equal(captionReply(m, "On it. The worker is back", saying("On it. The"), "On it. The", true).live, "On it. The");
+  const landed = [...m, { role: "assistant", content: "On it. The worker is back.", mid: "a3" }];
+  assert.deepEqual(captionReply(landed, "", saying("On it. The"), "On it. The", true).messages.slice(3).map((x) => x.content), ["On it.", "On it. The"]);
+});

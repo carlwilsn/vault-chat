@@ -201,3 +201,23 @@ test("app/chat-rows offers its renderers and rows to the agent: list, read, act 
   assert.match(html(container), /data-el="notice"/);
   root.unmount();
 });
+
+test("his message on a call is the bubble a typed one is: no mic; a picture shows as the picture, never as \"(image)\"", async () => {
+  const container = el();
+  const root = createRoot(container);
+  const draw = (m: object) => root.render(createElement(MessageBubble, { message: m as any, index: 0 }));
+  draw({ role: "user", voice: true, content: "What is this?", mid: "v1" });
+  await waitFor("his words", () => /What is this\?/.test(html(container)));
+  assert.doesNotMatch(html(container), /said aloud|voice-mic/);
+  const px = "data:image/png;base64,iVBORw0KGgo=";
+  for (const voice of [true, false]) {
+    draw({ role: "user", voice, content: "(image)", mid: `p${voice}`, attachments: [{ imageDataUrl: px }] });
+    await waitFor(`the picture alone (voice ${voice})`, () => html(container).includes(`data-message-id="p${voice}"`) && /<img[^>]*src="data:image\/png/.test(html(container)));
+    assert.doesNotMatch(html(container), /\(image\)/, `voice ${voice}`);
+    draw({ role: "user", voice, content: "look here", mid: `b${voice}`, attachments: [{ imageDataUrl: px }] });
+    await waitFor(`the picture and his words (voice ${voice})`, () => /<img[^>]*src="data:image\/png[\s\S]*look here/.test(html(container)));
+  }
+  draw({ role: "user", content: "(image)", mid: "v4" });
+  await waitFor("his own words, with no picture, stay", () => /\(image\)/.test(html(container)));
+  root.unmount();
+});
