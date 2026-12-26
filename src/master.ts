@@ -12,6 +12,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "./store";
 import { boxGet, boxPost, type Link } from "./boxChat";
+import type { MasterInfo } from "./boxReplies";
 import { ensureProjectSyncLoop, ensureVaultSyncLoop, readBoxConfig, boxVaultName, trackedVaults } from "./vaultSync";
 
 export const MASTER_KEY = "vault_chat_master_path";
@@ -20,13 +21,6 @@ export const MASTER_FILE = ".vault-chat-master.json";
 export const NO_SYNC_MARK = "vault-chat-no-sync";
 
 export type MasterFile = { box?: string; name?: string; projects?: Record<string, { branch?: string; origin?: string | null }> };
-export type BoxMasterInfo = {
-  master: string | null;
-  /** main: the box's main vault (never deleted). */
-  vaults: { name: string; path: string; main?: boolean }[];
-  projects: { name: string; path: string; branch: string | null; origin: string | null; syncing: boolean; ok: boolean | null; error: string | null }[];
-};
-
 const fwd = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
 export const joinPath = (...parts: string[]) => parts.map((p, i) => (i === 0 ? fwd(p) : fwd(p).replace(/^\/+/, ""))).join("/");
 
@@ -138,7 +132,7 @@ export async function noSync(repo: string): Promise<boolean> {
 }
 
 /** What the laptop lacks of the box's folder: each vault and project to make here from the box's hub. */
-export function missingHere(info: Pick<BoxMasterInfo, "vaults" | "projects">, vaults: string[], projects: string[]): { kind: "vaults" | "projects"; name: string; branch: string; origin: string | null }[] {
+export function missingHere(info: Pick<MasterInfo, "vaults" | "projects">, vaults: string[], projects: string[]): { kind: "vaults" | "projects"; name: string; branch: string; origin: string | null }[] {
   const out: { kind: "vaults" | "projects"; name: string; branch: string; origin: string | null }[] = [];
   for (const v of info.vaults) if (validRepoName(v.name) && !vaults.includes(v.name)) out.push({ kind: "vaults", name: v.name, branch: "master", origin: null });
   for (const p of info.projects) {
@@ -153,11 +147,11 @@ export function hubUrl(box: string, kind: "vaults" | "projects", name: string): 
 }
 
 /** The box's folder (GET /api/v1/master), or null when the box can't say. */
-export async function boxMasterInfo(box?: string): Promise<BoxMasterInfo | null> {
+export async function boxMasterInfo(box?: string): Promise<MasterInfo | null> {
   const b = box ?? (await masterBox())?.box;
   if (!b) return null;
   try {
-    return (await boxGet(linkOf(b), "/api/v1/master")) as BoxMasterInfo;
+    return await boxGet(linkOf(b), "/api/v1/master");
   } catch {
     return null;
   }

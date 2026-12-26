@@ -5,7 +5,7 @@ import { check } from "@tauri-apps/plugin-updater";
 import { boxGet, boxLinkFor, boxPost, type Link } from "./boxChat";
 import { boxSyncStates, subscribeBoxSync } from "./vaultSync";
 import { useStore } from "./store";
-import type { LaptopHealthReport, ReleaseHealthChallenge } from "./shippingProtocol";
+import type { LaptopHealthReport } from "./shippingProtocol";
 
 declare const __APP_REVISION__: string | undefined;
 declare const __APP_VERSION__: string | undefined;
@@ -51,7 +51,7 @@ export async function probeLaptopReleaseHealth(vault: string, link: Link): Promi
   checking = true;
   lastAttempt = Date.now();
   try {
-    const { challenge: c } = await boxGet(link, "/api/v1/release-health/challenge") as { challenge: ReleaseHealthChallenge | null };
+    const { challenge: c } = await boxGet(link, "/api/v1/release-health/challenge");
     if (!c || reported.has(c.challenge) || c.expiresAt <= Date.now()) return;
     const version = await getVersion(); // Native app metadata, not the challenge or the box's version.
     if (version !== c.version || revision !== c.revision || buildVersion !== version) return;

@@ -119,7 +119,7 @@ export async function listProjects(vault: string | null): Promise<ProjectInfo[]>
   if (link) {
     try {
       const d = await boxGet(link, "/projects");
-      return Array.isArray(d?.projects) ? (d.projects as ProjectInfo[]) : [];
+      return Array.isArray(d?.projects) ? d.projects : [];
     } catch {
       return [];
     }

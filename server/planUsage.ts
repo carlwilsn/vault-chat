@@ -15,31 +15,8 @@
 import { readFileSync } from "node:fs";
 import { writeAtomic } from "./atomic";
 import { claudeCodeToken } from "./keys";
+import type { PlanUsage, UsageExtra, UsageScoped, UsageWindow } from "../src/boxReplies";
 
-export type Window = { percent: number; resetsAt: number | null };
-/** A scoped weekly limit (one model's, e.g. "Opus"), as the endpoint names it. */
-export type ScopedWindow = Window & { label: string };
-/** Extra usage (paid past the plan): spent and the monthly cap, in the currency's major unit. */
-export type Extra = { enabled: boolean; used: number | null; limit: number | null; percent: number | null; currency: string };
-export type PlanUsage = {
-  fiveHour: Window | null;
-  weekly: Window | null;
-  /** Per-model weekly limits, when the plan has them. */
-  scoped?: ScopedWindow[];
-  extra?: Extra | null;
-  /** When the box last read it all from Anthropic (0: only a turn's figures so far). */
-  at: number;
-  /** When a turn's rate-limit event last updated a figure. */
-  turnAt?: number;
-  /**
-   * What Anthropic reported, for the record (names only): the rate-limit headers of the last header read
-   * (anthropic-ratelimit-unified-…, e.g. "7d-utilization") and the windows the last turn's event carried. With no
-   * "5h-…" in either, the 5-hour window is not reported to this sign-in: fiveHour is null and the popover shows no 5-hour row.
-   */
-  reported?: { headers?: string[]; turn?: string[] };
-  source: "usage" | "headers" | null;
-  error?: string;
-};
 type Figures = Pick<PlanUsage, "fiveHour" | "weekly" | "scoped" | "extra">;
 
 /** VC_CLAUDE_API: a stand-in for tests; the box always asks Anthropic. */
@@ -75,7 +52,7 @@ const when = (v: unknown): number | null => {
   const t = Date.parse(String(v));
   return Number.isFinite(t) ? t : null;
 };
-const win = (u: unknown, resets: unknown, scale = 1): Window | null => {
+const win = (u: unknown, resets: unknown, scale = 1): UsageWindow | null => {
   const p = pct(u, scale);
   return p == null ? null : { percent: p, resetsAt: when(resets) };
 };
@@ -84,9 +61,9 @@ const num = (v: unknown): number | null => (v == null || v === "" || !Number.isF
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /** The per-model weekly limits: the endpoint's rows (limits[], kind weekly_scoped), else its seven_day_<model> windows. */
-function scopedOf(b: any): ScopedWindow[] {
-  const out: ScopedWindow[] = [];
-  const add = (label: unknown, w: Window | null) => {
+function scopedOf(b: any): UsageScoped[] {
+  const out: UsageScoped[] = [];
+  const add = (label: unknown, w: UsageWindow | null) => {
     const l = String(label ?? "").trim();
     if (l && w && !out.some((x) => x.label.toLowerCase() === l.toLowerCase())) out.push({ label: l, ...w });
   };
@@ -104,7 +81,7 @@ function scopedOf(b: any): ScopedWindow[] {
 }
 
 /** Extra usage, when the plan has it turned on or has spent some; amounts come in minor units (cents). */
-function extraOf(e: any): Extra | null {
+function extraOf(e: any): UsageExtra | null {
   if (!e || typeof e !== "object") return null;
   const used = num(e.used_credits);
   const limit = num(e.monthly_limit);

@@ -29,6 +29,7 @@ import { INTENT_BACKOFF_MS, ONE_RETRY_MS, withRetry } from "./boxRetry";
 import { LAPTOP_IDLE_MS, startAttentionBeat, type AttentionBeat } from "./attentionBeat";
 import { invoke } from "@tauri-apps/api/core";
 import { imageMime } from "./imageMime";
+import type { BoxReplies } from "./boxReplies";
 import { vlog } from "./debugLog";
 import { agentActs } from "./agentStep";
 import { projectForSend } from "./projects";
@@ -288,7 +289,9 @@ export async function boxSide(
   }
 }
 
-/** A GET to the box (projects, notifications). Throws on failure. */
+/** A GET to the box (projects, notifications). Throws on failure. A route in BoxReplies answers by its shared type. */
+export function boxGet<P extends keyof BoxReplies>(link: Link, path: P | `${P}?${string}`, timeoutMs?: number): Promise<BoxReplies[P]>;
+export function boxGet(link: Link, path: string, timeoutMs?: number): Promise<any>;
 export function boxGet(link: Link, path: string, timeoutMs = 15_000): Promise<any> {
   return httpGet(link, path, timeoutMs);
 }

@@ -26,6 +26,8 @@ import { pluginCatalog } from "./pluginCatalog";
 import { offDocument, pluginDesired, supervisorOf, supervisorRoute } from "./supervisor";
 import { coreRoute } from "./coreBundles";
 import { CORE_PART } from "../src/coreBundle";
+import type { BoxReplies, Exact } from "../src/boxReplies";
+import type { ModelChoice } from "./engine/backend";
 import { surfaceOff, surfaceOffPage } from "./surfaces";
 import { appPluginStateRoute } from "./pluginState";
 import { tryMigration } from "./migrations";
@@ -74,7 +76,7 @@ export type ServerHooks = {
   vaults?: { list: () => unknown; add: (name: string) => Promise<Record<string, unknown>> };
   setKeys?: (keys: Record<string, string>) => Promise<boolean>;
   /** The vault-chat folder (server/master.ts): its layout, vaults and projects; Settings sets it. */
-  master?: { masterInfo: () => unknown };
+  master?: { masterInfo: typeof import("./master").masterInfo };
   /** The vault a request names (`?vault=` or `X-VC-Vault`), null when this box
    * has no such vault. No name = the main vault (older laptops, the phone). */
   vault?: (name: string | null) => VaultScope | null;
@@ -88,7 +90,7 @@ export type ServerHooks = {
    * request to the legacy relay (old mission threads). */
   engine?: {
     /** GET /api/v1/models: what a chat can run on, by name (never a raw id). */
-    models: () => unknown;
+    models: () => ModelChoice[];
     /** The model a chat that has made no choice of its own runs on. */
     defaultModel?: () => string;
     /** The one effort every chat runs at (undefined: the model decides). */
@@ -206,6 +208,11 @@ function send(res: ServerResponse, status: number, mime: string, body: string | 
 }
 function json(res: ServerResponse, status: number, body: unknown): void {
   send(res, status, "application/json", typeof body === "string" ? body : JSON.stringify(body));
+}
+
+/** An answer the laptop reads by its shared type (src/boxReplies.ts): exactly those fields, or it does not compile. */
+function reply<P extends keyof BoxReplies, T extends BoxReplies[P]>(res: ServerResponse, _path: P, body: T & Exact<BoxReplies[P], T>): void {
+  json(res, 200, body);
 }
 
 function readBody(req: IncomingMessage, limit = 20 * 1024 * 1024): Promise<string> {
@@ -412,7 +419,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
   }
   // The vault-chat folder (VC_MASTER, set at install): the laptop clones the repos it lacks.
   if (path === "/api/v1/master" && method === "GET") {
-    return hooks.master ? json(res, 200, hooks.master.masterInfo()) : json(res, 503, { error: "not available" });
+    return hooks.master ? reply(res, path, hooks.master.masterInfo()) : json(res, 503, { error: "not available" });
   }
   // The laptop's keychain, the whole set ({name: value}); a name missing here
   // is removed. Stored in the box's own key store. Never echoed.
@@ -492,8 +499,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
     try {
       const repos = deliveryRepos(vault);
       if (method === "GET") {
-        for (const repo of repos) { const challenge = await deliveryChallenge(repo, identity); if (challenge) return json(res, 200, { challenge }); }
-        return json(res, 200, { challenge: null });
+        for (const repo of repos) { const challenge = await deliveryChallenge(repo, identity); if (challenge) return reply(res, "/api/v1/release-health/challenge", { challenge }); }
+        return reply(res, "/api/v1/release-health/challenge", { challenge: null });
       }
       const b = await jsonBody(req, 16 * 1024);
       if (typeof b?.releaseId !== "string") return json(res, 400, { error: "Release identity required" });
@@ -532,12 +539,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
   if (path === "/api/v1/usage" && method === "GET") {
     const { planUsage } = await import("./planUsage");
     const { claudeCodeToken } = await import("./keys");
-    return json(res, 200, await planUsage(claudeCodeToken(), fetch, { fresh: url.searchParams.get("fresh") === "1" }));
+    return reply(res, path, await planUsage(claudeCodeToken(), fetch, { fresh: url.searchParams.get("fresh") === "1" }));
   }
   // What the composer's picker offers: the models a chat can run on, by name,
   // and the one a chat that has not chosen runs on (the box's last choice).
   if (path === "/api/v1/models" && method === "GET") {
-    return hooks.engine ? json(res, 200, { models: hooks.engine.models(), ...(hooks.engine.defaultModel ? { default: hooks.engine.defaultModel() } : {}), effort: hooks.engine.defaultEffort?.() ?? null }) : json(res, 503, { error: "engine not running" });
+    return hooks.engine ? reply(res, path, { models: hooks.engine.models(), ...(hooks.engine.defaultModel ? { default: hooks.engine.defaultModel() } : {}), effort: hooks.engine.defaultEffort?.() ?? null }) : json(res, 503, { error: "engine not running" });
   }
   // The model and effort (the picker beside Send): one global setting, so every chat
   // and device sees the same choice and it outlives a restart.
@@ -896,7 +903,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
     // Projects: the chat chip and "New chat in project" (desktop box mode, phone).
     // Every vault's projects, whatever vault is open (a project is a folder with its own conversation).
     case "GET /projects":
-      return json(res, 200, projectsList(hooks.vaultList?.() ?? [scope]));
+      return reply(res, "/projects", projectsList(hooks.vaultList?.() ?? [scope]));
     case "POST /projects": {
       const b = await jsonBody(req);
       const out = await createProjectWithThread(open.path, b, hooks.vaultList?.() ?? [scope]);

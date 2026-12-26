@@ -10,11 +10,10 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { create } from "zustand";
 import { useStore } from "./store";
 import { boxGet, boxLinkFor } from "./boxChat";
+import type { PlanUsage, UsageWindow } from "./boxReplies";
 
-type Window = { percent: number; resetsAt: number | null };
-type Scoped = Window & { label: string };
-type Extra = { enabled: boolean; used: number | null; limit: number | null; percent: number | null; currency: string };
-export type Usage = { fiveHour: Window | null; weekly: Window | null; scoped?: Scoped[]; extra?: Extra | null; at?: number; source?: string | null; error?: string };
+/** The box's answer, or why there is none (then no `at`, no `source`). */
+export type Usage = Pick<PlanUsage, "fiveHour" | "weekly"> & Partial<PlanUsage>;
 
 /** The popover's state: open (and whose ring: a chat tile's chat id, null the docked panel's), and the plan usage it
  *  read (app/composer's usage state; its openUsage action). One popover is open at a time. */
@@ -34,7 +33,7 @@ export async function loadUsage(opts: { fresh?: boolean } = {}): Promise<Usage> 
   const vault = useStore.getState().vaultPath;
   const l = await boxLinkFor(vault).catch(() => null);
   const r: Usage = l
-    ? await boxGet(l, `/api/v1/usage${opts.fresh ? "?fresh=1" : ""}`, 25_000).catch((e: unknown) => ({ fiveHour: null, weekly: null, error: String((e as Error)?.message ?? e).slice(0, 120) }))
+    ? await boxGet(l, opts.fresh ? "/api/v1/usage?fresh=1" : "/api/v1/usage", 25_000).catch((e: unknown) => ({ fiveHour: null, weekly: null, error: String((e as Error)?.message ?? e).slice(0, 120) }))
     : { fiveHour: null, weekly: null, error: "no box is connected" };
   const now = useUsage.getState().usage;
   const keep = !!now && hasFigures(now) && (!hasFigures(r) || (now.at ?? 0) > (r.at ?? 0));
@@ -87,8 +86,8 @@ const money = (n: number, currency: string) => {
 };
 
 /** A window whose reset has passed is a new one, nothing used yet. */
-const current = (w: Window | null, now: number): Window | null => (w && w.resetsAt && w.resetsAt <= now ? { percent: 0, resetsAt: null } : w);
-const winText = (w: Window | null, now: number) => (w ? `${Math.round(w.percent)}%${w.resetsAt ? ` · ${resetsAt(w.resetsAt, now)}` : ""}` : "—");
+const current = (w: UsageWindow | null, now: number): UsageWindow | null => (w && w.resetsAt && w.resetsAt <= now ? { percent: 0, resetsAt: null } : w);
+const winText = (w: UsageWindow | null, now: number) => (w ? `${Math.round(w.percent)}%${w.resetsAt ? ` · ${resetsAt(w.resetsAt, now)}` : ""}` : "—");
 
 /** The plan's rows, as the popover draws them (label, figures, bar). Exported for tests. */
 export function planRows(u: Usage, now = Date.now()): { label: string; value: string; percent: number | null }[] {

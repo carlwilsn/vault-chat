@@ -7,7 +7,8 @@ import { boxName, boxSyncNow, boxVaultName, connectBox, disconnectBox, discoverB
 import { connectTrouble, tailscaleHelp } from "./tailscaleHelp";
 import { boxGet, boxPost } from "./boxChat";
 import { pushKeysToBox, subscribeKeyPush } from "./boxKeys";
-import { boxMasterInfo, localProjects, localVaults, masterPath, setMasterPath, syncMasterFolder, type BoxMasterInfo } from "./master";
+import { boxMasterInfo, localProjects, localVaults, masterPath, setMasterPath, syncMasterFolder } from "./master";
+import type { MasterInfo } from "./boxReplies";
 
 const fns = new Set<() => void>();
 const changed = () => {
@@ -124,7 +125,7 @@ export async function boxConnectionChanged(connected: boolean): Promise<void> {
 
 // ---- the vault-chat folder ----
 
-let folder: { path: string | null; vaults: string[]; projects: string[]; box: BoxMasterInfo | null } = { path: null, vaults: [], projects: [], box: null };
+let folder: { path: string | null; vaults: string[]; projects: string[]; box: MasterInfo | null } = { path: null, vaults: [], projects: [], box: null };
 /** The folder and its repos, read again. */
 export async function refreshFolder() {
   const m = masterPath();

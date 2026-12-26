@@ -26,6 +26,7 @@ import { BoxSync, type Alert } from "./sync";
 import { observeChangeDelivery } from "./changeDelivery";
 import { followAcceptedRelease } from "./changeShipping";
 import { folderOpsWalls } from "./folderOps";
+import type { MasterInfo, MasterVault } from "../src/boxReplies";
 
 export type RepoKind = "vaults" | "projects";
 export const HUB_DIR = ".hub";
@@ -204,15 +205,6 @@ export async function newMasterProject(raw: string): Promise<{ abs: string } | {
   return { abs: wc };
 }
 
-export type MasterProjectInfo = { name: string; path: string; branch: string | null; origin: string | null; syncing: boolean; ok: boolean | null; error: string | null; lastOkAt: number | null };
-export type MasterInfo = {
-  master: string | null;
-  layout: { vaults: string; projects: string; hub: string } | null;
-  /** main: the box's main vault (it is never deleted: server/folderOps.ts), so the laptop offers no Delete on it. */
-  vaults: Array<{ name: string; path: string; main?: boolean }>;
-  projects: MasterProjectInfo[];
-};
-
 /** GET /api/v1/master: the folder, its layout, its vaults and its projects (the laptop clones what it lacks). */
 export function masterInfo(): MasterInfo {
   const m = masterDir();
@@ -221,7 +213,10 @@ export function masterInfo(): MasterInfo {
   const main = folderOpsWalls()?.mainVault;
   out.vaults = masterRepoNames(m, "vaults").map((name) => {
     const path = repoPaths(m, "vaults", name).wc;
-    return { name, path, ...(main && resolve(main) === resolve(path) ? { main: true } : {}) };
+    // (Set by name, not spread in: the compiler checks no field names in a spread.)
+    const v: MasterVault = { name, path };
+    if (main && resolve(main) === resolve(path)) v.main = true;
+    return v;
   });
   for (const name of masterRepoNames(m, "projects")) {
     const path = repoPaths(m, "projects", name).wc;

@@ -20,6 +20,7 @@ import { followCall } from "./voiceBrain";
 import { masterDir, newMasterProject } from "./master";
 import { checkFolder, deletedFolders, registeredFolder, registeredFolders } from "./projectFolders";
 import { ownerVault } from "./convlog/log";
+import type { ProjectRow } from "../src/boxReplies";
 import { deleteFolder, folderOpsWalls, renameFolder } from "./folderOps";
 
 function ready(vault: string): void {
@@ -68,8 +69,6 @@ function slugTaken(vaults: VaultRef[], owner: VaultRef): (slug: string) => boole
     return !!at && resolve(at) !== resolve(owner.path);
   };
 }
-
-export type ProjectRow = { slug: string; name: string; folder: string; rel: string | null };
 
 function relOf(abs: string): string | null {
   const m = masterDir();
