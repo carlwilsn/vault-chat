@@ -88,7 +88,7 @@ export function askOffers(): Offers {
         run: (a) => more(a.id, "mention", { path: a.path }),
       },
       capture: {
-        description: "A box's Capture: it hides while Carl drags a region in the viewer; the picture goes with the next question.",
+        description: "A box's Capture (its camera button, in every box): it hides while Carl drags a region anywhere in the window (Esc: none), and comes back with the picture, which goes with the next question. More than one is fine; not while it is answering.",
         args: ONLY_BOX,
         run: (a) => more(a.id, "capture"),
       },

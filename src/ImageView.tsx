@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { InlineEditPrompt, type InlineEditRequest } from "./InlineEditPrompt";
 import { useStore } from "./store";
+import { cropsRegions, type Cropper } from "./regionCapture";
 import { readShownBytes } from "./liveReload";
 import { registerZoom, zoomMoved } from "./plugins/viewer/zoom";
 
@@ -197,6 +198,14 @@ export function ImageView({ path, rev = 0 }: { path: string; rev?: number }) {
     }
   };
 
+  // A Ctrl+K box's Capture dragged over this image: its own pixels.
+  const cropRef = useRef<Cropper>(() => null);
+  cropRef.current = (rect) => {
+    const image = cropRect(rect);
+    return image ? { imageDataUrl: image, sourcePath: path, sourceAnchor: null } : null;
+  };
+  useEffect(() => cropsRegions(() => stageRef.current, (r) => cropRef.current(r)), []);
+
   useEffect(() => {
     if (!marqueeOn) return;
     const host = overlayRef.current;
@@ -279,15 +288,6 @@ export function ImageView({ path, rev = 0 }: { path: string; rev?: number }) {
           sourceAnchor: null,
         });
         store.setChatPaneCapturePending(false);
-        return;
-      }
-      if (store.editPromptCapturePending) {
-        store.setEditPromptLastCapture({
-          imageDataUrl: image,
-          sourcePath: path,
-          sourceAnchor: null,
-        });
-        store.setEditPromptCapturePending(false);
         return;
       }
       if (store.noteCapturePending) {

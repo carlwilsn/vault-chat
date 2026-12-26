@@ -100,10 +100,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   const [attachedMentions, setAttachedMentions] = useState<
     Array<{ rel: string; path: string; name: string }>
   >([]);
-  // Mid-conversation marquee injection. Each Capture click hides the
-  // popover, fires a marquee, and the viewer pipes the image back via
-  // store.editPromptLastImage → appended to extraImages → included
-  // on the next agent turn.
+  // Capture: the box hides while he drags a region anywhere in the window (src/regionCapture.ts); its picture goes with
+  // the next question.
   type CapturedImage = {
     imageDataUrl: string;
     sourcePath?: string;
@@ -112,32 +110,38 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   };
   const [extraImages, setExtraImages] = useState<CapturedImage[]>([]);
   const [capturing, setCapturing] = useState(false);
-  const editPromptLastCapture = useStore((s) => s.editPromptLastCapture);
-  const setEditPromptLastCapture = useStore((s) => s.setEditPromptLastCapture);
-  useEffect(() => {
-    if (!editPromptLastCapture || away) return;
-    setExtraImages((prev) => [
-      ...prev,
-      {
-        imageDataUrl: editPromptLastCapture.imageDataUrl,
-        sourcePath: editPromptLastCapture.sourcePath,
-        sourceAnchor: editPromptLastCapture.sourceAnchor ?? null,
-      },
-    ]);
-    setEditPromptLastCapture(null);
-    setCapturing(false);
-  }, [editPromptLastCapture, setEditPromptLastCapture, away]);
-
-  const captureRegion = () => {
-    setCapturing(true);
-    // Clear any rival pending capture reservations so a stale chat-
-    // or note-pending flag doesn't steal this marquee.
+  const picking = useRef<AbortController | null>(null);
+  const captureRegion = async () => {
+    if (picking.current) return;
+    const ac = new AbortController();
+    picking.current = ac;
+    flushSync(() => setCapturing(true));
     const s = useStore.getState();
     s.setChatPaneCapturePending(false);
     s.setNoteCapturePending(false);
+    s.setVoiceCapturePending(false);
     s.setEditPromptCapturePending(true);
-    window.dispatchEvent(new CustomEvent("vc-marquee-toggle"));
+    // Another capture started meanwhile takes over.
+    const off = useStore.subscribe((n) => !n.editPromptCapturePending && ac.abort());
+    try {
+      const got = await (await import("../../regionCapture")).pickRegion(ac.signal);
+      if (got) {
+        setExtraImages((prev) => [...prev, got]);
+        // For the shared record of what he did (src/activity.ts).
+        useStore.getState().setEditPromptLastCapture({ imageDataUrl: got.imageDataUrl, sourcePath: got.sourcePath ?? "", sourceAnchor: got.sourceAnchor ?? null });
+      }
+    } catch (e) {
+      console.error("[ask] capture failed:", e);
+      setError("The picture could not be taken.");
+    } finally {
+      off();
+      picking.current = null;
+      if (!ac.signal.aborted) useStore.getState().setEditPromptCapturePending(false);
+      flushSync(() => setCapturing(false));
+      inputRef.current?.focus({ preventScroll: true });
+    }
   };
+  useEffect(() => () => picking.current?.abort(), [away]);
   const removeExtraImage = (idx: number) => {
     setExtraImages((prev) => prev.filter((_, i) => i !== idx));
   };
@@ -149,6 +153,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   const sideRef = useRef<string | null>(null);
   // The file and what he asked about in it, as the thread was given them.
   const docRef = useRef(request.doc);
+  // The regions he captured that went with a question.
+  const sentRef = useRef<CapturedImage[]>([]);
   // Captures this popover already sent with a request (never twice).
   const imagesGivenRef = useRef<string[]>([]);
   // The pictures on screen it already sent, by content (./images.ts).
@@ -351,8 +357,9 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     // "This figure", "what I circled": the latest capture itself, when the
     // request is about it and carries no image of its own (one, capped, once
     // per popover). With a selection, "this" is the selection, not an image.
-    let turnImages = await Promise.all(extraImages.map(async (x) => ({ ...x, imageDataUrl: await fitCapture(x.imageDataUrl) })));
-    if (extraImages.length === 0 && !request.imageDataUrl) {
+    const captured = extraImages;
+    let turnImages = await Promise.all(captured.map(async (x) => ({ ...x, imageDataUrl: await fitCapture(x.imageDataUrl) })));
+    if (captured.length === 0 && !request.imageDataUrl) {
       const img = await contextImageFor(vaultPath, currentPrompt, { deictic: !request.selection?.trim(), exclude: imagesGivenRef.current });
       if (img) {
         imagesGivenRef.current.push(img.path);
@@ -362,7 +369,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     try {
       const attachedFiles = await resolveAttachedFiles(currentPrompt);
       // What he is looking at, unless he pointed at a region himself (a marquee or a capture is the subject).
-      if (extraImages.length === 0 && !request.imageDataUrl) {
+      if (captured.length === 0 && !request.imageDataUrl) {
         const seen = await askImages({ vault: vaultPath, file: currentFile, doc, mentioned: attachedFiles.map((f) => f.path), given: picturesGivenRef.current }).catch(() => []);
         if (seen.length) {
           turnImages = [
@@ -392,6 +399,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       );
       if (ac.signal.aborted) return;
       sideRef.current = out.side;
+      sentRef.current.push(...captured);
+      setExtraImages((prev) => prev.filter((x) => !captured.includes(x)));
       const edits = out.proposals ?? [];
       const landed = !edits.length || land(edits, currentPrompt);
       setResult(landed ? out.text : SELECT_FIRST);
@@ -417,9 +426,6 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       // What he types next replaces the ask he sees; Enter with it unchanged accepts.
       const q = inputRef.current;
       if (q && document.activeElement === q && q.value.trim() === currentPrompt) q.select();
-      // extraImages were consumed by this turn; clear so the next
-      // turn doesn't double-include them.
-      setExtraImages([]);
     }
   };
 
@@ -597,7 +603,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
         sourceAnchor: request.sourceAnchor ?? null,
       });
     }
-    for (const img of extraImages) {
+    for (const img of [...sentRef.current, ...extraImages]) {
       attachments.push({
         imageDataUrl: img.imageDataUrl,
         sourcePath: img.sourcePath,
@@ -689,7 +695,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       e.preventDefault();
       e.stopPropagation();
       if (streaming || review?.held) return;
-      const same = !prompt.trim() || prompt.trim() === lastPrompt;
+      // (A new picture asks again.)
+      const same = !prompt.trim() || (prompt.trim() === lastPrompt && !extraImages.length);
       if (review && same) accept();
       else if (!result || error || !same) submit(); // data-offer="app/ask.submit"
       return;
@@ -875,7 +882,10 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
               setAttachedMentions((prev) => (prev.some((m) => m.path === hit.path) ? prev : [...prev, hit]));
             });
           },
-          capture: () => live.current.captureRegion(),
+          capture: () => {
+            if (live.current.streaming) throw new Error("the box is still answering");
+            void live.current.captureRegion();
+          },
           removeImage: (a) => live.current.removeExtraImage(Number(a.index)),
           move: (a) => {
             const b = popupRef.current!.getBoundingClientRect();
@@ -981,8 +991,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
           placeholder="Ask or change…"
           className="block h-[26px] max-h-[124px] min-w-0 flex-1 resize-none bg-transparent px-0 py-1 text-[13px] leading-[1.5] text-foreground outline-none placeholder:text-muted-foreground/60"
         />
-        {!streaming && (request.language === "pdf" || request.language === "html" || request.language === "image") && (
-          <button data-offer="app/ask.capture" onClick={captureRegion} className={cn(ICON, "mt-[3px] h-6 w-6 text-muted-foreground/70")} aria-label="Capture region">
+        {!streaming && (
+          <button data-offer="app/ask.capture" onClick={() => void captureRegion()} className={cn(ICON, "mt-[3px] h-6 w-6 text-muted-foreground/70")} aria-label="Capture region">
             <Camera className="h-3 w-3" />
           </button>
         )}
@@ -1004,6 +1014,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
                 <img
                   src={img.imageDataUrl}
                   alt={`captured ${i + 1}`}
+                  onLoad={() => place({ hold: true })}
                   className="max-h-[64px] rounded border border-border/60"
                 />
                 {name && (

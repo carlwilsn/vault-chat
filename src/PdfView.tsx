@@ -4,6 +4,7 @@ import { FileText, ZoomIn, ZoomOut, BoxSelect, X } from "lucide-react";
 import { cn } from "./lib/utils";
 import { InlineEditPrompt, type InlineEditRequest } from "./InlineEditPrompt";
 import { useStore } from "./store";
+import { cropsRegions, type Cropper } from "./regionCapture";
 import { readShownBytes } from "./liveReload";
 import { reportScroll } from "./scrollTarget";
 import { decodeTarget, landPdf } from "./viewTarget";
@@ -736,6 +737,31 @@ export function PdfView({
     }
   };
 
+  // The page a rect lands on: the one it covers most of.
+  const pageOfRect = (rect: { left: number; top: number; right: number; bottom: number }): string | null => {
+    let best: string | null = null;
+    let bestArea = 0;
+    for (const c of hostRef.current?.querySelectorAll<HTMLCanvasElement>("canvas.pdf-page[data-page]") ?? []) {
+      const cr = c.getBoundingClientRect();
+      const ix = Math.max(0, Math.min(cr.right, rect.right) - Math.max(cr.left, rect.left));
+      const iy = Math.max(0, Math.min(cr.bottom, rect.bottom) - Math.max(cr.top, rect.top));
+      if (ix * iy > bestArea) {
+        bestArea = ix * iy;
+        best = c.dataset.page ?? null;
+      }
+    }
+    return best;
+  };
+
+  // A Ctrl+K box's Capture dragged over this PDF.
+  const cropRef = useRef<Cropper>(() => null);
+  cropRef.current = (rect) => {
+    const image = imageOfRect(rect);
+    const page = pageOfRect(rect);
+    return image ? { imageDataUrl: image, sourcePath: path, sourceAnchor: page ? `page=${page}` : null } : null;
+  };
+  useEffect(() => cropsRegions(() => scrollRef.current, (r) => cropRef.current(r)), []);
+
   // Extract all text whose client rect intersects the given rect from
   // the text layer spans currently in the DOM. Preserves reading order
   // via pdf.js's left-to-right, top-to-bottom span layout. We also
@@ -859,25 +885,7 @@ export function PdfView({
       // missing axis so the popover still picks a consistent side.
       const dirX = endX === start.x ? 1 : Math.sign(endX - start.x);
       const dirY = endY === start.y ? 1 : Math.sign(endY - start.y);
-      // Which PDF page does this marquee land on? Pick the canvas
-      // whose rect overlaps the selection most (by area) and read
-      // its data-page attribute.
-      const pageCanvases =
-        hostRef.current?.querySelectorAll<HTMLCanvasElement>("canvas.pdf-page[data-page]");
-      let bestPage: string | null = null;
-      let bestArea = 0;
-      if (pageCanvases) {
-        for (const c of pageCanvases) {
-          const cr = c.getBoundingClientRect();
-          const ix = Math.max(0, Math.min(cr.right, rect.right) - Math.max(cr.left, rect.left));
-          const iy = Math.max(0, Math.min(cr.bottom, rect.bottom) - Math.max(cr.top, rect.top));
-          const area = ix * iy;
-          if (area > bestArea) {
-            bestArea = area;
-            bestPage = c.dataset.page ?? null;
-          }
-        }
-      }
+      const bestPage = pageOfRect(rect);
       const sourceAnchor = bestPage ? `page=${bestPage}` : null;
 
       // Page-keyed context: instead of the (buggy) indexOf-based slice
@@ -931,15 +939,6 @@ export function PdfView({
           sourceAnchor: sourceAnchor,
         });
         store.setChatPaneCapturePending(false);
-        return;
-      }
-      if (store.editPromptCapturePending && image) {
-        store.setEditPromptLastCapture({
-          imageDataUrl: image,
-          sourcePath: path,
-          sourceAnchor: sourceAnchor,
-        });
-        store.setEditPromptCapturePending(false);
         return;
       }
       if (store.noteCapturePending) {

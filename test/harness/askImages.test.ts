@@ -192,3 +192,64 @@ test("which files a line names, and what counts as in the vault", () => {
   assert.equal(inVault("/v", "/v/.vault-chat/captures/a.png"), ".vault-chat/captures/a.png");
   assert.equal(inVault("C:\\Users\\c\\v", "c:/Users/c/v/a.png"), "a.png");
 });
+
+test("Capture in the box, in an editor too: called off it comes back with nothing, each region goes with the next question once, and a follow-up takes its own", async () => {
+  const { cropsRegions } = await import("../../src/regionCapture.ts");
+  const file = `${vault}/fit.md`;
+  show(file, `<p id="p">words</p>`);
+  const doc = document as any;
+  doc.elementFromPoint = () => doc.querySelector("#p");
+  let n = 0;
+  const off = cropsRegions(() => doc.querySelector("[data-look-pane]"), (r) => ({ imageDataUrl: url(`region ${++n} ${r.left},${r.top}-${r.right},${r.bottom}`), sourcePath: file, sourceAnchor: null }));
+  const until = async (what: string, ok: () => unknown) => {
+    for (let i = 0; !ok(); i++) {
+      if (i > 300) throw new Error(`timed out: ${what}`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+  const root = createRoot(doc.createElement("div"));
+  const text = "a line\n";
+  root.render(createElement(AskPrompt, { request: { anchor: { left: 1, top: 1, bottom: 2 }, selection: "a line", before: "", after: "", language: "md", doc: { text, from: 0, to: 6 } } as any, surface: surfaceOf(text), onCancel: () => {} }));
+  await until("the box", () => askBoxes().length === 1);
+  const box = askBoxes()[0]![1] as any;
+  const cover = () => doc.querySelector("[data-el=region-capture]");
+  const at = (type: string, clientX: number, clientY: number) => cover().dispatchEvent(Object.assign(new lw.Event(type, { cancelable: true }), { button: 0, clientX, clientY }));
+  const capture = async (to: number) => {
+    box.more.capture();
+    await until("the cover", cover);
+    assert.equal(box.read().capturing, true);
+    at("pointerdown", 100, 100);
+    at("pointermove", to, 200);
+    at("pointerup", to, 200);
+    await until("the box back", () => !box.read().capturing);
+  };
+  asked.length = 0;
+  try {
+    // Another capture (the chat's) takes over: the box is back, with no picture.
+    box.more.capture();
+    await until("the cover", cover);
+    useStore.getState().setEditPromptCapturePending(false);
+    await until("the box back", () => !box.read().capturing);
+    assert.equal(cover(), null);
+    assert.equal(box.read().images, 0);
+
+    await capture(300);
+    await capture(400);
+    assert.equal(box.read().images, 2);
+    void box.submit("make it say this");
+    await until("asked", () => asked.length === 1 && !box.read().streaming);
+    assert.equal(asked[0].editable, true);
+    assert.deepEqual(asked[0].images, [url("region 1 100,100-300,200"), url("region 2 100,100-400,200")]);
+    assert.match(asked[0].text, /Image 1: Captured region from fit\.md\nImage 2: Captured region from fit\.md/);
+    assert.equal(box.read().images, 0);
+
+    await capture(500);
+    void box.submit("and this one");
+    await until("the follow-up", () => asked.length === 2 && !box.read().streaming);
+    assert.equal(asked[1].side, "s1");
+    assert.deepEqual(asked[1].images, [url("region 3 100,100-500,200")]);
+  } finally {
+    off();
+    root.unmount();
+  }
+});

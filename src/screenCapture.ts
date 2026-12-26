@@ -395,13 +395,8 @@ export async function windowSvg(o: { blankFrames?: boolean; within?: Rect; /** d
   return { svg, width, height, frames: ctx.frames, views: ctx.views, own: ctx.own };
 }
 
-/** Draw the app's window (or one column of it) as a PNG, at most maxWidth wide. Throws with a plain reason. */
-export async function captureWindow(target: CaptureTarget = "window", o: { maxWidth?: number; chatFullscreen?: boolean; chatPoppedOut?: boolean; timeoutMs?: number; /** frames that can't draw themselves left plain, not labelled */ blankFrames?: boolean } = {}): Promise<Capture> {
-  if (typeof document === "undefined" || typeof window === "undefined") throw new Error("there is no screen here");
-  // A pane by its side, as the agent's other actions know it (src/webPane.ts paneAt).
-  const at = target === "left" || target === "right" ? (await import("./webPane")).paneAt(target) : null;
-  const rect = targetRect(target, { ...o, pane: at && !("error" in at) ? at.key : null });
-  if (typeof rect === "string") throw new Error(rect);
+/** A part of the window, drawn at most maxWidth wide; scale: canvas pixels per CSS pixel. */
+export async function drawWindow(rect: Rect, o: { maxWidth?: number; timeoutMs?: number; blankFrames?: boolean } = {}): Promise<{ canvas: HTMLCanvasElement; scale: number; frames: number; views: number; own: number }> {
   const size = fitSize(rect.width, rect.height, window.devicePixelRatio || 1, o.maxWidth ?? CAPTURE_MAX_WIDTH);
   const k = size.scale;
   const { svg, frames, views, own } = await windowSvg({ blankFrames: o.blankFrames, scale: k, within: rect });
@@ -415,6 +410,17 @@ export async function captureWindow(target: CaptureTarget = "window", o: { maxWi
   g.fillStyle = bg && bg !== "rgba(0, 0, 0, 0)" ? bg : "#ffffff";
   g.fillRect(0, 0, size.width, size.height);
   g.drawImage(img, rect.x * k, rect.y * k, rect.width * k, rect.height * k, 0, 0, size.width, size.height);
+  return { canvas, scale: k, frames, views, own };
+}
+
+/** Draw the app's window (or one column of it) as a PNG, at most maxWidth wide. Throws with a plain reason. */
+export async function captureWindow(target: CaptureTarget = "window", o: { maxWidth?: number; chatFullscreen?: boolean; chatPoppedOut?: boolean; timeoutMs?: number; /** frames that can't draw themselves left plain, not labelled */ blankFrames?: boolean } = {}): Promise<Capture> {
+  if (typeof document === "undefined" || typeof window === "undefined") throw new Error("there is no screen here");
+  // A pane by its side, as the agent's other actions know it (src/webPane.ts paneAt).
+  const at = target === "left" || target === "right" ? (await import("./webPane")).paneAt(target) : null;
+  const rect = targetRect(target, { ...o, pane: at && !("error" in at) ? at.key : null });
+  if (typeof rect === "string") throw new Error(rect);
+  const { canvas, frames, views, own } = await drawWindow(rect, o);
   let url: string;
   try {
     url = canvas.toDataURL("image/png");
@@ -423,5 +429,5 @@ export async function captureWindow(target: CaptureTarget = "window", o: { maxWi
   }
   const data = url.replace(/^data:image\/png;base64,/, "");
   const missing = [frames ? `${frames} live page${frames > 1 ? "s" : ""} drawn as a labelled box` : "", views ? `${views} public page${views > 1 ? "s" : ""} not in the picture (only the place under it: its view is hidden, or gave none)` : "", own ? `${own} public page${own > 1 ? "s" : ""} drawn by the page itself (other sites' images and frames may be missing)` : ""].filter(Boolean).join("; ");
-  return { data, mimeType: "image/png", width: size.width, height: size.height, target, ...(missing ? { note: missing } : {}) };
+  return { data, mimeType: "image/png", width: canvas.width, height: canvas.height, target, ...(missing ? { note: missing } : {}) };
 }

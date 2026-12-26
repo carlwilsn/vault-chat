@@ -83,6 +83,7 @@ export const SHORTCUTS = [
     group: "Views & windows",
     where: "popovers, panels, dialogs, a capture, the open background-tasks list",
     files: [
+      "src/regionCapture.ts",
       "src/fileChip.tsx",
       "src/LinkChoice.tsx",
       "src/App.tsx",
