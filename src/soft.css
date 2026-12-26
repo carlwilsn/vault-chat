@@ -81,10 +81,14 @@
 [data-look="soft"] :is([data-el="tile-grid"], [data-el="tile-lines"]) { inset: 0 calc(var(--s-gap) / 2) calc(var(--s-gap) / 2); overflow: clip; overflow-clip-margin: 10px; } /* 10px: the light at its edges */
 [data-look="soft"] [data-el="tile-grid"] > [data-spot] { border-width: 0; padding: 1px calc(var(--s-gap) / 2) calc(var(--s-gap) - 1px); overflow: visible; } /* 1px: the sheet's top line, else cut off */
 [data-look="soft"] [data-tile] { border-radius: var(--s-r-sheet); overflow: hidden; box-shadow: var(--s-sheet); }
-[data-look="soft"] [data-tile][data-tile-empty] { background: none; box-shadow: none; }
 /* Nothing open: the empty viewer is one sheet, where a lone tile would be. */
 [data-look="soft"] [data-el="markdown-area"]:not(:has(> [data-el="tile-grid"])) { padding: 1px var(--s-gap) calc(var(--s-gap) + 0.5px); }
 [data-look="soft"] [data-el="markdown-area"]:not(:has(> [data-el="tile-grid"])) .h-full.bg-background { border-radius: var(--s-r-sheet); box-shadow: var(--s-sheet); }
+/* Nothing there, a spot without a tile or the whole viewer: a slight dent in the desk where a tile would sit (Carl, 12-26). */
+[data-look="soft"] { --s-dent: 0 0% 7.6%; --s-dent-edge: inset 0 1px 2px rgb(0 0 0 / 0.23), 0 1px 0 rgb(255 255 255 / 0.03); }
+[data-look="soft"][data-theme="light"] { --s-dent: 0 0% 95.4%; --s-dent-edge: inset 0 1px 2px rgb(0 0 0 / 0.055), 0 1px 0 rgb(255 255 255 / 0.35); }
+[data-look="soft"][data-theme="contrast"] { --s-dent: 0 0% 0%; --s-dent-edge: none; }
+[data-look="soft"] :is([data-tile][data-tile-empty], [data-el="markdown-area"]:not(:has(> [data-el="tile-grid"])) .h-full.bg-background:empty) { background: hsl(var(--s-dent)); box-shadow: var(--s-dent-edge); }
 /* The docked chat: round where it meets the tiles, square and flush at the window's edge (Carl, 12-26). */
 [data-look="soft"] [data-el="chat-dock"] { padding: 1px 0 calc(var(--s-gap) + 0.5px) 0; }
 [data-look="soft"] [data-el="chat-dock"] :is([data-el="chat-transcript"], [data-el="no-box"]) { border-width: 0; border-radius: var(--s-r-sheet) 0 0 var(--s-r-sheet); overflow: hidden; box-shadow: var(--s-sheet); }
