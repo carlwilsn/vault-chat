@@ -44,6 +44,8 @@ const msgs = (n: number) => Array.from({ length: n }, (_, i) => ({ role: i % 2 ?
 const set = (s: Record<string, unknown>) => useStore.setState(s as any);
 const add = (m: Record<string, unknown>) => set({ messages: [...useStore.getState().messages, m] });
 const settle = () => new Promise((r) => setTimeout(r, 40));
+/** What is to come shows within 5 s: on a loaded box a render can take longer than settle's 40 ms. */
+const comes = async (ok: () => boolean) => { const end = Date.now() + 5_000; do await settle(); while (!ok() && Date.now() < end); };
 
 let box: any;
 let top = 0;
@@ -72,10 +74,10 @@ test("scrolled up, nothing takes him down; at the bottom, the view follows", asy
 
   // At the bottom: a message and the stream are followed.
   add({ role: "assistant", content: "one", mid: "x1" });
-  await settle();
+  await comes(() => top === end());
   assert.equal(top, end(), "a new message is followed");
   set({ streamingText: "words" });
-  await settle();
+  await comes(() => top === end());
   assert.equal(top, end(), "the stream is followed");
   set({ streamingText: "" });
   await settle();
@@ -105,16 +107,16 @@ test("scrolled up, nothing takes him down; at the bottom, the view follows", asy
   await scrollTo(700);
   assert.equal(jump(), false, "nothing new: no button");
   add({ role: "user", content: "sent while up", mid: "x7" });
-  await settle();
+  await comes(jump);
   assert.equal(top, 700);
   assert.equal(jump(), true, "his send landed below: the button shows");
   assert.equal((await readOffers("app/chat", "scroll")).state.scroll.jump, true);
   assert.equal((await actOffers("app/chat", "scrollToBottom", {})).ok, true);
-  await settle();
+  await comes(() => top === end());
   assert.equal(top, end());
   assert.equal(jump(), false);
   add({ role: "assistant", content: "followed again", mid: "x8" });
-  await settle();
+  await comes(() => top === end());
   assert.equal(top, end());
 
   // The first pixels up count: the next words do not take them back.
@@ -127,7 +129,7 @@ test("scrolled up, nothing takes him down; at the bottom, the view follows", asy
 
   // Another chat opens at its newest message.
   set({ activeConversationId: "b", messages: msgs(30) });
-  await settle();
+  await comes(() => top === end());
   assert.equal(top, end());
 });
 

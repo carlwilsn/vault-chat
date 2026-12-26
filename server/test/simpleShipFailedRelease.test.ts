@@ -23,7 +23,7 @@ it("actual standalone CLI cannot change HEAD/refs, invoke git or create a recove
   writeFileSync(conf,JSON.stringify({repo,workRoot:join(root,"runs")}));
   const trap = join(root,"git-called"); writeFileSync(join(bin,"git"),`#!/bin/sh\necho forbidden > '${trap}'\nexit 99\n`,{mode:0o700});
   for(const args of [[conf,"--failed-release","a".repeat(40)],[conf,repo,"--rollback","id"]]) {
-    const result = spawnSync(process.execPath,[cli,...args],{cwd:repo,env:{HOME:root,PATH:bin},encoding:"utf8",timeout:3000});
+    const result = spawnSync(process.execPath,[cli,...args],{cwd:repo,env:{HOME:root,PATH:bin},encoding:"utf8",timeout:30_000});
     expect(result.error).toBeUndefined(); expect(result.status).toBe(1); expect(result.stderr).toContain("Usage:");
     expect(result.stdout).toBe(""); expect(g("show-ref")).toBe(refs); expect(readFileSync(join(repo,".git/HEAD"))).toEqual(head);
   }
@@ -36,15 +36,15 @@ it("actual server bundle rejects recovery/unknown commands before ANY listener, 
   writeFileSync(preload,`const fs=require('node:fs'); const deny=()=>{fs.appendFileSync(${JSON.stringify(marker)},'unexpected initialization\\n');throw Error('forbidden initialization');}; require('node:net').Server.prototype.listen=deny; const cp=require('node:child_process'); for(const k of ['spawn','spawnSync','exec','execSync','execFile','execFileSync','fork'])cp[k]=deny; require('node:module').syncBuiltinESMExports();`);
   const bundle=resolve("dist-server/vault-chat-server.mjs"); expect(existsSync(bundle)).toBe(true);
   for(const args of [["recover-published-release","id"],["--failed-release","id"],["--rollback","id"],["--unknown"],["build-info","extra"],["record-ui","extra"]]) {
-    const result=spawnSync(process.execPath,["--require",preload,bundle,...args],{cwd:root,env:{HOME:root,PATH:"",VC_HOST:"127.0.0.1"},encoding:"utf8",timeout:3000});
+    const result=spawnSync(process.execPath,["--require",preload,bundle,...args],{cwd:root,env:{HOME:root,PATH:"",VC_HOST:"127.0.0.1"},encoding:"utf8",timeout:30_000});
     expect(result.error).toBeUndefined(); expect(result.status,result.stderr).toBe(2); expect(result.stdout).toBe("");
     expect(result.stderr).toBe("Unsupported server command; use no arguments, build-info, record-ui, install-claude-cli, apps-agents, master or projects\n");
   }
-  const info=spawnSync(process.execPath,["--require",preload,bundle,"build-info"],{cwd:root,env:{HOME:root,PATH:""},encoding:"utf8",timeout:3000});
+  const info=spawnSync(process.execPath,["--require",preload,bundle,"build-info"],{cwd:root,env:{HOME:root,PATH:""},encoding:"utf8",timeout:30_000});
   expect(info.status,info.stderr).toBe(0); expect(JSON.parse(info.stdout)).toMatchObject({version:expect.any(String),rev:expect.any(String)});
   expect(existsSync(marker)).toBe(false); expect(existsSync(join(root,".local"))).toBe(false);
   // Existing recorder transport must still work; malformed stdin stops before browser/scratch work.
-  const recorder=spawnSync(process.execPath,["--require",preload,bundle,"record-ui"],{cwd:root,env:{HOME:root,PATH:"",VC_VOICE_PIPELINE:"off"},input:"{invalid",encoding:"utf8",timeout:3000});
+  const recorder=spawnSync(process.execPath,["--require",preload,bundle,"record-ui"],{cwd:root,env:{HOME:root,PATH:"",VC_VOICE_PIPELINE:"off"},input:"{invalid",encoding:"utf8",timeout:30_000});
   expect(recorder.status,recorder.stderr).toBe(0); expect(recorder.stdout).toContain("@@vc-record@@");
   expect(JSON.parse(recorder.stdout.split("@@vc-record@@")[1]!)).toMatchObject({ok:false});
   expect(recorder.stdout).not.toContain("starting"); expect(existsSync(marker)).toBe(false);

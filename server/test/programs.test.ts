@@ -11,7 +11,8 @@ import { keyFiles, Programs, refuse, type RunState } from "../apps/process";
 let dir = "", ps: Programs;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "vc-prog-")); mkdirSync(join(dir, "app")); mkdirSync(join(dir, "st")); ps = new Programs({ stateDir: join(dir, "st"), keepMs: 1200, changed: () => {} }); });
 afterEach(() => { ps.close(); rmSync(dir, { recursive: true, force: true }); });
-const until = async (f: () => RunState, s: string) => { let r = f(); for (let i = 0; i < 60 && r.state !== s; i++) { await new Promise((x) => setTimeout(x, 100)); r = f(); } return r; };
+// (20 s: under a full ship a start took over the 6 s this once had, and the test went on without its program.)
+const until = async (f: () => RunState, s: string) => { let r = f(); for (const end = Date.now() + 20_000; r.state !== s && Date.now() < end; ) { await new Promise((x) => setTimeout(x, 100)); r = f(); } expect(r.state, r.why ?? r.log).toBe(s); return r; };
 const prog = (command: string, reads: string[] = []) => ({ command, path: "/", reads, memoryMB: 256 });
 
 test("runs at once with nothing asked, answers through its port, ends when nobody shows it", async () => {
@@ -27,7 +28,7 @@ test("runs at once with nothing asked, answers through its port, ends when nobod
   // Its page changed: what ended before is not said of the new command.
   ps.open("a", join(dir, "app"), prog("exit 4")); await until(() => ps.open("a", join(dir, "app"), prog("exit 4")), "ended");
   expect((await until(open, "up")).state).toBe("up");
-}, 20_000);
+}, 90_000);
 test("no network, no files but its own, no environment", async () => {
   const outside = createServer((_q, r) => r.end("secret")).listen(0, "127.0.0.1");
   await new Promise((r) => outside.once("listening", r));
@@ -41,13 +42,13 @@ createServer((q,r)=>r.end(JSON.stringify(out))).listen(process.env.PORT,"127.0.0
   expect(await (await fetch(`http://127.0.0.1:${up.port}/`)).json()).toEqual({ box: "no", net: "no", file: "no", home: "no", page: "no", data: "wrote", env: "" });
   expect(existsSync(join(dir, "app", "data", "x"))).toBe(true);
   outside.close();
-}, 20_000);
+}, 90_000);
 test("a program that breaks says why; folders that hold keys are refused", async () => {
   const p = prog("echo the reason; exit 3");
   ps.open("c", join(dir, "app"), p);
   expect(await until(() => ps.open("c", join(dir, "app"), p), "ended")).toMatchObject({ state: "ended", why: "it ended by itself (3)", log: "the reason\n" });
   expect(ps.open("d", join(dir, "app"), prog("true", ["/home/someone/.ssh"])).why).toMatch(/keys|not there/);
-}, 20_000);
+}, 90_000);
 test("an open page of it keeps it running", async () => {
   writeFileSync(join(dir, "app", "s.mjs"), `import{createServer}from"http";const s=createServer((q,r)=>r.end("hi")).listen(process.env.PORT,"127.0.0.1");s.on("upgrade",(q,c)=>{c.on("error",()=>{});c.write("HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\n\\r\\n")})`);
   const p = prog("exec node s.mjs"), up = await until(() => ps.open("p", join(dir, "app"), p), "up");
@@ -58,7 +59,7 @@ test("an open page of it keeps it running", async () => {
   c.destroy();
   await new Promise((r) => setTimeout(r, 4500));
   expect(ps.running("p")).toBeNull();
-}, 30_000);
+}, 90_000);
 test("gets its address on his devices once it is up, and gives it back; one nobody can reach says so", async () => {
   ps.close();
   const said: string[] = [];
@@ -69,7 +70,7 @@ test("gets its address on his devices once it is up, and gives it back; one nobo
   ps.stop("u");
   expect(said).toEqual(["open u", "closed"]);
   expect((await until(() => ps.open("bad", join(dir, "app"), p, said.length < 3 ? { again: true } : {}), "ended")).why).toMatch(/cannot reach it: no tailnet/);
-}, 20_000);
+}, 90_000);
 test("over its memory, or with too many processes, it is stopped or refused; the box is not", async () => {
   // Each child stays under the kernel's cap for one process; together they are over.
   writeFileSync(join(dir, "app", "s.mjs"), `import{spawn}from"child_process";import{createServer}from"http";createServer((q,r)=>r.end("hi")).listen(process.env.PORT,"127.0.0.1");for(let i=0;i<4;i++)spawn(process.execPath,["-e","const a=[];for(let i=0;i<10;i++)a.push(Buffer.alloc(1e7,1));setInterval(()=>a.length,1e3)"],{stdio:"inherit"})`);
@@ -84,7 +85,7 @@ setTimeout(()=>createServer((q,r)=>r.end(JSON.stringify({n,bad,disk}))).listen(p
   expect(got.n).toBeLessThan(512);
   expect(got.bad).toBeGreaterThan(100);
   expect(got.disk).toBe("ENOSPC");
-}, 40_000);
+}, 90_000);
 test("keys in a folder it may read are blanked; a folder that holds everything is refused", async () => {
   const lib = join(dir, "lib"); mkdirSync(join(lib, "a"), { recursive: true });
   for (const f of [".env", "a/.env.local", "a/id_ed25519", "a/x.pem"]) writeFileSync(join(lib, f), "made-up");
@@ -98,7 +99,7 @@ test("keys in a folder it may read are blanked; a folder that holds everything i
   const vault = join(dir, "vaults", "One"); mkdirSync(vault, { recursive: true });
   for (const f of ["/", "/home", process.env.HOME!, "/etc/ssh", "relative", join(dir, "vaults"), dir]) expect(refuse(f, [vault])).toMatch(/too much|full path|not there/);
   expect(refuse(lib, [vault])).toBeNull();
-}, 20_000);
+}, 90_000);
 test("versions: the repository's settings run nothing, and only its own worktrees count", async () => {
   const repo = join(dir, "repo"), side = join(dir, "side"), git = (...a: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t.invalid", ...a], { stdio: "pipe" });
   mkdirSync(repo); execFileSync("git", ["init", "-q", "-b", "main", repo]);
@@ -119,7 +120,7 @@ test("versions: the repository's settings run nothing, and only its own worktree
   const two = await until(() => open({ version: side }), "up");
   expect(await (await fetch(`http://127.0.0.1:${two.port}/`)).text()).toBe(side);
   expect(() => open({ version: secret })).toThrow(/no such version/);
-}, 30_000);
+}, 90_000);
 test("its cache is kept between runs, is never in what git would commit, and goes with the app", async () => {
   const vault = join(dir, "vault"), app = join(vault, ".apps/P"), git = (...a: string[]) => execFileSync("git", ["-C", vault, ...a], { encoding: "utf8" });
   mkdirSync(app, { recursive: true }); execFileSync("git", ["init", "-q", vault]);
@@ -130,7 +131,7 @@ test("its cache is kept between runs, is never in what git would commit, and goe
   expect(git("diff", "--cached", "--name-only").trim().split("\n")).toEqual([".apps/P/data/note.md", ".apps/P/s.mjs"]);
   ps.forget("p");
   expect(await run()).toBe("x");
-}, 30_000);
+}, 90_000);
 test("versions that cannot be read say why, not that there are none; the list comes once they can", async () => {
   const repo = join(dir, "repo"), app = join(dir, "app"), git = (...a: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t.invalid", ...a], { stdio: "pipe" });
   const p = { ...prog("sleep 9"), versions: repo }, why = async (q: Programs) => (await until(() => q.open("g", app, p), "ended")).why;
@@ -144,7 +145,7 @@ test("versions that cannot be read say why, not that there are none; the list co
   ps.close(); ps = new Programs({ stateDir: join(dir, "st"), changed: () => {} });
   git("checkout", "-q", "--detach");
   expect(await why(ps)).toBe(`${repo} has no versions`);
-}, 40_000);
+}, 90_000);
 test("the box's setting that its agent has no sandbox (VC_BWRAP names no file) leaves the apps theirs", async () => {
   const was = process.env.VC_BWRAP;
   process.env.VC_BWRAP = "/run/vc-no-sandbox";
@@ -155,7 +156,7 @@ test("the box's setting that its agent has no sandbox (VC_BWRAP names no file) l
     const p = { ...prog("exec node s.mjs"), versions: repo };
     expect((await until(() => ps.open("e", join(dir, "app"), p), "up")).version?.name).toBe("main");
   } finally { if (was === undefined) delete process.env.VC_BWRAP; else process.env.VC_BWRAP = was; }
-}, 20_000);
+}, 90_000);
 test("the yes an earlier build kept is asked about by nobody: its file becomes the list of what is kept, and goes with the app", () => {
   writeFileSync(join(dir, "st", "programs.json"), '{"old":"abc"}');
   const q = new Programs({ stateDir: join(dir, "st"), changed: () => {} });

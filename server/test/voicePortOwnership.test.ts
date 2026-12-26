@@ -34,9 +34,9 @@ it('OS bind refuses an owned fixture, throws structured failure and leaves its o
     // The former import order reproduced the installed gate's null exit/3s timeout.
     const imports = join(state, 'imports'); mkdirSync(imports);
     const imported = join(state, 'asyncio-imported');
-    writeFileSync(join(imports, 'asyncio.py'), `from pathlib import Path\nimport time\nPath(${JSON.stringify(imported)}).touch()\ntime.sleep(10)\nraise RuntimeError('dependency startup reached before ownership refusal')\n`);
+    writeFileSync(join(imports, 'asyncio.py'), `from pathlib import Path\nimport time\nPath(${JSON.stringify(imported)}).touch()\ntime.sleep(60)\nraise RuntimeError('dependency startup reached before ownership refusal')\n`);
     for (const pythonpath of [undefined, imports]) {
-      const child = spawnSync('python3', ['bot.py'], { cwd: join(ROOT, 'voice-pipeline'), env: { PATH: process.env.PATH, ...(pythonpath ? { PYTHONPATH: pythonpath } : {}), VC_VOICE_PORT: String(port), VC_VOICE_HTTP_PORT: String(opts.serverPort) }, encoding: 'utf8', timeout: 3000 });
+      const child = spawnSync('python3', ['bot.py'], { cwd: join(ROOT, 'voice-pipeline'), env: { PATH: process.env.PATH, ...(pythonpath ? { PYTHONPATH: pythonpath } : {}), VC_VOICE_PORT: String(port), VC_VOICE_HTTP_PORT: String(opts.serverPort) }, encoding: 'utf8', timeout: 30_000 });
       expect(child.error).toBeUndefined(); // a timeout is a failure, not an ownership refusal
       expect(child.status).toBe(98); // actual bot binds BEFORE any paid/audio dependency imports
       expect(child.stderr).toMatch(/\[voice bind\].*errno=98/);
@@ -48,7 +48,7 @@ it('OS bind refuses an owned fixture, throws structured failure and leaves its o
 it('free explicit port accepts controller preflight and the reused Python exclusive listener', async () => {
   const port = await freePort(), serverPort = await freePort();
   await checkVoicePort({ stateDir: '/unused', port, serverPort });
-  const r = spawnSync('python3', ['-c', 'from listener import bind_listener; s=bind_listener(); print(s.getsockname()[0],s.getsockname()[1]); s.close()'], { cwd: join(ROOT, 'voice-pipeline'), env: { PATH: process.env.PATH, VC_VOICE_PORT: String(port), VC_VOICE_HTTP_PORT: String(serverPort) }, encoding: 'utf8', timeout: 3000 });
+  const r = spawnSync('python3', ['-c', 'from listener import bind_listener; s=bind_listener(); print(s.getsockname()[0],s.getsockname()[1]); s.close()'], { cwd: join(ROOT, 'voice-pipeline'), env: { PATH: process.env.PATH, VC_VOICE_PORT: String(port), VC_VOICE_HTTP_PORT: String(serverPort) }, encoding: 'utf8', timeout: 30_000 });
   expect(r.status).toBe(0); expect(r.stdout.trim()).toBe(`127.0.0.1 ${port}`);
 });
 it('compiled backend startup failure reaches ordinary health and voice status while device mic stays OFF', async () => {
