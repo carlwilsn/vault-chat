@@ -85,8 +85,9 @@
 /* Nothing open: the empty viewer is one sheet, where a lone tile would be. */
 [data-look="soft"] [data-el="markdown-area"]:not(:has(> [data-el="tile-grid"])) { padding: 1px var(--s-gap) calc(var(--s-gap) + 0.5px); }
 [data-look="soft"] [data-el="markdown-area"]:not(:has(> [data-el="tile-grid"])) .h-full.bg-background { border-radius: var(--s-r-sheet); box-shadow: var(--s-sheet); }
-[data-look="soft"] [data-el="chat-dock"] { padding: 1px var(--s-gap) calc(var(--s-gap) + 0.5px) 0; }
-[data-look="soft"] [data-el="chat-dock"] :is([data-el="chat-transcript"], [data-el="no-box"]) { border-width: 0; border-radius: var(--s-r-sheet); overflow: hidden; box-shadow: var(--s-sheet); }
+/* The docked chat: round where it meets the tiles, square and flush at the window's edge (Carl, 12-26). */
+[data-look="soft"] [data-el="chat-dock"] { padding: 1px 0 calc(var(--s-gap) + 0.5px) 0; }
+[data-look="soft"] [data-el="chat-dock"] :is([data-el="chat-transcript"], [data-el="no-box"]) { border-width: 0; border-radius: var(--s-r-sheet) 0 0 var(--s-r-sheet); overflow: hidden; box-shadow: var(--s-sheet); }
 [data-look="soft"] [data-tile] [data-tile-head] { border-bottom-color: transparent !important; }
 /* Dragging between tiles: the gap itself lights up, behind the tiles (<Glow>, src/TileArea.tsx). The files' and the chat's
    edges are the outer split's own sashes, which light the same bars. */
