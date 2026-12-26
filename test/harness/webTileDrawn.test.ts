@@ -5,6 +5,7 @@
 //  2. A public page is a window of its own above the whole app, so it is hidden while a menu lies over it, however
 //     small the menu and wherever over the page it is (src/webView.ts measure). That every menu says it is one:
 //     menuOverWeb.test.ts.
+//  3. The same for the app's small boxes that are not menus and hold something to press or type in (data-over-web).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
@@ -26,6 +27,12 @@ import { TileArea } from "./TileArea";
 import { ContextMenu } from "./ui";
 import { useStore } from "./store";
 import { useTiles } from "./tiles";
+import { Notices } from "./UpdateBanner";
+import { publishReady } from "./coreReady";
+import { AskFallback } from "./InlineEditPrompt";
+import { AskPrompt } from "./plugins/ask/Prompt";
+import { VoiceTextPanel } from "./plugins/voice/TextPanel";
+const ask = (y) => ({ request: { anchor: { left: 300, top: y - 20, bottom: y }, selection: "", before: "", after: "" }, onAccept() {}, onCancel() {} });
 const roots = [];
 const draw = (el) => { const at = document.body.appendChild(document.createElement("div")); at.style.cssText = roots.length ? "" : "position:absolute;inset:0"; const r = createRoot(at); r.render(el); roots.push([r, at]); };
 window.T = {
@@ -37,6 +44,19 @@ window.T = {
     draw(createElement(TileArea));
   },
   menu: (x, y) => draw(createElement(ContextMenu, { at: { x, y }, onClose() {}, children: createElement("button", { role: "menuitem" }, "Go") })),
+  /** One of the app's small boxes, at a height where it can be put at one. */
+  box: {
+    "the Ready card": () => (publishReady({ shown: true, version: "1", commit: null, what: ["A change"], phase: "ready" }), draw(createElement(Notices))),
+    "the Ctrl+K box": (y) => draw(createElement(AskPrompt, ask(y))),
+    "the Ctrl+K box's fallback": (y) => draw(createElement(AskFallback, { info: { error: "x", retry() {} }, props: ask(y) })),
+    "the voice text panel": async (y) => {
+      useStore.setState({ voiceMode: true, voiceTextPanelOpen: true });
+      draw(createElement(VoiceTextPanel));
+      let grip; while (!(grip = document.querySelector('[title="Drag to reposition"]'))) await new Promise((ok) => setTimeout(ok, 5));
+      const { left, top } = grip.getBoundingClientRect(), at = (to, type, clientY) => to.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: left, clientY }));
+      at(grip, "mousedown", top); at(window, "mousemove", y); at(window, "mouseup", y);
+    },
+  },
   noMenu() { const [r, at] = roots.pop(); r.unmount(); at.remove(); },
 };`;
 
@@ -160,3 +180,19 @@ test("a public page's view is hidden while a menu lies over it, however small, a
   }
   assert.equal(await ev("shell.opened"), 1, "the page was never loaded again");
 });
+
+for (const [name, el] of [["the Ready card", '[data-offer="app/titlebar.acceptReady"]'], ["the Ctrl+K box", "textarea"], ["the Ctrl+K box's fallback", '[data-el="ask-fallback"]'], ["the voice text panel", '[title="Drag to reposition"]']] as const)
+  test(`a public page's view is hidden while ${name} lies over it, wherever that is, and back after`, async () => {
+    await ev(`T.tiles(${JSON.stringify([PUBLIC])})`);
+    await until("the page's view, on screen", `shell.place?.visible===true`);
+    // Heights less than a box apart, over more than one gap between the points measure() looks at. (The card is always at
+    // the bottom: the window's height moves those points under it.)
+    for (const y of [200, 235, 270, 305, 340]) {
+      await page.call("Emulation.setDeviceMetricsOverride", { width: 1000, height: name === "the Ready card" ? 300 + y : 600, deviceScaleFactor: 1, mobile: false });
+      await ev(`T.box[${JSON.stringify(name)}](${y})`);
+      await until(`the view hidden under ${name} at ${y}`, `document.querySelector(${JSON.stringify(el)})&&shell.place.visible===false`);
+      await ev("T.noMenu()");
+      await until("the view back", `shell.place.visible===true`);
+    }
+    assert.deepEqual(thrown, []);
+  });

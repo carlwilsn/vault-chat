@@ -304,8 +304,9 @@ export function measure(el: HTMLElement, zoom: number): Bounds {
     const hit = document.elementFromPoint(x, y);
     if (!hit || !el.contains(hit)) return hide; // a menu, dialog or panel of the app lies over it
   }
-  // A menu small enough to fall between the probes (a right-click menu, a picker's list): the view would cover it.
-  for (const m of document.querySelectorAll('[role="menu"], [role="listbox"]')) {
+  // A box small enough to fall between the probes: the view would cover it. A menu (a right-click menu, a picker's
+  // list), or one that is no menu but holds something to press or type in (data-over-web: the Ready card, Ctrl+K).
+  for (const m of document.querySelectorAll('[role="menu"], [role="listbox"], [data-over-web]')) {
     const b = m.getBoundingClientRect();
     if (b.width && b.height && !el.contains(m) && b.left < vis.right && b.right > vis.left && b.top < vis.bottom && b.bottom > vis.top) return hide;
   }

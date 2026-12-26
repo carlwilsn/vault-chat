@@ -238,6 +238,7 @@ export function VoiceTextPanel() {
 
   return (
     <div
+      data-over-web
       style={{ left: p.x, top: p.y, width: PANEL_W }}
       className="fixed z-50 rounded-lg border border-border bg-card shadow-xl"
       onMouseDown={(e) => e.stopPropagation()}

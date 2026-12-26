@@ -33,6 +33,7 @@ export function AskFallback({ info, props }: { info: PluginFallbackInfo; props: 
   return createPortal(
     <div
       data-el="ask-fallback"
+      data-over-web
       className="fixed z-50 w-[360px] rounded-lg border border-border bg-popover px-3 py-2 shadow-xl text-[12.5px] flex items-center gap-2"
       style={{ left: Math.max(8, Math.min(a.left, window.innerWidth - 368)), top: Math.max(8, Math.min(a.bottom + 6, window.innerHeight - 60)) }}
     >

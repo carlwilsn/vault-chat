@@ -242,7 +242,7 @@ export function UpdateBanner() {
 /** The bottom-right card both notices use: a header (icon, title, a mono line under it, an optional close) and a body. */
 function NoticeCard({ title, sub, close, children, offer }: { title: string; sub?: string; close?: ReactNode; children: ReactNode; offer?: string }) {
   return (
-    <div data-el={offer} className="rounded-lg border border-border bg-card shadow-xl overflow-hidden">
+    <div data-el={offer} data-over-web className="rounded-lg border border-border bg-card shadow-xl overflow-hidden">
       <div className="flex items-start gap-2.5 p-3 border-b border-border bg-gradient-to-br from-accent/40 to-transparent">
         <div className="h-7 w-7 rounded-md bg-accent/60 text-foreground flex items-center justify-center shrink-0">
           <Sparkles className="h-3.5 w-3.5" />

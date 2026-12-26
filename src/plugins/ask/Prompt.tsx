@@ -807,6 +807,7 @@ export function AskPrompt({ request, editable = false, onAccept, onCancel }: Ask
   return createPortal(
     <div
       ref={popupRef}
+      data-over-web
       className="fixed z-50 w-[416px] max-w-[90vw] rounded-md border border-border bg-card shadow-xl flex flex-col"
       style={{
         left: placement.left + drag.x,
