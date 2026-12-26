@@ -52,6 +52,8 @@ from aiohttp import web
 from loguru import logger
 
 import numpy as np
+from pipecat.audio.turn.base_turn_analyzer import EndOfTurnState
+from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.clocks.system_clock import SystemClock
 from pipecat.audio.vad.vad_analyzer import VADParams
@@ -88,6 +90,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.transports.base_transport import TransportParams
 from pipecat.turns.types import ProcessFrameResult
 from pipecat.turns.user_start import MinWordsUserTurnStartStrategy
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.transports.smallwebrtc.request_handler import (
     SmallWebRTCRequest,
@@ -1328,6 +1331,72 @@ def listener_sound(text: str, final: bool) -> str | None:
 
 
 
+# A last word that leaves a sentence open, whatever full stop the transcript puts after it ("Wait there. Uh.").
+_OPEN_WORD = re.compile(
+    r"\b(?:and|or|but|so|the|a|an|of|to|in|on|with|for|that|which|then|because|if|is|are|my|your|its|this|um|uh|er|erm|hmm|"
+    r"like|well|okay|as|at|from|by|about|than|when|while|i|we|you|it's|i'm|i mean|you know)\W*$", re.I)
+
+
+def line_end(text: str) -> str:
+    """How the transcript of his words ends: "open" (it trails off: "I was just...", "my, uh-"), "closed" (a finished
+    sentence), or "" (it does not say)."""
+    t = text.strip()
+    if re.search(r"(?:\.\.\.|\u2026|[-\u2013\u2014,])\W*$", t):
+        return "open"
+    return "closed" if re.search(r"[.!?][\"')\]]*$", t) and not _OPEN_WORD.search(t) else ""
+
+
+class TurnEnd(TurnAnalyzerUserTurnStopStrategy):
+    """When his turn is over: Smart Turn's verdict on how he sounded, and the transcript's on what he said.
+
+    Smart Turn is asked once, 0.2 s into his silence, and a finished question it was only half sure of (over HALF_SURE)
+    then waited out 3 s of silence. When his words are a finished sentence it is asked again AGAIN_SECS later: with that
+    much more silence it is usually sure. And a line it calls finished that trails off in words ("And it's like...")
+    waits for its rest. On 852 labelled recordings (public Smart Turn test set): finished lines left waiting 36 -> 23 of
+    402, unfinished ones answered 42 -> 39 of 450. A shorter wait for every line cuts into his ordinary thinking pauses (1.5 s was tried)."""
+
+    HALF_SURE = 0.2
+    AGAIN_SECS = 0.8
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._p: float | None = None  # Smart Turn's probability at his last pause; None once the silence itself ends it
+        self._again: asyncio.Task | None = None
+
+    async def _handle_prediction_result(self, result):
+        self._p = result.probability if result else None
+        await super()._handle_prediction_result(result)
+
+    async def _discard_pending_end_of_turn(self):
+        self._p = None
+        if self._again:
+            task, self._again = self._again, None
+            await self.task_manager.cancel_task(task)
+        await super()._discard_pending_end_of_turn()
+
+    async def cleanup(self):
+        await self._discard_pending_end_of_turn()
+        await super().cleanup()
+
+    async def _ask_again(self):
+        await asyncio.sleep(self.AGAIN_SECS)
+        state, _ = await self._turn_analyzer.analyze_end_of_turn()
+        self._again = None  # before the turn ends: ending it cancels what is pending
+        if state == EndOfTurnState.COMPLETE:
+            self._turn_complete = True
+            await super()._maybe_trigger_user_turn_stopped()
+
+    async def _maybe_trigger_user_turn_stopped(self):
+        if self._p is not None and self._transcript_finalized and not self._vad_user_speaking:
+            end = line_end(self._text)
+            if end == "open" and self._turn_complete:
+                self._turn_complete = False
+                self._turn_analyzer._speech_triggered = True  # its verdict ended its count of the silence: the 3 s run again
+            elif end == "closed" and not self._turn_complete and self._p > self.HALF_SURE and not self._again:
+                self._again = self.task_manager.create_task(self._ask_again(), f"{self}::_ask_again")
+        await super()._maybe_trigger_user_turn_stopped()
+
+
 class FreshWordsStartStrategy(MinWordsUserTurnStartStrategy):
     """MinWords, minus the echo of the line that just ended a turn, and minus backchannel over a reply.
 
@@ -1391,8 +1460,9 @@ def user_aggregator_params(vad_analyzer) -> LLMUserAggregatorParams:
         # cough or a chair are not Carl talking (the ground-truths audit). The reply goes silent at once on his
         # device anyway (src/voiceBrainClient.ts barge-in); this is the box's stop and the turn. A late transcript
         # that would repeat his last words is caught by the server's re-ask guard, and a late partial of the line that just
-        # ended never starts a turn (FreshWordsStartStrategy). Stop: Smart Turn v3.
-        user_turn_strategies=UserTurnStrategies(start=[FreshWordsStartStrategy(min_words=1, use_interim=True)]),
+        # ended never starts a turn (FreshWordsStartStrategy). Stop: Smart Turn v3 and his words (TurnEnd).
+        user_turn_strategies=UserTurnStrategies(
+            start=[FreshWordsStartStrategy(min_words=1, use_interim=True)], stop=[TurnEnd(turn_analyzer=LocalSmartTurnAnalyzerV3())]),
         # A browser that stops sending in silence (a muted or digitally silent track, Opus DTX) leaves the VAD
         # "speaking" until this idle timeout forces a stop: Pipecat's default 1.0 s added a second to every
         # such turn (measured: speech end → the box's VAD stop 1.0–1.1 s late from Edge). Treat 0.25 s of no

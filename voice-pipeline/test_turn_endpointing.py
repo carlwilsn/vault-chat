@@ -30,18 +30,17 @@ from pipecat.pipeline.worker import PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
 from pipecat.processors.frame_processor import FrameProcessor, FrameDirection
-from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
 from pipecat.services.stt_latency import ELEVENLABS_REALTIME_TTFS_P99
-from bot import AfterStt, EchoBrain, Quiet, TURN_STOP_TIMEOUT_SECS, user_aggregator_params
+from bot import AfterStt, EchoBrain, Quiet, TURN_STOP_TIMEOUT_SECS, line_end, user_aggregator_params
 
 logger.remove()
 
 
 class ScriptedSmartTurn(BaseSmartTurn):
-    complete = False
+    complete = False  # or a probability
 
     def _predict_endpoint(self, audio_array):
-        return {"prediction": int(self.complete), "probability": float(self.complete)}
+        return {"prediction": int(self.complete > 0.5), "probability": float(self.complete)}
 
 
 @dataclass
@@ -119,9 +118,8 @@ class Rig:
 async def rig(timeout=None, *, echo=False):
     r = Rig()
     r.model = ScriptedSmartTurn()
-    strategy = TurnAnalyzerUserTurnStopStrategy(turn_analyzer=r.model)
-    # Replace model construction only. Everything deciding and aggregating turns is Pipecat.
-    with patch("pipecat.turns.user_turn_strategies.default_user_turn_stop_strategies", return_value=[strategy]):
+    # Replace model construction only.
+    with patch("bot.LocalSmartTurnAnalyzerV3", return_value=r.model):
         params = user_aggregator_params(None)
     if timeout is not None:  # old-policy red reproduction only
         params.user_turn_stop_timeout = timeout
@@ -177,6 +175,61 @@ class Endpointing(unittest.IsolatedAsyncioTestCase):
                 elapsed = r.brain.requests[0][0] - started
                 self.assertLess(elapsed, 0.5)
                 print(f"COMPLETE final_first={final_first}: {elapsed:.3f}s")
+
+    async def test_half_sure_model_and_a_finished_sentence_is_asked_again(self):
+        # Smart Turn at 0.3 on a finished question, sure a moment later: it used to wait out the 3 s silence.
+        for final_first in (True, False):
+            async with rig() as r:
+                started = time.monotonic()
+                await r.speech("Why has it been kept all this time?", complete=0.3, final_first=final_first)
+                r.model.complete = 0.9
+                await r.wait_requests(1, timeout=1.6)
+                self.assertGreater(r.brain.requests[0][0] - started, 0.7)
+
+    async def test_it_waits_when_the_model_or_his_words_say_he_goes_on(self):
+        for text, p, later in (("Why has it been kept all this time?", 0.3, 0.3), ("I was thinking about the.", 0.3, 0.9), ("What about", 0.3, 0.9), ("What is that?", 0.1, 0.9)):
+            async with rig() as r:
+                await r.speech(text, complete=p)
+                r.model.complete = later
+                await asyncio.sleep(1.3)
+                self.assertEqual(r.brain.requests, [], text)
+
+    async def test_he_goes_on_before_the_second_look(self):
+        async with rig() as r:
+            await r.speech("I looked at the first one.", complete=0.3)
+            await asyncio.sleep(0.3)
+            r.model.complete = 0.9
+            await r.send(VADUserStartedSpeakingFrame(start_secs=0.2))
+            await asyncio.sleep(1)
+            self.assertEqual(r.brain.requests, [])
+            await r.speech("Then the second.", complete=0.9)
+            await r.wait_requests(1)
+            self.assertEqual([m["content"] for m in r.brain.requests[0][1] if m["role"] == "user"], ["I looked at the first one. Then the second."])
+
+    async def test_a_line_that_trails_off_waits_for_its_rest_then_the_native_silence(self):
+        async with rig() as r:
+            await r.speech("And it's like...", complete=0.94)
+            await asyncio.sleep(0.6)
+            self.assertEqual(r.brain.requests, [])
+            for _ in range(20):
+                await r.send(InputAudioRawFrame(bytes(3200), 16000, 1))
+            self.assertEqual(r.brain.requests, [])
+            for _ in range(11):
+                await r.send(InputAudioRawFrame(bytes(3200), 16000, 1))
+            await r.wait_requests(1)
+        async with rig() as r:  # he goes on: one request with all of it
+            await r.speech("And it's like...", complete=0.94)
+            await r.speech("the tide going out.", complete=0.9)
+            await r.wait_requests(1)
+            self.assertEqual([m["content"] for m in r.brain.requests[0][1] if m["role"] == "user"], ["And it's like... the tide going out."])
+
+    def test_line_end(self):
+        for t in ("I was just...", "Have you seen my, uh\u2026", "So the-", "and,"):
+            self.assertEqual(line_end(t), "open", t)
+        for t in ("Why is the sky blue?", "Seven million.", 'He said "no."'):
+            self.assertEqual(line_end(t), "closed", t)
+        for t in ("Wait there. Uh.", "What about the?", "the tide"):
+            self.assertEqual(line_end(t), "", t)
 
     async def test_abandoned_dtx_turn_bounded_by_native_watchdog(self):
         async with rig() as r:
