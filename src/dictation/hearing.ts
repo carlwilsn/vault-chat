@@ -271,7 +271,7 @@ export class Hearing {
       this.finishing?.(true, !m.text?.trim());
     } else if (m.error || /error|exceeded|throttled|limit/.test(m.message_type ?? "")) {
       // Asked to finish with nothing left to hear: that is the end, not a failure.
-      if (this.finishing && !this.keep) this.finishing(true);
+      if (this.finishing && !this.keep) this.finishing(true, true);
       else this.lost(new Error(`the transcriber stopped (${m.message_type})`));
     }
   }
@@ -345,17 +345,18 @@ export class Hearing {
     if (this.dead) return;
     await this.opened.catch(() => {});
     if (this.dead) return;
-    // Two ends are asked for. A sentence a pause had just ended may answer first, so the last words are sure to be in
-    // only with the second answer.
+    // Two ends are asked for: the second one's answer has no words, and with it all are in. Sentences that pauses ended
+    // may be answered first, more than one when the transcriber is behind.
     const answered = await new Promise<boolean>((ok) => {
       let ends = 0;
       let quiet = setTimeout(() => ok(false), LAST_MS);
       const most = setTimeout(() => ok(false), LAST_MAX_MS);
       const done = (all: boolean) => (clearTimeout(quiet), clearTimeout(most), ok(all));
-      this.finishing = (sentence) => {
-        if (this.dead || (sentence && ++ends === 2)) return done(true);
+      this.finishing = (sentence, empty) => {
+        if (sentence) ends++;
+        if (this.dead || (ends >= 2 && sentence && empty)) return done(true);
         clearTimeout(quiet);
-        quiet = setTimeout(() => done(false), LAST_MS);
+        quiet = ends >= 2 ? setTimeout(() => done(true), SECOND_MS) : setTimeout(() => done(false), LAST_MS);
       };
       this.send(new ArrayBuffer(END_BYTES), true);
       this.send(new ArrayBuffer(END_BYTES), true);

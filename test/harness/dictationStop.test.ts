@@ -55,6 +55,25 @@ test("stopped just after a pause: the sentence before the pause comes back first
   assert.deepEqual(r.failed, []);
 });
 
+test("two pauses still unanswered at the stop: their two answers are not taken for the last words", async () => {
+  const r = await hear((n, say) => {
+    if (n !== 1) return;
+    for (const [at, text] of [[10, "Bring the slides."], [40, "And the budget."], [120, "Not the old one."], [160, ""]] as const) setTimeout(() => say(said(text)), at);
+  });
+  assert.deepEqual(r.heard, ["Bring the slides.", "And the budget.", "Not the old one."]);
+  assert.deepEqual(r.failed, []);
+  assert.ok(r.ms < 1000, "over at the answer with no words");
+});
+
+test("the answer with no words never comes: what was heard stands, and no failure is said", async () => {
+  const r = await hear((n, say) => {
+    if (n === 1) setTimeout(() => say(said("Bring the slides.")), 10), setTimeout(() => say(said("And the budget.")), 40);
+  });
+  assert.deepEqual(r.heard, ["Bring the slides.", "And the budget."]);
+  assert.deepEqual(r.failed, []);
+  assert.ok(r.ms < 2500);
+});
+
 test("a transcriber that is behind is waited for while it still answers", async () => {
   const r = await hear((n, say) => {
     if (n !== 1) return;
