@@ -997,7 +997,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     return Promise.resolve({ specs: [], call: async () => ({ ok: false, text: "no host file tools on this box" }), close: async () => {} } as Awaited<ReturnType<EngineBackend["filesystem"]>>);
   }
 
-  // ------------------------------------------------------------------ side threads (Ctrl+K / Ctrl+L) and one-shots
+  // ------------------------------------------------------------------ side threads (Ctrl+K) and one-shots
 
   readonly side: ClaudeSideRuns;
 

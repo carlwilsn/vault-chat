@@ -125,7 +125,7 @@ export type EngineDeps = {
   turnLog?: (line: TurnLine) => void;
   /** The per-command sandbox RecordUI's browser runs in (server/sandboxRun.ts); null: none (not Linux). */
   shell?: () => string[] | null | undefined;
-  /** How long Ctrl+L's Handoff waits for the chat it started before it reports by an alert instead (tests). */
+  /** How long Ctrl+K's Handoff waits for the chat it started before it reports by an alert instead (tests). */
   handoffWaitMs?: number;
   /** How often due wakes are checked (default 2 s; tests that repeat a timing on a quicker clock). */
   wakeTickMs?: number;
@@ -429,7 +429,7 @@ export function agentToolSpecs(): ToolSpec[] {
   // names still answer (below) for a session that listed them before, one release, then they go.
   return [...ENGINE_TOOL_SPECS, pdfPagesSpec, ...pluginOfferToolSpecs] as ToolSpec[];
 }
-/** The model Ctrl+K / Ctrl+L runs on unless Carl picks another: small interactions want speed. */
+/** The model Ctrl+K runs on unless Carl picks another: small interactions want speed. */
 export const INLINE_DEFAULT_MODEL = "claude-haiku-5-5";
 /** The open file as a request sends it, checked: its text, his selection in it, and what he asked (it decides how far an edit may reach). */
 export function sideDoc(d: { text?: unknown; from?: unknown; to?: unknown; ask?: unknown } | undefined): EditDoc | undefined {
@@ -441,7 +441,7 @@ export function sideDoc(d: { text?: unknown; from?: unknown; to?: unknown; ask?:
 export function sideToolSpecs(): ToolSpec[] {
   return agentToolSpecs().filter((t) => t.readOnly === true);
 }
-/** Ctrl+K / Ctrl+L's way out for what its own tools can't do (server/engine/engine.ts handoff): a new chat with the
+/** Ctrl+K's way out for what its own tools can't do (server/engine/engine.ts handoff): a new chat with the
  *  whole request, whose answer comes back as the tool's result (or, past the wait, as an alert). */
 export const HANDOFF_TOOL = "Handoff";
 export const handoffSpec = {
@@ -593,7 +593,7 @@ export class Engine {
   /** Live pages' recent asks by page path (src/liveBridge.ts allowRate). */
   private readonly pageAsks = new Map<string, number[]>();
 
-  /** A side thread's turn-log identity: each of its requests (voice's Asks, Ctrl+K / Ctrl+L, one-shots) is a line, mode "side". */
+  /** A side thread's turn-log identity: each of its requests (voice's Asks, Ctrl+K, one-shots) is a line, mode "side". */
   private sideLog(conv: string | null, via: string, tools?: string[]): SideLog {
     return {
       vault: this.d.vaultName ?? (this.d.vault.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || this.d.vault),
@@ -1625,7 +1625,7 @@ export class Engine {
   // ---------------------------------------------------------------- side threads (pi/side.ts)
 
   /**
-   * POST /api/v1/side. Ctrl+K / Ctrl+L ({kind: "edit" | "ask", convId?, side?, text, images?}): pi forks the
+   * POST /api/v1/side. Ctrl+K ({kind: "edit" | "ask", convId?, side?, text, images?}): pi forks the
    * conversation's session (its history and instructions; a fresh session with the agent's instructions when it
    * has none) with the agent's read-only tools (pi's read/grep/find/ls and every vault-chat tool marked readOnly:
    * PdfRead, WebSearch, …); pi's extension adds what Carl did elsewhere since that conversation
@@ -1651,7 +1651,7 @@ export class Engine {
     const ahead = b?.kind === "inline" && b.warm === true;
     const text = !ahead && typeof b?.text === "string" ? b.text : "";
     if (!ahead && !text.trim()) return { error: "missing text" };
-    // "inline" is Ctrl+K / Ctrl+L (one input): the agent answers, proposes an edit (ProposeEdit) or acts with its tools.
+    // "inline" is Ctrl+K (one input): the agent answers, proposes an edit (ProposeEdit) or acts with its tools.
     // "edit" / "ask" are what older clients send, and still work as before.
     const kind = b.kind === "once" ? "once" : b.kind === "inline" ? "inline" : b.kind === "edit" ? "edit" : "ask";
     const editable = b.editable === true;
@@ -1919,7 +1919,7 @@ export class Engine {
   }
 
   /**
-   * Ctrl+K / Ctrl+L's Handoff: what the box can't do with its own tools goes to a new chat (every tool) with the whole
+   * Ctrl+K's Handoff: what the box can't do with its own tools goes to a new chat (every tool) with the whole
    * request, as Carl's own ask. The box waits for that chat's answer and says it; past the wait (or when Carl closed the
    * box) the answer reaches him as an alert. Never "ask me again in Main".
    */
@@ -1930,7 +1930,7 @@ export class Engine {
     const id = `handoff-${randomUUID().slice(0, 12)}`;
     await createConv(this.d.vault, { kind: "separate", title } as Partial<EngineConv>, title, id);
     const text =
-      `[Handed over from Carl's Ctrl+L box${from ? ` (opened from chat ${from})` : ""}: it could not do this with its own tools. Do it fully now with yours; ` +
+      `[Handed over from Carl's Ctrl+K box${from ? ` (opened from chat ${from})` : ""}: it could not do this with its own tools. Do it fully now with yours; ` +
       `pick the sensible reading rather than asking. Your final reply is shown to him in that box: one or two plain lines saying what you did.]\n\n${request}`;
     const t0 = Date.now();
     const r = await this.message({ convId: id, text, via: "handoff", client: "laptop" });
@@ -2675,7 +2675,7 @@ export class Engine {
   /**
    * The "you" layer for a pi session's prompt (the extension's before_agent_start): what Carl did
    * since that session last saw it (`since`: its last vc-you message), as of its conversation: a
-   * thread's own, or the one a Ctrl+K / Ctrl+L side thread was opened from.
+   * thread's own, or the one a Ctrl+K side thread was opened from.
    */
   private you(q: { threadId?: string; convId?: string | null; since: number | null }): { text: string; until: number } {
     const convId = q.threadId ? (this.byThread.get(q.threadId) ?? null) : (q.convId ?? null);
@@ -2746,7 +2746,7 @@ export class Engine {
     return out.join("\n\n");
   }
 
-  /** Ctrl+K / Ctrl+L: the tools a side thread can use (notes, Show …), and ProposeEdit when the open file can take an edit. */
+  /** Ctrl+K: the tools a side thread can use (notes, Show …), and ProposeEdit when the open file can take an edit. */
   private async inlineHostTools(editable: boolean): Promise<ToolSpec[]> {
     return [...(await this.hostToolCatalog("voiceAct")), handoffSpec, ...(editable ? [proposeEditSpec] : [])] as ToolSpec[];
   }
@@ -3426,7 +3426,7 @@ export class Engine {
 
   private async onToolCall(p: any): Promise<unknown> {
     const name = String(p?.tool ?? "");
-    // A Ctrl+K / Ctrl+L side thread (p.side): only the read-only tools, as of the conversation it was opened from (or none).
+    // A Ctrl+K side thread (p.side): only the read-only tools, as of the conversation it was opened from (or none).
     const side: { convId: string | null } | null = p?.side ?? null;
     // (Each side thread's own list is enforced in pi/side.ts: voice's Asks may also Show, an action the
     // notes, and both Carl's vault tools. A turn's own tools never run in a side thread.)
