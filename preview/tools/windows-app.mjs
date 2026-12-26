@@ -101,7 +101,7 @@ function kill(pid) {
 }
 
 // ── 1. Self-tests ────────────────────────────────────────────────────────────
-// The model for the tour's chat, Ctrl+L ask and Ctrl+K edit: test/selftest/fake-anthropic.mjs behind the real Claude
+// The model for the tour's chat, Ctrl+K ask and edit: test/selftest/fake-anthropic.mjs behind the real Claude
 // Code CLI the app runs (no account, no key, no spend), as the Mac check did.
 const CLI = join(ROOT, "node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/claude.exe");
 let fake = null;

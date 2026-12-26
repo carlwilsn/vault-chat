@@ -160,14 +160,14 @@ export const CONTEXT_PLUGIN: AppPluginInfo = {
 
 export const ASK_PLUGIN_ID = "app/ask";
 
-/** The Ctrl+K / Ctrl+L box (src/plugins/ask): one input to the agent from a file, with the selection as context. Off: still drawn, the agent cannot reach it; failing, a plain box says so. */
+/** The Ctrl+K box (src/plugins/ask): one input to the agent from a file, with the selection as context. Off: still drawn, the agent cannot reach it; failing, a plain box says so. */
 export const ASK_PLUGIN: AppPluginInfo = {
   id: ASK_PLUGIN_ID,
   name: "Ctrl+K box",
   mount: "panel",
   description:
-    "The Ctrl+K / Ctrl+L box: the input that opens over a file (Ctrl+K in an editor, Ctrl+L or a marquee in a viewer) to ask the agent about the selection or have it propose an edit; read the open boxes (what is typed, the answer, the proposed edit), type, send, accept, close, send to the chat or save as a note.",
-  words: ["ctrl+k", "ctrl k", "ctrl-k", "ctrl+l", "ctrl l", "ctrl-l", "ask", "ask box", "inline ask", "inline edit", "edit box", "ctrl+k box", "ctrl+k popup", "ask popup", "inline prompt", "edit prompt"],
+    "The Ctrl+K box: the input that opens over a file (Ctrl+K in any file, or a marquee in a viewer) to ask the agent about the selection or have it propose an edit; read the open boxes (what is typed, the answer, the proposed edit), type, send, accept, close, send to the chat or save as a note.",
+  words: ["ctrl+k", "ctrl k", "ctrl-k", "ask", "ask box", "inline ask", "inline edit", "edit box", "ctrl+k box", "ctrl+k popup", "ask popup", "inline prompt", "edit prompt"],
 };
 
 export const ELEVENLABS_VOICE_PLUGIN_ID = "app/elevenlabs-voice";

@@ -1,5 +1,5 @@
 // The agent's generic reach into plugins (server/pluginOffersTool.ts): one pair of tools for every plugin's declared
-// offers, no tool per plugin. PluginRead is read-only (Ctrl+L, voice asks and side threads have it); PluginAct changes
+// offers, no tool per plugin. PluginRead is read-only (Ctrl+K, voice asks and side threads have it); PluginAct changes
 // things. Through the engine with no laptop on the feed, both say so honestly. (The laptop's half, end to end, is
 // test/harness/pluginReach.test.ts.)
 import { afterAll, beforeAll, describe, expect, it } from "vitest";

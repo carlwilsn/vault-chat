@@ -1,4 +1,4 @@
-// Where a viewer opens the Ctrl+K / Ctrl+L box. The box is a plugin (src/plugins/ask, app/ask; part `prompt`), mounted
+// Where a viewer opens the Ctrl+K box. The box is a plugin (src/plugins/ask, app/ask; part `prompt`), mounted
 // through the plugin host and the supervisor's records (src/PluginMount.tsx AppPluginMount) with the viewer's request,
 // surface and onCancel as its props (src/pluginProps.ts). Carl's question never just disappears:
 //  - while the records are not known yet, or app/ask is turned off, the same box is drawn here in the app's own tree

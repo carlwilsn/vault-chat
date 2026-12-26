@@ -1,4 +1,4 @@
-# Code editing — Ctrl+K and Ctrl+L work everywhere
+# Code editing — Ctrl+K works everywhere
 
 Inline edit and ask mode aren't just for prose. They work on any selection in any file — Python, TypeScript, SQL, YAML, whatever. Open **code/log_parser.py** in the file tree.
 
@@ -16,7 +16,7 @@ Watch the verbose loop collapse into a few clean lines.
 
 ## Try ask mode on a tricky bit
 
-Select the line with `if endpoint in results:` plus the next four lines (the manual dict-increment pattern). Press **Ctrl+L**:
+Select the line with `if endpoint in results:` plus the next four lines (the manual dict-increment pattern). Press **Ctrl+K** and ask:
 
 > what's a more pythonic way to do this?
 
@@ -30,6 +30,6 @@ In the chat pane:
 
 The agent reads the file, plans the changes, and writes the new version. Open it back up and you'll see all the requested changes applied in one shot.
 
-The keybinds are universal: Ctrl+K to rewrite, Ctrl+L to ask, chat to delegate larger work. Same flow you've used on prose for the last few notes.
+The keys are the same everywhere: Ctrl+K to rewrite or ask, chat to delegate larger work. Same flow you've used on prose for the last few notes.
 
 Next: **09 - HTML rendering.md**.

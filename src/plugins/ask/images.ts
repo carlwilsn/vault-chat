@@ -1,4 +1,4 @@
-// The pictures that go with a Ctrl+K / Ctrl+L question, so the agent sees what Carl is asking about: the images on the
+// The pictures that go with a Ctrl+K question, so the agent sees what Carl is asking about: the images on the
 // lines he selected (the editor shows those lines as source, so they are not on screen as images), and every image, open
 // image file and PDF page his pane shows now, read off the screen (src/screenLook.ts). Files are read as the note's own
 // image widgets read them, and only inside the vault.

@@ -1,4 +1,4 @@
-// The viewer pane's body (./Pane.tsx is the pane: its header, Ctrl+L, saving, live reload): the file drawn by
+// The viewer pane's body (./Pane.tsx is the pane: its header, Ctrl+K, saving, live reload): the file drawn by
 // the viewer the registry names (src/viewerRegistry.ts). The app's own viewers are registered here as the built-in
 // layer, each drawing exactly what the pane drew before (PDF, rendered markdown, notebook, TeX, HTML, image, video,
 // unsupported, code in Monaco); an in-process page's viewer draws into a plain element (DomViewer); a viewer that throws
@@ -59,7 +59,7 @@ export type ViewerProps = {
   mode: ViewerMode;
   onChange: (value: string) => void;
   onToggleMode: () => void;
-  /** The rendered markdown's parts the pane owns (its scroller is the pane's Ctrl+L and ScrollTo root). */
+  /** The rendered markdown's parts the pane owns (its scroller is the pane's Ctrl+K and ScrollTo root). */
   md: {
     viewScrollRef: RefObject<HTMLDivElement | null>;
     onViewScroll: (e: React.UIEvent<HTMLDivElement>) => void;

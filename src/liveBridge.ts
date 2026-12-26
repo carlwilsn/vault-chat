@@ -7,7 +7,7 @@
 //                                   what the granted capabilities cover (token scope), nothing else
 //          vc.ask(prompt, {system?}) → { [Symbol.asyncIterator] (text deltas), text(), cancel() }
 //                                   sugar over vc.fetch + the box's /api/v1/side protocol: an EPHEMERAL read-only
-//                                   side session (like Ctrl+L): no chat, no conversation, no writes
+//                                   side session (like Ctrl+K): no chat, no conversation, no writes
 //          vc.tool(name, {query?, json?, body?, headers?}) → Promise<Response>   (cap: tool:<name or glob>) a registered box tool,
 //                                   e.g. vc.tool("voice-lab.tts", {json:{engine,text}}) → audio; voice-lab.{engines,tts,stt,voices}
 //          vc.mic({mimeType?})    → Promise<{ stop(): Promise<Blob>, cancel(), ondata, mimeType }>   (cap: mic)

@@ -3,11 +3,11 @@
 // summary). Two routes (http.ts), scoped to the request's vault:
 //   POST /api/v1/activity          {entry, imageBase64?, imageMime?} → {ok}
 //   POST /api/v1/activity/image    {text, deictic?, exclude?}       → {image: {path, mime, dataBase64, caption} | null}
-// Written by: the laptop (focus, Ctrl+K, Ctrl+L, captures), voice (voice.ts:
+// Written by: the laptop (focus, Ctrl+K, captures), voice (voice.ts:
 // what was said, what its tools did), the engine (Carl's messages as chat
 // pointers, images pasted into a chat). Read through youLayer() only — the one
 // "you" layer (src/activityCore.ts buildYouLayer) with the
-// notes changes read from their own files: pi's turns and Ctrl+K / Ctrl+L side
+// notes changes read from their own files: pi's turns and Ctrl+K side
 // threads get it through the pi extension (before_agent_start → a `vc-you`
 // custom message in the session), voice calls youLayer for its session prompt.
 // VC_ACTIVITY=0 turns writing off. Failure-silent (logged): nothing waits on it.
@@ -136,7 +136,7 @@ const YOU_LOOKBACK_MS = 7 * 24 * 60 * 60_000;
 /**
  * The "you" layer (src/activityCore.ts buildYouLayer) for one reader — the one
  * function every surface reads it through: the pi extension's before_agent_start
- * (via the engine's `you` host handler), Ctrl+K / Ctrl+L side threads (the same
+ * (via the engine's `you` host handler), Ctrl+K side threads (the same
  * hook), and voice's session prompt. `since`: the `until` of the layer this
  * reader saw last (null: a new conversation, it gets the whole layer). `convId`:
  * the reader's own conversation. Never throws.
@@ -216,7 +216,7 @@ export function saveCapture(vault: string, dataBase64: string, mime = "image/png
   }
 }
 
-/** The project's memory and rules for Ctrl+K / Ctrl+L, from the same files the chat reads. */
+/** The project's memory and rules for Ctrl+K, from the same files the chat reads. */
 export async function projectContextFor(vault: string, project: string | null | undefined): Promise<string> {
   try {
     const { withVault, findProject, readProject, readGlobalRules } = await import("./context");
@@ -269,7 +269,7 @@ export function contextImage(vault: string, text: string, o: { now?: number; dei
   }
 }
 
-/** POST /api/v1/activity/image: the capture a Ctrl+K / Ctrl+L request is about, as data. */
+/** POST /api/v1/activity/image: the capture a Ctrl+K request is about, as data. */
 export function activityImageRoute(vault: string, b: any): Record<string, unknown> {
   const text = typeof b?.text === "string" ? b.text : "";
   const exclude = Array.isArray(b?.exclude) ? b.exclude.filter((x: unknown) => typeof x === "string") : [];

@@ -166,7 +166,7 @@ describe("live page asks in the activity stream", () => {
     await until(() => pageEntries().filter((e) => e.path === "pages/rate.html").length === LIVE_LIMITS.asksPerMinute);
   });
 
-  it("an ordinary Ctrl+L ask is not recorded as a page ask", async () => {
+  it("an ordinary Ctrl+K ask is not recorded as a page ask", async () => {
     const n = pageEntries().length;
     const r = await engine.sideStart({ kind: "ask", text: "plain ask" });
     backend.finish(String(r.id), "ok");

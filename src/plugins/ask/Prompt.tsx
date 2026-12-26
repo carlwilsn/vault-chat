@@ -1,4 +1,4 @@
-// The Ctrl+K / Ctrl+L box (part `prompt` of app/ask, src/plugins/ask): one input to the agent with Carl's selection, the
+// The Ctrl+K box (part `prompt` of app/ask, src/plugins/ask): one input to the agent with Carl's selection, the
 // open file and his cursor as context. A question is answered in the box and changes nothing. An edit (ProposeEdit) shows
 // in the text itself, in place (./surface.ts, drawn by the editor that opened the box); the box, under it, steps through
 // the changes, turns each between Before and After, and accepts what shows. src/InlineEditPrompt.tsx mounts it through
@@ -401,7 +401,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       if (out.text.trim() || prop.length) {
         recordActivity(vaultPath, {
           kind: "ask",
-          modality: "ctrl-l",
+          modality: "ctrl-k",
           text: `asked "${currentPrompt}"${request.selection ? ` about "${request.selection.slice(0, 120)}"` : ""}`,
           detail: `answer: ${out.text}${prop.map((e) => `\nproposed edit: ${editSummary(e.removed ?? request.selection, e.newText)}`).join("")}`,
           ...activityWhere(),
@@ -423,7 +423,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     }
   };
 
-  // Where a Ctrl+K / Ctrl+L entry points: the file (vault-relative) and the spot in it.
+  // Where a Ctrl+K entry points: the file (vault-relative) and the spot in it.
   const activityWhere = () => {
     const f = currentFile ?? "";
     const path = vaultPath && f.startsWith(vaultPath + "/") ? f.slice(vaultPath.length + 1) : f;

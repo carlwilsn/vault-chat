@@ -277,7 +277,7 @@ describe("the model's history noun", () => {
   it("is box:history: the activity search finds an appended entry, its watch hears the append, a search reads nothing back", async () => {
     const { appendActivity } = await import("../activity");
     const changed = nextChange(noun("history", deps)!, 5_000);
-    appendActivity(root, { kind: "ask", modality: "ctrl-l", text: 'asked "what is a Gram matrix?"', detail: "answer: inner products." });
+    appendActivity(root, { kind: "ask", modality: "ctrl-k", text: 'asked "what is a Gram matrix?"', detail: "answer: inner products." });
     expect(await changed).toBe(true);
     const r = await actBoxOffer(deps, "box:history", "activity", { query: "gram", hours: 1 });
     expect(r.ok).toBe(true);

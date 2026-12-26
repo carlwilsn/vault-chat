@@ -1,4 +1,4 @@
-// Ctrl+K / Ctrl+L changing the app (Carl, 2026-11-17: "turn off the snail, make it say shail" ended in "ask me again in
+// Ctrl+K changing the app (Carl, 2026-11-17: "turn off the snail, make it say shail" ended in "ask me again in
 // Main"). The box's agent changes the app's state with the same model actions the app calls (PluginAct box:pages,
 // box:settings, box:workspace) and hands a code change to Handoff (a new chat with every tool, real code; its answer
 // comes back to the box, or as an alert). No vault-plugin overlay (constitution 2.1, 2026-11-23).
@@ -63,7 +63,7 @@ describe("Ctrl+K on the box", () => {
   });
 });
 
-describe("Ctrl+L can change the app", () => {
+describe("Ctrl+K can change the app", () => {
   it("lists the model actions and the handoff for the box; no plugin-writing overlay", async () => {
     script = async () => "ok";
     await ask("what tools?");

@@ -13,7 +13,7 @@ Three-pane Allotment layout. Left = file tree, center = viewer/editor, right = c
 - [src/HtmlView.tsx](../src/HtmlView.tsx) — HTML iframe + marquee ask
 - [src/ImageView.tsx](../src/ImageView.tsx) — image viewer + marquee ask
 - [src/NotebookView.tsx](../src/NotebookView.tsx) — read-only Jupyter viewer
-- [src/InlineEditPrompt.tsx](../src/InlineEditPrompt.tsx) — Ctrl+K (edit) / Ctrl+L (ask) / marquee-ask popover
+- [src/InlineEditPrompt.tsx](../src/InlineEditPrompt.tsx) — the Ctrl+K / marquee-ask popover
 - [src/inlineEdit.ts](../src/inlineEdit.ts) — agent call for inline edits and asks
 - [src/sync.ts](../src/sync.ts) — main ↔ popout state sync
 - [src/dnd.ts](../src/dnd.ts) — DataTransfer MIME constants + external-drop helper
@@ -46,7 +46,6 @@ Layout key remounts Allotment when the vault path changes ([App.tsx:59](../src/A
 | Ctrl+Shift+B | Toggle right pane (no-op when popped out) |
 | Alt+L | Toggle light / graphite theme |
 | Ctrl+K | Inline edit (in MarkdownView) |
-| Ctrl+L | Inline ask (in any viewer) |
 | Ctrl+M | Toggle marquee mode (PDF/HTML/Image views) |
 | Enter | Send chat (Shift+Enter for newline) |
 | Tab / Enter | Pick from @file or /skill autocomplete |
@@ -142,7 +141,7 @@ Split-pane inside `MarkdownArea`: drop a file on one of the four edges of an ope
 
 ## Inline edit / ask ([plugins/ask/Prompt.tsx](../src/plugins/ask/Prompt.tsx))
 
-- Ctrl+K in an editor may propose edits; Ctrl+L, and an ask on a PDF, image or HTML page, only answers. A question changes nothing.
+- Ctrl+K in an editor may propose edits; on a rendered note, a PDF, an image or an HTML page it only answers. A question changes nothing.
 - An edit shows in the text itself before it is accepted: the viewer gives the box a surface ([surface.ts](../src/plugins/ask/surface.ts); notes [noteReview.ts](../src/noteReview.ts), code [codeReview.ts](../src/codeReview.ts)). For a note it is a read-only copy laid over the editor, so the editor's own text, and with it autosave and sync, holds nothing he has not accepted.
 - An edit stays inside what he selected (nothing selected: new text at the cursor) unless his own words ask for more: [review.ts](../src/plugins/ask/review.ts) `SCOPE_RULE` tells the agent, `fitScope` enforces it, in the box and on the server.
 - One ask can hold several changes, stepped through with the arrows; each has its own Before / After. Accept keeps what shows, as one undo step; Esc drops all of it.

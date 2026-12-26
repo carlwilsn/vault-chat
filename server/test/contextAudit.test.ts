@@ -2,7 +2,7 @@
 // sample — a box chat's first turn (developer instructions + the message +
 // the "you" layer pi's extension adds after it), its next turn, a turn after a
 // roll-over (new instructions with the recap), a voice session's prompt (the
-// box's), a Ctrl+K and a Ctrl+L request (a side thread forking that chat's pi
+// box's), Ctrl+K requests, in a note and in a viewer (a side thread forking that chat's pi
 // session: its instructions and history are the chat's, so only the request and
 // the layer the extension adds to it are audited) — assembled by the
 // real code (the engine on a fake pi, voice's builder, the inline builders). Each is written, normalised, to
@@ -240,7 +240,7 @@ beforeAll(async () => {
   act.activityPost(vault, { entry: { kind: "focus", modality: "editor", text: "reading", path: "papers/yolo.pdf", where: "page 4 of 15", project: "coconut" } });
   act.activityPost(vault, { entry: { kind: "focus", modality: "editor", text: 'selected "anchor-free detection head"', path: "papers/yolo.pdf", where: "selection", project: "coconut" } });
   act.activityPost(vault, { entry: { kind: "capture", modality: "capture", text: "captured a region", path: "papers/yolo.pdf", where: "page 4", project: "coconut" }, imageBase64: PNG, imageMime: "image/png" });
-  act.activityPost(vault, { entry: { kind: "ask", modality: "ctrl-l", text: 'asked "what does the decoupled head change?"', detail: "answer: classification and box regression get separate branches, which speeds convergence.", path: "papers/yolo.pdf", where: "page 4", project: "coconut" } });
+  act.activityPost(vault, { entry: { kind: "ask", modality: "ctrl-k", text: 'asked "what does the decoupled head change?"', detail: "answer: classification and box regression get separate branches, which speeds convergence.", path: "papers/yolo.pdf", where: "page 4", project: "coconut" } });
   act.activityPost(vault, { entry: { kind: "edit", modality: "ctrl-k", text: '"tighten this paragraph"', detail: 'replaced 3 line(s) with 2: "We use a detector that..." → "We use YOLOv8..."', outcome: "accepted", path: "Coconut/AGENTS.md", project: "coconut" } });
   act.activityPost(vault, { entry: { kind: "voice", modality: "voice", text: 'Carl said: "how many tiles did the March flight make?"' } });
   act.activityPost(vault, { entry: { kind: "voice", modality: "voice", text: 'Voice replied: "4,812 tiles, from the progress notes."' } });
@@ -273,7 +273,7 @@ describe("what each mode sends", () => {
       ...first.texts.map((t, i) => ({ label: `turn input ${i + 1}`, text: t })),
     ]);
     // Something new elsewhere, then the next turn of the same chat.
-    act.activityPost(vault, { entry: { kind: "ask", modality: "ctrl-l", text: 'asked "what is mAP50?"', detail: "answer: mean average precision at IoU 0.5.", project: "coconut" } });
+    act.activityPost(vault, { entry: { kind: "ask", modality: "ctrl-k", text: 'asked "what is mAP50?"', detail: "answer: mean average precision at IoU 0.5.", project: "coconut" } });
     const next = await turn({ text: "OK, plan it.", convId }, "Planned in plan.md.");
     expect(next.instructions).toBeNull();
     // A first snapshot failure used to abort this test before posting this
@@ -312,7 +312,7 @@ describe("what each mode sends", () => {
     expect(r.instructions).toContain("# Recap: this conversation continues from an earlier session");
   });
 
-  it("Ctrl+K and Ctrl+L requests (side threads of the chat)", async () => {
+  it("Ctrl+K requests (side threads of the chat)", async () => {
     const inline = await import("../../src/plugins/ask/request");
     // As the box takes them (POST /api/v1/side): the engine forks the chat's thread with the agent's read-only tools.
     const sent = async (req: any) => {
@@ -360,7 +360,7 @@ describe("what each mode sends", () => {
       language: "markdown",
       convId,
     });
-    const rl = await audit("ctrl-l", [
+    const rl = await audit("ctrl-k-viewer", [
       { label: "side request (after the chat's instructions and history)", text: await sent(l) },
       { label: "you layer (pi's extension, after the request)", text: await layerFor() },
     ]);

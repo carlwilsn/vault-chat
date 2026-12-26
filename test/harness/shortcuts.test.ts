@@ -122,12 +122,11 @@ test("on a Mac every app shortcut is Cmd: Ctrl+letter stays the Mac's own text k
   const mac = true;
   // Cmd fires the app's shortcuts, Mod and Ctrl chords alike.
   assert.equal(hit(ev("k", { metaKey: true }), "edit.inline", mac), true);
-  assert.equal(hit(ev("l", { metaKey: true }), "edit.ask", mac), true);
   assert.equal(hit(ev("B", { metaKey: true, shiftKey: true }), "view.chat", mac), true);
   assert.equal(hit(ev("d", { metaKey: true }), "voice.toggle", mac), true);
   assert.equal(hit(ev("M", { metaKey: true, shiftKey: true }), "voice.mute", mac), true);
   // Ctrl is not: Ctrl+K/E/B/N/T/D are kill-line, end, back, next line, transpose, delete in every Mac text field.
-  for (const [k, id] of [["k", "edit.inline"], ["l", "edit.ask"], ["e", "edit.mode"], ["b", "view.files"], ["n", "files.note"], ["t", "chat.new"], ["d", "voice.toggle"]] as const) {
+  for (const [k, id] of [["k", "edit.inline"], ["e", "edit.mode"], ["b", "view.files"], ["n", "files.note"], ["t", "chat.new"], ["d", "voice.toggle"]] as const) {
     assert.equal(hit(ev(k, { ctrlKey: true }), id, mac), false, `Ctrl+${k} on a Mac`);
     assert.equal(hit(ev(k, { ctrlKey: true, metaKey: true }), id, mac), false, `Ctrl+Cmd+${k} on a Mac`);
   }
@@ -147,6 +146,13 @@ test("on a Mac every app shortcut is Cmd: Ctrl+letter stays the Mac's own text k
   const monaco = { KeyMod: { CtrlCmd: 2048, WinCtrl: 256, Shift: 1024, Alt: 512 }, KeyCode: { KeyK: 41, KeyD: 34 } };
   assert.equal(monacoKeys("edit.inline", monaco, true), 2048 | 41);
   assert.equal(monacoKeys("edit.inline", monaco, false), 2048 | 41);
+});
+
+test("one key asks everywhere: Ctrl+K in the editors and the viewers, and nothing answers to Ctrl+L", () => {
+  const ask = SHORTCUTS.filter((s) => s.label === "Ask or edit");
+  assert.deepEqual(ask.map((s) => s.keys), [["Mod+K"]]);
+  assert.deepEqual([...ask[0]!.files], ["src/LiveEditor.tsx", "src/MonacoEditor.tsx", "src/plugins/viewer/Pane.tsx"]);
+  assert.deepEqual(SHORTCUTS.filter((s) => (s.keys as readonly string[]).some((k) => /^(Mod|Ctrl)\+L$/.test(k))), []);
 });
 
 test("on-screen hints name the platform's keys: no \"Ctrl+\" typed into a label", () => {

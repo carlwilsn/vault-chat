@@ -1,6 +1,6 @@
 // The shared context stream, laptop side (src/activity.ts): entries are posted
 // to the box's log for this vault; with no box there is no stream; the switch
-// turns writing off. Ctrl+K and Ctrl+L are side threads on the box
+// turns writing off. Ctrl+K are side threads on the box
 // (POST /api/v1/side; the box forks the open conversation and adds the stream
 // itself): what they send, the answer streaming in through GET
 // /api/v1/side/:id (what the popover shows as it comes), a refinement in the
@@ -105,7 +105,7 @@ test("the switch: vault_chat_activity = 0 posts nothing", async () => {
 
 test("entries are posted to the box's vault (the image as data for it to store)", async () => {
   boxReqs.length = 0;
-  activity.recordActivity(boxVault, { kind: "ask", modality: "ctrl-l", text: 'asked "what is RoPE"', detail: "answer: rotary embeddings", path: "paper.pdf", where: "page 3" });
+  activity.recordActivity(boxVault, { kind: "ask", modality: "ctrl-k", text: 'asked "what is RoPE"', detail: "answer: rotary embeddings", path: "paper.pdf", where: "page 3" });
   activity.recordActivity(boxVault, { kind: "capture", text: "captured a region", imageDataUrl: `data:image/png;base64,${PNG}` });
   await activity.flushActivity();
   const posts = boxReqs.filter((r) => r.method === "POST");
@@ -117,7 +117,7 @@ test("entries are posted to the box's vault (the image as data for it to store)"
   assert.ok(!fs.existsSync(logPath(boxVault)), "nothing is written on the laptop");
 });
 
-test("Ctrl+K / Ctrl+L: one input, a side thread of the open conversation on the box; the reply streams in", async () => {
+test("Ctrl+K: one input, a side thread of the open conversation on the box; the reply streams in", async () => {
   useStore.setState({ vaultPath: boxVault } as any);
   boxReqs.length = 0;
   stream = ["# Sh", "# Short", "# Short title"];
@@ -132,7 +132,7 @@ test("Ctrl+K / Ctrl+L: one input, a side thread of the open conversation on the 
   assert.equal(req.body.editable, true, "an editor can take a proposed edit");
   assert.equal(req.body.model, undefined, "no pick: the box's default (Haiku 5.5)");
   assert.equal(req.body.convId, "conv-7");
-  assert.ok(req.body.text.startsWith("# Ctrl+K / Ctrl+L: Carl is talking to you"), "one input, no edit/ask toggle");
+  assert.ok(req.body.text.startsWith("# Ctrl+K: Carl is talking to you"), "one input, no edit/ask toggle");
   assert.ok(req.body.text.includes("call ProposeEdit with the action that fits"));
   assert.ok(req.body.text.includes("INSTRUCTION:\nundo the edit I just made"));
   assert.ok(req.body.text.indexOf("# A very long title") > req.body.text.indexOf("body\n"), "what he selected comes after the rest of the file, beside his words");
@@ -144,7 +144,7 @@ test("Ctrl+K / Ctrl+L: one input, a side thread of the open conversation on the 
   assert.ok(polls.every((r) => new URL(r.url, "http://test").searchParams.get("convId") === "conv-7"));
 });
 
-test("Ctrl+K / Ctrl+L: an edit the agent proposed (ProposeEdit) comes back with the reply, and no model is sent", async () => {
+test("Ctrl+K: an edit the agent proposed (ProposeEdit) comes back with the reply, and no model is sent", async () => {
   boxReqs.length = 0;
   stream = ["Shortened it."];
   proposals = [{ newText: "# Short title", kind: "replace", from: 0, to: 19, removed: "# A very long title" }];
@@ -162,14 +162,14 @@ test("Ctrl+K / Ctrl+L: an edit the agent proposed (ProposeEdit) comes back with 
   }
 });
 
-test("Ctrl+L: the marquee's image goes with the first request; a follow-up continues the same side thread", async () => {
+test("Ctrl+K: the marquee's image goes with the first request; a follow-up continues the same side thread", async () => {
   boxReqs.length = 0;
   stream = ["It is", "It is a circle."];
   const answer = await runInline({ prompt: "what did I just circle?", selection: "", before: "", after: "", convId: "conv-7", imageDataUrl: `data:image/png;base64,${PNG}` });
   assert.equal(answer.text, "It is a circle.");
   const req = boxReqs.find((r) => r.method === "POST" && r.url.startsWith("/api/v1/side"))!;
   assert.equal(req.body.kind, "inline");
-  assert.ok(req.body.text.startsWith("# Ctrl+K / Ctrl+L: Carl is talking to you"));
+  assert.ok(req.body.text.startsWith("# Ctrl+K: Carl is talking to you"));
   assert.ok(req.body.text.includes("look it up with your tools (files in the vault, PDFs with PdfRead"));
   assert.ok(req.body.text.includes("Never ask Carl for a screenshot"));
   assert.deepEqual(req.body.images, [`data:image/png;base64,${PNG}`]);
@@ -230,7 +230,7 @@ test("a one-shot (a note's title, spoken math) is a side request too, and return
   assert.deepEqual(req.body, { kind: "once", system: "You write the headline for a saved note.", text: "a note", fast: true });
 });
 
-test("no box, or the box unreachable: Ctrl+K and Ctrl+L say so, in the chat's words", async () => {
+test("no box, or the box unreachable: Ctrl+K say so, in the chat's words", async () => {
   useStore.setState({ vaultPath: vault } as any);
   await assert.rejects(runInline({ prompt: "x", selection: "", before: "", after: "" }), /Connect your box to chat/);
   // A box that does not answer: a closed port.

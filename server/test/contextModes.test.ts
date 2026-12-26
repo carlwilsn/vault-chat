@@ -1,8 +1,8 @@
 // One agent, many modalities: what one mode did reaches the next (engine on a
-// fake pi, voice's routes for real, the Ctrl+K / Ctrl+L routes the laptop
+// fake pi, voice's routes for real, the Ctrl+K routes the laptop
 // calls). Covers: a chat's latest exchange in the stream (both sides, capped,
 // only the latest per chat); the capture itself going with a request that is
-// about it (box chat turn → the turn's images; Ctrl+K/L → the image route),
+// about it (box chat turn → the turn's images; Ctrl+K → the image route),
 // once, capped; the "Now" working set at the top of the summary.
 import { piOf } from "./fakePi";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -169,7 +169,7 @@ describe("pure parts", () => {
     const s = core.buildYouLayer(
       {
         entries: [
-          E(20, { kind: "ask", modality: "ctrl-l", text: 'asked "old question"' }),
+          E(20, { kind: "ask", modality: "ctrl-k", text: 'asked "old question"' }),
           E(12, { text: "opened the file", path: "notes/a.md" }),
           E(9, { kind: "edit", modality: "ctrl-k", text: '"shorter"', path: "notes/a.md", outcome: "accepted", detail: "replaced 1 line(s) with 1" }),
           E(8, { kind: "voice", modality: "voice", text: 'Carl said: "read me page 3"', convId: "v1" }),
@@ -178,7 +178,7 @@ describe("pure parts", () => {
           E(5, { text: "reading", path: "paper.pdf", where: "page 3 of 12", device: "laptop" }),
           E(4, { text: 'selected "rotary position embedding"', path: "paper.pdf", where: "selection" }),
           E(3, { kind: "capture", modality: "capture", text: "captured a region", path: "paper.pdf", where: "page 3", image: ".vault-chat/local/captures/a.png" }),
-          E(2, { kind: "ask", modality: "ctrl-l", text: 'asked "what is this"', detail: "answer: a rotation" }),
+          E(2, { kind: "ask", modality: "ctrl-k", text: 'asked "what is this"', detail: "answer: a rotation" }),
           E(1, core.chatPointerEntry({ convId: "c9", title: "RoPE", user: "summarise it", device: "phone" }) as any),
         ],
       },
@@ -188,7 +188,7 @@ describe("pure parts", () => {
     expect(s).toContain('Focus: paper.pdf (page 3 of 12), 5 min ago — current selection: "rotary position embedding"');
     expect(s).toContain("capture of paper.pdf (page 3) — captured a region: .vault-chat/local/captures/a.png");
     expect(s).toContain("[RoPE chat, 1 min ago] Carl: summarise it (id c9)");
-    expect(s).toContain('Ctrl+L ask: asked "what is this" — answer: a rotation');
+    expect(s).toContain('Ctrl+K ask: asked "what is this" — answer: a rotation');
     expect(s).toContain('"shorter" (accepted)');
     expect(s).toContain('Carl said: "read me page 3"');
     expect(s).toContain("Voice wrote notes/rope.md");
@@ -206,7 +206,7 @@ describe("pure parts", () => {
   it("the total cap holds with long lines everywhere", () => {
     const big = "w".repeat(280);
     const many = Array.from({ length: 120 }, (_, i) => E(29 - i * 0.2, { kind: "voice", modality: "voice", text: `Voice ran a command: ${i} ${big}` }));
-    many.push(E(1, { kind: "ask", modality: "ctrl-l", text: `asked "${big}"`, detail: `answer: ${"a".repeat(590)}` }));
+    many.push(E(1, { kind: "ask", modality: "ctrl-k", text: `asked "${big}"`, detail: `answer: ${"a".repeat(590)}` }));
     many.push(E(1, core.chatPointerEntry({ convId: "c", title: big, user: big }) as any));
     many.push(E(1, { text: `selected "${big}"`, path: "p.md", where: "selection" }));
     const s = core.buildYouLayer({ entries: many }, { now }).text;
@@ -239,10 +239,10 @@ describe("pure parts", () => {
 // ---------------------------------------------------------------- in process
 
 describe("mode A, then mode B sees it", () => {
-  it("chat → Ctrl+L: Carl's message as a pointer, never the agent's reply", async () => {
+  it("chat → Ctrl+K: Carl's message as a pointer, never the agent's reply", async () => {
     const reply = "A KV cache keeps the attention keys and values of earlier tokens so each new token only computes its own.";
     const c = await chatTurn({ text: "explain KV caching in one paragraph" }, reply);
-    // Ctrl+L / Ctrl+K side threads read the same layer.
+    // Ctrl+K side threads read the same layer.
     const sum = act.youLayer(vault).text;
     expect(sum).toContain("Carl: explain KV caching in one paragraph");
     expect(sum).not.toContain("A KV cache keeps");
@@ -256,14 +256,14 @@ describe("mode A, then mode B sees it", () => {
     expect(own.texts).not.toContain("Carl: and in MLA?");
   });
 
-  it("Ctrl+L and Ctrl+K → the next chat turn's you layer", async () => {
+  it("Ctrl+K asks and edits → the next chat turn's you layer", async () => {
     act.activityPost(vault, { entry: { kind: "focus", modality: "editor", text: "reading", path: "paper.pdf", where: "page 4 of 9" } });
-    act.activityPost(vault, { entry: { kind: "ask", modality: "ctrl-l", text: 'asked "what is eq. 3"', detail: "answer: the softmax over scaled scores", path: "paper.pdf", where: "page 4" } });
+    act.activityPost(vault, { entry: { kind: "ask", modality: "ctrl-k", text: 'asked "what is eq. 3"', detail: "answer: the softmax over scaled scores", path: "paper.pdf", where: "page 4" } });
     act.activityPost(vault, { entry: { kind: "edit", modality: "ctrl-k", text: '"fix the typo"', detail: 'replaced 1 line(s) with 1: "teh" → "the"', outcome: "accepted", path: "notes/kv.md" } });
     const c = await chatTurn({ text: "where was I?" });
     const you = c.texts.slice(c.texts.indexOf("<you>"), c.texts.indexOf("</you>"));
     expect(you).toContain("Focus: paper.pdf (page 4 of 9)");
-    expect(you).toContain('Ctrl+L ask · paper.pdf (page 4): asked "what is eq. 3" — answer: the softmax over scaled scores');
+    expect(you).toContain('Ctrl+K ask · paper.pdf (page 4): asked "what is eq. 3" — answer: the softmax over scaled scores');
     expect(you).toContain('Ctrl+K edit · notes/kv.md: "fix the typo" (accepted)');
     // The chat from the test before: Carl's message, as a pointer.
     expect(you).toContain("Carl: thanks");
@@ -306,7 +306,7 @@ describe("mode A, then mode B sees it", () => {
     await until(async () => (await readConv(vault, String(own.convId)))?.state !== "running");
   });
 
-  it("Ctrl+K / Ctrl+L: the image route gives the capture as data, capped", async () => {
+  it("Ctrl+K: the image route gives the capture as data, capped", async () => {
     const r = act.activityPost(vault, {
       entry: { kind: "capture", modality: "capture", text: "captured a region", path: "fig.pdf", where: "page 1" },
       imageBase64: PNG,

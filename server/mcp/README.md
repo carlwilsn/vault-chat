@@ -2,7 +2,7 @@
 
 All production host tools use the official MCP SDK and pi 1.1.0's native
 `builtin:mcp` extension. There is no extension-editor tool bridge or fallback.
-Typed turns, voice brain turns, voice action sides, Ctrl+K/Ctrl+L and workers
+Typed turns, voice brain turns, voice action sides, Ctrl+K and workers
 bind the same engine handlers through explicit loadouts. Pi still owns the model
 loop, session log, streamed tool events and nested execution.
 
@@ -293,7 +293,7 @@ loop; there is no replacement session/state/streaming engine. Large results
 retain pi's tail/full-output-file behavior and transport/output limits.
 
 The incremental you-layer hook is still enabled only for typed/voice-brain
-conversation turns and Ctrl+K/Ctrl+L/voice sides. Workers and one-shots do not
+conversation turns and Ctrl+K/voice sides. Workers and one-shots do not
 receive it; independent clients may explicitly read the scoped standard
 resource instead of receiving automatic prompt injection.
 

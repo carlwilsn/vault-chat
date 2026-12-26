@@ -79,7 +79,7 @@ refuses them and uses `~/vault-chat` instead).
 
 ## What's in it
 
-- **Ctrl+K inline edit** on any paragraph or code selection. `Ctrl+L` for an ask mode that answers in the same popover without touching the file.
+- **Ctrl+K** on any paragraph, code, PDF, page or image: ask about it, or have it changed in place.
 - **PDF marquee** — drag a rectangle over any region of a PDF. Selected text + the pixel screenshot go to the model together. Works on math, tables, scanned pages, handwriting.
 - **A real local-file agent**. The chat agent has the full Claude-Code-style toolset — `Read` / `Write` / `Edit` / `Delete` / `Glob` / `Grep` / `Bash` / `ListDir` / `NotebookEdit`, plus `PdfExtract` / `PdfPageSnapshot` for documents, `WebSearch` / `WebFetch` for the web, and `GitLog` for history. It edits files, runs commands, and works across your whole vault.
 - **Voice mode** (`Ctrl+D`) — a hands-free conversation with the agent that still drives the file tools. Interrupt mid-sentence and the agent stops talking, acknowledges, and reroutes — useful when you're studying and need to derail the explanation a few times before it clicks. Powered by ElevenLabs; needs a separate key (free tier is 15 min/month).

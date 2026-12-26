@@ -1,4 +1,4 @@
-// The Ctrl+K / Ctrl+L box's shared state (src/plugins/ask, app/ask): what a request is (the anchor it opens at, the
+// The Ctrl+K box's shared state (src/plugins/ask, app/ask): what a request is (the anchor it opens at, the
 // selection and the text around it, a PDF page's context), and the boxes open now. Each open box (./Prompt.tsx, the
 // plugin's or the built-in copy drawn in the app's tree) registers here while it is on screen, with what it shows and
 // what its buttons do, so the offers (./index.tsx) read and act on the box Carl sees: what the agent does through
@@ -59,7 +59,7 @@ export type AskBoxState = {
   id: string;
   /** The vault-relative file it was opened on, or null. */
   file: string | null;
-  /** It may propose an edit to the file (Ctrl+K in an editor); otherwise it only answers (Ctrl+L, a viewer). */
+  /** It may propose an edit to the file (opened in an editor); otherwise it only answers (a viewer). */
   editable: boolean;
   selection: string;
   where: string | null;
@@ -128,7 +128,7 @@ export const askBoxes = (): [string, AskBox][] => [...boxes.entries()];
 /** The box an action means: the one named, else the newest. */
 export function askBox(id?: unknown): [string, AskBox] {
   const all = askBoxes();
-  if (!all.length) throw new Error("no Ctrl+K / Ctrl+L box is open (Carl opens one with Ctrl+K or Ctrl+L in a file)");
+  if (!all.length) throw new Error("no Ctrl+K box is open (Carl opens one with Ctrl+K in a file)");
   if (id === undefined || id === null || id === "") return all[all.length - 1]!;
   const hit = all.find(([k]) => k === String(id));
   if (!hit) throw new Error(`no open box "${String(id)}" (open: ${all.map(([k]) => k).join(", ")})`);
@@ -150,7 +150,7 @@ export function emitAskEvent(event: string, data?: unknown): void {
   }
 }
 
-/** A pane that opens a box without an editor (Ctrl+L on a rendered note, a PDF, a page, an image, a notebook):
+/** A pane that opens a box without an editor (Ctrl+K on a rendered note, a PDF, a page, an image, a notebook):
  *  registered by the active pane while it shows `file`, so app/ask's open action does what the key does. */
 const openers = new Map<string, () => void>();
 export function registerAskOpener(file: string, open: () => void): () => void {

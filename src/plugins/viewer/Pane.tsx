@@ -1,7 +1,7 @@
 // The viewer's pane (part `pane` of app/viewer, src/plugins/viewer): the header (the file's path, on a real conflict
 // "Changed … " with Reload / Keep mine, the view / edit toggle, Close pane), the file drawn by the viewer the registry names
 // (./builtins.tsx ViewerBody; edit mode is the source editor, EDITOR_CHAIN: the live markdown editor, Monaco otherwise),
-// saving as Carl types, live reload, Ctrl+L / the marquee in a viewer, ScrollTo on a rendered note. Moved here from
+// saving as Carl types, live reload, Ctrl+K / the marquee in a viewer, ScrollTo on a rendered note. Moved here from
 // src/MarkdownView.tsx unchanged; src/MarkdownView.tsx mounts it through the plugin host (its props: the pane's id), and
 // draws this same component in the app's tree while the records are unknown or the plugin is off. A pane holding a web
 // page is ./WebPane.tsx. Each pane registers
@@ -239,6 +239,9 @@ function publishTextViewport(
 }
 
 type Props = { paneId?: string };
+/** Ctrl+K where no editor took it, nor a box that is open (he is writing in it). */
+const asksHere = (e: KeyboardEvent): boolean => hit(e, "edit.inline") && !e.defaultPrevented && !(e.target as Element | null)?.closest?.(".vc-ask");
+
 const NO_CHAIN: readonly never[] = [];
 
 /** A pane: a web page (its address in the pane's place, src/webPane.ts) or a vault file.
@@ -545,7 +548,7 @@ function FilePane({ paneId }: Props) {
     [renderInput],
   );
 
-  // Ctrl+L in view mode opens the inline ask popover, using any text
+  // Ctrl+K in view mode opens the inline ask popover, using any text
   // the user has highlighted in the rendered markdown as the selection.
   // Only the active pane responds, so multi-pane doesn't double-fire.
   useEffect(() => {
@@ -604,7 +607,7 @@ function FilePane({ paneId }: Props) {
       });
     };
     const onKey = (e: KeyboardEvent) => {
-      if (!hit(e, "edit.ask")) return;
+      if (!asksHere(e)) return;
       e.preventDefault();
       open();
     };
@@ -618,7 +621,7 @@ function FilePane({ paneId }: Props) {
     };
   }, [editing, top, file, isActive, content]);
 
-  // Ctrl+L ask (no context) for PDF, HTML, and image viewers. These don't
+  // Ctrl+K (no context) for PDF, HTML, and image viewers. These don't
   // have a meaningful source-text window to slice like markdown does, so
   // we open the prompt with empty before/after — the user's question
   // stands on its own.
@@ -634,7 +637,7 @@ function FilePane({ paneId }: Props) {
         window.dispatchEvent(new CustomEvent("vc-marquee-toggle"));
         return;
       }
-      if (!hit(e, "edit.ask")) return;
+      if (!asksHere(e)) return;
       e.preventDefault();
       open();
     };

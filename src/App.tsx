@@ -702,7 +702,7 @@ export default function App() {
         onClose={closeNoteComposer}
       />
       {/* What src/places.ts mounts over either layout: the Notes panel
-          (src/plugins/notes), the shared context (src/plugins/context: draws nothing) and the Ctrl+K / Ctrl+L box's
+          (src/plugins/notes), the shared context (src/plugins/context: draws nothing) and the Ctrl+K box's
           offers (src/plugins/ask: draws nothing; each box is its `prompt` part, src/InlineEditPrompt.tsx, the editors' drawn here). */}
       <PlaceMount place="overlay" />
       <OpenAskBoxes />

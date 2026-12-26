@@ -767,7 +767,7 @@ export const useStore = create<State>((set) => ({
       if (s.vaultPath === p) {
         return { vaultPath: p };
       }
-      // Normally reset the file workspace. A mounted Ctrl+K/L popover
+      // Normally reset the file workspace. A mounted Ctrl+K popover
       // still owns its absolute-path editor and captured conversation: keep
       // it mounted so navigation cannot implicitly abort its native side run.
       // Every vault-scoped list goes at the switch: the old vault's tree (and the rest) never shows under the new

@@ -3,7 +3,7 @@
 // Unit: append, rotation, caps, redaction, the summary (dedupe, order, cap,
 // project first, window), isolation, the off switch. In process (the engine
 // on a fake pi, voice's routes for real): a Ctrl+K edit reaches the next chat
-// turn's prefix; what Carl said by voice reaches a Ctrl+L layer and a chat turn
+// turn's prefix; what Carl said by voice reaches a Ctrl+K layer and a chat turn
 // (pointing at its chat); a capture's stored image is referenced; voice's Ask
 // from a fresh call carries the call's lines; a second vault never sees the first's.
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
@@ -243,11 +243,11 @@ describe("the you layer (buildYouLayer)", () => {
     const s = core.buildYouLayer(
       {
         entries: [
-          E(60, { kind: "ask", modality: "ctrl-l", text: "too old" }),
+          E(60, { kind: "ask", modality: "ctrl-k", text: "too old" }),
           E(9, { text: "opened the file", path: "notes/a.md" }),
-          E(8, { kind: "ask", modality: "ctrl-l", text: 'asked "what is RoPE"', path: "paper.pdf", where: "page 3" }),
+          E(8, { kind: "ask", modality: "ctrl-k", text: 'asked "what is RoPE"', path: "paper.pdf", where: "page 3" }),
           E(7, { text: "reading", path: "notes/a.md", where: "L4" }),
-          E(6, { kind: "ask", modality: "ctrl-l", text: 'asked "what is RoPE"', path: "paper.pdf", where: "page 3" }),
+          E(6, { kind: "ask", modality: "ctrl-k", text: 'asked "what is RoPE"', path: "paper.pdf", where: "page 3" }),
           E(2, { kind: "chat", modality: "chat", text: "Plan", detail: 'Carl: "first"', convId: "c1" }),
           E(1, { kind: "chat", modality: "chat", text: "Plan v2", detail: 'Carl: "second"', convId: "c1" }),
         ],
@@ -271,22 +271,28 @@ describe("the you layer (buildYouLayer)", () => {
       E(5, { kind: "voice", modality: "voice", text: "Voice edited notes/x.md" }),
       E(4, { kind: "edit", modality: "ctrl-k", text: '"tighten"', path: "coconut/readme.md" }),
       E(3, { kind: "chat", modality: "chat", text: "Me", detail: 'Carl: "mine"', convId: "me" }),
-      E(2, { kind: "ask", modality: "ctrl-l", text: 'asked "why"' }),
+      E(2, { kind: "ask", modality: "ctrl-k", text: 'asked "why"' }),
     ];
     const s = core.buildYouLayer({ entries }, { now, convId: "me" }).text;
-    expect(s).toContain("Elsewhere (Ctrl+K/L, voice):");
+    expect(s).toContain("Elsewhere (Ctrl+K, voice):");
     expect(s.indexOf("Voice edited")).toBeLessThan(s.indexOf("tighten"));
     expect(s).not.toContain("Carl: mine");
     const later = core.buildYouLayer({ entries }, { now, since: now - 2.5 * 60_000 }).text;
     expect(later).toContain('asked "why"');
     expect(later).not.toContain("tighten");
     // The cap: many big entries, the newest kept.
-    const many = Array.from({ length: 200 }, (_, i) => E(29 - i * 0.1, { kind: "ask", modality: "ctrl-l", text: `question number ${i} ${"z".repeat(200)}` }));
+    const many = Array.from({ length: 200 }, (_, i) => E(29 - i * 0.1, { kind: "ask", modality: "ctrl-k", text: `question number ${i} ${"z".repeat(200)}` }));
     const capped = core.buildYouLayer({ entries: many }, { now }).text;
     expect(capped.length).toBeLessThanOrEqual(core.YOU_MAX_CHARS);
     expect(capped).toContain("question number 199");
     expect(capped).not.toContain("question number 0 ");
     expect(capped).toMatch(/older entries left out/);
+  });
+
+  it("an ask kept from when it had its own key (ctrl-l) reads as one asked now", () => {
+    const line = (modality: "ctrl-k" | "ctrl-l") => core.activityLine(E(3, { kind: "ask", modality, text: 'asked "why"', path: "paper.pdf", where: "page 3" }), now);
+    expect(line("ctrl-l")).toBe('[3 min ago] Ctrl+K ask · paper.pdf (page 3): asked "why"');
+    expect(line("ctrl-l")).toBe(line("ctrl-k"));
   });
 
   it("formats each surface's entry with what is needed to act on it", () => {

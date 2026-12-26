@@ -153,7 +153,6 @@ export function MonacoEditor({
 
     openInlineRef.current = openInline;
     editor.addCommand(monacoKeys("edit.inline", monacoNs), () => openInline());
-    editor.addCommand(monacoKeys("edit.ask", monacoNs), () => openInline());
 
     // Push the Monaco selection into the store so Ctrl+N can pick it
     // up as the note's source_selection. window.getSelection() doesn't

@@ -566,13 +566,13 @@ export const scenarios: Scenario[] = [
     open: [{ file: CASE_NOTE, mode: "edit" }, { chat: true }],
   },
   {
-    id: "ask-ctrl-l",
-    title: "Ctrl+L ask",
+    id: "ask-viewer",
+    title: "Ctrl+K on a rendered note",
     group: "Editing",
-    notes: "The writeup in view mode with the Ctrl+L ask popover open. Ask anything about the note; the scripted model answers.",
+    notes: "The writeup in view mode with the Ctrl+K box open. Ask anything about the note; the scripted model answers.",
     build: (c) => world(c),
     llm: { scripts: [askScript] },
-    open: [{ file: NOTE }, { sleep: 600 }, { key: "Ctrl+l" }],
+    open: [{ file: NOTE }, { sleep: 600 }, { key: "Ctrl+k" }],
   },
 
   // ===== PDF =====

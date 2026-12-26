@@ -102,7 +102,7 @@ export type ServerHooks = {
     subagent: (v: VaultScope, convId: string, sid: string, op: "steer" | "stop", b: any) => Promise<Record<string, unknown>>;
     /** POST /api/v2/intent: every client intent (src/convlog/protocol.ts Intent). */
     intent: (v: VaultScope, b: any, viewerRoot?: string) => Promise<Record<string, unknown>>;
-    /** Side threads (server/engine/pi/side.ts): Ctrl+K / Ctrl+L, and the one-shots. */
+    /** Side threads (server/engine/pi/side.ts): Ctrl+K, and the one-shots. */
     side?: {
       start: (v: VaultScope, b: any, viewerRoot?: string) => Promise<Record<string, unknown>>;
       poll: (v: VaultScope, id: string, after: number, waitMs: number) => Promise<Record<string, unknown> | null>;
@@ -593,7 +593,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
 
   const q = (k: string) => url.searchParams.get(k) ?? "";
 
-  // Side threads (server/engine/pi/side.ts): Ctrl+K / Ctrl+L as a fork of the conversation's pi session with
+  // Side threads (server/engine/pi/side.ts): Ctrl+K as a fork of the conversation's pi session with
   // pi's read-only tools, and the tool-less one-shots. POST starts one (or a popover's next request); GET
   // answers the text so far once it moved past `after` (a long poll); stop aborts it.
   if (path === "/api/v1/side" && method === "POST") {

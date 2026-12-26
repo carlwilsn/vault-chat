@@ -1,6 +1,6 @@
 // The app's model requests, all in pi on the box (server/engine/pi/side.ts):
 //
-//  - side(): Ctrl+K / Ctrl+L (one input) — a side thread of the open conversation (pi forks
+//  - side(): Ctrl+K (one input) — a side thread of the open conversation (pi forks
 //    its session: the same agent, the same context) with pi's read-only tools.
 //    The answer streams (`onText`); a popover's next request continues the
 //    same side thread (`side`).
@@ -67,12 +67,12 @@ export async function complete(req: CompleteRequest): Promise<string> {
   return r.text;
 }
 
-/** Ctrl+K / Ctrl+L: the box gets ready for a request like this one (server/engine/claude/side.ts warm). Best effort. */
+/** Ctrl+K: the box gets ready for a request like this one (server/engine/claude/side.ts warm). Best effort. */
 export async function sideAhead(req: Pick<SideRequest, "kind" | "editable" | "convId" | "side">, vaultPath: string | null): Promise<void> {
   await (await import("./boxChat")).boxSideAhead(req, vaultPath);
 }
 
-/** Ctrl+K / Ctrl+L on the box: the final text and the side thread's id. */
+/** Ctrl+K on the box: the final text and the side thread's id. */
 export async function side(req: SideRequest, opts: SideOpts = {}): Promise<SideResult> {
   return (await import("./boxChat")).boxSide(req, opts);
 }

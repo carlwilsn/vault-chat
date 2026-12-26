@@ -1,4 +1,4 @@
-// One agent, many modalities — the laptop's half: Ctrl+K / Ctrl+L get the
+// One agent, many modalities — the laptop's half: Ctrl+K get the
 // capture a request is about from the box (POST /api/v1/activity/image) and
 // send it as an image with what it is (the rest of their context is the box's:
 // the conversation they fork, and the activity stream).
@@ -61,7 +61,7 @@ test("the image comes from the box's captures (one POST, this vault's)", async (
   assert.equal(await activity.contextImageFor(boxVault, "list my notes"), null);
 });
 
-test("Ctrl+K and Ctrl+L carry the capture as an image, captioned with what it is", async () => {
+test("Ctrl+K carry the capture as an image, captioned with what it is", async () => {
   const img = (await activity.contextImageFor(boxVault, "what does this figure show?"))!;
   const extra = { imageDataUrl: img.dataUrl, caption: img.caption };
   const k = buildInlineRequest({ prompt: "describe the figure here", selection: "", before: "", after: "", extraImages: [extra] });

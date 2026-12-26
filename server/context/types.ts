@@ -55,7 +55,7 @@ export type DynamicToolSpec = {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  /** It changes nothing: Ctrl+K / Ctrl+L side threads have it too. */
+  /** It changes nothing: Ctrl+K side threads have it too. */
   readOnly?: boolean;
 };
 

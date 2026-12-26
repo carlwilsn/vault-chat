@@ -1,4 +1,4 @@
-// Ctrl+K, Ctrl+L and the box's one-shots, on Claude Code.
+// Ctrl+K and the box's one-shots, on Claude Code.
 //
 // A side thread is a question asked beside the conversation, never in it: it
 // forks the conversation's session so it can see everything said so far, gets

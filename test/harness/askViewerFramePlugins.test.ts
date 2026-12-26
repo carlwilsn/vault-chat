@@ -1,7 +1,7 @@
 // Track 1: the rest of the core UI moves into app plugins with built-in fallbacks, offers and live copies:
-//  - the Ctrl+K / Ctrl+L box is app/ask (src/plugins/ask): its offers mounted once (src/App.tsx), the box itself the part
+//  - the Ctrl+K box is app/ask (src/plugins/ask): its offers mounted once (src/App.tsx), the box itself the part
 //    `prompt` every viewer mounts through src/InlineEditPrompt.tsx with its request as props (src/pluginProps.ts);
-//  - the viewer's pane (header, saving, live reload, Ctrl+L: src/plugins/viewer/Pane.tsx) is app/viewer's part `pane`,
+//  - the viewer's pane (header, saving, live reload, Ctrl+K: src/plugins/viewer/Pane.tsx) is app/viewer's part `pane`,
 //    mounted per pane by src/MarkdownView.tsx; its header's Reload / Keep mine / Close pane are offers;
 //  - fullscreen chat's and the popout's frame (src/plugins/chat/Frame.tsx) is app/chat's part `frame`, mounted by
 //    src/FullscreenChat.tsx; the frame and its sidebar are offers.
@@ -106,7 +106,7 @@ test("props: a part follows its place's props; a new function alone is no change
 test("the three are registered app plugins with live copies, each mounted through the host with a fallback", () => {
   assert.equal(apps.ASK_PLUGIN_ID, "app/ask");
   assert.ok(apps.APP_PLUGINS.includes(apps.ASK_PLUGIN));
-  for (const w of ["ctrl+k", "Ctrl+K box", "ctrl+l", "app/ask", "inline edit"]) assert.equal(apps.appPluginNamed(w)?.id, "app/ask", w);
+  for (const w of ["ctrl+k", "Ctrl+K box", "app/ask", "inline edit"]) assert.equal(apps.appPluginNamed(w)?.id, "app/ask", w);
   assert.equal(apps.appPluginNamed("viewer")?.id, "app/viewer", "the others keep their words");
   assert.equal(apps.appPluginNamed("chat pane")?.id, "app/chat");
   const wrap = fs.readFileSync("src/InlineEditPrompt.tsx", "utf8");

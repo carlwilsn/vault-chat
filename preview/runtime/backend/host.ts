@@ -32,7 +32,7 @@ async function realBox(url: string, method: string, body?: string): Promise<{ st
   return { status: r.status, body: await r.text() };
 }
 
-/** The box's side threads (server/engine/pi/side.ts): Ctrl+K / Ctrl+L and the one-shots, answered by the scenario's scripts. */
+/** The box's side threads (server/engine/pi/side.ts): Ctrl+K and the one-shots, answered by the scenario's scripts. */
 type PreviewSide = { proposals?: EditProposal[]; sys: string; text: string; v: number; done: boolean; error: string | null; wait: Promise<void> };
 const sides = new Map<string, PreviewSide>();
 
@@ -894,8 +894,8 @@ export const hostCommands: Record<string, (a: Record<string, any>) => unknown> =
       if (!res) return { status: 200, body: JSON.stringify({ ok: true, status: 403, headers: {}, bodyBase64: btoa('{"error":"this page was not allowed to do that"}') }) };
       return { status: 200, body: JSON.stringify({ ok: true, status: res.status, headers: { "content-type": "application/json" }, bodyBase64: btoa(res.body) }) };
     }
-    // A side thread (Ctrl+K / Ctrl+L, a note's title): the scenario's scripted model answers; GET /api/v1/side/:id reads it.
-    // The scripts match the first request's rules (a one-shot's system prompt, Ctrl+K / Ctrl+L's own text).
+    // A side thread (Ctrl+K, a note's title): the scenario's scripted model answers; GET /api/v1/side/:id reads it.
+    // The scripts match the first request's rules (a one-shot's system prompt, Ctrl+K's own text).
     if (path === "/api/v1/side") {
       const prev = typeof b.side === "string" ? sides.get(b.side) : undefined;
       if (b.side && !prev) return { status: 502, body: JSON.stringify({ error: "that side thread is gone" }) };

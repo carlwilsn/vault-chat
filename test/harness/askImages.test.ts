@@ -1,4 +1,4 @@
-// Ctrl+K / Ctrl+L see the pictures Carl asks about: the box (src/plugins/ask) sends, as images, what his pane shows (a
+// Ctrl+K see the pictures Carl asks about: the box (src/plugins/ask) sends, as images, what his pane shows (a
 // note's images, an open image file, a PDF page), the image on the line he selected (the editor shows that line as
 // source, so it is not on screen) and an image he @mentioned; a question with none of these sends what it always did.
 import { test, before, after } from "node:test";

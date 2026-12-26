@@ -14,7 +14,7 @@ import type { ProcessServices } from "../mcp/runtime";
 import type { BoundTools } from "../mcp/tools";
 
 // ---- what the engine (./engine.ts) sees: neutral events and the two handlers it answers
-/** `readOnly`: the tool changes nothing (Ctrl+K / Ctrl+L side threads get every such tool: pi/side.ts). */
+/** `readOnly`: the tool changes nothing (Ctrl+K side threads get every such tool: pi/side.ts). */
 /**
  * How hard a chat thinks. A runtime that has no such control ignores it; Claude
  * Code takes it as a start option (claude/session.ts).
@@ -94,10 +94,10 @@ export type NotifyScope = Readonly<{
 export type ToolCallHandler = (threadId: string, name: string, args: any, signal?: AbortSignal, notifyScope?: NotifyScope | null) => Promise<ToolAnswer>;
 /** The "you" layer for a session (pi's extension asks in before_agent_start; another backend asks
  * wherever it builds a prompt): what Carl did since `since` (that session's last layer). A
- * conversation's thread names itself by `threadId`; a Ctrl+K / Ctrl+L side thread by the
+ * conversation's thread names itself by `threadId`; a Ctrl+K side thread by the
  * conversation it was forked from (`convId`, or none). */
 export type YouHandler = (q: { threadId?: string; convId?: string | null; since: number | null }) => Promise<{ text: string; until: number }>;
-/** A read-only vault-chat tool called from a Ctrl+K / Ctrl+L side thread, as of the conversation it was opened from (or none). */
+/** A read-only vault-chat tool called from a Ctrl+K side thread, as of the conversation it was opened from (or none). */
 export type SideToolHandler = (convId: string | null, name: string, args: any, signal?: AbortSignal) => Promise<ToolAnswer>;
 /** Host policy identifiers, not persisted schema snapshots. */
 export type HostLoadout = "conversation" | "readOnly" | "voiceRead" | "voiceAct";
@@ -132,7 +132,7 @@ export type Handlers = {
   earlier?: (threadId: string) => Promise<string>;
 };
 
-// ---- side threads (Ctrl+K / Ctrl+L) and one-shots: /api/v1/side, answered off the conversation
+// ---- side threads (Ctrl+K) and one-shots: /api/v1/side, answered off the conversation
 export type SideStart = {
   /** What it is (the log line). */
   kind: string;
@@ -148,7 +148,7 @@ export type SideStart = {
   model: string;
   /** The backend's own built-in tools allowed; [] (and no hostTools) = no tools at all. */
   tools: string[];
-  /** vault-chat tools the backend offers it: Ctrl+K / Ctrl+L get the read-only ones. */
+  /** vault-chat tools the backend offers it: Ctrl+K get the read-only ones. */
   hostTools?: ToolSpec[];
   /** Host-selected policy; refinements cannot change an existing session's authority. */
   hostLoadout?: Exclude<HostLoadout, "conversation">;
@@ -157,12 +157,12 @@ export type SideStart = {
   thinking?: string;
   /** Where the session goes (persisted side threads). */
   sessionDir: string;
-  /** Ctrl+K / Ctrl+L: the "you" layer before each request, as of this conversation (null: none open). One-shots: off. */
+  /** Ctrl+K: the "you" layer before each request, as of this conversation (null: none open). One-shots: off. */
   you?: { convId: string | null } | null;
   /** Host-captured viewer binding, recorded once in the side session. */
   context?: string;
   text: string;
-  /** Ctrl+K / Ctrl+L: the open file and Carl's selection in it (offsets), for ProposeEdit to resolve against. */
+  /** Ctrl+K: the open file and Carl's selection in it (offsets), for ProposeEdit to resolve against. */
   doc?: { text: string; from: number; to: number; ask?: string };
   /** data: URLs. */
   images?: string[];
@@ -173,7 +173,7 @@ export type SideStart = {
 /** `act`: the side thread has write tools; `allowed`: the backend built-ins it was given (its line shows both). */
 export type SideLog = { vault: string; conv: string | null; via: string; version: string; act?: boolean; allowed?: string[]; write: (line: TurnLine) => void };
 
-/** An edit the agent proposed with ProposeEdit (Ctrl+K / Ctrl+L): the open file's selection (or the cursor) becomes `newText` when Carl accepts. */
+/** An edit the agent proposed with ProposeEdit (Ctrl+K): the open file's selection (or the cursor) becomes `newText` when Carl accepts. */
 export type EditProposal = {
   newText: string;
   /** Something he must know and cannot see in the edit. */

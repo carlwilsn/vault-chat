@@ -1,4 +1,4 @@
-// ProposeEdit: the one tool that turns Ctrl+K / Ctrl+L into an edit. The agent says WHAT kind of edit (replace, insert
+// ProposeEdit: the one tool that turns Ctrl+K into an edit. The agent says WHAT kind of edit (replace, insert
 // or delete) and WHERE (line numbers or exact text); nothing is written. The box resolves it against the open file into
 // a concrete range (resolveProposal) and refuses what cannot be right (an insertion that repeats lines the file already
 // has, a text that is not there, a change outside what Carl selected) with an error the agent can act on. The proposal reaches the popover

@@ -1,4 +1,4 @@
-// Ctrl+K and Ctrl+L are one input: Carl talking to the agent, with his selection, the open file and his cursor
+// Ctrl+K are one input: Carl talking to the agent, with his selection, the open file and his cursor
 // as context. The agent decides per message: answer, propose an edit (the ProposeEdit tool: server/engine/proposeEdit.ts),
 // or do more with its tools. Requests to the agent on the box, as a side thread of the open conversation (src/complete.ts
 // side(); server/engine/pi/side.ts: pi forks the conversation's session, with
@@ -115,7 +115,7 @@ function buildContextBody(p: InlineEditParams, instruction: string, attached?: A
   return parts.join("\n\n");
 }
 
-const INLINE_HEADER = `# Ctrl+K / Ctrl+L: Carl is talking to you from the file he has open
+const INLINE_HEADER = `# Ctrl+K: Carl is talking to you from the file he has open
 This is one input: Carl's message, with his selection, the open file and his cursor as context. It is a side request beside his conversation; your reply shows in a small popover over the file and is not added to the chat.
 Decide from what he says:
 - A question: answer in markdown, concisely. With a SELECTION, his question is about those words: open with what they themselves say, even when the rest of the file is silent on it, then add from the file only what bears on that. Use fenced code blocks for code and $...$ or $$...$$ for math. Start from the context you are given (the file excerpt, the page text, attached files and images); when it is not enough, look it up with your tools (files in the vault, PDFs with PdfRead, images, the web). Never ask Carl for a screenshot or a copy of anything in his vault: read it yourself.
@@ -162,7 +162,7 @@ export type InlineParams = InlineEditParams & {
   extraImages?: CapturedExtra[];
 };
 
-/** Ctrl+L: the answer (markdown, streamed to `onText`), and the side thread a follow-up continues. */
+/** The answer (markdown, streamed to `onText`), and the side thread a follow-up continues. */
 export function runInline(p: InlineParams, opts: SideOpts = {}): Promise<SideResult> {
   return side(buildInlineRequest(p), opts);
 }
@@ -172,7 +172,7 @@ export function readyInline(p: Pick<InlineEditParams, "convId" | "side" | "edita
   void sideAhead({ kind: "inline", editable: p.editable !== false, ...target(p as InlineEditParams) }, vaultPath).catch(() => undefined);
 }
 
-/** Exactly what a Ctrl+K / Ctrl+L request sends. */
+/** Exactly what a Ctrl+K request sends. */
 export function buildInlineRequest(p: InlineParams): SideRequest {
   let text: string;
   if (p.side) {

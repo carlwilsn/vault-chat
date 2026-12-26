@@ -1,6 +1,6 @@
-# Ask mode (Ctrl+L)
+# Asking with Ctrl+K
 
-Same selection trick, different keybind. Select the paragraph below. Press **Ctrl+L**. Ask:
+Same key, a question this time. Select the paragraph below. Press **Ctrl+K**. Ask:
 
 > what's wrong with this argument?
 
@@ -14,6 +14,6 @@ Anyone who really cared about climate change would never fly. Sarah flew to a co
 
 Try follow-ups in the same popover: *"give me a one-line counter"*, *"what's this fallacy called?"*, *"steelman the original argument"*. Each response stays inside the popover so your file stays clean.
 
-The rule of thumb: **Ctrl+K** when you want the file to change, **Ctrl+L** when you just want to think.
+Say a change and it shows in the file for you to accept; ask a question and it only answers. PDFs, pages and images take the same key.
 
 Next: **03 - Chat with files.md**.

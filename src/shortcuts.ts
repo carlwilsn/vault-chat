@@ -46,7 +46,7 @@ export type Shortcut = {
 export const SHORTCUTS = [
   // ---- Chat & composer
   { id: "chat.new", keys: ["Mod+T"], label: "Go to Main", group: "Chat & composer", where: "anywhere", files: ["src/App.tsx", "src/ChatWindow.tsx"] },
-  { id: "chat.send", keys: ["Enter"], label: "Send / steer", group: "Chat & composer", where: "the composer, Ctrl+K/L, a note, voice text", files: ["src/plugins/composer/Composer.tsx", "src/ComposerPanel.tsx", "src/plugins/ask/Prompt.tsx", "src/NotePopup.tsx", "src/plugins/voice/TextPanel.tsx"] },
+  { id: "chat.send", keys: ["Enter"], label: "Send / steer", group: "Chat & composer", where: "the composer, Ctrl+K, a note, voice text", files: ["src/plugins/composer/Composer.tsx", "src/ComposerPanel.tsx", "src/plugins/ask/Prompt.tsx", "src/NotePopup.tsx", "src/plugins/voice/TextPanel.tsx"] },
   { id: "chat.newline", keys: ["Shift+Enter"], label: "New line", group: "Chat & composer", where: "the composer", files: ["src/plugins/composer/Composer.tsx"] },
   { id: "chat.queue", keys: ["Tab"], label: "Queue a follow-up", group: "Chat & composer", where: "the composer, while the agent works", files: ["src/plugins/composer/Composer.tsx"] },
   { id: "chat.stop", keys: ["Esc"], label: "Stop the agent", group: "Chat & composer", where: "the composer, while the agent works", files: ["src/plugins/composer/Composer.tsx", "src/ComposerPanel.tsx", "src/plugins/ask/Prompt.tsx"] },
@@ -117,8 +117,7 @@ export const SHORTCUTS = [
   // ---- Editing
   { id: "web.address", keys: ["Enter", "Esc"], label: "Go / revert address", group: "Editing", where: "a web pane's address bar", files: ["src/plugins/viewer/WebPane.tsx"] },
   { id: "web.select", keys: ["Esc"], label: "Stop selecting", group: "Editing", where: "a web pane while Select is on", files: ["src/plugins/viewer/WebPane.tsx", "src/webDrive.ts"] },
-  { id: "edit.inline", keys: ["Mod+K"], label: "Ask or edit", group: "Editing", where: "an editor", files: ["src/LiveEditor.tsx", "src/MonacoEditor.tsx"] },
-  { id: "edit.ask", keys: ["Mod+L"], label: "Ask or edit", group: "Editing", where: "a file", files: ["src/LiveEditor.tsx", "src/MonacoEditor.tsx", "src/plugins/viewer/Pane.tsx"] },
+  { id: "edit.inline", keys: ["Mod+K"], label: "Ask or edit", group: "Editing", where: "a file", files: ["src/LiveEditor.tsx", "src/MonacoEditor.tsx", "src/plugins/viewer/Pane.tsx"] },
   { id: "code.out", keys: ["Mod+Enter"], label: "Write on below", group: "Editing", where: "a note's code block (Enter on its second empty last line does it too)", files: ["src/codeBlocks.ts"] },
   { id: "code.keys", keys: ["Enter", "Backspace", "Delete", "Mod+A"], label: "Edit code", group: "Editing", where: "a note's code block: new line, join lines, select the code", files: ["src/codeBlocks.ts"] },
   { id: "list.keys", keys: ["Enter", "Shift+Enter", "Tab", "Shift+Tab", "Backspace", "Delete", "ArrowLeft"], label: "Edit list or quote", group: "Editing", where: "a note's list item or quote: next item, line in it, in / out a level, join", files: ["src/liveLists.ts"] },

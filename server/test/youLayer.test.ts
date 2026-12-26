@@ -136,7 +136,7 @@ describe("the you layer, in the prompt the host sends", () => {
     expect(es.filter((e) => e.type === "message" && e.message.role === "user").length).toBe(1);
   });
 
-  it("a Ctrl+L side thread gets the same layer, deduped against its conversation", async () => {
+  it("a Ctrl+K side thread gets the same layer, deduped against its conversation", async () => {
     await focus("notes/ideas.md", "L1-L3");
     or.script.push({ text: "SIDE-ANSWER" });
     const r = await post("/api/v1/side", { kind: "ask", convId: a, text: "MARK-SIDE what is this?" });
@@ -192,7 +192,7 @@ describe("buildYouLayer", () => {
     const es: core.ActivityEntry[] = [];
     for (let i = 0; i < 80; i++) {
       es.push(E(40 - i * 0.4, { kind: "chat", modality: "chat", text: `Chat ${i}`, detail: `Carl: "${"word ".repeat(40)}${i}"`, convId: `c${i}` }));
-      es.push(E(40 - i * 0.4, { kind: "ask", modality: "ctrl-l", text: `asked "${"why ".repeat(30)}${i}"`, detail: `answer: ${"because ".repeat(60)}`, path: "papers/a.pdf" }));
+      es.push(E(40 - i * 0.4, { kind: "ask", modality: "ctrl-k", text: `asked "${"why ".repeat(30)}${i}"`, detail: `answer: ${"because ".repeat(60)}`, path: "papers/a.pdf" }));
       es.push(E(40 - i * 0.4, { kind: "capture", modality: "capture", text: "captured", path: "papers/a.pdf", where: `page ${i}`, image: `.vault-chat/local/captures/c${i}.png` }));
     }
     const notes: core.NoteSnap[] = Array.from({ length: 30 }, (_, i) => ({ id: `n${i}`, ts: NOW - (30 - i) * 60_000, created: true, status: "open", text: "remember ".repeat(40) }));
@@ -212,8 +212,8 @@ describe("buildYouLayer", () => {
       E(10, { kind: "focus", text: "opened", path: "a.md" }),
       E(9, { kind: "focus", text: "opened", path: "b.md" }),
       E(8, { kind: "focus", text: "opened", path: "a.md" }),
-      E(7, { kind: "ask", modality: "ctrl-l", text: 'asked "same"', detail: "answer: x" }),
-      E(6, { kind: "ask", modality: "ctrl-l", text: 'asked "same"', detail: "answer: x" }),
+      E(7, { kind: "ask", modality: "ctrl-k", text: 'asked "same"', detail: "answer: x" }),
+      E(6, { kind: "ask", modality: "ctrl-k", text: 'asked "same"', detail: "answer: x" }),
     ];
     const first = core.buildYouLayer({ entries: es }, { now: NOW });
     expect(first.text.match(/asked "same"/g)?.length).toBe(1);
@@ -230,7 +230,7 @@ describe("buildYouLayer", () => {
   });
 
   it("a sliding window, and the last thing he did is there whatever its age (for a reader that has not seen it)", () => {
-    const es = [E(300, { kind: "ask", modality: "ctrl-l", text: 'asked "old one"' }), E(200, { kind: "ask", modality: "ctrl-l", text: 'asked "the last thing"' })];
+    const es = [E(300, { kind: "ask", modality: "ctrl-k", text: 'asked "old one"' }), E(200, { kind: "ask", modality: "ctrl-k", text: 'asked "the last thing"' })];
     const t = core.buildYouLayer({ entries: es }, { now: NOW }).text;
     expect(t).toContain("the last thing");
     expect(t).toContain("3 h 20 min ago");

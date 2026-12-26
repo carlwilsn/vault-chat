@@ -1,4 +1,4 @@
-// The Ctrl+K / Ctrl+L box as a plugin (Track 1; src/appPlugins.ts ASK_PLUGIN_ID, app/ask). Two parts:
+// The Ctrl+K box as a plugin (Track 1; src/appPlugins.ts ASK_PLUGIN_ID, app/ask). Two parts:
 //  - `mount`: mounted once in the main window's overlays (src/App.tsx); it draws nothing and declares what the box
 //    offers the agent (api.offer, src/pluginOffers.ts);
 //  - `prompt`: the box itself (./Prompt.tsx), mounted by every viewer that opens one through src/InlineEditPrompt.tsx,
@@ -60,13 +60,13 @@ export function askOffers(): Offers {
     state: {
       open: {
         description:
-          "The Ctrl+K / Ctrl+L boxes open now (usually one): id, file (vault-relative), editable (Ctrl+K in an editor: it may propose an edit), selection, where (a page or line), prompt (typed, not sent), asked (the question it last sent), answer (so far), streaming, error, tell (what the agent says he must know about the edit, or empty), changes (the edit as it shows in the text, change by change: before, after, showing: which of the two shows and Accept keeps), change (the index of the one he is on, or null), turns, images, references (@-mentioned files), captured (pictures captured in it), capturing, position (moved, left, top, answerHeight).",
+          "The Ctrl+K boxes open now (usually one): id, file (vault-relative), editable (Ctrl+K in an editor: it may propose an edit), selection, where (a page or line), prompt (typed, not sent), asked (the question it last sent), answer (so far), streaming, error, tell (what the agent says he must know about the edit, or empty), changes (the edit as it shows in the text, change by change: before, after, showing: which of the two shows and Accept keeps), change (the index of the one he is on, or null), turns, images, references (@-mentioned files), captured (pictures captured in it), capturing, position (moved, left, top, answerHeight).",
         read: () => askBoxes().map(([, b]) => b.read()),
       },
     },
     actions: {
       open: {
-        description: "Open a box on an open file, as Ctrl+K (an editor: at its caret or selection; it may propose an edit) or Ctrl+L (a rendered note: at what is selected on screen; a PDF, page, image or notebook: a box with no context) do. path or pane: which open file (the active one when left out). Select first (app/viewer select) to ask about a passage.",
+        description: "Open a box on an open file, as Ctrl+K does (an editor: at its caret or selection, and it may propose an edit; a rendered note: at what is selected on screen; a PDF, page, image or notebook: a box with no selection). path or pane: which open file (the active one when left out). Select first (app/viewer select) to ask about a passage.",
         args: { type: "object", properties: { path: { type: "string" }, pane: { type: "string", enum: ["main", "left", "right"] } }, additionalProperties: false },
         run: async (a) => {
           const file = openFileFor(a);
@@ -74,7 +74,7 @@ export function askOffers(): Offers {
           if (ed?.ask) ed.ask();
           else {
             const open = askOpenerOf(file);
-            if (!open) throw new Error(`${file} takes no Ctrl+K / Ctrl+L box here (is it the active pane?)`);
+            if (!open) throw new Error(`${file} takes no Ctrl+K box here (is it the active pane?)`);
             open();
           }
           await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30)));

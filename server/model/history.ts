@@ -1,7 +1,7 @@
 // The history noun (report 24 §4, noun 5): what happened, read-only. Three records the box keeps, each searched here:
 // - the app's parts' events (offer.event records in the vaults' event logs, src/offerHistory.ts: opened a file,
 //   switched chat, …), with what the part's state was before, as far back as the log goes (server/offerLog.ts);
-// - Carl's activity stream across his surfaces (Ctrl+L asks and answers, Ctrl+K edits, voice lines, captures, files
+// - Carl's activity stream across his surfaces (Ctrl+K asks, answers and edits, voice lines, captures, files
 //   he opened, his messages in other chats; server/activity.ts), of which each turn's "you" layer shows ~45 minutes;
 // - a thread's full raw transcript (pi's own session files, before any compaction or Clear; server/engine/history.ts).
 // Its "actions" are searches: nothing here changes anything. Watched on the event log's offer events and on each
@@ -52,7 +52,7 @@ export function historyNoun(ctx: HistoryCtx): Noun {
     actions: {
       activity: {
         readOnly: true,
-        description: "Carl's activity on all his surfaces (Ctrl+L asks and answers, Ctrl+K edits, voice, files he opened, his messages in other chats) past the ~45 min your turn shows: query words (empty: all), hours back (default 24, max 168)",
+        description: "Carl's activity on all his surfaces (Ctrl+K asks, answers and edits, voice, files he opened, his messages in other chats) past the ~45 min your turn shows: query words (empty: all), hours back (default 24, max 168)",
         args: obj({ query: str("words that must all appear"), hours: num("how far back"), limit: num("entries (default 30)") }),
         run: (a) => ({ ok: true, text: searchActivity(ctx.vault, { query: typeof a.query === "string" ? a.query : "", hours: Number(a.hours) || undefined, limit: Number(a.limit) || undefined }) }),
       },

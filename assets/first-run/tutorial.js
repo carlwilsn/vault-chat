@@ -24,7 +24,7 @@ const STORIES = [
 export function mount(el, api) {
   const h = api.host;
   const key = (id, fallback) => h.shortcut?.(id) || fallback;
-  const K = { ask: key("edit.ask", "Ctrl+L"), edit: key("edit.inline", "Ctrl+K"), full: key("view.fullscreen", "Ctrl+Shift+F") };
+  const K = { edit: key("edit.inline", "Ctrl+K"), full: key("view.fullscreen", "Ctrl+Shift+F") };
 
   let saved = {};
   try {
@@ -69,7 +69,7 @@ export function mount(el, api) {
       title: "Learn from a PDF",
       say: "Hi, I'm your vault's agent. I can see what you're reading. Open the sample paper and ask me about the map.",
       body: () => [
-        ["p", `Open `, ["a", "sample-paper.pdf", () => h.openFile(PDF)], `. Press `, ["kbd", K.ask], ` and ask: `, ["q", "What is this map telling me?"]],
+        ["p", `Open `, ["a", "sample-paper.pdf", () => h.openFile(PDF)], `. Press `, ["kbd", K.edit], ` and ask: `, ["q", "What is this map telling me?"]],
         ["tip", `Tip: press `, ["kbd", K.full], ` to make the chat full screen, and again to go back.`],
       ],
       waiting: "Waiting for an answer about the map",
@@ -263,7 +263,7 @@ export function mount(el, api) {
           "p",
           "margin:0 0 8px;font-size:12px;opacity:.85;font-style:italic",
           "The idea: human-in-the-loop, maxed out. The agent has rich context (your open files, your screen, your history). You have good ways in (split view, " +
-            `${K.edit} and ${K.ask}, voice, pages you click). Either side can step in from any of them. It's one assistant for learning, for notes and for building.`,
+            `${K.edit}, voice, pages you click). Either side can step in from any of them. It's one assistant for learning, for notes and for building.`,
         ),
       );
       STORIES.forEach(([title, text], i) => {
@@ -360,7 +360,7 @@ export function mount(el, api) {
     events: { step: { description: "A step finished: {step, result: passed | skipped}." } },
   });
 
-  // A Cmd/Ctrl+L answer may be closed before the next look: catch it as it finishes.
+  // A Cmd/Ctrl+K answer may be closed before the next look: catch it as it finishes.
   api.plugins.on("app/ask", "answered", () => {
     if (STEPS[st.step]?.id !== "learn") return;
     const b = bag;

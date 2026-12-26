@@ -37,7 +37,7 @@ cannot change the saved authority. Legacy sides without a semantic loadout retai
 only their original explicit tool names intersected with today's appropriate
 policy; newly added tools are not inferred grants. One-shots remain tool-less.
 The existing voice policy intentionally allows Carl's own vault tools; plain
-Ctrl+K/L still gets only tools marked read-only and no arbitrary vault tools.
+Ctrl+K still gets only tools marked read-only and no arbitrary vault tools.
 
 Pi 1.1.0 already supports MCP tool-list notifications and records tool changes
 before the next model request. This candidate uses native MCP as before and pi's

@@ -240,12 +240,12 @@ afterAll(async () => {
 
 // ================================================================ the stories
 
-describe("a. Ctrl+L on the laptop about a PDF selection, then the phone: \"what did I just ask about?\"", () => {
+describe("a. Ctrl+K on the laptop about a PDF selection, then the phone: \"what did I just ask about?\"", () => {
   let laptop: Turn | null = null;
   let phone: Turn | null = null;
   let late: Turn | null = null;
 
-  it("setup: a laptop chat, a Ctrl+L side thread forked from it, the laptop's ask entry", async () => {
+  it("setup: a laptop chat, a Ctrl+K side thread forked from it, the laptop's ask entry", async () => {
     laptop = await turn({ text: "I'm reading the iterative methods paper.", client: "laptop" }, "Good — ask me anything about it.");
     act.activityPost(vault, { entry: { kind: "focus", modality: "editor", text: "reading", path: "papers/iterative.pdf", where: "page 7 of 20" } });
     act.activityPost(vault, { entry: { kind: "focus", modality: "editor", text: 'selected "the spectral radius of T is below one"', path: "papers/iterative.pdf", where: "selection" } });
@@ -255,7 +255,7 @@ describe("a. Ctrl+L on the laptop about a PDF selection, then the phone: \"what 
     act.activityPost(vault, {
       entry: {
         kind: "ask",
-        modality: "ctrl-l",
+        modality: "ctrl-k",
         text: 'asked "Why does this guarantee convergence?" about "the spectral radius of T is below one"',
         detail: "answer: the error shrinks by a factor of the spectral radius each step, so it goes to zero.",
         path: "papers/iterative.pdf",
@@ -265,7 +265,7 @@ describe("a. Ctrl+L on the laptop about a PDF selection, then the phone: \"what 
     phone = await turn({ text: "what did I just ask about?", client: "phone" }, "You asked why a spectral radius below one makes the iteration converge.");
   });
 
-  pass("a", "phone chat (pi turn)", "the you layer has the Ctrl+L question, the selection and the PDF page", () => {
+  pass("a", "phone chat (pi turn)", "the you layer has the Ctrl+K question, the selection and the PDF page", () => {
     const t = need(phone, "phone turn").texts.join("\n");
     expect(t).toContain("<you>");
     expect(t).toContain("Why does this guarantee convergence?");
@@ -273,18 +273,18 @@ describe("a. Ctrl+L on the laptop about a PDF selection, then the phone: \"what 
     expect(t).toContain("papers/iterative.pdf");
   });
   // Decided (2026-10-18): the you layer is "what Carl just did" (a 45-minute window, plus his last action whatever
-  // its age), so an old Ctrl+L ask is not pushed into every turn of every chat. Older activity is the agent's to
-  // search when he asks about it: box:history activity (read-only, on every surface pi runs, Ctrl+K / Ctrl+L included).
+  // its age), so an old Ctrl+K ask is not pushed into every turn of every chat. Older activity is the agent's to
+  // search when he asks about it: box:history activity (read-only, on every surface pi runs, Ctrl+K included).
   let found = "";
   pass("a", "phone chat (pi turn)", "an ask older than the window is not pushed into the turn (no bleed of old activity)", async () => {
-    act.appendActivity(vault, { kind: "ask", modality: "ctrl-l", text: 'asked "what is Gauss-Seidel splitting?"', detail: "answer: L+D and U." }, Date.now() - 50 * 60_000);
+    act.appendActivity(vault, { kind: "ask", modality: "ctrl-k", text: 'asked "what is Gauss-Seidel splitting?"', detail: "answer: L+D and U." }, Date.now() - 50 * 60_000);
     late = await turn({ text: "what did I ask about before lunch?", client: "phone" }, "You asked what Gauss-Seidel splitting is.", async (threadId) => {
       found = (await need(backend.handlers, "tool handlers").toolCall(threadId, "PluginAct", { plugin: "box:history", action: "activity", args: { query: "asked", hours: 4 } })).text;
     });
     expect(need(late, "late turn").texts.join("\n")).not.toContain("Gauss-Seidel");
   });
   pass("a", "phone chat (agent's pull: box:history activity)", "the agent finds the older ask, with its answer, when Carl asks about it", () => {
-    expect(found).toContain('Ctrl+L ask: asked "what is Gauss-Seidel splitting?"');
+    expect(found).toContain('Ctrl+K ask: asked "what is Gauss-Seidel splitting?"');
     expect(found).toContain("answer: L+D and U.");
     expect(found).toContain("Why does this guarantee convergence?"); // the recent one too: the search spans the window
     expect(backend.threads.at(-1)!.tools).toContain("PluginAct");

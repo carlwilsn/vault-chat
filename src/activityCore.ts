@@ -1,5 +1,5 @@
 // One shared context stream per vault: what Carl has been doing, across every
-// surface (the editor, Ctrl+K, Ctrl+L, image captures, voice, chat), so each
+// surface (the editor, Ctrl+K, image captures, voice, chat), so each
 // of them can answer "the thing I just circled", "what I asked by voice",
 // "undo the Ctrl+K edit I just made".
 //
@@ -15,13 +15,13 @@
 export type ActivityKind = "focus" | "edit" | "ask" | "capture" | "voice" | "chat";
 export const ACTIVITY_KINDS: readonly ActivityKind[] = ["focus", "edit", "ask", "capture", "voice", "chat"];
 
-/** Where an entry came from (the surface Carl used). */
+/** Where an entry came from (the surface Carl used). "ctrl-l": an ask of before 2026-12-26, when it had its own key; read, never written. */
 export type ActivityModality = "editor" | "ctrl-k" | "ctrl-l" | "capture" | "voice" | "chat" | "page";
 const MODALITIES: readonly ActivityModality[] = ["editor", "ctrl-k", "ctrl-l", "capture", "voice", "chat", "page"];
 const DEFAULT_MODALITY: Record<ActivityKind, ActivityModality> = {
   focus: "editor",
   edit: "ctrl-k",
-  ask: "ctrl-l",
+  ask: "ctrl-k",
   capture: "capture",
   voice: "voice",
   chat: "chat",
@@ -53,7 +53,7 @@ export type ActivityEntry = {
   image?: string;
   /** Ctrl+K: whether Carl kept the edit. */
   outcome?: "accepted" | "rejected";
-  /** The device it happened on (the laptop for the editor, Ctrl+K, Ctrl+L and captures). */
+  /** The device it happened on (the laptop for the editor, Ctrl+K and captures). */
   device?: Device;
   /** A live page's vc.ask (modality "page", path = the page): Carl's prompt and the reply, each clipped to PAGE_ASK_CHARS. */
   prompt?: string;
@@ -190,10 +190,10 @@ export function parseLog(text: string): ActivityEntry[] {
 // is (focus, selection, device), his captures and pasted
 // images, notes he changed, his own messages in OTHER chats (one-line
 // pointers: never a reply, never a draft) and what he did on the other
-// surfaces (Ctrl+K, Ctrl+L, voice). Conversation content does not bleed: a
+// surfaces (Ctrl+K, voice). Conversation content does not bleed: a
 // chat is named and pointed at; the agent reads it on request (box:chats read).
 //
-// One builder, every reader: pi's turns and Ctrl+K / Ctrl+L side threads get it
+// One builder, every reader: pi's turns and Ctrl+K side threads get it
 // through the vault-chat pi extension's before_agent_start (written into pi's
 // session as a `vc-you` custom message, so it is in pi's record and its
 // compaction), and voice calls the same server function (server/activity.ts youLayer).
@@ -238,8 +238,8 @@ function ago(ms: number): string {
 
 const SURFACE: Record<ActivityModality, string> = {
   editor: "Editor",
-  "ctrl-k": "Ctrl+K edit",
-  "ctrl-l": "Ctrl+L ask",
+  "ctrl-k": "Ctrl+K",
+  "ctrl-l": "Ctrl+K",
   capture: "Image capture",
   voice: "Voice",
   chat: "Chat",
@@ -260,12 +260,12 @@ export function chatPointer(e: ActivityEntry, now: number): string {
   return `[${title} chat, ${ago(now - e.ts)}] Carl: ${quote}${e.convId ? ` (id ${e.convId})` : ""}`;
 }
 
-/** One entry of the other surfaces (Ctrl+K, Ctrl+L, voice), one line. */
+/** One entry of the other surfaces (Ctrl+K, voice), one line. */
 function otherLine(e: ActivityEntry, now: number): string {
   const loc = e.path ? ` · ${e.path}${e.where ? ` (${e.where})` : ""}` : e.where ? ` · ${e.where}` : "";
   // A voice line points at the chat it was said in (box:chats read reads it there).
   const where = e.kind === "voice" && e.convId ? ` (in chat ${e.convId})` : "";
-  const bits = [`[${ago(now - e.ts)}] ${SURFACE[e.modality] ?? e.modality}${loc}${where}: ${e.text}`];
+  const bits = [`[${ago(now - e.ts)}] ${SURFACE[e.modality] ?? e.modality}${/^ctrl-/.test(e.modality) ? ` ${e.kind}` : ""}${loc}${where}: ${e.text}`];
   if (e.outcome) bits.push(`(${e.outcome})`);
   if (e.detail) bits.push(`— ${e.detail}`);
   return clip(bits.join(" "));
@@ -385,7 +385,7 @@ export function buildYouLayer(src: YouSources, o: YouOptions): YouLayer {
     { title: "Other chats (Carl's messages):", rows: chats.map((e) => ({ ts: e.ts, line: `- ${clip(chatPointer(e, now))}` })), max: MAX_CHATS },
     { title: "Images (captures and pasted; read a path to see it):", rows: images.map((e) => ({ ts: e.ts, line: `- ${imageLine(e, now)}` })), max: MAX_IMAGES },
     { title: "Notes:", rows: noteRows.map((n) => ({ ts: n.ts, line: `- ${noteLine(n, now)}` })), max: MAX_NOTES },
-    { title: "Elsewhere (Ctrl+K/L, voice):", rows: others.map((e) => ({ ts: e.ts, line: `- ${otherLine(e, now)}` })), max: 40 },
+    { title: "Elsewhere (Ctrl+K, voice):", rows: others.map((e) => ({ ts: e.ts, line: `- ${otherLine(e, now)}` })), max: 40 },
   ];
   let budget = maxChars - header.length - footer.length - head.join("\n").length - head.length - 64 - secs.reduce((n, s) => n + (s.rows.length ? s.title.length + 1 : 0), 0);
   const chosen = new Map<Sec, Set<number>>(secs.map((s) => [s, new Set<number>()]));

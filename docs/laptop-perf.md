@@ -7,7 +7,7 @@ transitions, tree/chats boot marks and Rust's existing `boot_timing` Instant at
 
 - `composer-key` / `ctrl-k-key`: keydown on the explicitly marked textarea;
   includes editing/navigation/repeat keys, not just character insertion. The
-  Ctrl+K textarea is shared with Ctrl+L/ask mode, so that target label includes
+  Ctrl+K textarea is shared with the box over a PDF or a page, so that target label includes
   both modes rather than inspecting request/selection content. Never
   reads/sends typed key, text, selection, file path or conversation identity.
 - `event-timing`: native PerformanceEventTiming event-to-next-presentation

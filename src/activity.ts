@@ -6,7 +6,7 @@
 // this side reads one). Queued and batched, never awaited by the UI,
 // failure-silent (logged). Off with localStorage `vault_chat_activity` = "0".
 //
-// Reading is the box's: an agent turn, a Ctrl+K / Ctrl+L side thread and a
+// Reading is the box's: an agent turn, a Ctrl+K side thread and a
 // voice session each get the "you" layer there (server/activity.ts youLayer).
 //
 // Watching: startActivityWatch() turns what the editor already knows (the
@@ -245,7 +245,7 @@ export function startActivityWatch(): () => void {
     for (const [cap, to] of [
       [s.chatPaneLastCapture, "for the chat"],
       [s.voiceLastCapture, "for voice"],
-      [s.editPromptLastCapture, "for a Ctrl+K/Ctrl+L popover"],
+      [s.editPromptLastCapture, "for a Ctrl+K popover"],
       [s.lastCapture, ""],
     ] as const) {
       if (!cap || seenCaptures.has(cap) || !cap.imageDataUrl) continue;

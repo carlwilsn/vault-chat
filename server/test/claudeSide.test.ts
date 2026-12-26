@@ -1,4 +1,4 @@
-// Ctrl+K, Ctrl+L and the box's one-shots on Claude Code. The model is a
+// Ctrl+K and the box's one-shots on Claude Code. The model is a
 // scripted stand-in (./claudeFakeApi.ts) so the answers are fixed; the CLI, the
 // forking and the /api/v1/side shape are real.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";

@@ -9,7 +9,7 @@ A short tutorial is in the corner of the window (about five minutes). It uses th
 
 Things to try any time:
 
-- Ask about what you are reading: select something (or nothing) and press Cmd+L (Ctrl+L on Windows).
-- Change a file in place: select text in a note and press Cmd+K (Ctrl+K on Windows).
+- Ask about what you are reading: select something (or nothing) and press Cmd+K (Ctrl+K on Windows).
+- Change a file in place: select text in a note, press the same keys and say what to change.
 - Ask for a tool: "make me a timer", "make me flashcards from this note". It shows up live.
 - "start the tutorial" shows the tutorial again. "delete the tutorial" removes it; this file and `Welcome/` stay.

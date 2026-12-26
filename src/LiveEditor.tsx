@@ -344,14 +344,6 @@ export function LiveEditor({
             return true;
           },
         },
-        {
-          key: cmKey("edit.ask"),
-          preventDefault: true,
-          run: (view) => {
-            openInline(view);
-            return true;
-          },
-        },
         // (Ctrl+/ is bound to nothing: here it would write an HTML comment around the line, code too)
         ...defaultKeymap.filter((k) => k.key !== "Mod-/"),
         ...historyKeymap,

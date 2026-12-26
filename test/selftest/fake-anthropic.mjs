@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A stand-in for the Anthropic Messages API for the recorded self-test tour (test/selftest/tour.json): the app's
 // own local server runs the real Claude Code CLI with ANTHROPIC_BASE_URL pointed here (and a made-up
-// ANTHROPIC_API_KEY, which this never reads), so a chat turn, a Ctrl/Cmd+L ask and a Ctrl/Cmd+K edit get a
+// ANTHROPIC_API_KEY, which this never reads), so a chat turn, a Ctrl/Cmd+K ask and edit get a
 // reply with no account, no key and no spend. The reply streams a word at a time so the recording shows it arrive.
 // Plain Node, no dependencies: CI starts it before the app.
 //
