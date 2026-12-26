@@ -13,7 +13,7 @@ import type { ComponentPropsWithoutRef, MouseEvent as ReactMouseEvent } from "re
 import { invoke } from "@tauri-apps/api/core";
 import { chatFileOf, isBoxPath, readTextAt, writeTextAt } from "../../boxFiles";
 import { editorWrites } from "../../saveBeforeSend";
-import { FileText, Eye, Pencil, X } from "lucide-react";
+import { Eye, Pencil, X } from "lucide-react";
 import { useStore } from "../../store";
 import { EDITOR_CHAIN, ViewerBody, type ViewerProps } from "./builtins";
 import { editable, subscribeViewers, viewerById, viewerChain, viewersVersion } from "../../viewerRegistry";
@@ -681,14 +681,7 @@ function FilePane({ paneId }: Props) {
   }, [pendingScrollAnchor, file, editing, top, paneId, isActive, panes, activePaneId, content]);
 
   if (!file) {
-    return (
-      <div className="h-full flex items-center justify-center bg-background">
-        <div className="flex flex-col items-center gap-3 text-muted-foreground">
-          <FileText className="h-8 w-8 opacity-30" />
-          <p className="text-sm">Open a vault and pick a file to get started.</p>
-        </div>
-      </div>
-    );
+    return <div className="h-full bg-background" />;
   }
 
   const app = appName(file);
