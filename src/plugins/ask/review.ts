@@ -6,7 +6,7 @@
 
 /** One change: `old` (at from..to of the file) becomes `neu`; `off`: Before is showing, and is what Accept keeps. */
 export type Change = { from: number; to: number; old: string; neu: string; off?: boolean };
-/** The open file, his selection (from === to: the cursor), and what he asked. */
+/** The open file, his selection (from === to: the cursor), and what he asked (all he has asked in the box, a line each). */
 export type Doc = { text: string; from: number; to: number; ask?: string };
 export type Edit = { from: number; to: number; newText: string; wider?: string };
 
@@ -26,8 +26,8 @@ const lineEnd = (t: string, at: number): number => {
 export const SCOPE_RULE =
   "With text selected, an edit stays inside it, unless his words clearly ask for more (\"organize this file\", \"add it at the end\"; not \"this\", \"these\", \"each line\"). " +
   "With nothing selected, his words say where: when they name the text, by what it is, what it says, its place or its order (\"delete the first check\", \"tick the train one\", \"fix the typo in the heading\", \"organize this file\"), change exactly that, taking the plain reading of a loose name; when they ask for new text, it goes at his cursor, or where they say. " +
-  "Whenever the edit is not in his selection or new text at his cursor, pass ProposeEdit the words of his that say so, exactly as he wrote them, as wider. " +
-  `Only when he asks to change existing text, nothing is selected, and nothing he says tells you which ("fix this", "make it shorter"), propose nothing and answer exactly: "${SELECT_FIRST}"`;
+  "Whenever the edit is not in his selection or new text at his cursor, pass ProposeEdit the words of his that say so, exactly as he wrote them (now, or earlier in this box when he goes on about the same text), as wider. " +
+  `Only when he asks to change existing text, nothing is selected, and nothing he says or has said here tells you which ("fix this", "make it shorter"), propose nothing and answer exactly: "${SELECT_FIRST}"`;
 
 const said = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
 /** `wider`: the words the agent goes by; they must be in what he asked. */

@@ -19,11 +19,18 @@ placeModule(ASK_PLUGIN, () => askPlugin.prompt, "prompt");
 
 export type { InlineEditAnchor, InlineEditRequest, PdfContext } from "./plugins/ask/view";
 
+/** A box per request: asked again on something else (Ctrl+K or a marquee over an open one), it is a new one there too, as
+ *  in the editors, and not the old answer beside words it knows nothing of. */
+const asked = new WeakMap<object, number>();
+let seq = 0;
+const boxOf = (request: object): number => asked.get(request) ?? (asked.set(request, ++seq), seq);
+
 export function InlineEditPrompt(props: AskPromptProps) {
   return (
     <PlaceMount
       place="ask.prompt"
       props={props}
+      key={boxOf(props.request)}
       fallback={(f) => (f.error === null ? <AskPrompt {...props} /> : <AskFallback info={f} props={props} />)}
     />
   );

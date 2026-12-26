@@ -1,0 +1,41 @@
+// Ctrl+K again where the last box was: the new box goes on from it. It is the same thread, so "even shorter" right after
+// Accept means the text just accepted, and "ok fix it" after a closed answer means what that answer was about. Only in
+// the same file and chat, on the same spot, with the text as the box left it, and not long after; anywhere else a box
+// starts afresh.
+import type { Doc } from "./review";
+
+/** One question and its answer (an edit: what it changed). */
+export type Said = { ask: string; reply: string };
+type Place = { vaultPath: string | null; currentFile: string | null; convId: string | null };
+export type Carry = {
+  side: string;
+  said: Said[];
+  /** The file as the box left it, and what it was about in it. */
+  doc: Doc;
+  /** His selection (or cursor) where that box was opened. */
+  at: { from: number; to: number };
+  /** He accepted its edit: where each change ends. The cursor there, as Accept leaves it, goes on from it. */
+  ends?: number[];
+  since: string;
+  stale: boolean;
+  /** Pictures the thread has. */
+  given: { images: string[]; pictures: Set<string> };
+};
+
+const SOON = 10 * 60_000;
+let last: { place: Place; carry: Carry; at: number } | null = null;
+
+export function carryOn(place: Place, carry: Carry): void {
+  last = { place, carry, at: Date.now() };
+}
+
+/** What a box opened at `doc` goes on from, or null. */
+export function carried(place: Place, doc: Doc, now = Date.now()): Carry | null {
+  if (!last || now - last.at > SOON) return null;
+  const { place: p, carry: c } = last;
+  if (p.vaultPath !== place.vaultPath || p.currentFile !== place.currentFile || p.convId !== place.convId || c.doc.text !== doc.text) return null;
+  const same = doc.from === c.at.from && doc.to === c.at.to;
+  // (After what changed, or just past the table or code it is in.)
+  const after = doc.from === doc.to && !!c.ends?.some((e) => doc.from >= e && !/\n[ \t]*\n/.test(doc.text.slice(e, doc.from)));
+  return same || after ? c : null;
+}

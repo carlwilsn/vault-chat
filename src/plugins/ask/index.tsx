@@ -60,13 +60,13 @@ export function askOffers(): Offers {
     state: {
       open: {
         description:
-          "The Ctrl+K boxes open now (usually one): id, file (vault-relative), editable (Ctrl+K in an editor: it may propose an edit), selection, where (a page or line), prompt (typed, not sent), asked (the question it last sent), answer (so far), streaming, error, tell (what the agent says he must know about the edit, or empty), changes (the edit as it shows in the text, change by change: before, after, showing: which of the two shows and Accept keeps), change (the index of the one he is on, or null), turns, images, references (@-mentioned files), captured (pictures captured in it), capturing, position (moved, left, top, answerHeight).",
+          "The Ctrl+K boxes open now (usually one): id, file (vault-relative), editable (Ctrl+K in an editor: it may propose an edit), selection, where (a page or line), prompt (typed, not sent), asked (the question it last sent), answer (so far; a follow-up answered in words leaves the edit it was about showing), streaming, error, tell (what the agent says he must know about the edit, or empty), changes (the edit as it shows in the text, change by change: before, after, showing: which of the two shows and Accept keeps), change (the index of the one he is on, or null), turns, images, references (@-mentioned files), captured (pictures captured in it), capturing, position (moved, left, top, answerHeight).",
         read: () => askBoxes().map(([, b]) => b.read()),
       },
     },
     actions: {
       open: {
-        description: "Open a box on an open file, as Ctrl+K does (an editor: at its caret or selection, and it may propose an edit; a rendered note: at what is selected on screen; a PDF, page, image or notebook: a box with no selection). path or pane: which open file (the active one when left out). Select first (app/viewer select) to ask about a passage.",
+        description: "Open a box on an open file, as Ctrl+K does (an editor: at its caret or selection, and it may propose an edit; a rendered note: at what is selected on screen; a PDF, page, image or notebook: a box with no selection). path or pane: which open file (the active one when left out). Select first (app/viewer select) to ask about a passage. Right after Accept, or again where a box was just closed, an editor's box goes on from the last one: same thread, same passage.",
         args: { type: "object", properties: { path: { type: "string" }, pane: { type: "string", enum: ["main", "left", "right"] } }, additionalProperties: false },
         run: async (a) => {
           const file = openFileFor(a);

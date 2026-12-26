@@ -25,6 +25,14 @@ export type InlineEditParams = {
   language?: string;
   /** The popover's side thread (its earlier requests): this request refines them. */
   side?: string | null;
+  /** All he has asked in this box, this one last: the words an edit past his selection may go by. */
+  asks?: string;
+  /** What he did with the last edit since the thread last heard from him. */
+  since?: string;
+  /** The file is not as the thread last had it (he wrote in it, or took an edit): it goes along again. */
+  stale?: boolean;
+  /** What was asked and answered before, for a thread that has to start over. */
+  said?: { ask: string; reply: string }[];
   /** The open conversation: the side thread forks its pi session. */
   convId?: string | null;
   /** Images captured via the in-popover marquee injection. Each
@@ -177,14 +185,15 @@ export function buildInlineRequest(p: InlineParams): SideRequest {
   let text: string;
   if (p.side) {
     // A follow-up in the same side thread: only what is new.
-    text = [p.prompt, attachedBlock(p.attachedFiles)].filter(Boolean).join("\n\n");
+    text = (p.stale && p.doc ? [p.since, "The file has changed; this is how it is now (earlier line numbers no longer hold):", buildContextBody(p, p.prompt, p.attachedFiles)] : [p.since, p.prompt, attachedBlock(p.attachedFiles)]).filter(Boolean).join("\n\n");
   } else {
     const body = p.pdfContext ? buildPdfContextBody(p, p.prompt, p.pdfContext, p.attachedFiles) : buildContextBody(p, p.prompt, p.attachedFiles);
-    text = `${prependNorthStar(p.editable === false ? INLINE_HEADER + READ_ONLY_FILE : INLINE_HEADER, p.northStar)}\n\n${body}`;
+    const before = p.said?.length ? `EARLIER IN THIS BOX (his message refines or follows this):\n${p.said.map((s) => `Carl: ${s.ask}\nYou: ${s.reply}`).join("\n")}${p.since ? `\n${p.since}` : ""}\n\n` : "";
+    text = `${prependNorthStar(p.editable === false ? INLINE_HEADER + READ_ONLY_FILE : INLINE_HEADER, p.northStar)}\n\n${before}${body}`;
   }
   // The marquee's region first (with the first request), then images captured in the popover.
   const images: CapturedExtra[] = [...(p.imageDataUrl && !p.side ? [{ imageDataUrl: p.imageDataUrl }] : []), ...(p.extraImages ?? [])];
-  return { kind: "inline", editable: p.editable !== false, ...(p.editable !== false && p.doc ? { doc: { ...p.doc, ask: p.prompt } } : {}), ...target(p), ...oneMessage(text, images) };
+  return { kind: "inline", editable: p.editable !== false, ...(p.editable !== false && p.doc ? { doc: { ...p.doc, ask: p.asks ?? p.prompt } } : {}), ...target(p), ...oneMessage(text, images) };
 }
 
 // Build the first request's content for a PDF marquee ask. Layout:
