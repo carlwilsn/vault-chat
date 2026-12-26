@@ -361,35 +361,84 @@ def _patch_audio_track() -> None:
     track._vc_hold_patch = True
 
 
+def drop_queued(track) -> None:
+    """A cut reply's last bit (up to 40 ms) still waits in the held track: it would sound as the hold ends."""
+    q = getattr(track, "_chunk_queue", None)
+    while q:
+        _, done = q.popleft()
+        if done is not None and not done.done():
+            done.set_result(True)
+
+
+class HeardUntil:
+    """Up to when his sound has been listened to (monotonic seconds). A busy box listens late: the audio waits its turn,
+    and "no voice yet" is then no silence. The audio's own length against the clock says how late, over the least
+    lateness of the last WINDOW_SECS (audio lost on the way never comes, and is forgotten after that). Pure."""
+
+    WINDOW_SECS = 10.0
+
+    def __init__(self):
+        self.got = 0.0
+        self.offs: list[tuple[float, float]] = []  # (when, clock minus audio), least last kept in order
+
+    def audio(self, secs: float, now: float) -> None:
+        self.got += secs
+        off = now - self.got
+        while self.offs and self.offs[-1][1] >= off:
+            self.offs.pop()
+        self.offs.append((now, off))
+        while now - self.offs[0][0] > self.WINDOW_SECS:
+            self.offs.pop(0)
+
+    def at(self, now: float) -> float:
+        return min(now, self.got + self.offs[0][1]) if self.offs else now
+
+
 class HoldRule:
     """When a held reply goes on (pure; tested in test_gate.py). His device ducked the voice (a sound over it) and the
-    box holds the playhead; the box's word gate decides. A turn taken (his words) cuts it: `confirmed`. Words that are
-    him listening ("mm-hmm", "yeah"): `backchannel`, on at once. Else, once his voice has been quiet CONFIRM_SECS (a
-    cough, a chair, a keyboard: no words come), `unconfirmed`, on from where it held. Never longer than MAX_SECS."""
+    box holds the playhead; the box's word gate decides. A turn taken (his words) cuts it: `confirmed`. Else it goes on
+    only once he is quiet: LISTENER_SECS after words that are him listening ("mm-hmm", "yeah": `backchannel`; "Oh" is
+    also how "Oh wait, so ..." starts, and going on at that word spoke over the rest of his line), CONFIRM_SECS after a
+    sound with no words (a cough, a chair, a keyboard: `unconfirmed`), on from where it held. Quiet is counted in sound
+    listened to (`heard`, HeardUntil), not in time passed. Never longer than MAX_SECS, VOICE_MAX_SECS while he talks.
+    A sound of his within AGAIN_SECS of going on holds it again (`again`): his device tells of a sound only once."""
 
     CONFIRM_SECS = 0.4
+    LISTENER_SECS = 0.2
     MAX_SECS = 2.5
+    VOICE_MAX_SECS = 8.0
+    AGAIN_SECS = 3.0
 
     def __init__(self):
         self.since: float | None = None
         self.word_pending = False
+        self.listener = False
+        self.went_on: float | None = None
 
     def start(self, now: float) -> bool:
         if self.since is not None:
             return False
         self.since = now
-        self.word_pending = False
+        self.word_pending = self.listener = False
         return True
 
-    def due(self, now: float, voice: bool, voice_off_at: float) -> str | None:
+    def end(self, why: str, now: float) -> None:
+        self.since = None
+        self.went_on = now if why in ("backchannel", "unconfirmed") else None
+
+    def again(self, now: float) -> bool:
+        return self.since is None and self.went_on is not None and now - self.went_on < self.AGAIN_SECS
+
+    def due(self, now: float, voice: bool, voice_off_at: float, heard: float | None = None) -> str | None:
         if self.since is None:
             return None
-        if now - self.since >= self.MAX_SECS:
+        if now - self.since >= (self.VOICE_MAX_SECS if voice else self.MAX_SECS):
             return "max"
         if voice or self.word_pending:
             return None
-        if now - max(self.since, voice_off_at) >= self.CONFIRM_SECS:
-            return "unconfirmed"
+        quiet = (now if heard is None else heard) - max(self.since, voice_off_at)
+        if quiet >= (self.LISTENER_SECS if self.listener else self.CONFIRM_SECS):
+            return "backchannel" if self.listener else "unconfirmed"
         return None
 
 
@@ -405,6 +454,8 @@ class Hold(FrameProcessor):
         self.cues = cues
         self.call_id = call_id
         self.rule = HoldRule()
+        self.heard = HeardUntil()  # his audio, as it comes past the VAD (Quiet)
+        self.voice_off = -1e9  # when his voice last stopped, in sound listened to
         self.loop: asyncio.Task | None = None
         self.playout = 0.15  # the device's buffer + output delay (s), as it last reported
 
@@ -435,9 +486,11 @@ class Hold(FrameProcessor):
         if self.rule.since is None:
             return
         ms = round((time.monotonic() - self.rule.since) * 1000)
-        self.rule.since = None
+        self.rule.end(why, time.monotonic())
         t = self._track()
         if t is not None:
+            if why == "confirmed":
+                drop_queued(t)
             t.vc_hold = False
         self.clock.release()
         if self.cues is not None and why != "confirmed":
@@ -445,18 +498,26 @@ class Hold(FrameProcessor):
         jlog(ev="hold.end", call=self.call_id, why=why, ms=ms)
 
     def listening(self) -> None:
-        """His words were him listening: the reply goes on now."""
+        """His words so far are him listening: the reply goes on once he is quiet (HoldRule)."""
         self.rule.word_pending = False
-        self.release("backchannel")
+        self.rule.listener = True
 
     def pending(self, on: bool) -> None:
         self.rule.word_pending = on
+
+    def voice(self, on: bool, now: float) -> None:
+        """His voice (the box's VAD): when it starts, a reply that just went on over a pause in his line holds again."""
+        if not on:
+            self.voice_off = self.heard.at(now)
+        elif self.rule.again(now):
+            self.start()
 
     async def _watch(self):
         while self.rule.since is not None:
             await asyncio.sleep(0.03)
             g = self.quiet.gate
-            why = self.rule.due(time.monotonic(), g.voice, g.voice_off_at)
+            now = time.monotonic()
+            why = self.rule.due(now, g.voice, self.voice_off, self.heard.at(now))
             if why:
                 self.release(why)
 
@@ -561,10 +622,14 @@ class Quiet(FrameProcessor):
     def __init__(self):
         super().__init__()
         self.gate = Gate(time.monotonic())
+        self.hold: "Hold | None" = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
-        self.gate.on_frame(frame, time.monotonic())
+        now = time.monotonic()
+        if self.hold is not None and isinstance(frame, InputAudioRawFrame):
+            self.hold.heard.audio(len(frame.audio) / (2 * frame.num_channels * frame.sample_rate), now)
+        self.gate.on_frame(frame, now)
         await self.push_frame(frame, direction)
 
     async def until_idle(self):
@@ -708,6 +773,8 @@ class AfterStt(FrameProcessor):
             # His voice reaches only this side of his turn (the aggregator sends VAD upstream): the Gate hears it here
             # ("never while he talks, from the first sound" — downstream of the aggregator it never saw his voice).
             self.quiet.gate.on_frame(frame, now)
+            if self.quiet.hold is not None:
+                self.quiet.hold.voice(isinstance(frame, VADUserStartedSpeakingFrame), now)
         if isinstance(frame, VADUserStartedSpeakingFrame):
             self.watch.voice_start(now)
             self.soft.on_voice(True)
@@ -1469,7 +1536,7 @@ async def run_call(connection, call: dict):
     send_cue = cue_sender(call) if BRAIN == "pi" else None
     cues = CueTrack(send_cue)
     clock = HoldClock()
-    hold = Hold(transport, clock, quiet, cues, call["id"])
+    hold = quiet.hold = Hold(transport, clock, quiet, cues, call["id"])
     for strat in user_params.user_turn_strategies.start or []:
         if isinstance(strat, FreshWordsStartStrategy):
             strat.hold = hold

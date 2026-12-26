@@ -21,7 +21,7 @@ from pipecat.frames.frames import (  # noqa: E402
     VADUserStoppedSpeakingFrame,
 )
 
-from bot import AudioClock, CallStats, CueTrack, HoldClock, HoldRule, FreshWordsStartStrategy, Gate, QuietWords, ResultFlow, SttWatch, clean_noise, listener_sound, split_pause, spoken_words, turn_settled  # noqa: E402
+from bot import AudioClock, CallStats, CueTrack, HeardUntil, HoldClock, HoldRule, FreshWordsStartStrategy, Gate, QuietWords, ResultFlow, SttWatch, clean_noise, drop_queued, listener_sound, split_pause, spoken_words, turn_settled  # noqa: E402
 
 Q = Gate.QUIET_SECS
 
@@ -399,7 +399,62 @@ def test_a_hold_goes_on_unconfirmed_after_his_sound_ends_and_never_past_the_cap(
     # One word still being heard waits for the next; he talks on without words: the cap.
     r = HoldRule(); r.start(0.0); r.word_pending = True
     assert r.due(1.0, False, 0.2) is None
-    assert r.due(HoldRule.MAX_SECS, True, -1e9) == "max"
+    assert r.due(HoldRule.MAX_SECS, False, 0.2) == "max"
+    # Still his voice at that point: never on over it, up to its own cap.
+    assert r.due(HoldRule.MAX_SECS, True, -1e9) is None
+    assert r.due(HoldRule.VOICE_MAX_SECS, True, -1e9) == "max"
+
+
+def test_a_listening_word_goes_on_only_once_he_is_quiet():
+    # "Oh wait, so ...": "Oh" comes first and he is still talking (the reply spoke over the rest of his line).
+    r = HoldRule(); r.start(0.0); r.listener = True
+    assert r.due(0.35, True, -1e9) is None and r.due(2.0, True, -1e9) is None
+    # "Mm-hmm.": his voice off at 0.8, on a moment after.
+    assert r.due(0.9, False, 0.8) is None
+    assert r.due(0.81 + HoldRule.LISTENER_SECS, False, 0.8) == "backchannel"
+    r.end("backchannel", 1.0)
+    # He goes on after that pause: it holds again; not after a real cut, and not much later.
+    assert r.again(1.5) and not r.again(1.0 + HoldRule.AGAIN_SECS)
+    r.start(1.5)
+    assert not r.listener
+    r.end("confirmed", 2.0)
+    assert not r.again(2.1)
+
+
+def test_a_cut_drops_what_the_held_track_still_has():
+    from collections import deque
+
+    class Fut:
+        ok = False
+        def done(self): return self.ok
+        def set_result(self, v): self.ok = v
+
+    class Track:
+        pass
+
+    t, f = Track(), Fut()
+    t._chunk_queue = deque([(b"a", None), (b"b", f)])
+    drop_queued(t)
+    assert not t._chunk_queue and f.ok
+    drop_queued(Track())
+
+
+def test_a_box_that_listens_late_does_not_take_unheard_sound_for_quiet():
+    h = HeardUntil()
+    for i in range(50):
+        h.audio(0.02, 10.0 + 0.02 * (i + 1))
+    assert abs(h.at(11.0) - 11.0) < 1e-6
+    # The box stalls 1 s: held at 11.0, and at 11.9 it has listened to nothing since.
+    r = HoldRule(); r.start(11.0)
+    assert r.due(11.9, False, -1e9, h.at(11.9)) is None
+    # It catches up: 0.4 s of his sound listened to with no voice in it.
+    for i in range(20):
+        h.audio(0.02, 12.0)
+    assert r.due(12.0, False, -1e9, h.at(12.0) + 1e-6) == "unconfirmed"
+    # Audio lost on the way is not waited for forever.
+    for i in range(600):
+        h.audio(0.02, 20.0 + 0.02 * (i + 1))
+    assert abs(h.at(32.0) - 32.0) < 0.05
 
 
 def test_the_clock_stops_while_the_reply_is_held():
