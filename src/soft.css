@@ -53,7 +53,27 @@
   --s-lift: 0 0 0 1px hsl(var(--s-rim)), 0 2px 6px rgb(0 0 0 / 0.06), 0 14px 36px rgb(0 0 0 / 0.14);
 }
 
-[data-look="soft"][data-theme="contrast"] { --s-tint: #5a3bab; }
+/* High contrast: black, white words, and a line round every sheet: there, lines are the point. */
+[data-look="soft"][data-theme="contrast"] {
+  --s-ground: 0 0% 0%;
+  --background: 0 0% 0%;
+  --card: 0 0% 0%;
+  --s-well: 0 0% 13%;
+  --popover: 0 0% 0%;
+  --foreground: 0 0% 100%;
+  --card-foreground: 0 0% 100%;
+  --popover-foreground: 0 0% 100%;
+  --muted: 0 0% 13%;
+  --muted-foreground: 0 0% 82%;
+  --secondary: 0 0% 13%;
+  --accent: 0 0% 23%;
+  --border: 0 0% 70%;
+  --input: 0 0% 100%;
+  --s-tint: #5a3bab;
+  --s-rim: 0 0% 100% / 0.85;
+  --s-sheet: 0 0 0 1px hsl(0 0% 100% / 0.7);
+  --s-lift: 0 0 0 1px hsl(var(--s-rim));
+}
 
 /* ---- The desk and the sheets on it: space parts them, not lines ---- */
 [data-look="soft"] :is(body, #root > div, [data-el="markdown-area"], [data-el="chat-dock"]) { background: hsl(var(--s-ground)); }
