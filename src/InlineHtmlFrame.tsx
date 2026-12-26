@@ -334,7 +334,7 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
     el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
   };
   return (
-    <span ref={wrapRef} className={big ? "fixed inset-3 z-[60] flex flex-col rounded-md border border-border bg-background shadow-2xl overflow-hidden" : "block my-2 rounded-md border border-border/60 overflow-hidden"} data-el="chat-html-wrap" data-big={big ? "" : undefined}>
+    <span ref={wrapRef} className={big ? "fixed inset-3 top-12 z-[60] flex flex-col rounded-md border border-border bg-background shadow-2xl overflow-hidden" : "block my-2 rounded-md border border-border/60 overflow-hidden"} data-el="chat-html-wrap" data-big={big ? "" : undefined}>
       {/* The header bar drags the page into the tiles (src/tileDrag.ts startPageDrag), as the docked chat's header. */}
       <span className="flex items-center gap-2 px-2 py-1 border-b border-border/60 bg-muted/40 text-[11px] text-muted-foreground shrink-0 cursor-grab" data-el="chat-html-head" data-page={viewerPath(src, vaultPath)} data-title={title}>
         <span className="truncate flex-1" title={`${src} (drag into the viewer)`}>{title}</span>
