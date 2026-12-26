@@ -85,8 +85,8 @@
 [data-look="soft"] [data-el="chat-dock"] { padding: 1px var(--s-gap) calc(var(--s-gap) * 1.5) 0; }
 [data-look="soft"] [data-el="chat-dock"] [data-el="chat-transcript"] { border-width: 0; border-radius: var(--s-r-sheet); overflow: hidden; box-shadow: var(--s-sheet); }
 [data-look="soft"] [data-tile] [data-tile-head] { border-bottom-color: transparent !important; }
-/* Dragging between tiles: one unbroken line in the gap, short of the round corners at its ends (Carl, 12-26).
-   Left / top: the middle of the 3 px gap (the zone is 6.5 px wide; a tile gives its spot's bottom 2 px, the next one's top 1). Its ends: trim(), src/TileArea.tsx. */
+/* Dragging between tiles: one line that fills the gap end to end (Carl, 12-26).
+   Left / top: the middle of the 3 px gap (the zone is 6.5 px wide; a tile gives its spot's bottom 2 px, the next one's top 1). Its ends: reach(), src/TileArea.tsx. */
 [data-look="soft"] { --s-drag: color-mix(in srgb, hsl(var(--muted-foreground)) 70%, hsl(var(--s-ground))); --focus-border: var(--s-drag); }
 [data-look="soft"] [data-el="tile-divider-line"] { left: 1.75px; background: var(--s-drag); }
 [data-look="soft"] .cursor-row-resize > [data-el="tile-divider-line"] { left: auto; top: 1.25px; }
@@ -94,8 +94,8 @@
 [data-look="soft"] [data-el="tile-divider-line"][data-edge="chat"] { left: auto; right: calc(var(--s-gap) / -2); }
 [data-look="soft"] [class*="sash-module_sash"][class*="vertical"]::before { width: 3px; }
 /* The files' and the chat's edge: in the middle of the gap beside them, and only along the tiles there (--s-edge-*: src/TileArea.tsx). */
-[data-look="soft"] [data-el="main-split"] > div > [class*="sashContainer"] > :first-child::before { left: 4px; clip-path: var(--s-edge-files, inset(9px 0 round 2px)); }
-[data-look="soft"] [data-el="main-split"] > div > [class*="sashContainer"] > :last-child::before { left: 1px; clip-path: var(--s-edge-chat, inset(9px 0 round 2px)); }
+[data-look="soft"] [data-el="main-split"] > div > [class*="sashContainer"] > :first-child::before { left: 4px; clip-path: var(--s-edge-files, inset(1px 0 3.5px)); }
+[data-look="soft"] [data-el="main-split"] > div > [class*="sashContainer"] > :last-child::before { left: 1px; clip-path: var(--s-edge-chat, inset(1px 0 3.5px)); }
 
 /* The files' foot (src/App.tsx, Soft only): one row, Apps at the left when there are any, the + at the right, its menu opening up. */
 [data-look="soft"] [data-el="files-foot"] { padding: 3px 6px 5px; background: hsl(var(--s-ground)); }

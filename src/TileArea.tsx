@@ -469,14 +469,17 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
       window.removeEventListener("resize", read);
     };
   }, [files, chat, areaRef]);
-  // Soft: the panels' own edges (the outer split's sashes) are trimmed the same way, by soft.css: only along the tiles there.
+  // Soft: the panels' own edges (the outer split's sashes) are cut the same way, by soft.css: only along the tiles there.
   useLayoutEffect(() => {
     const root = document.documentElement.style;
     const clear = () => (["files", "chat"] as const).forEach((p) => root.removeProperty(`--s-edge-${p}`));
     if (!soft || slots.length < 2) return clear();
     for (const p of ["files", "chat"] as const) {
-      const [a, b] = segmentsOf(panelLine(p, slots, split), slots, split)[0] ?? [1, 0];
-      root.setProperty(`--s-edge-${p}`, `inset(calc(${a * 100}% + 9px) 0 calc(${(1 - b) * 100}% + 9px) 0 round 2px)`);
+      const d = panelLine(p, slots, split);
+      const seg = segmentsOf(d, slots, split)[0];
+      const [s, e] = seg ? reach(seg, d, true, true) : [0, 0];
+      // The sash is 1.5 px taller than the tiles' area (soft.css).
+      root.setProperty(`--s-edge-${p}`, seg ? `inset(calc((100% - 1.5px) * ${seg[0]} + ${s}px) 0 calc(100% - (100% - 1.5px) * ${seg[1]} + ${e}px) 0)` : "inset(50%)");
     }
     return clear;
   }, [soft, slots, split]);
@@ -576,6 +579,13 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
   );
   // Soft: a panel's edge moved with a tile's line is drawn here too, so the two are one shape.
   const panels = soft ? [...(files ? [panelLine("files", slots, split)] : []), ...(chat ? [panelLine("chat", slots, split)] : [])] : [];
+  /** A line's place along its axis, in a box that runs from..to. */
+  const along = ([a, b]: [number, number], d: Divider, from: number, to: number): React.CSSProperties => {
+    const p = `${((a - from) / (to - from)) * 100}%`, l = `${((b - a) / (to - from)) * 100}%`;
+    const [s, e] = soft ? reach([a, b], d, files, chat) : [0, 0];
+    const [start, length] = soft ? [`calc(${p} + ${s}px)`, `calc(${l} - ${s + e}px)`] : [p, l];
+    return d.axis === "x" ? { top: start, height: length } : { left: start, width: length };
+  };
   const panelOf = (c: Corner) => c.ds.find((d) => d.panel)?.panel;
   return (
     <>
@@ -585,7 +595,7 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
       {corners.filter((c) => !panelOf(c)).map((c) => grab(c, undefined))}
       {panels.filter((d) => lit?.includes(d.line)).flatMap((d) =>
         segmentsOf(d, slots, split).map(([a, b]) => (
-          <div key={`${d.line}${a}`} data-el="tile-divider-line" data-edge={d.panel} className="absolute z-30 w-[3px] pointer-events-none" style={{ clipPath: trim([a, b], d, ds, lit), top: `${a * 100}%`, height: `${(b - a) * 100}%` }} />
+          <div key={`${d.line}${a}`} data-el="tile-divider-line" data-edge={d.panel} className="absolute z-30 w-[3px] pointer-events-none" style={along([a, b], d, 0, 1)} />
         )),
       )}
       {ds.map((d) => {
@@ -609,7 +619,7 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
                 key={a}
                 data-el="tile-divider-line"
                 className={cn("absolute pointer-events-none bg-primary/70 opacity-0 transition-opacity group-hover:opacity-100 group-data-[active]:opacity-100", x ? "w-[3px] left-[2.5px]" : "h-[3px] top-[2.5px]")}
-                style={x ? { clipPath: soft ? trim([a, b], d, [...ds, ...panels], lit) : undefined, top: `${((a - d.from) / (d.to - d.from)) * 100}%`, height: `${((b - a) / (d.to - d.from)) * 100}%` } : { clipPath: soft ? trim([a, b], d, [...ds, ...panels], lit) : undefined, left: `${((a - d.from) / (d.to - d.from)) * 100}%`, width: `${((b - a) / (d.to - d.from)) * 100}%` }}
+                style={along([a, b], d, d.from, d.to)}
               />
             ))}
           </div>
@@ -619,12 +629,10 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
   );
 }
 
-/** Soft: a line fills its gap unbroken, past any line that meets it, and stops 9 px short of its two ends (round corners);
- *  an end that meets a line dragged with it (a T, a cross: `lit`) goes on into it, so the two are one shape. */
-const trim = ([a, b]: [number, number], d: Divider, ds: Divider[], lit?: string[]): string => {
-  const end = (p: number) => (lit?.includes(d.line) && ds.some((o) => o.axis !== d.axis && lit.includes(o.line) && Math.abs(o.at - p) < 1e-6 && o.from <= d.at + 1e-6 && o.to >= d.at - 1e-6) ? "0px" : "9px");
-  return d.axis === "x" ? `inset(${end(a)} 0 ${end(b)} 0 round 2px)` : `inset(0 ${end(b)} 0 ${end(a)} round 2px)`;
-};
+/** Soft: how far in from its stretch's two ends a line starts and stops, px (minus: beyond them), from soft.css's paddings.
+ *  It fills its gap end to end: across the gap it meets, up to the tile opposite; at the area's own edge, to the tiles' ends. */
+const reach = ([a, b]: [number, number], d: Divider, files: boolean, chat: boolean): [number, number] =>
+  d.axis === "x" ? [a < 1e-6 ? 1 : -2, b > 1 - 1e-6 ? 2 : -1] : [a < 1e-6 && !files ? 1.5 : -1.5, b > 1 - 1e-6 && !chat ? 1.5 : -1.5];
 /** A side panel's edge as a line of the tiles: beside it, the spots that touch it. */
 const panelLine = (panel: "files" | "chat", slots: Slot[], split: Split): Divider => {
   const e = panelEdge(panel);
