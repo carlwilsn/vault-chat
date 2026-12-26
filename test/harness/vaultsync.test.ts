@@ -316,3 +316,94 @@ test("a vault moved off this laptop is let go: no loop, no log written into it (
   const wrote = fake.calls.slice(before).filter((c: any) => c.cmd === "append_sync_log" && JSON.stringify(c.args).includes("/vaults/moved"));
   assert.deepEqual(wrote, []);
 });
+
+test("a vault moved away takes its sync.json along: the cycle finds no box, and still nothing is logged into it", async () => {
+  const v = "C:/Users/carl/vc/vaults/moved-config";
+  boxOf[v] = { box: BOX, vault: "moved-config" };
+  let there = true;
+  fake.setHandler("path_exists", ({ path: p }: any) => p !== v || there);
+  fake.setHandler("vault_box_sync", () => ((there = false), { ...okReport, ok: false, configured: false }));
+  await vs.ensureVaultSyncLoop(v);
+  await waitFor("the loop to end", () => !vs.activeSyncVaults().includes(v));
+  await sleep(50);
+  assert.ok(!vs.trackedVaults().includes(v));
+  assert.ok(!fake.calls.some((c) => c.cmd === "append_sync_log" && c.args.vaultPath === v));
+  fake.setHandler("path_exists", () => true);
+});
+
+const logLines = (vault: string) => fake.calls.filter((c) => c.cmd === "append_sync_log" && c.args.vaultPath === vault).map((c) => JSON.parse(c.args.line));
+
+test("one outage is one line in sync-log.jsonl, though git's words carry a new duration every cycle", async () => {
+  const v = makeTempVault("vc-sync-outage-");
+  boxOf[v] = { box: BOX, vault: "outage" };
+  let n = 0;
+  let up = false;
+  fake.setHandler("vault_box_sync", () => (up ? okReport : { ...unreachable, error: `git fetch box failed (exit 128):\nfatal: unable to access '${BOX}/': Failed to connect to thinkbox port 443 after ${2040 + ++n} ms: Couldn't connect to server` }));
+  useStore.setState({ vaultPath: v });
+  await vs.ensureVaultSyncLoop(v);
+  await waitFor("the first cycle", () => n >= 1);
+  await sleep(50);
+  await vs.boxSyncNow(v);
+  await vs.boxSyncNow(v);
+  assert.ok(n >= 3);
+  up = true;
+  await vs.boxSyncNow(v);
+  await sleep(50);
+  assert.deepEqual(logLines(v).map((l) => l.level), ["error", "recovered"]);
+});
+
+test("a failing upload of a big file, and a failing push to origin, are each logged once with their recovery", async () => {
+  const v = makeTempVault("vc-sync-biglog-");
+  boxOf[v] = { box: BOX, vault: "biglog" };
+  let report: any = { ...okReport, ok: false, big_files: [{ path: "a.mp4", size: 6e7 }], big_upload_error: "batch: the box answered 500", origin_warning: "git push origin main failed (exit 128)" };
+  let n = 0;
+  fake.setHandler("vault_box_sync", () => (n++, report));
+  useStore.setState({ vaultPath: v });
+  await vs.ensureVaultSyncLoop(v);
+  await waitFor("the first cycle", () => n >= 1);
+  await sleep(50);
+  await vs.boxSyncNow(v);
+  // A pull uploads nothing: it is no recovery.
+  report = okReport;
+  await vs.boxSyncNow(v, { pull: true });
+  await sleep(50);
+  assert.ok(!logLines(v).some((l) => l.level === "recovered"));
+  report = { ...okReport, origin_push: "pushed main to origin" };
+  await vs.boxSyncNow(v);
+  await sleep(50);
+  const got = logLines(v).map((l) => `${l.level}:${l.op}`).sort();
+  assert.deepEqual(got, ["error:big-upload", "error:push-origin", "push-origin:box-sync", "recovered:big-upload"]);
+});
+
+test("a box config that could not be read for a moment: the box sync comes back by itself, and the log says so", async (t) => {
+  const v = makeTempVault("vc-sync-back-");
+  boxOf[v] = { box: BOX, vault: "back" };
+  const was = vs.syncTiming.boxRecheckMs;
+  t.after(() => (vs.syncTiming.boxRecheckMs = was));
+  vs.syncTiming.boxRecheckMs = 50;
+  let configured = false;
+  let cycles = 0;
+  // sync.json half-written: the cycle finds no box, and neither does the loop's restart.
+  fake.setHandler("vault_box_sync", () => (cycles++, configured ? okReport : ((boxOf[v] = null), { ...okReport, ok: false, configured: false })));
+  useStore.setState({ vaultPath: v });
+  await vs.ensureVaultSyncLoop(v);
+  await waitFor("the fall back to autosave", () => callsFor(v).includes("vault_commit_local"));
+  configured = true;
+  boxOf[v] = { box: BOX, vault: "back" };
+  const before = cycles;
+  await waitFor("the box cycle again", () => cycles > before);
+  await sleep(50);
+  assert.deepEqual(logLines(v).map((l) => `${l.level}:${l.op}`), ["error:box-config", "recovered:box-config"]);
+});
+
+test("a project whose box config vanishes is never autosaved by the vault's rules", async () => {
+  const p = makeTempVault("vc-sync-project-");
+  boxOf[p] = { box: BOX, vault: "site", project: true };
+  let n = 0;
+  fake.setHandler("vault_box_sync", () => (n++, (boxOf[p] = null), { ...okReport, ok: false, configured: false }));
+  await vs.ensureProjectSyncLoop(p, `${p}-logs`);
+  await waitFor("the cycle", () => n >= 1);
+  await waitFor("the loop to stop", () => !vs.activeSyncVaults().includes(p));
+  await sleep(100);
+  assert.ok(!callsFor(p).includes("vault_commit_local"));
+});
