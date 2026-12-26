@@ -333,6 +333,16 @@ export function sessionDirs(configDir: string, sessionId: string): string[] {
   }
 }
 
+/** Claude Code still has this session's transcript (without it, resuming the session fails). */
+export function sessionKept(configDir: string, sessionId: string): boolean {
+  const root = join(configDir, "projects");
+  try {
+    return readdirSync(root).some((p) => existsSync(join(root, p, `${sessionId}.jsonl`)));
+  } catch {
+    return false;
+  }
+}
+
 /** The subagents/ directories of a session, in any project folder of the config dir (the folder name encodes a cwd). */
 export function subagentDirs(configDir: string, sessionId: string): string[] {
   const root = join(configDir, "projects");

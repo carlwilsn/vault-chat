@@ -125,6 +125,11 @@ export type Handlers = {
    * keeps its footing instead of waiting for the next prompt.
    */
   afterCompact?: (threadId: string) => Promise<string>;
+  /**
+   * A thread goes on in a new session because its own is gone: what that session must be told in front of its first
+   * message (the host context, and the conversation so far).
+   */
+  earlier?: (threadId: string) => Promise<string>;
 };
 
 // ---- side threads (Ctrl+K / Ctrl+L) and one-shots: /api/v1/side, answered off the conversation

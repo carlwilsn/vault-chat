@@ -170,6 +170,8 @@ type Live = {
   sendNow?: boolean;
   /** Stopped because the API refused the sign-in: its one line is already written. */
   refused?: boolean;
+  /** Its session kept ending: not resumed again (MAX_RESUMES). */
+  gaveUp?: boolean;
   controller: AbortController;
   /** pi accepted the prompt. */
   started: boolean;
@@ -276,6 +278,21 @@ export function stalledText(w: { id: string; title: string }, why: string): stri
 }
 
 const INTERRUPTED_TEXT = "⚠️ Interrupted by a restart — the command it was running was killed and may not have finished.";
+
+/**
+ * What was said in a chat, for a session that starts without it (bounded: the newest of it). After a roll-over, only
+ * what came since: its recap is in the thread's instructions. `current`: the message being sent, when it may already
+ * be the last line (a retry).
+ */
+function earlierConversation(conv: EngineConv, current: string | null = null): string {
+  const since = conv.messages.slice(conv.messages.reduce((at, m, i) => ((m as { rollover?: unknown }).rollover ? i + 1 : at), 0));
+  const said = since.filter((m) => !m.hidden && !m.system && (m.content ?? "").trim());
+  const last = said[said.length - 1];
+  const old = last && last.role === "user" && current !== null && last.content.trim() === current.trim() ? said.slice(0, -1) : said;
+  if (!old.length) return "";
+  const t = old.slice(-30).map((m) => `${m.role}: ${(m.content ?? "").slice(0, 1500)}`).join("\n");
+  return `<earlier_conversation>\n${t.slice(-12_000)}\n</earlier_conversation>`;
+}
 
 /**
  * How many times in a row a lost thread is resumed before the engine stops and
@@ -665,6 +682,14 @@ export class Engine {
         if (!conv) return "";
         this.sectionsSent.delete(threadId);
         return await this.changedSections(threadId, conv);
+      }),
+      // Its session is gone (Claude Code no longer has it): the same, and what was said before.
+      earlier: (threadId) => this.scoped(async () => {
+        const convId = this.byThread.get(threadId);
+        const conv = convId ? await readConv(this.d.vault, convId) : null;
+        if (!conv) return "";
+        this.sectionsSent.delete(threadId);
+        return [await this.changedSections(threadId, conv), earlierConversation(conv)].filter(Boolean).join("\n\n");
       }),
       workerCwd: (threadId, cwd) => this.scoped(async () => {
         const conv = await readConv(this.d.vault, this.byThread.get(threadId) ?? "");
@@ -2404,7 +2429,10 @@ export class Engine {
       // so once, where he typed it.
       const cannot = this.d.backend.cannotRun?.();
       if (cannot) {
-        if (kind === "user") await this.sayCannotRun(convId, cannot);
+        if (kind === "user") {
+          await this.sayCannotRun(convId, cannot);
+          this.tapFailed(convId, kind, opts.origin);
+        }
         else this.log(`${convId}: ${kind} held — ${cannot}`);
         if (opts.held && opts.clientId) this.setPending(convId, undefined, opts.clientId);
         return;
@@ -2450,13 +2478,14 @@ export class Engine {
       this.emit(convId, { type: "meta", patch: { running: { turn: turnId, kind, startedAt }, state: "running" } });
       const clientId = opts.clientId ?? newMessageId();
       const shownInput = kind === "user" ? { via: opts.via ?? "chat", shown: opts.shown ?? input } : { ...this.engineInput(input, kind), ...(opts.shown ? { shown: opts.shown } : {}) };
-      const fail = async (text: string, rec?: TurnRecorder) => {
+      const fail = async (text: string, rec?: TurnRecorder, told = false) => {
         // pi never took it: the message itself (Carl's) and why, as vault-chat's lines.
         this.turnLine(rec ?? this.recorder(convId, turnId, null, kind, opts, clientId, null, startedAt), { status: "failed", outcome: "not_started", state: "idle", error: text });
         const lines: NoteData[] = kind === "user" ? [{ kind: "line", role: "user", text: shownInput.shown, via: shownInput.via, clientId, ...(opts.itemImages?.length ? { images: opts.itemImages } : {}) }] : [];
         await this.note(convId, [...lines, { kind: "notice", text, level: "error" }]);
         this.emit(convId, { type: "meta", patch: { running: null, state: "idle" } });
         if (opts.held && opts.clientId) this.setPending(convId, undefined, opts.clientId);
+        if (!told) this.tapFailed(convId, kind, opts.origin);
       };
       if (!existsSync(this.d.vault) || !statSync(this.d.vault).isDirectory()) {
         await fail(`⚠️ The vault ${this.d.vault} is missing on the box; no turn was run.`);
@@ -2587,11 +2616,12 @@ export class Engine {
         // setup). Honor it at native acceptance too, without a fresh prompt.
         if (live.stopped && !live.finished) await this.d.backend.interrupt(threadId, turnId);
       } catch (e) {
+        const told = live.finished;
         live.finished = true;
         this.live.delete(convId);
         unregisterRun(convId, live.controller);
         live.feed.dispose();
-        await fail(`⚠️ The engine could not start this turn: ${(e as Error).message}`, rec);
+        await fail(`⚠️ The engine could not start this turn: ${(e as Error).message}`, rec, told);
       }
     }).finally(release);
   }
@@ -2763,13 +2793,15 @@ export class Engine {
     const cwd = this.cwdOf(conv);
     if (conv.threadId) {
       try {
-        await this.d.backend.resumeThread(conv.threadId, { model, effort, subagents, cwd });
+        // Known before the session opens: one that has to start over asks for this chat's history (earlier).
         this.byThread.set(conv.threadId, conv.id);
+        await this.d.backend.resumeThread(conv.threadId, { model, effort, subagents, cwd });
         return { threadId: conv.threadId, fresh: false };
       } catch (e) {
         if (!(e as any)?.threadUnknown) throw e;
         // A thread of the other runtime or a lost one: a fresh thread, with the transcript handed over.
         this.log(`thread ${conv.threadId} is unknown to ${this.d.backend.name}; starting a new one`);
+        this.byThread.delete(conv.threadId);
         conv.threadId = undefined;
         conv.threadPath = undefined;
       }
@@ -2791,13 +2823,8 @@ export class Engine {
     this.sectionsSent.set(threadId, new Map([["rules", rulesPrefixForTurn(conv as any).trim()]]));
     // History from before this thread (a legacy chat, a voice call's lines, a retry on a fresh thread): hand it over
     // once — without this turn's own message when it is already there (a retry).
-    const said = conv.messages.filter((m) => !m.hidden && !m.system && (m.content ?? "").trim());
-    const last = said[said.length - 1];
-    const old = last && last.role === "user" && current !== null && last.content.trim() === current.trim() ? said.slice(0, -1) : said;
-    if (old.length && !conv.messages.some((m: any) => m.rollover)) {
-      const t = old.slice(-30).map((m) => `${m.role}: ${(m.content ?? "").slice(0, 1500)}`).join("\n");
-      this.handover.set(conv.id, `<earlier_conversation>\n${t.slice(-12_000)}\n</earlier_conversation>`);
-    }
+    const earlier = earlierConversation(conv, current);
+    if (earlier) this.handover.set(conv.id, earlier);
     // A new chat takes the last choice as its OWN, here, once: after this it is
     // this chat's model and effort, and a later pick in another chat leaves it
     // alone (nothing restarts a session Carl is not looking at).
@@ -2977,6 +3004,13 @@ export class Engine {
       .finally(() => this.adopting.delete(threadId));
   }
 
+  /** A turn that could not start at all: a live call hears that it failed (server/voiceBrain.ts), as for one that ended so. */
+  private tapFailed(convId: string, kind: Live["kind"], origin?: string): void {
+    if (kind !== "user" || !this.taps.has(convId)) return;
+    this.tapEmit(convId, { type: "vc_turn_start", kind, origin: origin ?? null });
+    this.tapEmit(convId, { type: "vc_turn_end", status: "failed", kind, failed: true });
+  }
+
   private onThreadLost(l: Live): void {
     l.cut = true;
     // A session that dies on every request would otherwise be resumed for ever.
@@ -2985,6 +3019,7 @@ export class Engine {
     this.resumes.set(l.convId, { n, at: Date.now() });
     if (n > MAX_RESUMES) {
       this.log(`thread lost ${n} times in a row on ${l.convId}: not resuming again`);
+      l.gaveUp = true;
       void this.finishTurn(l, "interrupted", null)
         .then(() => this.notice(l.convId, RESUME_GAVE_UP, "error"))
         .catch((err) => this.log(`give up on ${l.convId}: ${err}`));
@@ -3091,7 +3126,15 @@ export class Engine {
     this.d.onTurnEnded?.(l.convId);
     if (status === "completed") void this.autoTitle(l.convId);
     for (const w of this.turnWaiters.get(l.convId)?.splice(0) ?? []) w();
-    if (this.taps.has(l.convId)) this.tapEmit(l.convId, { type: "vc_turn_end", status, kind: l.kind });
+    if (this.taps.has(l.convId)) this.tapEmit(l.convId, { type: "vc_turn_end", status, kind: l.kind, ...(this.failedOnHim(l, status) ? { failed: true } : {}) });
+  }
+
+  /** What he asked got no answer and nothing more is coming now (never a stop, a wake, or the box's own later retry). */
+  private failedOnHim(l: Live, status: string): boolean {
+    const o = l.turnOpts;
+    if (l.stopped && !l.refused) return false;
+    if (l.kind !== "user" && (l.kind !== "resume" || o.adopt || o.limitTries !== undefined || o.retryTries !== undefined)) return false;
+    return status === "failed" || !!l.refused || !!l.gaveUp;
   }
 
   /** A turn Carl started ended: offered to the push gate (server/pushGate.ts), which buzzes only if he is away from every screen. */

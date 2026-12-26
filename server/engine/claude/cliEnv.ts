@@ -3,7 +3,35 @@
 // names: ELEVENLABS_API_KEY, TAVILY_API_KEY, ...) reach the agent's shell.
 // Values go only into the child's environment, never a log or an event.
 
-import { dirname } from "node:path";
+import { existsSync, mkdirSync, readFileSync, renameSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { writeAtomic } from "../../atomic";
+
+/** A hundred years: Claude Code 2.1.358 then keeps a transcript of any age (its docs give 0 another meaning than "forever"). */
+export const KEEP_DAYS = 36_500;
+
+/**
+ * Claude Code deletes a session's transcript 30 days after its last use unless its settings.json says otherwise, and a
+ * chat whose transcript is gone cannot be resumed (12-26: 154 of 218 chats). Every Claude Code on this config dir reads
+ * this file, so it is where the chats are kept from. Its other settings stay as they are.
+ */
+export function keepChats(configDir: string): void {
+  const file = join(configDir, "settings.json");
+  let settings: Record<string, unknown> = {};
+  if (existsSync(file)) {
+    try {
+      settings = JSON.parse(readFileSync(file, "utf8"));
+      if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw new Error("not an object");
+    } catch {
+      // Claude Code cannot read it either: set aside, never lost.
+      renameSync(file, `${file}.unreadable`);
+      settings = {};
+    }
+  }
+  if (Number(settings.cleanupPeriodDays) >= KEEP_DAYS) return;
+  mkdirSync(configDir, { recursive: true });
+  writeAtomic(file, `${JSON.stringify({ ...settings, cleanupPeriodDays: KEEP_DAYS }, null, 2)}\n`);
+}
 
 export interface CliEnvInput {
   /** process.env of the server (deployment overrides). */

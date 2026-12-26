@@ -28,7 +28,7 @@ import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileFacts, modelCallOpen, readWorkers, recentRows, sessionDirs, stallOf, subagentDirs, transcriptFacts, type WorkerRow } from "./workers";
+import { fileFacts, modelCallOpen, readWorkers, recentRows, sessionDirs, sessionKept, stallOf, subagentDirs, transcriptFacts, type WorkerRow } from "./workers";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   ThreadUnknownError,
@@ -46,7 +46,7 @@ import {
 import { EFFORTS, FALLBACK_MODELS, isEffort, modelName, pickerModels } from "./models";
 import type { UserRequest } from "../piFeed";
 import { writeAtomic } from "../../atomic";
-import { appendEntries, newSessionFile } from "../../convlog/piSession";
+import { appendEntries, newSessionFile, readEntries } from "../../convlog/piSession";
 import { McpRuntime, type ProcessBootstrap, type ProcessServices } from "../../mcp/runtime";
 import { CLAUDE_BUILTINS_OFF, askModels, ClaudeSession, type SessionSend } from "./session";
 import { authRefused, loginChangedAt, loginLost, SIGN_IN_AGAIN } from "./auth";
@@ -59,6 +59,7 @@ import { previewBeside } from "../../previewBeside";
 import { checkedBeside, wroteFiles } from "../../checksBeside";
 import { notePlanLimit, refreshPlanUsage } from "../../planUsage";
 import { sandboxedCli, type ClaudeInstall } from "./install";
+import { keepChats } from "./cliEnv";
 import type { ClaudePaths } from "./paths";
 
 /** vault-chat's one path policy (pi's extension owns it today; phase 4 moves it behind MCP). */
@@ -236,8 +237,13 @@ export function endedText(c: EndedCommand): string {
   return `Ended a command: ${why}, and it was using the most (about ${gb(c.mb)})${cmd ? `: ${cmd}` : ""}. The chat and its other work kept running.`;
 }
 
+/** Claude Code's word that the session it was asked to resume is not there. */
+const NO_SESSION = /No conversation found with session ID/i;
+
 /** One message pushed into a session's input, and the user entry it will become. */
 type Pushed = {
+  /** What was sent (without `earlier`), so a session that ends before taking it leaves it to the next one (revive). */
+  sent: SessionSend;
   /** What the feed shows (Carl's words, without the host's context). */
   text: string;
   request?: UserRequest;
@@ -265,6 +271,12 @@ type Live = {
   thinking?: string;
   /** When its process's environment (keys included) was read: 0 when unknown (handed over by an older server). */
   envAt: number;
+  /** It started without the conversation so far (earlier): said in front of its first message. */
+  earlier?: string;
+  /** The turn's own message, by the id it was pushed with: still in `pending`, nothing of the turn has begun. */
+  opener?: string;
+  /** Opened to take what another session ended without taking: not done twice in a row. */
+  revived?: boolean;
   /** Its commands ended at the memory limit, not yet told to the model (endedNote). */
   ended?: EndedCommand[];
   /** The key change it was told it cannot use yet (it had work running), so that is said once. */
@@ -354,7 +366,10 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       handlers: () => this.h,
       // Ctrl+K forks the conversation's own Claude Code session, which the
       // engine names by the transcript file it knows.
-      sessionOf: (file) => Object.values(this.threads).find((t) => t.file === file)?.sessionId ?? null,
+      sessionOf: (file) => {
+        const id = Object.values(this.threads).find((t) => t.file === file)?.sessionId;
+        return id && sessionKept(this.cliConfigDir(), id) ? id : null;
+      },
       ...(o.fastModel ? { fastModel: o.fastModel } : {}),
       changedAt: () => Math.max(o.keysChangedAt?.() ?? 0, loginChangedAt()),
       log: (m) => this.log(m),
@@ -378,8 +393,11 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
   start(): void {
     if (this.started) return;
     this.started = true;
+    this.goingDown = false;
     mkdirSync(this.o.paths.configDir, { recursive: true });
     mkdirSync(dirname(this.o.paths.threadsFile), { recursive: true });
+    // Before any Claude Code starts here: one that starts without it deletes old chats' sessions.
+    this.keepChats();
     this.reaper = setInterval(() => this.reapIdle(), 60_000);
     this.reaper.unref?.();
     // A worker that stops, is refused or goes quiet is noticed within about a minute (watchWorkers).
@@ -406,6 +424,19 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     this.modelsTimer.unref?.();
     // A new chat in the vault's own folder starts on a parked process (the commonest first turn).
     if (this.o.vault) setTimeout(() => void this.warmSpare(this.o.vault), 3_000).unref?.();
+  }
+
+  /** Where the CLI keeps its settings and transcripts (cliEnv.ts: VC_CLAUDE_CONFIG_DIR may point it elsewhere). */
+  private cliConfigDir(): string {
+    return this.o.env().CLAUDE_CONFIG_DIR || this.o.paths.configDir;
+  }
+
+  private keepChats(): void {
+    try {
+      keepChats(this.cliConfigDir());
+    } catch (e) {
+      this.log(`could not set how long Claude Code keeps chats: ${(e as Error).message}`);
+    }
   }
 
   async ready(_ms?: number): Promise<boolean> {
@@ -560,7 +591,11 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     return { resetsAt: l.resetsAt, kind: l.kindOfLimit };
   }
 
+  /** This server is ending its sessions: none starts in their place. */
+  private goingDown = false;
+
   stop(): void {
+    this.goingDown = true;
     this.spare?.session.dropSpare();
     this.spare = null;
     this.side.dropWarm();
@@ -694,6 +729,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
 
   /** The sessions left with this server when it goes down (a turn in flight on a stop): their relays end their CLIs. */
   endSessions(): void {
+    this.goingDown = true;
     for (const l of this.live.values()) l.session.close();
   }
 
@@ -812,34 +848,44 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
   ): Promise<{ turnId: string | null }> {
     const t = this.threads[threadId];
     if (!t) throw new ThreadUnknownError(`no Claude Code thread ${threadId}`);
-    const live = (await this.open(threadId))!;
+    await this.open(threadId);
     const you = await this.youLayer(threadId, t);
-    const switched = !!o.model && o.model !== t.model;
-    if (switched) {
-      t.model = o.model;
-      this.save();
-      await live.session.setModel(o.model);
-    }
-    // A call's turns ask for no thinking: a pause before the first word is a
-    // silence Carl hears. A model switch puts Claude Code back on the model's
-    // own thinking (measured 2026-11-27: every voice turn after a /model haiku
-    // opened with a thinking block, ~1-5 s before the first word), so the level
-    // is sent again after one; a turn that asks for none gets the default back.
-    const thinking = o.thinking ?? "default";
-    if (switched || thinking !== (live.thinking ?? "default")) {
-      live.thinking = thinking;
-      await live.session.setThinking(thinking);
-    }
-    // Each turn starts on the tool catalog as it is now (a tool made between
-    // messages, a catalog that changed): the session is told and has listed
-    // again before the message reaches it, so no step runs on a stale schema.
-    await live.refreshTools?.().catch(() => false);
+    const live = await this.openFor(threadId, t, o);
     const turnId = o.turnId ?? randomUUID();
     live.turnId = turnId;
     const images = imageUrls(o.images);
-    this.push(live, { text: promptOf(o.texts, o.context, you), images }, { text: o.texts.join("\n\n"), request: o.request, images });
+    live.opener = this.push(live, { text: promptOf(o.texts, o.context, you), images }, { text: o.texts.join("\n\n"), request: o.request, images });
     this.ev({ kind: "turnStarted", threadId, turnId });
     return { turnId };
+  }
+
+  /** The thread's session, set for this turn (its model, its thinking, its tools). Setting it takes a moment, in which
+   *  a session can end (one resumed a second ago that Claude Code no longer has): then the next one is set the same way. */
+  private async openFor(threadId: string, t: ThreadState, o: { model: string; thinking?: string }): Promise<Live> {
+    for (let left = 3; ; left--) {
+      const live = (await this.open(threadId))!;
+      const switched = !!o.model && o.model !== t.model;
+      if (switched) {
+        t.model = o.model;
+        this.save();
+        await live.session.setModel(o.model);
+      }
+      // A call's turns ask for no thinking: a pause before the first word is a
+      // silence Carl hears. A model switch puts Claude Code back on the model's
+      // own thinking (measured 2026-11-27: every voice turn after a /model haiku
+      // opened with a thinking block, ~1-5 s before the first word), so the level
+      // is sent again after one; a turn that asks for none gets the default back.
+      const thinking = o.thinking ?? "default";
+      if (switched || thinking !== (live.thinking ?? "default")) {
+        live.thinking = thinking;
+        await live.session.setThinking(thinking);
+      }
+      // Each turn starts on the tool catalog as it is now (a tool made between
+      // messages, a catalog that changed): the session is told and has listed
+      // again before the message reaches it, so no step runs on a stale schema.
+      await live.refreshTools?.().catch(() => false);
+      if (!live.session.closed || !left) return live;
+    }
   }
 
   async steer(threadId: string, _turnId: string, o: { texts: string[]; context?: string; request?: UserRequest; images: string[] }): Promise<void> {
@@ -882,8 +928,12 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
   }
 
   async interrupt(threadId: string, _turnId: string): Promise<void> {
-    const live = this.live.get(threadId);
-    if (!live) return;
+    let live = this.live.get(threadId);
+    if (!live) {
+      // Between a session that ended and the one taking its turn (revive): that one's.
+      live = (await this.opening.get(threadId)?.catch(() => null)) ?? undefined;
+      if (!live?.turnId) return;
+    }
     // A stop means stop: what Claude Code has not taken yet is taken back BEFORE
     // the turn is aborted — otherwise it takes the queued message itself the
     // moment the turn ends, and a message Carl's stop should have held is
@@ -1175,10 +1225,14 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     }
     if (existing) this.live.delete(threadId);
     this.makeRoom();
+    // Claude Code no longer has its session: it goes on in a new one, told what was said before.
+    if (t.sessionId && !attach && !sessionKept(this.cliConfigDir(), t.sessionId)) this.sessionGone(threadId, t);
+    const earlier = t.sessionId || attach ? "" : await this.earlier(threadId, t);
     // (One handed over says where its tools are once it is attached, below.)
     let tools = attach ? null : await this.bindTools(threadId, t);
     // Rewritten at each session start, so a near-cap reminder and the import are current.
     const memory = writeClaudeMd(this.o.paths.configDir, this.o.vault);
+    this.keepChats();
     const translator = new ClaudeTranslator();
     const openedAt = Date.now();
     // A session the last server handed over: what it knew of the process's background work.
@@ -1299,7 +1353,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     // When its environment was read: a claimed spare's at its prewarm, a handed-over process's on the server that
     // started it (0: unknown), else now (so.env above).
     const envAt = session === spare ? spareEnvAt : attach ? (attach.envAt ?? 0) : openedAt;
-    const live: Live = { id: threadId, session, translator, turnId: null, lastUsed: Date.now(), pending: new Map(), revoke: tools?.revoke ?? null, refreshTools: tools?.refresh ?? null, memory, envAt };
+    const live: Live = { id: threadId, session, translator, turnId: null, lastUsed: Date.now(), pending: new Map(), revoke: tools?.revoke ?? null, refreshTools: tools?.refresh ?? null, memory, envAt, ...(earlier ? { earlier } : {}) };
     this.live.set(threadId, live);
     if (session !== spare) session.start();
     // Attached, the CLI still has the last server's tools: this server's, at the same address. At another one Claude Code
@@ -1325,6 +1379,25 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       void this.learnModels(session);
     }
     return live;
+  }
+
+  /** Claude Code no longer has this thread's session: its next one is new (openNow). */
+  private sessionGone(threadId: string, t: ThreadState): void {
+    this.log(`thread ${threadId}: Claude Code no longer has its session ${t.sessionId}; it goes on in a new one`);
+    t.sessionId = null;
+    this.save();
+  }
+
+  /** What a new session of this thread must be told: "" when nothing was said in it yet. */
+  private async earlier(threadId: string, t: ThreadState): Promise<string> {
+    try {
+      if (!readEntries(t.file, true).some((e) => e.type === "message")) return "";
+      return (await this.h?.earlier?.(threadId)) ?? "";
+    } catch (e) {
+      // As the "you" layer: context, never a reason to lose the turn.
+      this.log(`the earlier conversation of ${threadId} failed: ${(e as Error).message}`);
+      return "";
+    }
   }
 
   /** A parked Claude Code process for the next new chat in a folder (one at a time; ClaudeSession.prewarm). */
@@ -1454,17 +1527,42 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     return this.o.ownFileTools !== false;
   }
 
-  private push(live: Live, s: SessionSend, entry: Pushed): void {
+  private push(live: Live, s: SessionSend, entry: Omit<Pushed, "sent">): string {
     const uuid = randomUUID();
-    live.pending.set(uuid, { ...entry, ...(s.priority ? { priority: s.priority } : {}) });
+    live.pending.set(uuid, { ...entry, sent: s, ...(s.priority ? { priority: s.priority } : {}) });
     try {
-      live.session.send({ ...s, uuid });
+      live.session.send({ ...s, text: [live.earlier, s.text].filter(Boolean).join("\n\n"), uuid });
     } catch (e) {
       // It was never sent, so it is not waiting for delivery either.
       live.pending.delete(uuid);
       throw e;
     }
+    live.earlier = "";
     live.lastUsed = Date.now();
+    return uuid;
+  }
+
+  /** A session ended without taking what was pushed to it: a new one takes it, in the same turn. */
+  private async revive(threadId: string, was: Live): Promise<void> {
+    const waiting = [...was.pending.entries()];
+    this.log(`thread ${threadId}: its session ended before taking ${waiting.length} message(s); a new one takes them`);
+    try {
+      const live = await this.open(threadId);
+      if (!live) return;
+      live.revived = true;
+      live.turnId ??= was.turnId;
+      if (was.thinking && was.thinking !== live.thinking) {
+        live.thinking = was.thinking;
+        void live.session.setThinking(was.thinking);
+      }
+      for (const [id, { sent, ...entry }] of waiting) {
+        const now = this.push(live, sent, entry);
+        if (id === was.opener) live.opener = now;
+      }
+    } catch (e) {
+      this.log(`thread ${threadId}: no new session: ${(e as Error).message}`);
+      if (was.turnId) this.ev({ kind: "threadLost", threadId });
+    }
   }
 
   /**
@@ -1478,6 +1576,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       const p = typeof u === "string" ? live.pending.get(u) : undefined;
       if (!p) continue;
       live.pending.delete(u as string);
+      live.revived = false;
       this.writeUserEntry(t, p.text, p.request, p.images);
     }
   }
@@ -1520,6 +1619,12 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     const t = this.threads[threadId];
     if (!live || !t) return;
     live.lastUsed = Date.now();
+    // It was asked to resume a session Claude Code does not have: nothing was taken, and it ends now.
+    if (m.type === "result" && (m as any).is_error && NO_SESSION.test(JSON.stringify([(m as any).errors, (m as any).result]))) {
+      live.session.close();
+      this.onClosed(threadId, new Error("No conversation found with session ID"));
+      return;
+    }
     // Which of our pushed messages this turn has taken, in the order it took them.
     const stamped = (m as any).user_message_uuids ?? (m as any).user_message_uuid;
     if (stamped !== undefined) this.deliver(live, t, stamped);
@@ -1614,6 +1719,11 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     // taken before, takeCutWork): the chat is told and takes the workers up again (engine.ts recordCutWork).
     const cut = live?.translator.takeRunning();
     if (cut && (cut.workers.length || cut.commands.length)) this.ev({ kind: "workCut", threadId, work: cut });
+    const t = this.threads[threadId];
+    if (t?.sessionId && error && NO_SESSION.test(error.message)) this.sessionGone(threadId, t);
+    // It ended before the turn began (or between turns, with messages waiting): they go to a new session. Once: a
+    // session that ends every time is the engine's to give up on.
+    if (live?.pending.size && !live.revived && !this.goingDown && (!live.turnId || live.pending.has(live.opener ?? ""))) return void this.revive(threadId, live);
     if (!live?.turnId) return;
     // It died mid-turn: the engine marks that turn cut and resumes it, as it does for pi.
     this.ev({ kind: "threadLost", threadId });

@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmp, cleanup, patient } from "./helpers";
 import { readEntries } from "../convlog/piSession";
@@ -496,6 +496,110 @@ describe("a conversation on Claude Code", () => {
       restarted.stop();
     }
   }, 180_000);
+
+  /** The chat's Claude Code session, and what a cleanup does to it: its transcript gone, the CLI not running. */
+  const sessionOf = async (convId: string): Promise<string> => JSON.parse(readFileSync(claudePaths(join(root, "state")).threadsFile, "utf8"))[(await readConv(vault, convId)).threadId].sessionId;
+  const transcripts = (id: string): string[] => {
+    const projects = join(claudePaths(join(root, "state")).configDir, "projects");
+    return readdirSync(projects).map((p) => join(projects, p, `${id}.jsonl`)).filter((f) => existsSync(f));
+  };
+  const loseSession = async (convId: string): Promise<string> => {
+    const id = await sessionOf(convId);
+    claude.forget((await readConv(vault, convId)).threadId);
+    await until(() => transcripts(id).length > 0);
+    for (const f of transcripts(id)) rmSync(f);
+    return id;
+  };
+
+  it("a chat whose session Claude Code deleted answers in a new one, once, knowing what was said (12-26: 154 of 218 chats)", async () => {
+    const convId = "cc-lost";
+    await engine.message({ text: "remember the word PAPAYA", convId });
+    await answered(convId, "remember the word PAPAYA");
+    const before = await readConv(vault, convId);
+    const gone = await loseSession(convId);
+
+    // As a call does: its session comes up before his first line.
+    await engine.prepare(convId);
+    await engine.message({ text: "which word was it", convId, source: "voice", via: "voice" });
+    await answered(convId, "which word was it");
+    const sent = sentText("which word was it");
+    expect(sent).toContain("<earlier_conversation>");
+    expect(sent).toContain("PAPAYA");
+    expect(await sessionOf(convId)).not.toBe(gone);
+    // His chat is the one he had: same thread and file, every line once, no error.
+    const after = await readConv(vault, convId);
+    expect([after.threadId, after.threadPath]).toEqual([before.threadId, before.threadPath]);
+    expect(await shown(convId)).toEqual([
+      ["user", "remember the word PAPAYA"],
+      ["assistant", "REPLY to: remember the word PAPAYA"],
+      ["user", "which word was it"],
+      ["assistant", "REPLY to: which word was it"],
+    ]);
+    expect(engine.picture(convId).items.filter((i: any) => i.kind === "notice")).toEqual([]);
+    // The next message goes on in it: the earlier part is said once.
+    await engine.message({ text: "and thanks", convId });
+    await answered(convId, "and thanks");
+    expect(sentText("and thanks").split("<earlier_conversation>").length).toBe(2);
+  }, 240_000);
+
+  it("a session Claude Code turns out not to have, or that ended while a message was on its way: the same turn, once, in a new one", async () => {
+    // Its transcript is there but not a conversation: only the CLI can tell, a second into the turn.
+    const convId = "cc-refused";
+    await engine.message({ text: "remember the word LYCHEE", convId });
+    await answered(convId, "remember the word LYCHEE");
+    const id = await sessionOf(convId);
+    const [file] = transcripts(id);
+    await loseSession(convId);
+    writeFileSync(file!, "");
+    await engine.message({ text: "still there", convId });
+    await answered(convId, "still there");
+    expect(sentText("still there")).toContain("LYCHEE");
+    expect(await sessionOf(convId)).not.toBe(id);
+
+    // The session ends between the turn opening it and the message going in.
+    const threadId = (await readConv(vault, convId)).threadId;
+    const live = (claude as any).live.get(threadId);
+    const refresh = live.refreshTools;
+    live.refreshTools = async () => {
+      live.session.close();
+      return refresh?.();
+    };
+    await engine.message({ text: "one more", convId });
+    await answered(convId, "one more");
+    expect((await shown(convId)).slice(2)).toEqual([
+      ["user", "still there"],
+      ["assistant", "REPLY to: still there"],
+      ["user", "one more"],
+      ["assistant", "REPLY to: one more"],
+    ]);
+    expect(engine.picture(convId).items.filter((i: any) => i.kind === "notice")).toEqual([]);
+  }, 240_000);
+
+  it("Claude Code never deletes a chat's session: a new config dir is told so before it starts, and other settings stay", async () => {
+    const paths = claudePaths(join(root, "state-kept"));
+    mkdirSync(join(paths.configDir, "projects", "-old"), { recursive: true });
+    writeFileSync(join(paths.configDir, "settings.json"), JSON.stringify({ theme: "dark" }));
+    const old = join(paths.configDir, "projects", "-old", "875117c2-2048-422c-ad05-815b35abb90c.jsonl");
+    writeFileSync(old, '{"type":"user"}\n');
+    utimesSync(old, 1_600_000_000, 1_600_000_000);
+    const o = claudeOpts();
+    const b = new ClaudeCodeBackend({ ...o, paths, env: () => ({ ...o.env(), HOME: paths.configDir, CLAUDE_CONFIG_DIR: paths.configDir }), log: () => {} });
+    b.start();
+    try {
+      const settings = JSON.parse(readFileSync(join(paths.configDir, "settings.json"), "utf8"));
+      expect(settings.theme).toBe("dark");
+      expect(settings.cleanupPeriodDays).toBeGreaterThanOrEqual(36_500);
+      const { threadId } = await b.startThread({ cwd: vault, model: "haiku", instructions: "", tools: [], subagents: false });
+      const done = new Promise<void>((r) => b.on("event", (e: any) => e.kind === "turnCompleted" && r()));
+      await b.startTurn(threadId, { texts: ["hello"], images: [], model: "haiku" });
+      await done;
+      // Its cleanup runs a few seconds after a session starts (2.1.358 deleted a 60-day-old one within 15 s).
+      await new Promise((r) => setTimeout(r, 12_000));
+      expect(existsSync(old)).toBe(true);
+    } finally {
+      b.stop();
+    }
+  }, 120_000);
 
   it("a thread this engine never started is not its to resume", async () => {
     await expect(claude.resumeThread("cc-not-a-thread", { model: "haiku", subagents: false })).rejects.toMatchObject({ threadUnknown: true });

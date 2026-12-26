@@ -654,6 +654,12 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
     c.msg = null;
     const rest = c.speak.flush();
     if (!m?.commentary) say(c, [...(m?.pieces ?? []), ...rest]);
+    // It failed: he hears that, never a silence (12-26: a whole call of the talker's openers with nothing behind them).
+    if (ev.failed) {
+      if (c.sink) c.sink.utt = c.utt;
+      say(c, [TURN_FAILED]);
+      log(d, { ev: "turn.failed", call: c.id });
+    }
     // The reply is all written: once the voice has said its last word, what it said is its record (engine said()).
     if (c.armed) {
       c.replyEnded = true;
@@ -667,6 +673,9 @@ function onPi(d: BrainDeps, c: Call, ev: any): void {
     c.dropping = false;
   }
 }
+
+/** What a call says when a turn failed. */
+export const TURN_FAILED = "Sorry, I couldn't answer that. Try again.";
 
 /** A message streaming is clearly the reply (said as it streams from then on), not progress commentary before a tool
  *  call ("I need to check the file first. Then I'll summarize it."): a fenced block, or more than a line or two of
