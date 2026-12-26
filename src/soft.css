@@ -88,7 +88,20 @@
 [data-look="soft"] [data-el="chat-dock"] { padding: 0 var(--s-gap) calc(var(--s-gap) * 1.5) 0; }
 [data-look="soft"] [data-el="chat-dock"] [data-el="chat-transcript"] { border-width: 0; border-radius: var(--s-r-sheet); overflow: hidden; box-shadow: var(--s-sheet); }
 [data-look="soft"] [data-tile] [data-tile-head] { border-bottom-color: transparent !important; }
-[data-look="soft"] [data-el="tile-divider-line"] { border-radius: 2px; background: hsl(var(--muted-foreground) / 0.6); }
+/* Dragging between tiles: the line fills the gap only where the tiles run flush, never round their corners (Carl, 12-26). */
+[data-look="soft"] [data-el="tile-divider-line"] { background: hsl(var(--muted-foreground) / 0.7); clip-path: inset(9px 0 round 2px); }
+[data-look="soft"] .cursor-row-resize > [data-el="tile-divider-line"] { clip-path: inset(0 9px round 2px); }
+[data-look="soft"] { --focus-border: hsl(var(--muted-foreground) / 0.7); }
+[data-look="soft"] [class*="sash-module_sash"][class*="vertical"]::before { clip-path: inset(9px 0 round 2px); }
+
+/* The files: no path over them; the + sits at the bottom right of their panel, its menu opens upward (Carl, 12-26). */
+[data-look="soft"] [data-el="file-tree"] { position: relative; }
+[data-look="soft"] [data-el="file-tree"] > div:has(> [data-offer="app/filetree.create"]) { position: absolute; right: 6px; bottom: 6px; z-index: 10; padding: 0; border: 0; }
+[data-look="soft"] [data-el="file-tree"] > div:has(> [data-offer="app/filetree.create"]) > .font-mono { display: none; }
+[data-look="soft"] [data-el="file-tree"] > div > [data-offer="app/filetree.create"] { background: hsl(var(--s-ground)); }
+[data-look="soft"] [data-el="file-tree"] > div > [data-offer="app/filetree.create"]:hover { background: hsl(var(--accent)); }
+[data-look="soft"] [data-el="file-tree"] > div > [data-offer="app/filetree.create"] + div { top: auto; bottom: 28px; right: 0; border-color: transparent; border-radius: var(--s-r-box); background: hsl(var(--popover)); box-shadow: var(--s-lift); }
+[data-look="soft"] [data-el="file-tree"] > .overflow-auto { padding-bottom: 34px; }
 [data-look="soft"] [data-el="tile-drop-preview"] { border-radius: var(--s-r-sheet); border-width: 0; background: hsl(var(--foreground) / 0.1); }
 
 /* ---- Lifted: menus, boxes and dialogs share one shape and one shadow ---- */

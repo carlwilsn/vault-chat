@@ -585,7 +585,7 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
             className={cn("group absolute z-30", x ? "w-2 -ml-1 cursor-col-resize" : "h-2 -mt-1 cursor-row-resize")}
             style={x ? { left: `${d.at * 100}%`, top: `${d.from * 100}%`, height: `${(d.to - d.from) * 100}%` } : { top: `${d.at * 100}%`, left: `${d.from * 100}%`, width: `${(d.to - d.from) * 100}%` }}
           >
-            {segmentsOf(d, slots, split).map(([a, b]) => (
+            {flush(segmentsOf(d, slots, split), d, ds).map(([a, b]) => (
               <div
                 key={a}
                 data-el="tile-divider-line"
@@ -599,6 +599,17 @@ function Dividers({ areaRef }: { areaRef: React.RefObject<HTMLDivElement | null>
     </>
   );
 }
+
+/** Soft: a line lies only where tiles run flush, so it also stops where another line meets it (their corners are round;
+ *  soft.css trims the ends). Classic: as it is. */
+const flush = (segs: [number, number][], d: Divider, ds: Divider[]): [number, number][] => {
+  if (document.documentElement.dataset.look !== "soft") return segs;
+  const cuts = ds.filter((o) => o.axis !== d.axis && o.from <= d.at + 1e-6 && o.to >= d.at - 1e-6).map((o) => o.at).sort((p, q) => p - q);
+  return segs.flatMap(([a, b]) => {
+    const at = [a, ...cuts.filter((c) => c > a + 1e-6 && c < b - 1e-6), b];
+    return at.slice(1).map((e, i) => [at[i], e] as [number, number]);
+  });
+};
 
 /** One tile. */
 const LeafView = memo(function LeafView({ leaf, several }: { leaf: TileLeaf; several: boolean }) {
