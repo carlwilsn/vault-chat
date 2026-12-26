@@ -4,7 +4,7 @@
 
 /* ---- Tokens: three heights of paper, one ink, one tint ---- */
 [data-look="soft"] {
-  --s-ground: 0 0% 11%;      /* the desk: title bar, files, the gaps */
+  --s-ground: 0 0% 8.5%;     /* the desk: title bar, files, the gaps */
   --background: 0 0% 14.5%;  /* a sheet: every tile, the chat */
   --card: 0 0% 14.5%;
   --s-well: 0 0% 18.5%;      /* pressed into a sheet: code, your message, a field */
@@ -22,18 +22,18 @@
   --s-rim: 0 0% 100% / 0.07;
   --s-sheet: 0 0 0 0.5px hsl(0 0% 100% / 0.05);
   --s-lift: 0 0 0 1px hsl(var(--s-rim)), 0 2px 6px rgb(0 0 0 / 0.2), 0 14px 36px rgb(0 0 0 / 0.42);
-  --s-r-sheet: 12px;
-  --s-r-box: 11px;
-  --s-r-row: 7px;
-  --s-r-chip: 5px;
-  --s-gap: 6px;
+  --s-r-sheet: 6px;
+  --s-r-box: 8px;
+  --s-r-row: 5px;
+  --s-r-chip: 4px;
+  --s-gap: 3px;
   --s-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
   --titlebar: var(--s-ground);
   --titlebar-border: var(--s-ground);
   --divider: var(--s-ground);
 }
 [data-look="soft"][data-theme="light"] {
-  --s-ground: 0 0% 94.5%;
+  --s-ground: 0 0% 91%;
   --background: 0 0% 99.2%;
   --card: 0 0% 99.2%;
   --s-well: 0 0% 95.3%;
@@ -77,7 +77,7 @@
 }
 [data-look="soft"] [role="menu"] > button { border-radius: var(--s-r-row); }
 [data-look="soft"] :is([data-el="settings-modal"], [data-el="notes-modal"]) { background: hsl(var(--s-ground) / 0.72); }
-[data-look="soft"] :is([data-el="settings-modal"], [data-el="notes-modal"]) > div { border-radius: 14px; }
+[data-look="soft"] :is([data-el="settings-modal"], [data-el="notes-modal"]) > div { border-radius: 9px; }
 
 /* ---- Rows, chips, controls: one corner each ---- */
 [data-look="soft"] :is(.rounded-sm, .mention-row) { border-radius: var(--s-r-row); }
@@ -89,7 +89,7 @@
 [data-look="soft"] [data-el="file-tree"] .hover\:bg-accent\/60:hover { background: hsl(var(--background) / 0.6); }
 
 /* ---- Your message is pressed into the page, not stamped on it ---- */
-[data-look="soft"] .prose-user { background: hsl(var(--s-well)); color: hsl(var(--foreground)); border-radius: 14px; }
+[data-look="soft"] .prose-user { background: hsl(var(--s-well)); color: hsl(var(--foreground)); border-radius: 8px; }
 [data-look="soft"] .prose-user blockquote { border-color: hsl(var(--foreground) / 0.2); }
 [data-look="soft"] .prose-user :is(code, pre) { background: hsl(var(--foreground) / 0.07); }
 
@@ -102,13 +102,17 @@
 [data-look="soft"] [data-el="composer-send"]:disabled { background: hsl(var(--accent)); color: hsl(var(--muted-foreground)); opacity: 1; }
 
 /* ---- Reading. Sizes, row heights and padding are today's, never more (Carl, 12-25) ---- */
-[data-look="soft"] :is(.prose-md, .prose-chat, .cm-code-block) pre { border: 0; background: hsl(var(--s-well)); border-radius: 9px; }
+[data-look="soft"] :is(.prose-md, .prose-chat, .cm-code-block) pre { border: 0; background: hsl(var(--s-well)); border-radius: 5px; }
 [data-look="soft"] :is(.prose-md, .prose-chat) blockquote { font-style: normal; border-left-width: 2px; border-color: hsl(var(--border)); }
 [data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) table { border-collapse: separate; border-spacing: 0; }
 [data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) :is(th, td) { border: 0; border-bottom: 1px solid hsl(var(--border)); }
 [data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) :is(th, td):first-child { padding-left: 0; }
 [data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) th { background: none; font-weight: 500; color: hsl(var(--muted-foreground)); }
 [data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) tbody tr:last-child td { border-bottom: 0; }
+
+/* Less air around a note, so a tile holds more of it (Carl, 12-26). View and Edit alike. */
+html[data-look="soft"] [data-look-scroll]:has(> .prose-md), html[data-look="soft"] .cm-editor .cm-content { padding: 2px 20px 16px; }
+html[data-look="soft"] :is(.prose-md, .cm-code-block) pre:has(> code.hljs) { padding: 0; }
 
 /* ---- Names are words, not paths ---- */
 [data-look="soft"] :is([data-tile-head], [data-el="file-tree"]) .font-mono { font-family: inherit; }
@@ -121,7 +125,7 @@
 
 /* ---- Checkboxes: Carl's Soft (~/agent-work/school2/lists) ---- */
 html[data-look="soft"] :is(.prose-md input[type="checkbox"], .prose-chat input[type="checkbox"], .vc-checkbox) {
-  width: 14px; height: 14px; border: 1.5px solid hsl(var(--foreground) / 0.32); border-radius: 4.5px; background: transparent;
+  width: 14px; height: 14px; border: 1.5px solid hsl(var(--foreground) / 0.32); border-radius: 3.5px; background: transparent;
 }
 html[data-look="soft"] :is(.prose-md input[type="checkbox"], .prose-chat input[type="checkbox"], .vc-checkbox):checked { background: hsl(var(--foreground) / 0.88); border-color: transparent; background-clip: border-box; }
 html[data-look="soft"] :is(.prose-md input[type="checkbox"], .prose-chat input[type="checkbox"], .vc-checkbox)::after { left: 3.5px; top: 0.5px; width: 3px; height: 7px; border-color: hsl(var(--background)); }
