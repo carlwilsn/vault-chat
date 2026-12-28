@@ -6,6 +6,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { activeVoiceSessions, brainRoute, resetBrainForTests, type BrainDeps } from "../voiceBrain";
 import { AWAY_MS, DICTATING_MS, aloudNow } from "../speakAloud";
+import { heardText } from "../engine/engine";
 import { speechReady } from "../speakMath";
 
 let taps: Map<string, (ev: any) => void>;
@@ -382,7 +383,8 @@ it("a page is read after what is written, sentence by sentence; cut in on, he is
   expect(await at()).toMatchObject({ i: 2 });
   await p.words(11);
   await post(`/aloud/${id}/cut`);
-  expect(heard.at(-1)!.read).toEqual({ path: "Book/tides.html", sentence: "Then it falls.", begun: true });
+  // Two words into a sentence, "that sentence" is still the one before.
+  expect(heard.at(-1)!.read).toEqual({ path: "Book/tides.html", sentence: lines[1], begun: true });
   expect(await at()).toBe(null);
   expect((await post(`/aloud/${id}/read`, { path: "Book/tides.html", lines, from: 2 })).status).toBe(409);
   await p.cut();
@@ -405,4 +407,15 @@ it("the speech service is given what is soon heard, not a whole book: more as he
   await p.words(17);
   await until(() => p.text().includes("number 9 "));
   expect(p.text()).not.toContain("number 10 ");
+});
+
+it("what he is told of a cut: a question on the way goes on after it, Stop does not; a page that was still to come did not begin", () => {
+  const cut = [{ after: "m1", ink: 9, text: "Tides come from", whole: "Tides come from the moon." }];
+  const read = { path: "b.html", sentence: "The sea.", begun: false };
+  const [ask, ...more] = heardText(cut, null, read);
+  expect(more).toEqual([]);
+  expect(ask).toMatch(/last words he heard: "Tides come from".*Nor did the reading of b\.html begin.*go on from right after those words by yourself/s);
+  expect(heardText(cut, null, null, true)[0]).toMatch(/He stopped you: do not go on/);
+  expect(heardText([], null, { ...read, begun: true }, false)[0]).toMatch(/go on reading by yourself/);
+  expect(heardText([], null, { ...read, begun: true }, true)[0]).not.toMatch(/go on reading by yourself/);
 });

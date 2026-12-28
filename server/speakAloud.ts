@@ -257,7 +257,10 @@ function cut(a: Aloud, by: "stop" | "dictation" | "send"): void {
   log(a.deps, { ev: "aloud.cut", call: a.id, by, replies: cuts.length, left: a.total - a.played, running, dead });
   for (const r of cuts) Object.assign(r, { cut: true, done: true, marks: [] });
   a.along = a.along.filter((r) => r.cut);
-  const read = a.reading && a.reading.i < a.reading.lines.length ? { path: a.reading.path, sentence: a.reading.lines[Math.max(0, a.reading.i)]!, begun: a.reading.i >= 0 } : null;
+  // The sentence he means is the last one he took in: one that has only just begun is not it yet.
+  const at = a.reading ? a.pieces.find((p) => p.line === a.reading!.i) : undefined;
+  const i = a.reading ? a.reading.i - (a.reading.i > 0 && at && a.played - at.from < 4 ? 1 : 0) : 0;
+  const read = a.reading && a.reading.i < a.reading.lines.length ? { path: a.reading.path, sentence: a.reading.lines[Math.max(0, i)]!, begun: i >= 0 } : null;
   a.reading = null;
   changed(a);
   a.silent = running;
@@ -270,7 +273,7 @@ function cut(a: Aloud, by: "stop" | "dictation" | "send"): void {
   const missed = by === "send" ? a.missed : null;
   if (by === "send") a.missed = null;
   if (!cuts.length && missed === null && !read) return;
-  const told = a.engine.heardTo?.(a.convId, cuts.map((r) => ({ after: r.line, head: r.head, ink: r.shown, text: cutText(r.text, r.shown), whole: r.text })), missed, read);
+  const told = a.engine.heardTo?.(a.convId, cuts.map((r) => ({ after: r.line, head: r.head, ink: r.shown, text: cutText(r.text, r.shown), whole: r.text })), missed, read, by === "stop");
   void Promise.resolve(told).then(() => setTimeout(() => free(a, (r) => cuts.includes(r)), KEPT_MS).unref?.());
 }
 
