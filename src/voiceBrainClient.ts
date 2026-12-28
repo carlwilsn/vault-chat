@@ -594,11 +594,13 @@ export class BrainConversation {
     this.reopenAt = -Infinity;
   }
 
-  /** The call's own microphone again, then the system's default one. Its old track is stopped first: the browser hands out
+  /** The call's own microphone again, then the system's default one, and back to its own when neither is heard: one muted
+   *  in Windows is heard the moment it is unmuted, with nothing to open. Its old track is stopped first: the browser hands out
    *  the same open device while one still uses it. */
   private async reopenMic(): Promise<void> {
     this.reopening = true;
     const id = this.o.inputDeviceId;
+    let own = false;
     this.o.log?.("voice mic silent", { ...this.micFacts(), tries: this.reopens, forMs: this.d.now() - (this.nothing?.at ?? 0) });
     try {
       for (const way of id ? [id, undefined] : [undefined]) {
@@ -607,6 +609,7 @@ export class BrainConversation {
         let error: string | null = null;
         try {
           await this.changeInputDevice({ inputDeviceId: way });
+          if (way) own = true;
           await this.heardOr(NOTHING_TRY_MS);
         } catch (e) {
           error = String((e as Error)?.message || (e as Error)?.name || e).slice(0, 200);
@@ -620,6 +623,7 @@ export class BrainConversation {
         this.setMicDead(true);
         await this.probeRaw(id);
       }
+      if (own && !this.ended && !this.muted) await this.changeInputDevice({ inputDeviceId: id }).catch((e) => this.o.log?.("voice mic reopened", { heard: false, by: "back", error: String((e as Error)?.message ?? e).slice(0, 200) }));
     } finally {
       this.reopening = false;
       this.reopenAt = this.d.now() + REOPEN_MS[Math.min(this.reopens++, REOPEN_MS.length - 1)]!;
