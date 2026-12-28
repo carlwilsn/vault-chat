@@ -19,13 +19,14 @@ beforeAll(() => void (dir = mkdtempSync(join(tmpdir(), "vc-source-"))));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 it("a page: every sentence once, hidden pages too, none of its controls; one drawn by its script says so", async () => {
-  const p = put("b.html", '<title>x</title><nav>Contents</nav><section><h1>Tides</h1><p>The sea <b>rises</b> twice a day. Dr. Moon asked why, e.g. at noon.</p></section><section style="display:none"><p>Page two. It says "so." Then it ends</p><ul><li>One</li><li>Two items</li></ul></section><button>Next</button><a rel="next" href="c.html">Next chapter</a><script>1</script>');
-  expect(await said(p)).toEqual(["Tides", "The sea rises twice a day.", "Dr. Moon asked why, e.g. at noon.", "Page two.", 'It says "so."', "Then it ends", "One", "Two items"]);
+  const p = put("b.html", '<title>x</title><nav>Contents</nav><section><h1>Tides</h1><p>The sea <b>rises</b> twice a day. Dr. Moon asked why, e.g. at noon.</p></section><section style="display:none"><p>Page two. It says "so." Then it ends</p><ul><li>One</li><li>Two items</li></ul></section><table><tr><td>1</td></tr></table><button>Next</button><a rel="next" href="c.html">Next chapter</a><script>1</script>');
+  expect(await said(p)).toEqual(["Tides", "The sea rises twice a day.", "Dr. Moon asked why, e.g. at noon.", "Page two.", 'It says "so."', "Then it ends", "One", "Two items", "There is a table here."]);
+  await expect(sourceText(put("a.py", "x = 1"))).rejects.toThrow(/in your own words/);
   await expect(sourceText(put("e.html", "<div id=a></div><script>a.textContent='hi'</script>"))).rejects.toThrow(/drawn by its own script/);
 });
 
-it("a note: as it is said, no code, table or front matter", async () => {
-  expect(await said(put("n.md", "---\na: b\n---\n# Limits\nA **limit** is near. It holds.\n\n```js\nx\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- one\n- two\n"))).toEqual(["Limits.", "A limit is near.", "It holds.", "one.", "two."]);
+it("a note: as it is said, code and a table named, an equation in words, no front matter", async () => {
+  expect(await said(put("n.md", "---\na: b\n---\n# Limits\nA **limit** is near. It holds.\n\n```js\nx\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n$$\nx = 2\n$$\n\n- one\n- two\n"))).toEqual(["Limits.", "A limit is near.", "It holds.", "There is a piece of code here.", "There is a table here.", "x equals 2.", "one.", "two."]);
 });
 
 it("a PDF: sentences over line and page ends, their page, no page numbers; places by page and by words", async () => {

@@ -343,6 +343,11 @@ def _patch_audio_track() -> None:
     orig = track.recv
 
     async def recv(self):
+        # The box stood still: it plays on from where it was. Hurried after the clock, what is owed would arrive too late
+        # to be heard, and count as heard.
+        behind = time.time() - self._start - self._timestamp / self._sample_rate
+        if self._timestamp > 0 and behind > 0.2:
+            self._start += behind
         frame = await played(self)
         rec = getattr(self, "vc_tape", None)
         if rec is not None:

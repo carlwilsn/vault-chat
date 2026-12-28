@@ -1,11 +1,15 @@
 // The words of a file, to be said aloud (server/speakAloud.ts sayFile): its sentences in order, a PDF's with their page.
-// What a reader would not say is left out: code, tables, controls, page numbers and the line repeated on every page.
+// Controls, page numbers and the line repeated on every page are left out; a table, a figure or code is only named (shown).
 import { existsSync, readFileSync } from "node:fs";
 import { norm, likeness } from "../src/scrollTarget";
 import { pdfToText } from "./engine/lookup";
 import { toSpeech } from "./speakable";
 
 export type Sentence = { text: string; page?: number };
+
+/** Said where something stands that is seen, not read. */
+const shown = (what: string): string => `There is ${what} here.`;
+export const isShown = (s: string): boolean => /^There is (a table|a figure|a piece of code) here\.$/.test(s);
 
 /** Between sentences: a stop, white space, a new one's first letter; not after a short form or an initial. */
 const END = /[.!?]["'\u2019\u201d)\]]*\s+(?=[A-Z0-9"'\u2018\u201c($\\])/g;
@@ -58,7 +62,7 @@ function ofPdf(text: string): Sentence[] {
   return out;
 }
 
-const SKIP = "title,script,style,noscript,template,nav,button,select,textarea,input,svg,canvas,video,audio,iframe,object,pre,table,[hidden],[role=navigation],[role=menu],[role=dialog],[role=toolbar],a[rel~=next],a[rel~=prev]";
+const SKIP = "title,script,style,noscript,template,nav,button,select,textarea,input,[hidden],[role=navigation],[role=menu],[role=dialog],[role=toolbar],a[rel~=next],a[rel~=prev]";
 const BLOCK = "p,li,h1,h2,h3,h4,h5,h6,blockquote,dt,dd,figcaption,div,section,article,main,header,footer,summary,br";
 async function ofHtml(html: string): Promise<Sentence[]> {
   const { parseHTML } = await import("linkedom");
@@ -66,6 +70,8 @@ async function ofHtml(html: string): Promise<Sentence[]> {
   const drawn = [...document.querySelectorAll("script")].some((s) => !!s.textContent?.trim() || s.getAttribute("src"));
   for (const k of document.querySelectorAll(".katex")) k.replaceWith(`$${k.querySelector("annotation")?.textContent?.trim() ?? ""}$`);
   for (const e of document.querySelectorAll(SKIP)) e.remove();
+  for (const [sel, what] of [["table", "a table"], ["pre", "a piece of code"], ["img,svg,canvas,video,iframe,object", "a figure"]] as const)
+    for (const e of document.querySelectorAll(sel)) e.replaceWith(`\u0001${shown(what)}\u0001`);
   for (const e of document.querySelectorAll(BLOCK)) (e.before("\u0001"), e.after("\u0001"));
   const lines = (document.body?.textContent ?? "").split("\u0001").flatMap(sentencesOf);
   if (!lines.length) throw new Error(drawn ? "its text is drawn by its own script, so the file has none to say: read the page (box:workspace webPage {do: \"read\"}) and say it yourself" : "there is no text in it");
@@ -81,7 +87,13 @@ export async function sourceText(path: string): Promise<Sentence[]> {
     const text = readFileSync(path, "utf8");
     if (text.includes("\0")) throw new Error("it is not a text, a page or a PDF");
     if (/\.html?$/i.test(path)) out = await ofHtml(text);
-    else if (/\.(md|markdown)$/i.test(path)) out = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").replace(/^\s*(```|~~~)[\s\S]*?^\s*\1.*$/gm, "").replace(/\$\$[\s\S]*?\$\$/g, "").split(/\n\s*\n|\n(?=\s*(?:[-*+]|\d+\.|#+)\s)|(?<=^#+ .*)\n/m).flatMap((b) => sentencesOf(toSpeech(b))).map((t) => ({ text: t }));
+    else if (!/\.(md|markdown|txt|text)$/i.test(path)) throw new Error("it is code or data, no use read out: say in your own words what it does, part by part, and show the lines you speak of as you get to them (box:voice at, with Show {path, line, endLine})");
+    else if (/\.(md|markdown)$/i.test(path)) out = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "")
+        .replace(/^\s*(```|~~~)[\s\S]*?^\s*\1.*$/gm, `\n\n${shown("a piece of code")}\n\n`)
+        .replace(/^\s*\|.*(\n\s*\|.*)+/gm, `\n\n${shown("a table")}\n\n`)
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, `\n\n${shown("a figure")}\n\n`)
+        .replace(/\$\$([\s\S]*?)\$\$/g, (_, m: string) => `$${m.replace(/\s+/g, " ").trim()}$`)
+        .split(/\n\s*\n|\n(?=\s*(?:[-*+]|\d+\.|#+)\s)|(?<=^#+ .*)\n/m).flatMap((b) => sentencesOf(toSpeech(b))).map((t) => ({ text: t }));
     else out = text.split(/\n\s*\n/).flatMap(sentencesOf).map((t) => ({ text: t }));
   }
   if (!out.length) throw new Error(/\.pdf$/i.test(path) ? "it has no text layer (a scan): look at its pages and say it yourself" : "there is no text in it");
