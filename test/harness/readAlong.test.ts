@@ -61,3 +61,48 @@ test("a voice that is silent shows the text within about two seconds; talking ov
   showAll();
   readAlong(null);
 });
+
+test("a finished reply shown word by word: at each word only its last block is drawn again, not all of it", async () => {
+  const { installFakeTauri, makeTempVault } = await import("./fakes.ts");
+  installFakeTauri(makeTempVault("vc-readalong-"));
+  const React = (await import("react")).default;
+  (globalThis as any).React = React;
+  const { parseHTML } = await import("linkedom");
+  const { document, window } = parseHTML("<!doctype html><html><body><div id=a></div></body></html>");
+  const G = globalThis as any;
+  G.window ??= G;
+  G.window.addEventListener ??= () => {};
+  G.window.removeEventListener ??= () => {};
+  G.document = document;
+  (window as any).getComputedStyle ??= () => ({ getPropertyValue: () => "" });
+  const { createRoot } = await import("react-dom/client");
+  const { flushSync } = await import("react-dom");
+  const { MessageBubble } = await import("../../src/ChatPane.tsx");
+  const whole = Array.from({ length: 30 }, (_, i) => `Paragraph ${i} of it.`).join("\n\n");
+  const m = [you("A"), it(whole), you("B")];
+  const at = (words: string) => inTime(m, "", [said("A", words, whole)]).messages[1] as any;
+  const paged = `${whole}\n\n![a page](p.html)`;
+  assert.equal((inTime([you("A"), it(paged), you("B")], "", [said("A", "Paragraph", paged)]).messages[1] as any).growing, false, "a page in it is not loaded again at the end");
+  const el = document.getElementById("a") as any;
+  const root = createRoot(el);
+  const draw = (message: any) => flushSync(() => root.render(React.createElement(MessageBubble, { message, index: 1 } as any)));
+  const upTo = (i: number) => whole.slice(0, whole.indexOf(`${i} of it.`) + String(i).length);
+  // Each paragraph the pipeline makes anew is counted.
+  const { chatComponents } = (await import("../../src/plugins/chat-rows/rows.tsx")) as any;
+  const was = chatComponents.p;
+  let made = 0;
+  chatComponents.p = ({ children }: any) => (made++, React.createElement("p", null, children));
+  try {
+    draw(at(upTo(20)));
+    assert.equal(el.querySelectorAll(".prose-chat p").length, 21);
+    made = 0;
+    draw(at(`${upTo(20)} of`));
+    assert.match(el.querySelector(".prose-chat").textContent, /20 of$/);
+    assert.ok(made >= 1 && made <= 2, `${made} paragraphs made again for one word`);
+    draw(m[1]);
+    assert.equal(el.querySelectorAll(".prose-chat p").length, 30, "said to its end: whole");
+  } finally {
+    chatComponents.p = was;
+    root.unmount();
+  }
+});

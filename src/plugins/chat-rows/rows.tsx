@@ -7,7 +7,7 @@ import { ChangeLine } from "../../ChangeLine";
 import { Component, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ComponentType, type ReactNode } from "react";
 import { ArrowUpRight, Check, ChevronDown, ChevronRight, Clock, Wrench, Mic, AlertCircle, Info, Loader2, FileText, Globe, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { Markdown } from "../../Markdown";
+import { Markdown, StreamingMarkdown } from "../../Markdown";
 import { readChatImage } from "../../chatImage";
 import { InlineHtmlFrame } from "../../InlineHtmlFrame";
 import { VideoPlayer } from "../../VideoPlayer";
@@ -470,11 +470,12 @@ function AssistantBubble({ message, index }: RowProps) {
           )}
           {(message.display ?? message.content).trim() && (
             <div className="prose-chat text-foreground/95">
-              <Markdown
-                source={message.display ?? message.content}
-                profile="chat"
-                components={chatComponents}
-              />
+              {/* Shown word by word as it is said (src/readAlong.ts): only its last block is drawn again at each word. */}
+              {(message as { growing?: boolean }).growing ? (
+                <StreamingMarkdown text={message.display ?? message.content} components={chatComponents} />
+              ) : (
+                <Markdown source={message.display ?? message.content} profile="chat" components={chatComponents} />
+              )}
             </div>
           )}
           {calls.length > 0 && (

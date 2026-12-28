@@ -79,7 +79,7 @@ export const useAlong = (c: string | null): Along[] | null =>
 export const saying = (c: string | null): boolean => !!c && c === chat && !!replies?.some((r) => !r.cut);
 export const watchAlong = (f: () => void): (() => void) => (subs.add(f), () => void subs.delete(f));
 
-type Msg = { role: string; content?: unknown; display?: string; system?: boolean; hidden?: boolean; waiting?: unknown; mid?: string; caption?: unknown; thinking?: unknown; said?: unknown; toolCalls?: unknown[] };
+type Msg = { role: string; content?: unknown; display?: string; system?: boolean; hidden?: boolean; waiting?: unknown; mid?: string; caption?: unknown; thinking?: unknown; said?: unknown; toolCalls?: unknown[]; growing?: boolean };
 const NONE: number[] = [];
 const ink = (t: string): string => t.replace(/\s+/g, "");
 
@@ -128,6 +128,9 @@ export function inTime<M extends Msg>(messages: readonly M[], live: string, alon
       const s = cut(t);
       if (s === t) continue;
       const only = !(f === "content" ? m.thinking : false) && !m.toolCalls?.length;
+      // Drawn block by block (chat-rows AssistantBubble) until it is whole, then anew: not one with a page or a picture in
+      // it, which would load again.
+      const growing = !/!\[|```html/.test(t);
       out ??= messages.slice();
       // The newest text: the live row goes on with it.
       if (newest && i === end - 1 && !live && f === "content" && only) {
@@ -136,7 +139,7 @@ export function inTime<M extends Msg>(messages: readonly M[], live: string, alon
         moved = true;
         break;
       }
-      out[i] = { ...m, [f]: s, ...(f === "content" ? { display: s } : {}), ...(!s && only ? { hidden: true } : {}) };
+      out[i] = { ...m, [f]: s, ...(f === "content" ? { display: s, growing } : {}), ...(!s && only ? { hidden: true } : {}) };
     }
     if (newest && live && !moved) live = cut(live);
     if (hides && !r.cut) held.push(r.n);
