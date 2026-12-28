@@ -17,11 +17,13 @@
 //   - SRE data (server/speakMathMaps.ts): physics units (C is the coulomb, F
 //     the farad, eV, Hz, Pa, T) and the long names for lim, sup, inf;
 //   - a few wording fixes to SRE's output (tidy(): the limit as n approaches,
-//     V star, arg max, the expected value, no "open paren" around a plain argument).
+//     V star, arg max, the expected value), and the words of someone
+//     saying it to a listener (server/mathAloud.ts: no "open paren", no "fraction with numerator").
 // First: SRE's configuration (its maps, ClearSpeak), which must be in place before SRE itself runs; it also
 // hides the server's stub window/document while KaTeX and SRE load (neither is in a browser here).
 import { SRE_FEATURES, restoreBrowserGlobals } from "./speakMathMaps";
 import katex from "katex";
+import { bound, mathAloud } from "./mathAloud";
 import * as sre from "speech-rule-engine/js/common/system.js";
 
 restoreBrowserGlobals();
@@ -125,10 +127,6 @@ function tidy(speech: string): string {
   // V^*: "V star".
   t = t.replace(/\bthe (?:asterisk|star) power of (\S+)/g, "$1 star");
   t = t.replace(/(\S+) raised to the (?:asterisk|star) power/g, "$1 star");
-  // f(s, a): "f of s comma a" — the parentheses are said only around an expression.
-  t = t.replace(/\bof open paren ((?:(?!open paren|close paren).)+?) close paren/g, (all, inner: string) =>
-    /\b(plus|minus|times|over|divided|equals|than|fraction|power|squared|cubed|root|sum|integral)\b/.test(inner) ? all : `of ${inner}`,
-  );
   return t;
 }
 
@@ -164,7 +162,7 @@ function asymptotic(tex: string): string | null {
   const after = tex.slice(i).trim();
   const say = (t: string) => (t ? latexToSpeech(t) : "");
   // Inside O(…) brackets only group: "O((V+E) log V)" is said "big O of V plus E log V", as people say it.
-  const arg = say(inner).replace(/(?:open|close) paren/g, " ").replace(/times (?=log|l n|the log)/g, "").replace(/\s+/g, " ").trim();
+  const arg = say(inner).replace(/the quantity /g, "").replace(/,/g, "").replace(/times (?=log|l n|the log)/g, "").replace(/\s+/g, " ").trim();
   return [say(before), `${ASYMPTOTIC_NAME(m[1]!)} ${arg}`, say(after)].filter(Boolean).join(" ");
 }
 
@@ -179,7 +177,7 @@ export function latexToSpeech(tex: string): string {
   let out = "";
   if (isReady) {
     try {
-      out = tidy(sre.toSpeech(mathml(markUnits(src))));
+      out = mathAloud(tidy(sre.toSpeech(mathml(markUnits(src)))), src);
     } catch {
       out = "";
     }
@@ -365,7 +363,9 @@ export function speakMath(text: string): string {
   at = 0;
   for (const sp of all) {
     if (sp.start < at) continue;
-    out += units(text.slice(at, sp.start)) + latexToSpeech(sp.tex) + (sp.tail ?? "");
+    const before = text.slice(at, sp.start);
+    const said = latexToSpeech(sp.tex);
+    out += units(before) + (/\b(?:every|all|any|some|each|an?|given|with|there (?:is|exists)(?: an?)?|choose|pick|fix|take)\s+$/i.test(before) ? bound(said) : said) + (sp.tail ?? "");
     at = sp.end;
   }
   out += units(text.slice(at));

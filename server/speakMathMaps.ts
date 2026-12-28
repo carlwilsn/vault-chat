@@ -6,7 +6,7 @@ import enMaps from "speech-rule-engine/lib/mathmaps/en.json";
 import baseMaps from "speech-rule-engine/lib/mathmaps/base.json";
 
 /** ClearSpeak preferences: | between arguments is "given" (P(s'|s,a)), Δ is "Delta" (not "triangle"), ∈ is "in". */
-export const CLEARSPEAK_STYLE = "VerticalLine_Given:TriangleSymbol_Delta:SetMemberSymbol_In";
+export const CLEARSPEAK_STYLE = "VerticalLine_Given:TriangleSymbol_Delta:SetMemberSymbol_In:Fraction_GeneralEndFrac:Roots_RootEnd:AbsoluteValue_AbsEnd";
 
 type Rule = { key?: string; names?: string[]; si?: boolean; category?: string; mappings?: Record<string, Record<string, string>>; locale?: string };
 type Maps = Record<string, Rule[]>;
