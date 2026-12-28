@@ -45,4 +45,14 @@ it('free owned port passes configured ports to child, readiness waits for actual
   await expect(wantPipeline(next, true)).rejects.toMatchObject({ reason: { code: 'VOICE_PORT_CONFLICT' } });
   stopPipeline(); expect(second.kill).not.toHaveBeenCalled();
   expect(fake.children).toHaveLength(2); // No hidden fallback/retry child
-});
+  // One that worked for a while and died is started again; one that dies young is not.
+  await wantPipeline({ ...options, port: await freePort() }, true); await vi.waitFor(() => expect(fake.children).toHaveLength(3));
+  fake.children[2].stdout.write('[voice ready]\n');
+  const later = Date.now() + 31_000, clock = vi.spyOn(Date, 'now').mockReturnValue(later);
+  fake.children[2].emit('exit', null, 'SIGKILL');
+  expect(fake.children).toHaveLength(4);
+  fake.children[3].stdout.write('[voice ready]\n'); fake.children[3].emit('exit', null, 'SIGKILL');
+  clock.mockRestore();
+  expect(fake.children).toHaveLength(4);
+  expect(pipelineState().failure).toMatchObject({ code: 'VOICE_START_FAILED' });
+}, 20_000);

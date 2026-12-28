@@ -87,11 +87,12 @@ async function follow(id: string, chat: string, vault: string): Promise<void> {
   readAlong(chat);
   let v = -1;
   let drawn = -1;
+  let broken: number | undefined;
   while (following === mine) {
     const link = await boxLinkFor(vault);
     const r = link && following === mine ? await boxGet(link, `/api/v1/brain/aloud/${id}/at?after=${v}`, 30_000).catch(() => null) : null;
     if (following !== mine) return;
-    const d = r as { v?: number; replies?: Along[]; file?: Said | null; more?: boolean } | null;
+    const d = r as { v?: number; replies?: Along[]; file?: Said | null; more?: boolean; broken?: number } | null;
     if (typeof d?.v !== "number") {
       // How far it is is not known: nothing is held back for it.
       showAll();
@@ -99,6 +100,9 @@ async function follow(id: string, chat: string, vault: string): Promise<void> {
       continue;
     }
     const at = (v = d.v);
+    // It broke off there: a new connection, for his next message.
+    if (broken !== undefined && d.broken !== broken && sound) void connect(null);
+    broken = d.broken;
     setTimeout(() => {
       if (following !== mine || at < drawn) return;
       drawn = at;
@@ -117,7 +121,7 @@ function unfollow(): void {
 
 /** A press asks this long for a box whose voice is still starting. */
 const START_MS = 40_000;
-const RETRY_MS = [500, 1_000, 2_000, 4_000, 8_000, 15_000];
+const RETRY_MS = [500, 1_000, 2_000, 4_000];
 const DROP_MS = 5_000;
 /** The box has stopped the sound well within this; until then his device is silent itself. */
 const HUSH_MS = 900;

@@ -261,6 +261,8 @@ const envWant = () => createHash("sha256").update(REQUIREMENTS).digest("hex").sl
 let watch: ReturnType<typeof setTimeout> | null = null;
 let runningVersion: string | null = null;
 
+/** A pipeline that ran this long worked. */
+const RAN_MS = 30_000;
 function launch(o: PipelineOptions, dir: string, session: number, forced?: string): void {
   if (!wanted || child || session !== generation) return;
   current = { o, dir };
@@ -341,8 +343,11 @@ function launch(o: PipelineOptions, dir: string, session: number, forced?: strin
   p.once("exit", (code, signal) => {
     plog(o, `[voice] pipeline ${version} ended (${code ?? signal}) after ${Math.round((Date.now() - startedAt) / 1000)} s`);
     if (child !== p || session !== generation) return;
+    const ran = ready && Date.now() - startedAt > RAN_MS;
     child = null; ready = false;
     if (!wanted) return;
+    // It worked and died (memory, a crash): another one, the same version. One that dies young is not tried again and again.
+    if (ran) return launch(o, dir, session, version);
     if (code === 98) conflict(o);
     else if (giveUp(`exited (${code}) before it was ready`)) return;
     else if (!failure) fail(o, "VOICE_START_FAILED", `Voice pipeline exited (${code}); check the Python environment.`);

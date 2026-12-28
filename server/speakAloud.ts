@@ -110,6 +110,8 @@ type Aloud = {
   src: Piece | null;
   /** Attached and not done yet; word: where its words begin (null: not written yet). */
   attached: (Attached & { word: number | null })[];
+  /** How often it broke off: his page connects again (the service it had is of no more use). */
+  broken: number;
   /** One more at every change of `along`; who waits for the next. */
   v: number;
   waits: Set<() => void>;
@@ -175,6 +177,7 @@ function silence(a: Aloud): void {
 function broke(a: Aloud, why: string): void {
   if (a.played >= a.total) return;
   log(a.deps, { ev: "aloud.broke", call: a.id, why, left: a.total - a.played });
+  a.broken++;
   drop(a, true);
   a.silent = a.engine.isRunning(a.convId);
   a.quiet = { cut: true };
@@ -244,7 +247,7 @@ async function at(a: Aloud, after: number, res: ServerResponse): Promise<true> {
       a.waits.add(go);
       res.once("close", go);
     });
-  return json(res, 200, { v: a.v, replies: a.along.map((r) => ({ n: r.n, line: r.line, head: r.head, shown: r.shown, ...(r.cut ? { cut: true } : {}) })), file: a.src?.src ?? null, more: a.pieces.some((p) => p.src && p.to > a.played) });
+  return json(res, 200, { v: a.v, broken: a.broken, replies: a.along.map((r) => ({ n: r.n, line: r.line, head: r.head, shown: r.shown, ...(r.cut ? { cut: true } : {}) })), file: a.src?.src ?? null, more: a.pieces.some((p) => p.src && p.to > a.played) });
 }
 
 /** Silence now. */
@@ -324,6 +327,7 @@ export async function startAloud(d: BrainDeps, b: { convId?: unknown; resume?: u
   if (typeof b.resume === "string" && now) {
     if (now.id !== b.resume || !same(now)) return { status: 409, body: { error: "another chat is spoken aloud now", taken: true } };
     if (now.convId !== convId) moveAloud(now, convId);
+    if (now.channel) broke(now, "connection");
     attach(now);
     log(d, { ev: "aloud.back", call: now.id, left: now.total - now.played });
     return { status: 200, body: { ok: true, callId: now.id, convId } };
@@ -334,7 +338,7 @@ export async function startAloud(d: BrainDeps, b: { convId?: unknown; resume?: u
   const a: Aloud = {
     id: `aloud-${randomBytes(9).toString("hex")}`, deps: d, engine, convId, token: null, channel: null, untap: null,
     utt: 0, speakable: new Speakable(false), wrote: false, reply: 0, line: null, silent: false, pieces: [], total: 0, played: 0, base: 0, given: 0,
-    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], src: null, attached: [], v: 0, waits: new Set(),
+    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], src: null, attached: [], broken: 0, v: 0, waits: new Set(),
   };
   now = a;
   attach(a);
