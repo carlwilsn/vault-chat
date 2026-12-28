@@ -15,6 +15,7 @@ import { EditorView, keymap } from "@codemirror/view";
 import { indentUnit } from "@codemirror/language";
 import { history, historyKeymap, defaultKeymap, historyField } from "@codemirror/commands";
 import type { InlineEditRequest } from "./InlineEditPrompt";
+import { leaveKeyboard } from "./noteKeyboard";
 import { openAsks } from "./openAsks";
 import { useStore } from "./store";
 import { NoteSurface, reviewMarks } from "./noteReview";
@@ -410,6 +411,7 @@ export function LiveEditor({
       state: back ? EditorState.fromJSON(back.state, { extensions }, KEPT) : EditorState.create({ doc: value, extensions }),
       parent: hostRef.current,
     });
+    leaveKeyboard(view);
     viewRef.current = view;
     let focused = false;
     view.contentDOM.addEventListener("focus", () => (focused = true));
