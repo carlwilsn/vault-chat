@@ -189,6 +189,9 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
   // The page changed under us (an edit saved in the viewer, the agent's write, a box sync): re-read it, once the
   // writes settle. The previous page stays on screen meanwhile and the frame keeps its height, so it is one quiet reload.
   const rev = useChangedFiles((s) => changedRev(s, viewerPath(src, vaultPath)));
+  // Read aloud, a page is in the chat before its worker has written it: looked for until it is there.
+  const making = useSyncExternalStore(watchAloud, () => aloud().chat !== null && aloud().chat === convId);
+  const [look, setLook] = useState(0);
   // The viewer's own copy of this page (an unsaved or just-saved edit there), the freshest there is.
   const shown = useStore((s) => {
     const path = viewerPath(src, s.vaultPath);
@@ -203,7 +206,7 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
 
   useEffect(() => {
     let cancelled = false;
-    const wait = rev ? 300 : 0;
+    const wait = rev && !look ? 300 : 0;
     const timer = setTimeout(() => void (async () => {
       const cleaned = localPathFromUrl(src);
       const io = inNote ? noteIo(vaultPath) : { local: (path: string) => invoke<number[]>("read_binary_file", { path }), box: async () => { const link = await boxLinkFor(vaultPath); return link ? (path: string) => (convId ? fetchBoxFile(link, path, convId) : Promise.resolve(null)) : null; } };
@@ -239,7 +242,13 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
     return () => { cancelled = true; clearTimeout(timer); };
     // `files` only helps a local chat find a moved file; a new index is not a new page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, rev]);
+  }, [key, rev, look]);
+  const missing = making && state?.key === key && state.html === null;
+  useEffect(() => {
+    if (!missing) return;
+    const t = setTimeout(() => setLook((n) => n + 1), 1_500);
+    return () => clearTimeout(t);
+  }, [missing, look]);
 
   // The frame's request for a handed-off video/audio file: a copy of its bytes, only to this page's own frame.
   const media = state?.key === key ? state.media : undefined;
@@ -265,7 +274,6 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
   const doc = useMemo(() => (live?.html != null ? inlineHtmlDocument(live.html, { css: live.css, theme: themeNow(), pageTheme: appPageTheme(), live: pagePath !== null }) : null), [live, pagePath]);
   const name = src.split(/[\\/]/).pop()?.split(/[?#]/)[0] ?? src;
   const title = alt || name;
-  const making = useSyncExternalStore(watchAloud, () => aloud().chat !== null && aloud().chat === convId);
   // A vault page is a plugin: stopped by the supervisor (src/pluginSupervisorApp.ts), its copy here is taken down too.
   const desired = usePluginDesired(pagePath);
   // What it shows and its buttons, for app/chat-rows' inline state and action (src/inlineFrames.ts).
