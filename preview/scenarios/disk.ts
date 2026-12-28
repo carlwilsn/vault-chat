@@ -3,7 +3,7 @@
 // (/poll file_changed, then the box's copy of the file). ?file=<vault path> opens one; &mode=edit in the editor.
 import { EditorView } from "@codemirror/view";
 import type { Scenario } from "./types";
-import { hostCommands } from "../runtime/backend/host";
+import { fakeBoxLog, hostCommands } from "../runtime/backend/host";
 import { miscCommands } from "../runtime/backend/misc";
 
 const VIA = `${import.meta.env.BASE_URL}__realbox`;
@@ -18,7 +18,7 @@ async function disk(cmd: string, args: Record<string, unknown>): Promise<unknown
   return j.ok;
 }
 /** The box's routes the bridge really serves; every other one is the preview's fake box. */
-const REAL = /^(?:\/vaults\/[^/]+)?(\/api\/(?:v2\/live\/(?:manifest|token)|v2\/apps\/|v1\/vault\/file).*)$/;
+const REAL = /^(?:\/vaults\/[^/]+)?(\/api\/(?:v2\/live\/(?:manifest|token)|v2\/apps\/|v1\/(?:side|vault\/file)).*)$/;
 const boxCall = (cmd: "box_get_json" | "box_post_json", method: string) => async (a: Record<string, any>) => {
   const u = new URL(String(a.url));
   const m = REAL.exec(u.pathname + u.search);
@@ -42,6 +42,46 @@ async function follow(): Promise<void> {
   }
 }
 
+/** His message in the chat, answered by the bridge's real Claude (/chat: one JSON line per piece), written as the box writes a turn. */
+async function answer(conv: string, text: string): Promise<void> {
+  const box = fakeBoxLog();
+  if (!box.turnOf(conv)) box.startTurn(conv);
+  let part: { kind: string; at: ReturnType<typeof box.open> } | null = null;
+  const end = () => (part?.at.end(), (part = null));
+  const tools = new Set<string>();
+  const one = (m: any) => {
+    if (m.type === "text" || m.type === "thinking") {
+      const kind = m.type === "text" ? "assistant" : "thinking";
+      if (part?.kind !== kind) (end(), (part = { kind, at: box.open(conv, kind as "assistant") }));
+      part!.at.delta(m.text);
+    } else if (m.type === "block") end();
+    else if (m.type === "tool") (end(), tools.add(m.id), box.tool(conv, m.id, m.name, m.input));
+    else if (m.type === "result" && tools.has(m.id)) box.toolDone(conv, m.id, m.text);
+    else if (m.type === "error") (end(), box.say(conv, m.text));
+  };
+  try {
+    const r = await fetch(`${VIA}/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ conv, text }) });
+    const rd = r.body!.pipeThrough(new TextDecoderStream()).getReader();
+    for (let buf = ""; ; ) {
+      const { done, value } = await rd.read();
+      buf += value ?? "";
+      const lines = buf.split("\n");
+      buf = lines.pop()!;
+      for (const l of lines) if (l) one(JSON.parse(l));
+      if (done) break;
+    }
+  } catch (e) {
+    one({ type: "error", text: String((e as Error)?.message ?? e) });
+  }
+  end();
+  box.endTurn(conv);
+}
+
+// A new version may load the page again: the note he had open, and its mode, come back. Read as this file loads, before
+// the preview clears what a page kept (runtime/boot.ts seedLocalStorage).
+const KEPT = "vc-disk-open";
+const kept: { file?: string; mode?: string } = JSON.parse(globalThis.sessionStorage?.getItem(KEPT) ?? "{}");
+
 export const diskScenarios: Scenario[] = [
   {
     id: "disk",
@@ -63,19 +103,24 @@ export const diskScenarios: Scenario[] = [
         run: async (api) => {
           (window as any).__VCP_TAURI_INTERNALS__.convertFileSrc = (p: string) => `${VIA}/raw?path=${encodeURIComponent(p)}`;
           void follow();
+          fakeBoxLog().onSend = (conv, i) => void answer(conv, String(i.text ?? ""));
           const q = new URLSearchParams(location.search);
           const { useStore } = await import(/* @vite-ignore */ "/src/store.ts" as string);
           (window as any).__store = useStore;
           (window as any).__cm = () => { const e = document.querySelector<HTMLElement>(".cm-editor"); return e && EditorView.findFromDOM(e); };
-          if (q.get("chat") !== "1" && !useStore.getState().rightCollapsed) useStore.getState().toggleRight();
+          if ((q.get("chat") !== "0") === useStore.getState().rightCollapsed) useStore.getState().toggleRight();
           if (q.get("tree") === "0" && !useStore.getState().leftCollapsed) useStore.getState().toggleLeft?.();
-          const f = q.get("file");
+          const was = kept.file && (await disk("path_exists", { path: `${api.vault}/${kept.file}` })) ? kept : {};
+          useStore.subscribe((s: { currentFile: string | null; mode: string }) => {
+            if (s.currentFile?.startsWith(`${api.vault}/`)) sessionStorage.setItem(KEPT, JSON.stringify({ file: s.currentFile.slice(api.vault.length + 1), mode: s.mode }));
+          });
+          const f = was.file ?? q.get("file");
           if (!f) return;
           const path = `${api.vault}/${f}`;
           const open = (window as any).__openFile;
           if (open) await open(path);
           else useStore.getState().setCurrentFile(path, /\.(pdf|png|mp4)$/.test(f) ? "" : ((await disk("read_text_file", { path })) as string));
-          useStore.getState().setMode(q.get("mode") === "edit" ? "edit" : "view");
+          useStore.getState().setMode((was.mode ?? q.get("mode")) === "edit" ? "edit" : "view");
         },
       },
     ],

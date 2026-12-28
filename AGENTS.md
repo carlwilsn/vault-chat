@@ -14,6 +14,7 @@ Claude Code with a window around it: the box server, the Tauri laptop app, the p
 - src-tauri/: the native shell (Rust). Every command the frontend invokes must be in lib.rs shell_commands!; after changing a command's signature regenerate src-tauri/shell-abi.json with `npx tsx scripts/shell-abi.ts`.
 - phone/: the phone app. voice-pipeline/: voice transport (Python).
 - preview/: UI harness with fakes (scenarios in preview/scenarios/). The box keeps one up (vc-preview-warm.service, `node preview/serve.mjs --standing` on :1499) that serves any worktree warm at http://localhost:1499/w-<key>/?scenario=<name>; your first frontend edit opens your tree there and the hook gives you the address. Prove a UI change with RecordUI on it: one action, a few seconds. Never start serve.mjs yourself.
+- The Mockup (an app in Carl's Personal vault) is the newest main plus the changes that wait for his yes. Put one there with `~/agent-work/vault-chat/bin/mockup add <branch>`, take it out with `drop`, see them with `list`; after his yes, `mockup submit <branch> "<title>"` ships exactly what he saw. It follows main by itself. Never edit its tree or start another mockup.
 - scripts/: release, core bundle (core-publish.ts, core-boot.ts), event-log tools.
 - test/harness/: frontend tests (node --test). test/selftest/: the app's self-test step files.
 

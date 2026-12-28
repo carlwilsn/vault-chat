@@ -38,7 +38,7 @@ test("the shipped Browser is an address with its bar, Mockup the running mockup 
     const m = appOf(fs.readFileSync(new URL(`../../apps/${n}/app.html`, import.meta.url), "utf8"))!;
     assert.deepEqual([m.name, m.bar, m.process, m.state, m.web], [n, bar, undefined, undefined, undefined]);
   }
-  assert.equal(MOCK, "https://thinkbox.tailbb647d.ts.net:18941/after/?scenario=disk&base=disk&tree=1&file=Home.md&mode=edit");
+  assert.equal(MOCK, "https://thinkbox.tailbb647d.ts.net:18961/after/?scenario=disk&base=disk&tree=1&file=Home.md&mode=edit&look=soft&theme=graphite");
 });
 
 test("Browser opens one web tile, its bar shown and the cursor asked for; an address typed goes there in it; clicked again, that tile", async () => {

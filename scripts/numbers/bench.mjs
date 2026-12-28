@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Agent behaviour benchmark (report 24, rule 9: "the agent must stay good").
 //
-//   node bench.mjs --server <dir holding vault-chat-server.mjs> --modules <node_modules> --label <name> [--only a,b] [--port 18961] [--out <dir>]
+//   node bench.mjs --server <dir holding vault-chat-server.mjs> --modules <node_modules> --label <name> [--only a,b] [--port 18871] [--out <dir>]
 // (Moved here from reports/24-cleanup-plan/bench on 12-09 so the nightly numbers run it: scripts/numbers/nightly.sh.)
 //
 // It runs one vault-chat server build against a SAFE COPY of the box data, never the live
@@ -24,7 +24,7 @@ const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ?
 const server = arg("server");
 const modules = arg("modules");
 const label = arg("label", "run");
-const port = Number(arg("port", "18961"));
+const port = Number(arg("port", "18871"));
 const only = arg("only")?.split(",");
 const askTimeout = Number(arg("timeout", "480")) * 1000;
 if (!server || !modules) throw new Error("--server and --modules are required");

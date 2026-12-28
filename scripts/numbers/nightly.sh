@@ -44,7 +44,7 @@ bench="skipped: no prompt or tool text change since the last bench ($(basename "
 if [ -z "$lastRev" ] || ! git -C "$REPO" merge-base --is-ancestor "$changed" "$lastRev" 2>/dev/null || [ "$lastAge" -ge 7 ]; then
   main=$(git -C "$REPO" rev-parse refs/heads/main)
   label="nightly-$day"
-  "$FLOCK" "$LOCK" "$NODE" "$HERE/bench.mjs" --server "$STATE/current" --modules "$REPO/node_modules" --label "$label" --out "$OUT/bench" --port 18961
+  "$FLOCK" "$LOCK" "$NODE" "$HERE/bench.mjs" --server "$STATE/current" --modules "$REPO/node_modules" --label "$label" --out "$OUT/bench" --port 18871
   if [ -f "$OUT/bench/$label.json" ]; then
     python3 - "$OUT/bench/$label.json" "$main" <<'EOF'
 import json, shutil, sys

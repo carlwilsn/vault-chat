@@ -1,20 +1,30 @@
-// The preview's local bridge to a REAL folder (dev only; the scenario is `disk`, scenarios/disk.ts). The preview's vault
-// normally lives in the page's memory; with this, its file commands act on a real directory, so a real agent or a shell
-// can work on the same files, and the apps in it (.apps) run on the box's own host. Nothing here is imported by the app.
+// The preview over a REAL folder (dev only; the scenario is `disk`, scenarios/disk.ts): its file commands act on a real
+// directory, the apps in it (.apps) run on the box's own host, and with --cli and a sign-in (CLAUDE_CONFIG_DIR) the chat and
+// Ctrl+K get real answers, which read the folder's notes and the web and write nothing. This is what the Mockup app runs
+// (~/agent-work/vault-chat/bin/mockup). Nothing here is imported by the app.
 //
-//   node --import tsx preview/disk-bridge.ts --vault <dir> [--port 18990]
+//   node --import tsx preview/disk-bridge.ts --vault <dir> [--port 18990] [--cli <claude>]
 //   VC_REALBOX=http://127.0.0.1:18990 VC_PREVIEW_BASES='{"disk":{"vaultName":"notes","dirs":[]}}' node preview/serve.mjs --port 18991
 //
 // Served: the vault's file commands (server/commands/fs.ts, the box's own ports, plus the few desktop ones), files as
-// bytes, a long poll of changes made by anyone but the page (as the box's file_changed), and the apps' routes.
+// bytes, a long poll of changes made by anyone but the page (as the box's file_changed), the apps' routes, Ctrl+K through
+// the box's own side threads (server/engine/claude/side.ts), and the chat. /mockup: whether answers are on, and how long
+// ago he last wrote or asked something.
 // --state <dir>: where the apps' switches are kept; --vaults '{"Research":"/dir"}': where a copy of an app may go.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
+import { createSdkMcpServer, query, tool, type Query } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
 import { fsCommands } from "../server/commands/fs";
 import { AppHost } from "../server/apps/host";
 import { appsRoute } from "../server/apps/routes";
 import { within } from "../server/apps/within";
+import { ClaudeSideRuns } from "../server/engine/claude/side";
+import { INLINE_DEFAULT_MODEL, sideDoc } from "../server/engine/engine";
+import { proposeEditSpec } from "../server/engine/proposeEdit";
+import { ENGINE_ROLE_PROMPT } from "../server/engine/prompt";
+import { McpRuntime } from "../server/mcp/runtime";
 
 const arg = (k: string, d?: string) => {
   const i = process.argv.indexOf(`--${k}`);
@@ -22,6 +32,9 @@ const arg = (k: string, d?: string) => {
 };
 const VAULT = resolve(arg("vault") ?? ".");
 const PORT = Number(arg("port", "18990"));
+const CLI = arg("cli");
+/** When he last wrote or asked something: the Mockup takes a new version only when he has stopped. */
+let busy = 0;
 if ([8848, 8857, 1497, 1498, 1499].includes(PORT)) throw new Error("that port is in use by the live box");
 mkdirSync(VAULT, { recursive: true });
 /** The vault's path as the page knows it (preview/runtime/boot.ts vaultPathFor). */
@@ -100,10 +113,70 @@ const PATHS = ["path", "from", "to", "dir", "vault", "cwd"];
 function disk(cmd: string, args: Record<string, any>): unknown {
   const a = { ...args };
   for (const k of PATHS) if (typeof a[k] === "string") a[k] = toDisk(a[k]);
+  if (/^(write|delete|edit|rename|copy)/.test(cmd)) busy = Date.now();
   for (const k of ["path", "from", "to"]) if (a[k] && /^(write|delete|edit|rename|copy)/.test(cmd)) own.set(relative(VAULT, a[k]), Date.now());
   const fn = desktop[cmd] ?? fsCommands[cmd];
   if (!fn) throw `not a file command: ${cmd}`;
   return toPage(fn(a as never)) ?? null;
+}
+
+// ---- answers
+const signedIn = !!CLI && !!process.env.CLAUDE_CONFIG_DIR;
+const OFF = "Answers aren't switched on in this mockup.";
+const env = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => k === "CLAUDE_CONFIG_DIR" || !/^CLAUDE|^ANTHROPIC|KEY|TOKEN|SECRET/.test(k)));
+/** Ctrl+K: the box's own side threads, as engine.sideStart opens one with no conversation behind it. */
+const sides = new ClaudeSideRuns({ cli: () => CLI!, env, mcp: new McpRuntime(), handlers: () => ({ sideTool: async () => ({ ok: false, text: "not in this mockup" }) }) as never, sessionOf: () => null, log: console.error });
+async function sideStart(b: Record<string, any>) {
+  const images = (Array.isArray(b.images) ? b.images : []).filter((u: unknown) => typeof u === "string" && u.startsWith("data:image/"));
+  const doc = b.editable ? sideDoc(b.doc) : undefined;
+  const hostTools = b.kind === "inline" && b.editable ? [proposeEditSpec] : [];
+  // He opened the box or began a follow-up: get ready, ask nothing (engine.sideStart does the same).
+  const start = async (o: never) => (b.warm === true ? (sides.warm(o), { id: "", v: 0 }) : sides.start(o));
+  const s = await start({ kind: b.kind ?? "ask", ...(b.side ? { side: String(b.side) } : {}), ...(b.kind === "once" ? { system: String(b.system ?? ""), ephemeral: true } : { instr: ENGINE_ROLE_PROMPT }), cwd: VAULT, model: INLINE_DEFAULT_MODEL, tools: [], hostTools, sessionDir: "", text: String(b.text ?? ""), images, ...(doc ? { doc } : {}) } as never);
+  return { ok: true, id: s.id, v: s.v };
+}
+
+/** The chat: one session a conversation; its words, thoughts and tool calls as they come, one JSON line each. */
+const sessions = new Map<string, string>();
+const said = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
+const files = () => (readdirSync(VAULT, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && !/(^|\/)\./.test(relative(VAULT, join(f.parentPath, f.name)))).map((f) => relative(VAULT, join(f.parentPath, f.name))));
+const notes = () => createSdkMcpServer({ name: "notes", alwaysLoad: true, tools: [
+  tool("List", "The files in his folder.", {}, async () => said(files().join("\n"))),
+  tool("Read", "Read one of his notes.", { path: z.string() }, async ({ path }) => {
+    const p = resolve(VAULT, path);
+    return files().includes(relative(VAULT, p)) && within(VAULT, p) ? said(readFileSync(p, "utf8").slice(0, 60_000)) : { ...said(`No such file. There are:\n${files().join("\n")}`), isError: true };
+  }),
+] });
+async function chat(b: { conv?: string; text?: string }, res: ServerResponse): Promise<void> {
+  res.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
+  const out = (v: unknown) => void res.write(JSON.stringify(v) + "\n");
+  if (!signedIn) return out({ type: "error", text: OFF }), void res.end();
+  const conv = String(b.conv ?? "main"), had = sessions.get(conv);
+  let q: Query | undefined;
+  res.on("close", () => { if (!res.writableEnded) void q?.interrupt().catch(() => {}); });
+  try {
+    q = query({ prompt: String(b.text ?? ""), options: {
+      pathToClaudeCodeExecutable: CLI!, cwd: VAULT, env: env(), model: "claude-opus-5-6", settingSources: [], includePartialMessages: true, maxTurns: 24,
+      systemPrompt: `${ENGINE_ROLE_PROMPT}\n\nHere you have two tools for his notes (List, Read) and the web. You cannot change his files from this chat: for that he selects text and presses Ctrl+K.`,
+      tools: ["WebSearch", "WebFetch"], allowedTools: ["WebSearch", "WebFetch", "mcp__notes"], mcpServers: { notes: notes() }, ...(had ? { resume: had } : {}),
+    } });
+    for await (const m of q) {
+      if ("session_id" in m && m.session_id) sessions.set(conv, m.session_id);
+      if ("parent_tool_use_id" in m && m.parent_tool_use_id) continue;
+      if (m.type === "stream_event") {
+        const e = m.event as any;
+        if (e.type === "content_block_delta" && e.delta.type === "text_delta") out({ type: "text", text: e.delta.text });
+        if (e.type === "content_block_delta" && e.delta.type === "thinking_delta" && e.delta.thinking) out({ type: "thinking", text: e.delta.thinking });
+        if (e.type === "content_block_stop") out({ type: "block" });
+      } else if (m.type === "assistant") {
+        for (const c of m.message.content) if (c.type === "tool_use") out({ type: "tool", id: c.id, name: c.name.replace(/^mcp__notes__/, ""), input: c.input });
+      } else if (m.type === "user" && Array.isArray(m.message.content)) {
+        for (const c of m.message.content) if (typeof c === "object" && c.type === "tool_result") out({ type: "result", id: c.tool_use_id, text: (Array.isArray(c.content) ? c.content.map((x: any) => x.text ?? "").join("\n") : String(c.content ?? "")).slice(0, 4000) });
+      } else if (m.type === "result" && m.is_error) out({ type: "error", text: "result" in m ? String(m.result).slice(0, 300) : m.subtype });
+    }
+  } catch (e) { out({ type: "error", text: String((e as Error)?.message ?? e).slice(0, 300) }); }
+  busy = Date.now();
+  res.end();
 }
 
 const body = async (req: IncomingMessage) => {
@@ -155,7 +228,14 @@ createServer(async (req, res) => {
       const b = readFileSync(p);
       return json(res, 200, { path: relative(VAULT, p), size: b.length, mtimeMs: statSync(p).mtimeMs, base64: b.toString("base64") });
     }
-    if (url.pathname === "/caps") return json(res, 200, ["/api/v1/vault/file", "/api/v2/live/", "/api/v2/apps/"]);
+    if (url.pathname === "/caps") return json(res, 200, ["/api/v1/vault/file", "/api/v2/live/", "/api/v2/apps/", "/api/v1/side"]);
+    if (url.pathname === "/mockup") return json(res, 200, { answers: signedIn ? "on" : "off", quietFor: Math.round((Date.now() - busy) / 1000) });
+    if (req.method === "POST" && /^\/(chat|api\/v1\/side)$/.test(url.pathname)) busy = Date.now();
+    if (url.pathname === "/chat" && req.method === "POST") return void (await chat(await body(req), res));
+    if (url.pathname === "/api/v1/side" && req.method === "POST") return signedIn ? json(res, 200, await sideStart(await body(req))) : json(res, 503, { error: OFF });
+    const m = /^\/api\/v1\/side\/([^/]+)(\/stop)?$/.exec(url.pathname);
+    if (m?.[2]) return json(res, 200, { ok: await sides.stop(decodeURIComponent(m[1]!)) });
+    if (m) { const s = await sides.poll(decodeURIComponent(m[1]!), Number(url.searchParams.get("after") ?? -1), 20_000); return s ? json(res, 200, s) : json(res, 404, { error: "that question is gone" }); }
     const ap = await appsRoute(apps, req.method ?? "GET", url.pathname, () => body(req), VAULTS);
     if (ap) return json(res, ap.status, ap.body);
     // A page in the vault, as the box admits it: only what every page has (no services asked, none given).
@@ -163,6 +243,7 @@ createServer(async (req, res) => {
     if (url.pathname === "/api/v2/live/token") return json(res, 200, { token: "preview", exp: Date.now() + 3_600_000 });
     json(res, 404, { error: `the bridge has no ${url.pathname}` });
   } catch (e) {
+    if (res.headersSent) return void res.end();
     json(res, 500, { error: typeof e === "string" ? e : String((e as Error)?.message ?? e) });
   }
 }).listen(PORT, "127.0.0.1", () => console.log(`[disk-bridge] http://127.0.0.1:${PORT}  ${VAULT}`));
