@@ -33,7 +33,7 @@ import { awaitScroll } from "./scrollTarget";
 import { encodeTarget, hasTarget, type ViewTarget } from "./viewTarget";
 import { layoutLine, placeInPane, PANE_SIDES, type PaneSide } from "./paneLayout";
 import { openWebInPane } from "./webPane";
-import { openFree } from "./tiles";
+import { findSlot, openFree, placeKeeping, useTiles } from "./tiles";
 import { noRoom, VIEWER_FULL, type NoRoom } from "./plugins/ask/room";
 
 /** `sha`: the sha256 (hex) of the box's copy of `path`. */
@@ -177,7 +177,12 @@ export async function showOnLaptop(sig: ShowSignal, deps: ShowDeps = {}): Promis
       if (!openFree(what)) return viewerFull({ ...what, ...(hasTarget(sig.target ?? {}) ? { target: encodeTarget(sig.target!) } : {}) });
       opened = !shown;
     } else if (!shown) {
-      useStore.getState().setCurrentFile(path, await read());
+      const text = await read();
+      // From a chat tile (he asks there) it goes beside: the chat, and what else is on screen, stays.
+      const t = useTiles.getState();
+      if (findSlot(t.slots, t.focused)?.content?.type === "chat") {
+        if (!placeKeeping({ file: path, text })) return { ok: false, error: "no free place on screen: nothing was opened, nothing of his was closed. Give pane (left or right) for the place it may take, or ask him which" };
+      } else useStore.getState().setCurrentFile(path, text);
       opened = true;
     }
     const after = useStore.getState();
