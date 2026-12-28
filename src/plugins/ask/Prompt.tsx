@@ -1096,6 +1096,12 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   );
 
   const first = placed.current;
+  // At the bottom left. While he types it goes, but keeps its place, so the box keeps its height.
+  const toChat = !streaming && saidRef.current.length > moved && (
+    <button data-offer="app/ask.sendToChat" onClick={() => void sendToChat()} className={cn("vc-ask-btn vc-ask-word h-6 shrink-0 px-2 text-[11px] text-muted-foreground hover:text-foreground", prompt.trim() && "invisible")}>
+      Continue in chat
+    </button>
+  );
   return createPortal(
     <div
       ref={popupRef}
@@ -1160,11 +1166,6 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
             <Camera className="h-3 w-3" />
           </button>
         )}
-        {!streaming && !prompt.trim() && saidRef.current.length > moved && (
-          <button data-offer="app/ask.sendToChat" onClick={() => void sendToChat()} className="vc-ask-btn vc-ask-word mt-[3px] h-6 shrink-0 px-2 text-[11px] text-muted-foreground hover:text-foreground">
-            Continue in chat
-          </button>
-        )}
         <button data-offer="app/ask.close" onClick={cancel} className={cn(ICON, "mt-[3px] h-6 w-6 text-muted-foreground/70")} aria-label="Close">
           <X className="h-3.5 w-3.5" />
         </button>
@@ -1208,7 +1209,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       ) : review && !streaming ? (
         <>
           {tell && <div data-el="ask-tell" className="vc-tell mx-3 mb-1.5 shrink-0 rounded px-1.5 py-0.5 text-[11px]">{tell}</div>}
-          <div className="flex shrink-0 items-center gap-1 pb-2 pl-2 pr-2 text-[11px] text-muted-foreground" data-el="ask-review">
+          <div className="flex shrink-0 items-center gap-1 pb-2 pl-1 pr-2 text-[11px] text-muted-foreground" data-el="ask-review">
+            {toChat}
             {review.changes.length > 1 && (
               <div className="flex items-center gap-px tabular-nums">
                 <button data-offer="app/ask.goTo" onClick={() => goTo(review.i - 1)} className={cn(ICON, "h-6 w-5")} aria-label="Previous">
@@ -1229,6 +1231,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
           </div>
         </>
       ) : null}
+      {(!review || review.held) && toChat && <div className="flex shrink-0 pb-2 pl-1">{toChat}</div>}
     </div>,
     document.body,
   );
