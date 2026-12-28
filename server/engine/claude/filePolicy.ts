@@ -184,7 +184,7 @@ export function laptopByVoice(tool: string, input: Record<string, unknown>, agen
 }
 
 /** What the agent hears when it tries to do a worker's work in a chat that is read aloud. */
-export const TALK_ONLY = "Speak out loud is on in this chat: here you talk, read, look up and show things, and a background worker does the work (his switch, not a fault). Start one now with the Agent tool (subagent_type "fork", it knows this chat): his words and the file he means, in a sentence or two; it looks up the rest itself. Tell him so in one short line, and go on talking. A worker that is already on this takes the change (SendMessage) instead of a second one.";
+export const TALK_ONLY = "Speak out loud is on in this chat: here you talk, read, look up and show things, and a background worker does the work (his switch, not a fault). Start one now with the Agent tool (subagent_type fork, it knows this chat): his words and the file he means, in a sentence or two; it looks up the rest itself. Tell him so in one short line, and go on talking. A worker that is already on this takes the change (SendMessage) instead of a second one.";
 /** Tools of vault-chat's that build or run something long. */
 const WORKS = /^(StartJob|RecordUI|LaptopBuild)$/;
 /** An action that changes something of his: a file, a note, an app's data. */

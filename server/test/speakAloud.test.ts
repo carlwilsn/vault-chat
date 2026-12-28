@@ -14,12 +14,14 @@ let touched: string[];
 let aloud: Map<string, (by: string) => void>;
 let heard: { cuts: any[]; missed: string | null; read?: any }[];
 let offers: any[];
+let left: any[];
 // Anything but listening to the chat is recorded.
 const own: Record<string, unknown> = {
   setAloud: (c: string, cut: ((by: string) => void) | null) => void (cut ? aloud.set(c, cut) : aloud.delete(c)),
   // As the engine does: the voice first, then the turn ends.
   cutIn: async (c: string, by: string) => (aloud.get(c)?.(by), running.delete(c) && ev(c, { type: "vc_turn_end", status: "interrupted" })),
   heardTo: async (_c: string, cuts: any[], missed: string | null, read?: any) => void heard.push({ cuts, missed, ...(read ? { read } : {}) }),
+  voiceLeft: (...a: any[]) => void left.push(a),
   isRunning: (c: string) => running.has(c),
   tap: (c: string, fn: (ev: any) => void) => (taps.set(c, fn), () => void taps.delete(c)),
 };
@@ -41,7 +43,7 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${await listen(server)}/api/v1/brain`;
 });
 afterAll(() => (server.closeAllConnections(), server.close(), bot.close()));
-beforeEach(() => void ((taps = new Map()), (running = new Set()), (touched = []), (aloud = new Map()), (heard = []), (offers = [])));
+beforeEach(() => void ((taps = new Map()), (running = new Set()), (touched = []), (aloud = new Map()), (heard = []), (offers = []), (left = [])));
 afterEach(() => (expect(touched).toEqual([]), vi.useRealTimers(), resetBrainForTests()));
 
 const post = async (path: string, b: unknown = {}, token?: string) => {
@@ -261,6 +263,22 @@ it("a reload in the middle: it goes on from the start of its sentence, the old c
   expect(await post("/aloud/start", { convId: "main", device: "laptop", resume: id })).toMatchObject({ status: 200, callId: id });
   const q = await pipeline(id);
   await until(() => q.text() === "The second one follows it. The third ends it.");
+});
+
+it("off, or another chat, in the middle of a reply: nothing is cut, the agent knows where he stopped hearing", async () => {
+  const p = await pipeline(await on("a"));
+  reply("a", "m1", LONG);
+  await until(() => p.text() === LONG);
+  await p.words(5);
+  await on("b");
+  expect([left, heard]).toEqual([[["a", "The first sentence of this", null]], []]);
+  // All of it heard: nothing to say.
+  const q = await pipeline(await on("a"));
+  reply("a", "m2", A1);
+  await until(() => q.text() === A1);
+  await q.words(A1.split(" ").length);
+  await on("b");
+  expect(left).toHaveLength(1);
 });
 
 it("one chat at a time: another takes it, a window that lost it is told so, moving stops the old one, off ends it", async () => {

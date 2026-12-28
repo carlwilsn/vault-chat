@@ -60,6 +60,8 @@ export type BrainEngine = {
   heardTo?(convId: string, cuts: { after: string | null; head: string; ink: number; text: string; whole: string }[], missed: string | null, read?: { path: string; sentence: string; begun: boolean } | null): Promise<void>;
   /** He heard no word of the reply to this line of his: the chat drops it, the agent is told. */
   unheard?(convId: string, after: string): void;
+  /** The voice was turned off, or went to another chat, in the middle of a reply or a page. */
+  voiceLeft?(convId: string, heard: string, page: { path: string; sentence: string } | null): void;
   /** The reply points at a vault file (a link to it) and the voice has reached it: open it on his screen. */
   open?(convId: string, target: string, device: Device): void;
   /** Stop the running turn and the work started since `since` (his previous line; server/engine stopWork). */

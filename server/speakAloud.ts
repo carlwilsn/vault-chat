@@ -140,6 +140,10 @@ function detach(a: Aloud, why: string): void {
   a.untap?.();
   a.untap = null;
   a.engine.setAloud?.(a.convId, null);
+  // The rest stays in the chat to read: the agent knows how far he heard it, for a "go on" when it speaks again.
+  const at = a.played < a.total ? a.along.filter((r) => !r.cut && r.shown > 0).at(-1) : undefined;
+  const page = a.reading && a.reading.i >= 0 && a.reading.i < a.reading.lines.length ? { path: a.reading.path, sentence: a.reading.lines[a.reading.i]! } : null;
+  if (at || page) a.engine.voiceLeft?.(a.convId, at ? cutText(at.text, at.shown) : "", page);
   a.quiet = a.missed = null;
   a.speakable.flush();
   a.raw = "";

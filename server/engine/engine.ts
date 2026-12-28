@@ -2244,6 +2244,11 @@ export class Engine {
       if (this.cutting.get(convId) === work) this.cutting.delete(convId);
     });
   }
+  /** The voice was turned off, or went to another chat, before the end: nothing is cut, the agent knows where he stopped hearing. */
+  voiceLeft(convId: string, heard: string, page: { path: string; sentence: string } | null): void {
+    const where = page ? `while the page ${page.path} was read to him, in the sentence "${page.sentence.slice(0, 600)}"` : `while you were read aloud. The last words he heard: "${heard.trim().slice(-300)}"`;
+    this.handover.set(convId, [this.handover.get(convId), `[The voice was turned off ${where}. ${page ? "" : "The rest is in the chat to read; he has not heard it. "}Asked to go on, aloud again, go on from ${page ? "that sentence (app/voice read, from: it)" : "right after those words, in the same words as before"}.]`].filter(Boolean).join("\n"));
+  }
   /** A voice is saying this chat's reply now. */
   sayingNow(convId: string): boolean {
     return this.saying.has(convId);
