@@ -102,8 +102,9 @@ export function Picker() {
         setRenaming(null);
         setDeleting(null);
       } else {
+        const inside = ref.current?.contains(document.activeElement); // opened by a click, the cursor never left the note
         close();
-        ref.current?.querySelector<HTMLButtonElement>('[data-el="vault-picker"]')?.focus();
+        if (inside) ref.current?.querySelector<HTMLButtonElement>('[data-el="vault-picker"]')?.focus();
       }
     };
     window.addEventListener("keydown", onKey);

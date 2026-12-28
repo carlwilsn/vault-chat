@@ -75,6 +75,13 @@ export function AutoHideTitlebar({ children }: { children: ReactNode }) {
           over.current = false;
           if (on && shown) scheduleHide();
         }}
+        // A press on one of the bar's buttons leaves the cursor where it was: a button that took it drew the browser's
+        // focus ring at the next key. By Tab it still takes it, ring and all. A name being typed still ends, as on any press.
+        onMouseDown={(e) => {
+          if (!(e.target as Element).closest("button")) return;
+          e.preventDefault();
+          if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+        }}
         onContextMenu={(e) => {
           // The bar's own controls keep theirs (none today); anywhere else on it, this menu.
           e.preventDefault();
