@@ -9,7 +9,7 @@ export type Sentence = { text: string; page?: number; /** as it is said, when th
 
 /** Said where something stands that is seen, not read. */
 const shown = (what: string): string => `There is ${what} here.`;
-export const isShown = (s: string): boolean => /^There is (a table|a figure|a piece of code) here\.$/.test(s);
+export const isShown = (s: string): boolean => /^There is (a table|a figure|a figure or a table|a piece of code) here\.$/.test(s);
 
 /** Between sentences: a stop, white space, a new one's first letter; not after a short form or an initial. */
 const END = /[.!?]["'\u2019\u201d)\]]*\s+(?=[A-Z0-9"'\u2018\u201c($\\])/g;
@@ -49,6 +49,13 @@ function ofPdf(text: string): Sentence[] {
   };
   pages.forEach((lines, n) => {
     const body = lines.filter((l, i) => !((i === 0 || i === lines.length - 1) && frame(l)));
+    // Short pieces in a row, no sentence among them: the labels of a figure, the cells of a table.
+    const label = (l?: string) => !!l && l.length < full * 0.5 && !/[.!?:;,]["'\u2019\u201d)]*$/.test(l) && l !== shown("a figure or a table");
+    for (let i = 0; i < body.length; i++) {
+      let k = i;
+      while (label(body[k])) k++;
+      if (k - i >= 4) body.splice(i, k - i, shown("a figure or a table"));
+    }
     body.forEach((l, i) => {
       const cut = /\p{Ll}-$/u.test(cur) && /^\p{Ll}/u.test(l);
       cur = cut ? cur.slice(0, -1) : cur && `${cur} `;

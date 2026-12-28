@@ -38,3 +38,8 @@ it("a PDF: sentences over line and page ends, their page, no page numbers; place
   expect(() => placeIn(all, 9)).toThrow(/pages 1 to 2/);
   expect(() => placeIn(all, "nothing like this at all")).toThrow(/no sentence/);
 });
+
+it("a PDF's figure: its labels are not read out, it is named", async () => {
+  const lines = ["Figure 3 shows the whole of the mill from the side at low tide.", "the pond", "the sluice gate", "the race", "the wheel", "The pond stores the high tide and the wheel takes its push."];
+  expect(await said(put("f.pdf", makePdf([page(lines)])))).toEqual([lines[0], "There is a figure or a table here.", lines[5]]);
+});
