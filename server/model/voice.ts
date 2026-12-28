@@ -38,8 +38,8 @@ export function voiceNoun(ctx: VoiceCtx): Noun {
     actions: {
       say: {
         readOnly: true,
-        description: "Say a file aloud in its own words, in this chat (Speak out loud is on): any page, PDF, note or text, open or not, every sentence in order; a table, a figure or code in it is only named ('There is a table here.'): to tell him what it shows, say up to it, tell it (then: true), and say the rest. from, to: words of it, or a PDF's page number (left out: its start, its end). It begins once what you wrote before it is said; several are said one after the other. Open in the viewer, the file follows along, underlined; a page of a book that is hidden until it is turned to does not turn by itself: attach that. What you write after it in the same turn is not said, unless then is true: that is said after it.",
-        args: { type: "object", properties: { path: { type: "string" }, from: { type: ["string", "number"] }, to: { type: ["string", "number"] }, do: DO, then: { type: "boolean" } }, required: ["path"], additionalProperties: false },
+        description: "Say a file aloud in its own words, in this chat (Speak out loud is on): any page, PDF, note or text, open or not, every sentence in order; a table, a figure or code in it is only named ('There is a table here.'): to tell him what it shows, say up to it, tell it, and say the rest. from, to: words of it, or a PDF's page number (left out: its start, its end). It begins once what you wrote before it is said; several are said one after the other. Open in the viewer, the file follows along, underlined; a page of a book that is hidden until it is turned to does not turn by itself: attach that. What you write after it is said after it: nothing to add, write nothing.",
+        args: { type: "object", properties: { path: { type: "string" }, from: { type: ["string", "number"] }, to: { type: ["string", "number"] }, do: DO }, required: ["path"], additionalProperties: false },
         run: async (a) => {
           const path = resolve(ctx.vault, String(a.path));
           const root = [ctx.vault, ...(ctx.vaults?.() ?? [])].find((v) => path.startsWith(resolve(v) + sep));
@@ -49,7 +49,7 @@ export function voiceNoun(ctx: VoiceCtx): Noun {
           const to = a.to === undefined ? all.length - 1 : placeIn(all, a.to, true);
           if (to < from) throw new Error(`"${a.to}" comes before "${a.from}" in it`);
           const lines = all.slice(from, to + 1);
-          sayFile(ctx.conv ?? "", isAbsolute(String(a.path)) ? path : String(a.path), lines, attached(ctx, a.do), a.then === true);
+          sayFile(ctx.conv ?? "", isAbsolute(String(a.path)) ? path : String(a.path), lines, attached(ctx, a.do));
           const seen = lines.flatMap((l, i) => (isShown(l.text) ? [`"${l.text}" after "${lines[i - 1]?.text.slice(-80) ?? "its start"}"`] : []));
           return { ok: true, text: `it is said by itself: ${lines.length} sentences, from "${lines[0]!.text.slice(0, 160)}" to "${lines.at(-1)!.text.slice(-160)}"${seen.length ? `. Only named, not told: ${seen.join("; ")}` : ""}` };
         },

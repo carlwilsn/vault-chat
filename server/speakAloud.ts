@@ -485,8 +485,8 @@ export function attachAt(convId: string, list: Attached[]): number {
   place(a);
   return list.length;
 }
-/** Sentences of a file, after what is written; `then`: what this turn writes after them is said too. */
-export function sayFile(convId: string, path: string, lines: Sentence[], list: Attached[], then: boolean): void {
+/** Sentences of a file, after what is written so far; what is written next is said after them. */
+export function sayFile(convId: string, path: string, lines: Sentence[], list: Attached[]): void {
   const a = speaking(convId);
   const from = a.total;
   const pieces: Piece[] = [];
@@ -507,10 +507,6 @@ export function sayFile(convId: string, path: string, lines: Sentence[], list: A
   a.pieces.push(...pieces.map((p) => ({ ...p, from: p.from + by, to: p.to + by })));
   a.total = to + by;
   a.attached.push(...put.map((x) => ({ ...x, word: x.word! + by })));
-  if (!then) {
-    a.silent = a.engine.isRunning(convId);
-    written(a);
-  }
   place(a);
   feed(a);
   log(a.deps, { ev: "aloud.file", call: a.id, path, lines: lines.length, at: list.length });

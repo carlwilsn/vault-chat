@@ -24,8 +24,8 @@ fake.setHandler("box_post_json", async ({ url, body }: { url: string; body: stri
   }
   return { status: 200, body: '{"ok":true}' };
 });
-// (Not at once: a send makes the app ask for the chat again and again.)
-fake.setHandler("box_get_json", () => new Promise((r) => setTimeout(() => r({ status: 200, body: "{}" }), 50)));
+// (Not at once, and never what keeps this file running: a send makes the app ask for the chat again and again.)
+fake.setHandler("box_get_json", () => new Promise((r) => setTimeout(() => r({ status: 200, body: "{}" }), 50).unref()));
 
 const G = globalThis as any;
 G.window ??= G;

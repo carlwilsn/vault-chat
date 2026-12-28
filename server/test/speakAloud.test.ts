@@ -378,7 +378,7 @@ it("a file is said after what is written, in its own words; cut in on, he is tol
   const lines = ["The sea rises twice a day.", "Then it falls.", "***", "The end."].map((text, i) => ({ text, page: i + 1 }));
   const at = async () => (await (await fetch(`${base}/aloud/${id}/at?after=-1`)).json()) as any;
   reply("main", "m1", "Here it is.");
-  sayFile("main", "Book/tides.pdf", lines, [], false);
+  sayFile("main", "Book/tides.pdf", lines, []);
   await until(() => p.text() === "Here it is. The sea rises twice a day. Then it falls. The end.");
   await p.words(3);
   expect(await at()).toMatchObject({ file: null, more: true });
@@ -389,11 +389,11 @@ it("a file is said after what is written, in its own words; cut in on, he is tol
   await post(`/aloud/${id}/cut`);
   expect(heard.at(-1)!.read).toEqual({ path: "Book/tides.pdf", heard: "The sea rises twice a day. Then it", next: "Then it falls." });
   expect(await at()).toMatchObject({ file: null, more: false });
-  expect(() => sayFile("main", "Book/tides.pdf", lines, [], false)).toThrow(/cut in/);
+  expect(() => sayFile("main", "Book/tides.pdf", lines, [])).toThrow(/cut in/);
   await p.cut();
   const n = p.got.length;
   reply("main", "m2", "Because of the moon.");
-  sayFile("main", "Book/tides.pdf", lines.slice(1), [], false);
+  sayFile("main", "Book/tides.pdf", lines.slice(1), []);
   await until(() => p.text(n) === "Because of the moon. Then it falls. The end.");
   await p.words(99);
   expect(await at()).toMatchObject({ file: null, more: false });
@@ -408,8 +408,8 @@ it("what is attached to words is done when the voice gets there: in a file, in w
   ev("main", { type: "vc_turn_start", clientId: "m1" });
   attachAt("main", [act("**second** part"), act("words that never come")]);
   const lines = [{ text: "One two three." }, { text: "Four, five six." }];
-  expect(() => sayFile("main", "a.md", lines, [act("seven")], true)).toThrow(/"seven"/);
-  sayFile("main", "a.md", lines, [act("three. four", false)], true);
+  expect(() => sayFile("main", "a.md", lines, [act("seven")])).toThrow(/"seven"/);
+  sayFile("main", "a.md", lines, [act("three. four", false)]);
   ev("main", { type: "message_start" });
   ev("main", { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "Now the second part is here. " } });
   ev("main", { type: "message_end", message: { role: "assistant", content: [] } });
@@ -431,7 +431,7 @@ it("the speech service is given what is soon heard, not a whole book: more as he
   const p = await pipeline(id);
   const lines = Array.from({ length: 40 }, (_, i) => ({ text: `This is sentence number ${i} of a book.` })); // 8 words each
   reply("main", "m1", "Here.");
-  sayFile("main", "Book/long.html", lines, [], false);
+  sayFile("main", "Book/long.html", lines, []);
   await until(() => p.text().includes("number 7 "));
   expect(p.text()).not.toContain("number 8 ");
   await p.words(17);
