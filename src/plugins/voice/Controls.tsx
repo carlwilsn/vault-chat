@@ -297,7 +297,7 @@ const watchUnseen = (f: () => void) => {
   };
 };
 
-type PlaceVoice = { here: boolean; shown: boolean; connecting: boolean; muted: boolean; bars: BarsState };
+type PlaceVoice = { here: boolean; shown: boolean; connecting: boolean; muted: boolean; dead: string | null; bars: BarsState };
 /** The voice as one place shows it. `here`: voice is in it (a press ends the call). `shown`: its bars show the call:
  *  voice is here, or this is the title bar and voice is in a chat nothing on screen shows (a live mic is never
  *  invisible). A popout knows only that a call is on, not where. */
@@ -307,10 +307,13 @@ function useVoiceAt(place: string | null): PlaceVoice {
   const shown = here || (place === TITLE_BAR && unseen);
   const connecting = useCallPending() && shown;
   const muted = useStore((s) => s.voiceMicMuted) && shown;
-  return { here, shown, connecting, muted, bars: connecting ? "dots" : shown && !muted ? "live" : "still" };
+  const micDead = useStore((s) => s.voiceMicDead);
+  const dead = shown && !connecting && !muted ? micDead : null;
+  return { here, shown, connecting, muted, dead, bars: connecting ? "dots" : shown && !muted ? "live" : "still" };
 }
 /** What a press on a place does (src/voiceCall.ts pressVoice), as its tooltip. */
 function placeTip(v: PlaceVoice, on: boolean, off: string): string {
+  if (v.dead) return `Voice failed: ${v.dead}`;
   if (on && !v.here) return "Move voice here";
   const mutedTip = v.muted ? `, muted (${shortcutHint("voice.mute")} to talk)` : "";
   if (v.connecting) return `Voice connecting${mutedTip}`;
@@ -414,7 +417,7 @@ export function VoiceMicGroup() {
           at.shown ? "text-titlebar-foreground" : "text-titlebar-muted"
         }`}
         {...placeData(at)}
-        data-error={failed ? "1" : undefined}
+        data-error={failed || at.dead ? "1" : undefined}
         title={failed ? `Voice failed: ${error}` : placeTip(at, voiceMode, `Voice off — ${shortcutHint("voice.toggle")} to turn on`)}
       >
         {failed ? <FlatBars colorClass="bg-destructive" /> : <PlaceBars at={at} colorClass="bg-current" />}
@@ -431,8 +434,10 @@ const placeData = (v: PlaceVoice) => ({
   "aria-busy": v.connecting || undefined,
 });
 
-/** One place's bars: dots while its call connects, moving while it is live, else still; muted, dimmed with a slash. */
+/** One place's bars: dots while its call connects, moving while it is live, else still; muted, dimmed with a slash; flat
+ *  and red, as a failure, while the call's microphone gives nothing. */
 function PlaceBars({ at, colorClass }: { at: PlaceVoice; colorClass: string }) {
+  if (at.dead) return <FlatBars colorClass="bg-destructive" />;
   return (
     <span className={`relative flex items-center ${at.muted ? "opacity-40" : at.connecting ? "motion-reduce:opacity-45" : ""}`}>
       <VoiceBars colorClass={colorClass} state={at.bars} />
@@ -543,6 +548,7 @@ export function ChatVoice({ convId }: { convId: string | null }) {
       data-el="chat-voice"
       data-here={at.here ? "1" : undefined}
       {...placeData(at)}
+      data-error={at.dead ? "1" : undefined}
       type="button"
       disabled={!vaultPath}
       onClick={() => pressVoice(convId, "chat glyph")}

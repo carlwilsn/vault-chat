@@ -28,7 +28,7 @@ const callOf = (s: S) => ({
   thinking: s.voiceThinking,
   muted: s.voiceMicMuted,
   tool: s.voiceCurrentTool,
-  error: s.voiceError,
+  error: s.voiceError ?? s.voiceMicDead,
   notice: s.voiceNotice,
   chat: s.voiceMode ? s.voiceChatId : null,
   words: callWords(),

@@ -241,6 +241,12 @@ test("title bar call: its bars are dots, live, then the glyph again however it e
   await offerMute(true);
   await shows("still");
   assert.equal(p.el("bar").getAttribute("data-muted"), "1");
+  await offerMute(false);
+  // The call's own microphone gives nothing: red where voice is, until it is heard again.
+  useStore.setState({ voiceMicDead: "no sound" });
+  await waitFor("red while his microphone is dead", () => red() && !!inline()?.querySelector(".bg-destructive"));
+  useStore.setState({ voiceMicDead: null });
+  await waitFor("live again", () => !red() && p.state("bar") === "live");
   await voice.endVoiceCall();
   await waitFor("red once the call is over", () => red() && inline()?.getAttribute("data-error") === "1");
   useStore.setState({ voiceError: null });

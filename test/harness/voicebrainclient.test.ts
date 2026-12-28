@@ -3,7 +3,7 @@
 // barge-in the box never takes does not silence the rest of the reply.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BARGE_MS, BrainConversation, DUCK_GAIN, DUCK_MAX_MS, MOVE_HUSH_MAX_MS, PLAYOUT_EVERY_MS, RECONNECT_EVERY_MS, REPLAY_EVERY_MS, SPEECH_WINDOW, TICK_MS, voiced } from "../../src/voiceBrainClient.ts";
+import { BARGE_MS, BrainConversation, DUCK_GAIN, DUCK_MAX_MS, MOVE_HUSH_MAX_MS, NOTHING_MS, NOTHING_TRY_MS, PLAYOUT_EVERY_MS, RECONNECT_EVERY_MS, REPLAY_EVERY_MS, SPEECH_WINDOW, TICK_MS, voiced } from "../../src/voiceBrainClient.ts";
 import { SHIPPED } from "../../src/voiceShip.ts";
 
 /** Levels a tick at a time (25 ms): true = above SPEECH_RMS. Returns how many ticks counted as his voice. */
@@ -473,4 +473,89 @@ test("a track that never goes quiet after a move: the sound is back anyway", asy
   } finally {
     await p.c.endSession();
   }
+});
+
+/** A call whose microphones give what `gives` says (0..1 peak), in the order they are opened. The clock runs 20 times as fast. */
+async function micCall(gives: number[], o: { inputDeviceId?: string } = {}) {
+  const t0 = performance.now();
+  const f = fakes({ t: 0 });
+  const opened: { id: string | undefined; raw: boolean; stopped: boolean; gives: number }[] = [];
+  const heard: number[] = [];
+  const logs: { ev: string; [k: string]: unknown }[] = [];
+  const dead: boolean[] = [];
+  const getUserMedia = async (c: any) => {
+    const m = { id: c.audio.deviceId?.exact, raw: c.audio.echoCancellation === false, stopped: false, gives: gives[opened.length] ?? gives.at(-1)! };
+    opened.push(m);
+    const track = { kind: "audio", enabled: true, muted: false, readyState: "live", label: "Array", getSettings: () => ({ deviceId: m.id, sampleRate: 48000 }), stop: () => (m.stopped = true) };
+    return { m, getAudioTracks: () => [track], getTracks: () => [track] } as unknown as MediaStream;
+  };
+  const audioContext = () => ({
+    state: "running", resume: async () => {}, close: async () => {},
+    createAnalyser: () => {
+      const an: any = { fftSize: 512, frequencyBinCount: 256, from: null, getByteFrequencyData() {} };
+      an.getFloatTimeDomainData = (a: Float32Array) => a.fill(an.from && !an.from.stopped ? an.from.gives : 0);
+      return an;
+    },
+    createMediaStreamSource: (s: any) => ({ connect: (an: any) => (an.from = s.m), disconnect() {} }),
+  }) as unknown as AudioContext;
+  const c = await BrainConversation.start({
+    ...o, post: f.post, convId: "main", device: "laptop", deaf: true,
+    deps: { ...f.deps, getUserMedia, audioContext, now: () => (performance.now() - t0) * 20 },
+    onMic: (s: any) => void heard.push(s.m.gives), onMicDead: (d) => dead.push(d), log: (ev, d) => logs.push({ ...d, ev }),
+  });
+  const until = async (what: string, fn: () => boolean) => {
+    const end = Date.now() + 5000;
+    while (!fn()) {
+      if (Date.now() > end) throw new Error(`timed out waiting for: ${what}`);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  };
+  return { c, opened, heard, logs, dead, until, evs: () => logs.map((l) => l.ev).filter((e) => e.startsWith("voice mic")) };
+}
+
+test("a microphone that goes digitally silent is opened again, and his words come from the new one", async () => {
+  const m = await micCall([0.002, 0.002], { inputDeviceId: "array" });
+  await new Promise((r) => setTimeout(r, (NOTHING_MS / 20) * 2));
+  assert.equal(m.opened.length, 1, "a quiet room is not a dead microphone");
+  m.opened[0]!.gives = 0.0001; // what is left of the reply in it
+  await m.until("opened again", () => m.logs.some((l) => l.ev === "voice mic reopened"));
+  assert.deepEqual(m.opened.map((x) => x.id), ["array", "array"]);
+  assert.equal(m.opened[0]!.stopped, true, "the old one let go first");
+  assert.equal(m.heard.length, 2, "the transcriber got the new one");
+  const said = m.logs.find((l) => l.ev === "voice mic silent")!;
+  assert.deepEqual([said.muted, said.readyState, (said.settings as { sampleRate: number }).sampleRate], [false, "live", 48000]);
+  assert.equal(m.logs.find((l) => l.ev === "voice mic reopened")!.heard, true);
+  assert.deepEqual(m.dead, [], "never shown as failed");
+  await m.c.endSession();
+  assert.ok(m.opened.every((x) => x.stopped));
+});
+
+test("silent again when opened: the system's own microphone is tried, then it shows as failed, is tried on, and clears when heard", async () => {
+  const m = await micCall([0, 0, 0, 0.01, 0, 0, 0], { inputDeviceId: "array" });
+  await m.until("shown", () => m.dead.length === 1);
+  await m.until("the raw look", () => m.evs().includes("voice mic raw"));
+  assert.deepEqual(m.opened.map((x) => [x.id, x.raw]), [["array", false], ["array", false], [undefined, false], ["array", true]]);
+  assert.equal(m.logs.find((l) => l.ev === "voice mic raw")!.peak, Math.fround(0.01));
+  assert.equal(m.opened[3]!.stopped, true);
+  assert.deepEqual(m.dead, [true]);
+  await m.until("tried on", () => m.logs.filter((l) => l.ev === "voice mic silent").length === 2);
+  await m.until("that try over", () => m.opened.length === 6);
+  m.opened[5]!.gives = 0.01;
+  await m.until("clear", () => m.dead.length === 2);
+  assert.deepEqual(m.dead, [true, false]);
+  await m.c.endSession();
+  assert.ok(m.opened.every((x) => x.stopped));
+});
+
+test("muted by him, or ended while it is opened again: nothing is opened, nothing stays open", async () => {
+  const m = await micCall([0]);
+  m.c.setMicMuted(true);
+  await new Promise((r) => setTimeout(r, (NOTHING_MS / 20) * 2));
+  assert.equal(m.opened.length, 1);
+  m.c.setMicMuted(false);
+  await m.until("opened again", () => m.opened.length === 2);
+  await m.c.endSession();
+  await new Promise((r) => setTimeout(r, NOTHING_TRY_MS / 4));
+  assert.ok(m.opened.every((x) => x.stopped));
+  assert.deepEqual(m.dead, []);
 });

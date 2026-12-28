@@ -31,6 +31,8 @@ export type BrainOptions = {
   deaf?: boolean;
   /** The call's microphone is open, or another one took its place. A promise: when his words are heard from it (deaf). */
   onMic?: (mic: MediaStream) => void | Promise<void>;
+  /** The microphone gives digital silence and opening it again did not help; false: it is heard again. */
+  onMicDead?: (dead: boolean) => void;
   onConnect?: () => void;
   onMode?: (mode: BrainMode) => void;
   /** The call ended without endSession (the network, the box). */
@@ -91,6 +93,15 @@ export const REPLAY_EVERY_MS = 1_000;
 export const TICK_MS = 25;
 /** On a call whose words are heard here: "connected" waits for that, this long at most. */
 const HEARD_MS = 2000;
+/** No sample above this (0..1): the microphone gives nothing. A quiet room on his laptop is 5 times it at least; a dead
+ *  microphone gave under 0.0002 while the reply played, 0.00003 otherwise (the recordings of 2026-12-28). */
+export const NOTHING = 0.00025;
+/** Nothing for this long: it is opened again, and given NOTHING_TRY_MS to be heard. Not heard: again after this, twice as
+ *  long each time up to the last. */
+export const NOTHING_MS = 3_000;
+const NOTHING_LOOKS = 10;
+export const NOTHING_TRY_MS = 1_200;
+const REOPEN_MS = [10_000, 20_000, 40_000, 60_000];
 /** The window his level is measured over: longer than a tick, so every sample counts. At 512 (10.7 ms read every
  *  25 ms) more than half his voice went unseen, a gap between syllables reset the barge-in clock, and the reply went
  *  silent late (replayed over the recorded questions: p90 0.36 s → 0.21 s at 2048; the same threshold and the same
@@ -169,6 +180,13 @@ export class BrainConversation {
   readonly deaf: boolean;
   /** His loudest level of the last second (deaf). */
   private peaks: { at: number; level: number }[] = [];
+  /** The microphone gives nothing: since when, in how many looks. */
+  private nothing: { at: number; looks: number } | null = null;
+  private micDead = false;
+  private reopening = false;
+  private reopens = 0;
+  private reopenAt = -Infinity;
+  private micSource: MediaStreamAudioSourceNode | null = null;
   /** The reply is silenced here because Carl started talking over it (local barge-in). */
   private ducked = false;
   private bargeSince: number | null = null;
@@ -210,6 +228,7 @@ export class BrainConversation {
     this.el = parts.el;
     this.inAn = parts.inAn;
     this.levelAn = parts.levelAn;
+    this.watchTrack();
   }
 
   /** Open the mic, start the call on the box, connect. Throws (a refused mic, the box's error) and leaves nothing open.
@@ -525,10 +544,125 @@ export class BrainConversation {
         this.thinkingSince = now;
       }
     }
+    if (!this.muted) this.micGives(lbuf, now);
     const m = brainMode({ now, lastPlaying: lastHeard, lastSpeech: this.lastSpeech, speechSince: this.speechSince, thinkingSince: this.thinkingSince });
     if (m !== this.mode) {
       this.mode = m;
       this.o.onMode?.(m);
+    }
+  }
+
+  /** A microphone that is on and gives digital silence hears nothing and says nothing (2026-12-28: two calls, 15 and 19 s
+   *  in, and the next call after each from its start). It is noticed here and opened again. */
+  private micGives(buf: Float32Array, now: number): void {
+    if (this.ctx.state !== "running") return void (this.nothing = null);
+    if (buf.some((v) => Math.abs(v) > NOTHING)) {
+      this.nothing = null;
+      if (this.reopening) return;
+      this.reopens = 0;
+      this.reopenAt = -Infinity;
+      if (this.micDead) this.setMicDead(false);
+      return;
+    }
+    this.nothing ??= { at: now, looks: 0 };
+    if (++this.nothing.looks < NOTHING_LOOKS || now - this.nothing.at < NOTHING_MS || this.reopening || now < this.reopenAt) return;
+    void this.reopenMic();
+  }
+
+  private setMicDead(dead: boolean): void {
+    this.micDead = dead;
+    this.o.log?.(dead ? "voice mic dead" : "voice mic back", this.micFacts());
+    this.o.onMicDead?.(dead);
+  }
+
+  private micFacts(track = this.mic.getAudioTracks()[0]): Record<string, unknown> {
+    const s: MediaTrackSettings = track?.getSettings?.() ?? {};
+    return {
+      label: track?.label ?? null, muted: track?.muted ?? null, readyState: track?.readyState ?? null, enabled: track?.enabled ?? null,
+      settings: { deviceId: s.deviceId?.slice(0, 12), sampleRate: s.sampleRate, channelCount: s.channelCount, echoCancellation: s.echoCancellation, noiseSuppression: s.noiseSuppression, autoGainControl: s.autoGainControl },
+    };
+  }
+
+  /** What the system does to the microphone during the call. */
+  private watchTrack(): void {
+    const track = this.mic.getAudioTracks()[0];
+    for (const what of ["mute", "unmute", "ended"]) track?.addEventListener?.(what, () => !this.ended && track === this.mic.getAudioTracks()[0] && this.o.log?.(`voice mic ${what}`, this.micFacts(track)));
+  }
+
+  /** The devices changed: a dead microphone is tried again now. */
+  devicesChanged(): void {
+    this.reopenAt = -Infinity;
+  }
+
+  /** The call's own microphone again, then the system's default one. Its old track is stopped first: the browser hands out
+   *  the same open device while one still uses it. */
+  private async reopenMic(): Promise<void> {
+    this.reopening = true;
+    const id = this.o.inputDeviceId;
+    this.o.log?.("voice mic silent", { ...this.micFacts(), tries: this.reopens, forMs: this.d.now() - (this.nothing?.at ?? 0) });
+    try {
+      for (const way of id ? [id, undefined] : [undefined]) {
+        for (const t of this.mic.getTracks()) t.stop();
+        this.nothing = null;
+        let error: string | null = null;
+        try {
+          await this.changeInputDevice({ inputDeviceId: way });
+          await this.heardOr(NOTHING_TRY_MS);
+        } catch (e) {
+          error = String((e as Error)?.message || (e as Error)?.name || e).slice(0, 200);
+        }
+        if (this.ended) return;
+        const heard = !error && (this.muted || !this.nothing);
+        this.o.log?.("voice mic reopened", { heard, by: way ? "pinned" : "default", error, ...this.micFacts() });
+        if (heard) return;
+      }
+      if (!this.micDead) {
+        this.setMicDead(true);
+        await this.probeRaw(id);
+      }
+    } finally {
+      this.reopening = false;
+      this.reopenAt = this.d.now() + REOPEN_MS[Math.min(this.reopens++, REOPEN_MS.length - 1)]!;
+    }
+  }
+
+  /** Resolves at the first sound from the microphone, or after `ms` (this.nothing is set then). */
+  private async heardOr(ms: number): Promise<void> {
+    const buf = new Float32Array(LEVEL_FFT);
+    const until = this.d.now() + ms;
+    // Its first moment may be the old one's, still in the analyser.
+    await new Promise((r) => setTimeout(r, 100));
+    do {
+      if (this.ended || this.muted) return;
+      this.levelAn.getFloatTimeDomainData(buf);
+      if (buf.some((v) => Math.abs(v) > NOTHING)) return void (this.nothing = null);
+      this.nothing ??= { at: this.d.now(), looks: 0 };
+      await new Promise((r) => setTimeout(r, TICK_MS));
+    } while (this.d.now() < until);
+  }
+
+  /** For the log only: does the same microphone give sound without the browser's echo and noise processing? */
+  private async probeRaw(id: string | undefined): Promise<void> {
+    let raw: MediaStream | null = null;
+    let peak = 0;
+    try {
+      raw = await this.d.getUserMedia({ audio: { ...(id ? { deviceId: { exact: id } } : {}), echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      const an = this.ctx.createAnalyser();
+      an.fftSize = LEVEL_FFT;
+      const src = this.ctx.createMediaStreamSource(raw);
+      src.connect(an);
+      const buf = new Float32Array(LEVEL_FFT);
+      for (let i = 0; i < 40 && !this.ended; i++) {
+        await new Promise((r) => setTimeout(r, TICK_MS));
+        an.getFloatTimeDomainData(buf);
+        for (const v of buf) peak = Math.max(peak, Math.abs(v));
+      }
+      src.disconnect();
+      this.o.log?.("voice mic raw", { peak, ...this.micFacts(raw.getAudioTracks()[0]) });
+    } catch (e) {
+      this.o.log?.("voice mic raw", { error: String((e as Error)?.message ?? e).slice(0, 200) });
+    } finally {
+      raw?.getTracks().forEach((t) => t.stop());
     }
   }
 
@@ -690,13 +824,16 @@ export class BrainConversation {
     const next = await this.d.getUserMedia({ audio: { ...(o.inputDeviceId ? { deviceId: { exact: o.inputDeviceId } } : {}), echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     const track = next.getAudioTracks()[0];
     if (!track) return;
+    if (this.ended) return next.getTracks().forEach((t) => t.stop());
     track.enabled = !this.muted;
     const sender = this.pc.getSenders().find((s) => s.track?.kind === "audio");
     await sender?.replaceTrack(track);
     for (const t of this.mic.getTracks()) t.stop();
     this.mic = next;
+    this.watchTrack();
     void this.o.onMic?.(next);
-    const src = this.ctx.createMediaStreamSource(next);
+    this.micSource?.disconnect();
+    const src = (this.micSource = this.ctx.createMediaStreamSource(next));
     src.connect(this.inAn);
     src.connect(this.levelAn);
   }

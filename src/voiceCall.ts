@@ -5,7 +5,7 @@
 import { useStore } from "./store";
 import { onVlog, vlog as debugVlog } from "./debugLog";
 import { VoiceLogShipper } from "./voiceShip";
-import { MicPin, canPickOutput, listAudioDevices } from "./voiceMic";
+import { MicPin, canPickOutput, deviceLists, listAudioDevices } from "./voiceMic";
 import { BrainConversation, type BrainPost } from "./voiceBrainClient";
 import { MAIN_ID } from "./threads";
 import { setting } from "./settings";
@@ -54,10 +54,25 @@ function isMicProblem(e: unknown): boolean {
   return n === "NotAllowedError" || n === "NotFoundError" || n === "NotReadableError" || /microphone|getUserMedia|permission/i.test(String((e as Error)?.message ?? e));
 }
 
+/** The microphone gives nothing though it is open: said as a refused one is. */
+const MIC_DEAD = "Microphone access denied or unavailable. Check Windows Settings → Privacy → Microphone, and the system's default input device.";
+
+/** A device came or went during a call: logged, and a dead microphone is tried again. */
+let devicesTold: ReturnType<typeof setTimeout> | undefined;
+function onDevices(): void {
+  clearTimeout(devicesTold);
+  devicesTold = setTimeout(() => {
+    if (!active) return;
+    live()?.devicesChanged();
+    void micPin.devices().then((devs) => devs && vlog("voice devices changed", deviceLists(devs)));
+  }, 500);
+}
+const watchDevices = (on: boolean): void => void globalThis.navigator?.mediaDevices?.[on ? "addEventListener" : "removeEventListener"]?.("devicechange", onDevices);
+
 function reportVoiceError(message: string): void {
   console.error("[voice] voice start failed:", message);
   // The waves turn red (VoiceCockpit) until the next start attempt or a successful connect.
-  useStore.setState({ voiceError: message, voiceMode: false, voiceMicMuted: false, voiceChatId: null });
+  useStore.setState({ voiceError: message, voiceMode: false, voiceMicMuted: false, voiceMicDead: null, voiceChatId: null });
   useStore.getState().setVoiceConnecting(false);
 }
 
@@ -236,6 +251,7 @@ export async function startVoiceCall(convId?: string): Promise<void> {
         useStore.getState().setVoiceSpeaking(mode === "speaking");
         useStore.getState().setVoiceThinking(mode === "thinking");
       },
+      onMicDead: (dead) => !cancelled() && useStore.setState({ voiceMicDead: dead ? MIC_DEAD : null }),
       onDisconnect: (d) => {
         vlog("voice closed", { transport: "brain", reason: d.reason, message: d.message, afterMs: Date.now() - startedAt });
         if (active !== conv || myCall !== liveCall) return;
@@ -248,6 +264,7 @@ export async function startVoiceCall(convId?: string): Promise<void> {
       return;
     }
     active = conv;
+    watchDevices(true);
     if (deaf && !conv.deaf) void endCallWords();
     // A mute asked for while it connected (Mute, Ctrl+Shift+M, app/voice mute, the text box): applied now.
     if (useStore.getState().voiceMicMuted) setVoiceMicMuted(true);
@@ -270,6 +287,7 @@ export async function startVoiceCall(convId?: string): Promise<void> {
 export async function endVoiceCall(by = "app"): Promise<void> {
   if (active) vlog("voice end", { by });
   const conv = active;
+  watchDevices(false);
   void endCallWords();
   active = null;
   liveCall++;
@@ -280,7 +298,7 @@ export async function endVoiceCall(by = "app"): Promise<void> {
       /* */
     }
   }
-  useStore.setState({ voiceMode: false, voiceMicMuted: false, voiceChatId: null });
+  useStore.setState({ voiceMode: false, voiceMicMuted: false, voiceMicDead: null, voiceChatId: null });
   useStore.getState().setVoiceListening(false);
   useStore.getState().setVoiceSpeaking(false);
   useStore.getState().setVoiceThinking(false);
