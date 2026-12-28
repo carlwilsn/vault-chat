@@ -139,7 +139,7 @@
 
 /* ---- Your message is pressed into the page, not stamped on it ---- */
 [data-look="soft"] .prose-user { background: hsl(var(--s-well)); color: hsl(var(--foreground)); border-radius: 8px; }
-[data-look="soft"][data-theme="graphite"] .prose-user { background: hsl(0 0% 9.5%); } /* darker than the sheet (Carl, 12-27) */
+[data-look="soft"][data-theme="graphite"] .prose-user { background: hsl(0 0% 12.1%); } /* just darker than the sheet (Carl, 12-27) */
 [data-look="soft"] .prose-user blockquote { border-color: hsl(var(--foreground) / 0.2); }
 [data-look="soft"] .prose-user :is(code, pre) { background: hsl(var(--foreground) / 0.07); }
 
