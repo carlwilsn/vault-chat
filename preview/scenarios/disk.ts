@@ -18,7 +18,7 @@ async function disk(cmd: string, args: Record<string, unknown>): Promise<unknown
   return j.ok;
 }
 /** The box's routes the bridge really serves; every other one is the preview's fake box. */
-const REAL = /^(?:\/vaults\/[^/]+)?(\/api\/(?:v2\/live\/(?:manifest|token)|v2\/apps\/|v1\/(?:side|vault\/file)).*)$/;
+const REAL = /^(?:\/vaults\/[^/]+)?(\/api\/(?:v2\/live\/(?:manifest|token)|v2\/apps\/|v1\/(?:side|show\/|vault\/file)).*)$/;
 const boxCall = (cmd: "box_get_json" | "box_post_json", method: string) => async (a: Record<string, any>) => {
   const u = new URL(String(a.url));
   const m = REAL.exec(u.pathname + u.search);
@@ -29,17 +29,31 @@ const boxCall = (cmd: "box_get_json" | "box_post_json", method: string) => async
 let capsP: Promise<string[]> | null = null;
 const caps = () => (capsP ??= fetch(`${VIA}/caps`).then((r) => (r.ok ? r.json() : ["/api/v1/vault/file"])));
 
+/** What the box asks of the laptop (Show, the screen's layout), on its feed as the real one sends it. */
+const signal = (ev: Record<string, unknown>) => (fakeBoxLog() as any).emit(null, { type: "signal", signal: ev });
+
 async function follow(): Promise<void> {
   let n = ((await (await fetch(`${VIA}/watch`)).json()) as { n: number }).n;
   for (;;) {
     try {
-      const j = (await (await fetch(`${VIA}/watch?after=${n}`)).json()) as { n: number; paths: string[] };
+      const j = (await (await fetch(`${VIA}/watch?after=${n}`)).json()) as { n: number; paths: string[]; signals?: Record<string, any>[] };
       n = j.n;
+      for (const ev of j.signals ?? []) {
+        if (ev.type === "preview_chat") handOff(String(ev.text), ev.project);
+        else signal(ev);
+      }
       if (j.paths.length) (window as any).__preview.boxPlay({ events: j.paths.map((path) => ({ vault: BOX.vault, type: "file_changed", path, paths: [path] })) });
     } catch {
       await new Promise((r) => setTimeout(r, 1000));
     }
   }
+}
+
+/** Ctrl+K handed something to a new chat: it is in the list with his words, and nothing opens it. */
+function handOff(text: string, project?: string): void {
+  const id = `chat-${Date.now().toString(36)}`;
+  fakeBoxLog().import(id, { title: text.split("\n")[0]!.slice(0, 60), source: "phone", kind: "separate", ...(project ? { project } : {}) } as never, [{ role: "user", content: text }] as never);
+  void answer(id, text);
 }
 
 /** His message in the chat, answered by the bridge's real Claude (/chat: one JSON line per piece), written as the box writes a turn. */
@@ -109,6 +123,7 @@ export const diskScenarios: Scenario[] = [
           const q = new URLSearchParams(location.search);
           const { useStore } = await import(/* @vite-ignore */ "/src/store.ts" as string);
           (window as any).__store = useStore;
+          (window as any).__signal = signal;
           (window as any).__cm = () => { const e = document.querySelector<HTMLElement>(".cm-editor"); return e && EditorView.findFromDOM(e); };
           if ((q.get("chat") !== "0") === useStore.getState().rightCollapsed) useStore.getState().toggleRight();
           if (q.get("tree") === "0" && !useStore.getState().leftCollapsed) useStore.getState().toggleLeft?.();

@@ -270,7 +270,7 @@ describe("a side thread on Claude Code", () => {
       expect(sent).toMatchObject({ acted: "chat", text: "Handed to a new chat in vault-chat." });
       expect(api.requests.length - n).toBe(1);
       expect(got[0][2]).toEqual({ about: "He was in Todo.md.", images: [] });
-      expect(await inline('Show {"path":"Calc.md"}')).toMatchObject({ acted: "full", text: "The viewer is full." });
+      expect(await inline('Show {"path":"Calc.md"}')).toMatchObject({ acted: "full", text: "The viewer is full. Which one goes?" });
       expect((await inline('PluginAct {"plugin":"box:workspace","action":"closeLeftPanel"}')).acted).toBe("app");
       expect((await inline('PluginAct {"plugin":"box:chats","action":"list"}')).acted).toBeUndefined();
     } finally {

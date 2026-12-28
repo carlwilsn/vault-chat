@@ -130,7 +130,10 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   const [tell, setTell] = useState("");
   const [error, setError] = useState<string | null>(null);
   // He asked to change a note that is not open; what he asked goes on once it is.
-  const [closed, setClosed] = useState<{ file: string; ask: string } | null>(null);
+  const [closed, putClosed] = useState<{ file: string; ask: string } | null>(null);
+  // Read when an answer comes: that may be before the next render.
+  const closedRef = useRef(closed);
+  const setClosed = (c: typeof closed) => ((closedRef.current = c), putClosed(c));
   // No free spot for a file: he picks which tile makes way.
   const [full, setFull] = useState<NoRoom | null>(null);
   const [priorTurns, setPriorTurns] = useState<InlineTurn[]>([]);
@@ -604,6 +607,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   useEffect(() => () => clearTimeout(goneRef.current), []);
   /** What it did beside answering: the file he named is not open, or something in the app is done and the box goes. */
   const after = (out: SideResult, ask: string) => {
+    const closed = closedRef.current;
     if (out.closed) return setClosed({ file: `${vaultPath}/${out.closed}`, ask: closed?.ask ?? ask });
     if (out.acted === "full") return;
     setFull(null);
@@ -630,7 +634,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     try {
       const what = { file: closed.file, text: await invoke<string>("read_text_file", { path: closed.file }) };
       if (openFree(what)) return goOn(closed);
-      setResult("The viewer is full.");
+      setResult("The viewer is full. Which one goes?");
       setFull(what);
     } catch {
       setError(`${noteName(closed.file)} could not be opened.`);

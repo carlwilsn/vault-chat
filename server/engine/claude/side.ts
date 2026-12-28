@@ -592,7 +592,7 @@ export class ClaudeSideRuns implements SideRunner {
     if (!answer.ok) {
       if (name === "Show" && answer.text.includes(VIEWER_FULL)) {
         run.acted = "full";
-        run.text = "The viewer is full.";
+        run.text = "The viewer is full. Which one goes?";
         this.bump(run);
       }
       return;

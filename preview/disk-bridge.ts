@@ -21,7 +21,13 @@ import { AppHost } from "../server/apps/host";
 import { appsRoute } from "../server/apps/routes";
 import { within } from "../server/apps/within";
 import { ClaudeSideRuns } from "../server/engine/claude/side";
-import { broughtText, sideDoc } from "../server/engine/engine";
+import { broughtText, sideDoc, voiceSideToolSpecs } from "../server/engine/engine";
+import type { SideFrom, ToolAnswer } from "../server/engine/backend";
+import { pdfPagesAnswer, pdfRead, webFetch } from "../server/engine/extraTools";
+import { lookupAll } from "../server/engine/lookup";
+import type { ChatsCtl } from "../server/model/chats";
+import { pluginOfferTool } from "../server/pluginOffersTool";
+import { ackShow, feedOpened, show } from "../server/show";
 import { proposeEditSpec } from "../server/engine/proposeEdit";
 import { ENGINE_ROLE_PROMPT, inlineSystemPrompt } from "../server/engine/prompt";
 import { McpRuntime } from "../server/mcp/runtime";
@@ -33,6 +39,7 @@ const arg = (k: string, d?: string) => {
 const VAULT = resolve(arg("vault") ?? ".");
 const PORT = Number(arg("port", "18990"));
 const CLI = arg("cli");
+const STATE = resolve(arg("state", join(VAULT, "..", "disk-bridge-state"))!);
 /** When he last wrote or asked something: the Mockup takes a new version only when he has stopped. */
 let busy = 0;
 if ([8848, 8857, 1497, 1498, 1499].includes(PORT)) throw new Error("that port is in use by the live box");
@@ -125,14 +132,44 @@ const signedIn = !!CLI && !!process.env.CLAUDE_CONFIG_DIR;
 const OFF = "Answers aren't switched on in this mockup.";
 const env = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => k === "CLAUDE_CONFIG_DIR" || !/^CLAUDE|^ANTHROPIC|KEY|TOKEN|SECRET/.test(k)));
 /** Ctrl+K: the box's own side threads, as engine.sideStart opens one with no conversation behind it. */
-const sides = new ClaudeSideRuns({ cli: () => CLI!, env, mcp: new McpRuntime(), handlers: () => ({ sideTool: async () => ({ ok: false, text: "not in this mockup" }) }) as never, sessionOf: () => null, log: console.error });
+const said1 = (text: string, ok = true): ToolAnswer => ({ ok, text });
+/** What reaches the page as the box's own feed would (Show, the screen's layout, a new chat). */
+const signals: { n: number; ev: Record<string, unknown> }[] = [];
+const emit = (ev: Record<string, unknown>) => {
+  signals.push({ n: ++n, ev });
+  for (const w of [...waiters]) w();
+};
+feedOpened(VAULT, "laptop"); // (the page is his laptop here)
+const place = (p?: string) => (p && p.toLowerCase() !== "main" ? p : undefined);
+/** Ctrl+K's tools, the box's own code for each; a chat it starts is made in the page. */
+const sideTool = async (_c: string | null, name: string, a: any, signal?: AbortSignal, from?: SideFrom): Promise<ToolAnswer> => {
+  try {
+    if (name === "Show") return await show({ vault: VAULT, device: "laptop", beside: !!from, emit }, a);
+    if (name === "Lookup") return said1(await lookupAll(VAULT, a));
+    if (name === "PdfRead") return said1(await pdfRead(VAULT, a));
+    if (name === "PdfPages") return { ok: true, ...(await pdfPagesAnswer(VAULT, a)) };
+    if (name === "WebFetch") return said1(await webFetch(a, signal));
+    if (name === "PluginRead" || name === "PluginAct") {
+      const start = async (text: string, p?: string) => (emit({ type: "preview_chat", text: from?.about ? `${text}\n\n${from.about}` : text, project: place(p) }), said1(`Started a new chat${place(p) ? ` in ${p}` : ""}.`));
+      const chats = new Proxy({ self: "main", start } as Record<string, unknown>, { get: (t, k) => t[k as string] ?? (async () => said1("not in this mockup", false)) }) as unknown as ChatsCtl;
+      return await pluginOfferTool({ vault: VAULT, stateDir: STATE, emit, chats, conv: "main" }, name, a);
+    }
+    return said1("not in this mockup", false);
+  } catch (e) {
+    return said1(String((e as Error)?.message ?? e), false);
+  }
+};
+/** --past <file>: the words of a long chat behind every box, as a chat too long to fork is told (server/engine/sidePast.ts). */
+const PAST = arg("past") ? readFileSync(arg("past")!, "utf8") : undefined;
+const sides = new ClaudeSideRuns({ cli: () => CLI!, env, mcp: new McpRuntime(), handlers: () => ({ sideTool }) as never, sessionOf: () => null, log: console.error });
 async function sideStart(b: Record<string, any>) {
   const images = (Array.isArray(b.images) ? b.images : []).filter((u: unknown) => typeof u === "string" && u.startsWith("data:image/"));
   const doc = b.editable ? sideDoc(b.doc, VAULT) : undefined;
-  const hostTools = b.kind === "inline" && b.editable ? [proposeEditSpec] : [];
+  const hostTools = b.kind === "inline" ? [...voiceSideToolSpecs(true), ...(b.editable ? [proposeEditSpec] : [])] : [];
+  const open = (Array.isArray(b.open) ? b.open : []).flatMap((d: object) => sideDoc({ ...d, whole: true }, VAULT) ?? []);
   // He opened the box or began a follow-up: get ready, ask nothing (engine.sideStart does the same).
   const start = async (o: never) => (b.warm === true ? (sides.warm(o), { id: "", v: 0 }) : sides.start(o));
-  const s = await start({ kind: b.kind ?? "ask", ...(b.side ? { side: String(b.side) } : {}), ...(b.kind === "once" ? { system: String(b.system ?? ""), ephemeral: true } : b.kind === "inline" ? { system: inlineSystemPrompt(VAULT) } : { instr: ENGINE_ROLE_PROMPT }), cwd: VAULT, model: "claude-opus-5-6", effort: "medium", tools: [], hostTools, sessionDir: "", text: String(b.text ?? ""), images, ...(doc ? { doc } : {}) } as never);
+  const s = await start({ kind: b.kind ?? "ask", ...(b.side ? { side: String(b.side) } : {}), ...(b.kind === "once" ? { system: String(b.system ?? ""), ephemeral: true } : b.kind === "inline" ? { system: inlineSystemPrompt(VAULT) } : { instr: ENGINE_ROLE_PROMPT }), cwd: VAULT, model: "claude-opus-5-6", effort: "medium", tools: [], hostTools, sessionDir: "", text: String(b.text ?? ""), images, ...(doc ? { doc } : {}), ...(b.kind === "inline" ? { root: VAULT, open, about: String(b.about ?? ""), ...(PAST ? { past: PAST } : {}) } : {}) } as never);
   return { ok: true, id: s.id, v: s.v };
 }
 
@@ -195,7 +232,7 @@ const wrote = (paths: string[]) => {
   for (const rel of paths) (own.set(rel, Date.now()), changed.push({ n: ++n, rel }));
   for (const w of [...waiters]) w();
 };
-const apps = new AppHost({ vault: VAULT, stateDir: join(resolve(arg("state", join(VAULT, "..", "disk-bridge-state"))!), "apps"), wrote, log: console.error });
+const apps = new AppHost({ vault: VAULT, stateDir: join(STATE, "apps"), wrote, log: console.error });
 apps.start();
 const VAULTS = JSON.parse(arg("vaults", "{}")!) as Record<string, string>;
 for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => (apps.close(), process.exit(0)));
@@ -220,7 +257,7 @@ createServer(async (req, res) => {
       const after = Number(url.searchParams.get("after") ?? -1);
       if (after < 0) return json(res, 200, { n, paths: [] });
       if (n <= after) await new Promise<void>((r) => { const w = () => (waiters.delete(w), r()); waiters.add(w); setTimeout(w, 20_000); });
-      return json(res, 200, { n, paths: [...new Set(changed.filter((c) => c.n > after).map((c) => c.rel))] });
+      return json(res, 200, { n, paths: [...new Set(changed.filter((c) => c.n > after).map((c) => c.rel))], signals: signals.filter((x) => x.n > after).map((x) => x.ev) });
     }
     if (url.pathname === "/api/v1/vault/file" && req.method === "GET") {
       const p = resolve(VAULT, url.searchParams.get("path") ?? "");
@@ -228,11 +265,13 @@ createServer(async (req, res) => {
       const b = readFileSync(p);
       return json(res, 200, { path: relative(VAULT, p), size: b.length, mtimeMs: statSync(p).mtimeMs, base64: b.toString("base64") });
     }
-    if (url.pathname === "/caps") return json(res, 200, ["/api/v1/vault/file", "/api/v2/live/", "/api/v2/apps/", "/api/v1/side"]);
+    if (url.pathname === "/caps") return json(res, 200, ["/api/v1/vault/file", "/api/v2/live/", "/api/v2/apps/", "/api/v1/side", "/api/v1/show/"]);
     if (url.pathname === "/mockup") return json(res, 200, { answers: signedIn ? "on" : "off", quietFor: Math.round((Date.now() - busy) / 1000) });
     if (req.method === "POST" && /^\/(chat|api\/v1\/side)$/.test(url.pathname)) busy = Date.now();
     if (url.pathname === "/chat" && req.method === "POST") return void (await chat(await body(req), res));
     if (url.pathname === "/api/v1/side" && req.method === "POST") return signedIn ? json(res, 200, await sideStart(await body(req))) : json(res, 503, { error: OFF });
+    const ack = /^\/api\/v1\/show\/([^/]+)\/ack$/.exec(url.pathname);
+    if (ack) return json(res, 200, { ok: ackShow(decodeURIComponent(ack[1]!), await body(req)) });
     const m = /^\/api\/v1\/side\/([^/]+)(\/stop)?$/.exec(url.pathname);
     if (m?.[2]) return json(res, 200, { ok: await sides.stop(decodeURIComponent(m[1]!)) });
     if (m) { const s = await sides.poll(decodeURIComponent(m[1]!), Number(url.searchParams.get("after") ?? -1), 20_000); return s ? json(res, 200, s) : json(res, 404, { error: "that question is gone" }); }
