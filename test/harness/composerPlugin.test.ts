@@ -326,3 +326,39 @@ test("a plugin that throws on mount: the built-in composer stands in (no error c
   root.unmount();
   await tick();
 });
+
+test("a message growing past a line leaves the thread above at its end: it goes on following", async () => {
+  const { follows } = await import("../../src/plugins/chat/follow.ts");
+  _resetDraft();
+  seed();
+  const host = el();
+  const m = mountPlugin(host, { name: "Composer", module: withOffers(composer, composer) }, { path: COMPOSER_PLUGIN_ID, theme: () => THEME, host: appHostBackend });
+  try {
+    await m.ready;
+    await waitFor("the text box", () => !!textarea(host));
+    const box = textarea(host) as any;
+    const frame = (host as any).querySelector('[data-el="composer"]');
+    // The column as a browser lays it out: the thread has what the composer leaves of it, and its end is as far as it goes.
+    const px = (v: string) => (/^[\d.]+px$/.test(v ?? "") ? parseFloat(v) : null);
+    const lines = () => 20 * Math.max(1, Math.ceil(box.value.length / 40));
+    const tall = () => px(frame.style.height) ?? 40 + (px(box.style.height) ?? 20);
+    const end = () => 5000 - (800 - tall());
+    let top = end();
+    const layout = () => void (top = Math.min(top, end()));
+    frame.getBoundingClientRect = () => (layout(), { height: tall(), width: 400, top: 0, left: 0, right: 400, bottom: tall(), x: 0, y: 0 });
+    Object.defineProperty(box, "scrollHeight", { configurable: true, get: () => (layout(), Math.max(lines(), px(box.style.height) ?? 20)) });
+    let was = { top, max: end() };
+    for (let n = 1; n <= 6; n++) {
+      useDraft.setState({ input: "x".repeat(38 * n) });
+      await waitFor("the box fits its text", () => px(box.style.height) === lines());
+      layout();
+      const now = { top, max: end() };
+      assert.equal(follows(true, was, now), true, `at ${n} lines: ${JSON.stringify({ was, now })}`);
+      was = { top: (top = end()), max: end() };
+    }
+    assert.equal(px(frame.style.height), null, "its own height is not kept");
+  } finally {
+    m.unmount();
+    _resetDraft();
+  }
+});

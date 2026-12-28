@@ -180,12 +180,18 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
     // height of the element), which made the box render unnaturally
     // tall on mount and reset on first keystroke. Only grow when there
     // is actual content to fit.
+    // The composer keeps its height while the text is measured: one line tall for that moment, it would give the thread
+    // above more room, move its end up, and the thread would take that for him scrolling up and stop following.
+    const frame = boxRef.current;
+    if (frame && input.length) frame.style.height = `${frame.getBoundingClientRect().height}px`;
     el.style.height = "auto";
     // Never a scrollbar until the text itself passes the cap (an empty or one-line composer has none).
     el.style.overflowY = "hidden";
     if (input.length === 0) return;
-    el.style.height = `${Math.min(el.scrollHeight, COMPOSER_MAX_PX)}px`;
-    if (el.scrollHeight > COMPOSER_MAX_PX) el.style.overflowY = "auto";
+    const tall = el.scrollHeight;
+    el.style.height = `${Math.min(tall, COMPOSER_MAX_PX)}px`;
+    if (tall > COMPOSER_MAX_PX) el.style.overflowY = "auto";
+    if (frame) frame.style.height = "";
   }, [input]);
 
   // One line at any width, cut with an ellipsis (src/fitPlaceholder.ts).
