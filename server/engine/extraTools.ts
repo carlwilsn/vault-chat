@@ -106,7 +106,7 @@ export async function pdfPages(vault: string, a: { path?: string; pages?: string
       renameSync(temporary, slice);
     }
     attach?.(readFileSync(slice).toString("base64"), slice.slice(dir.length + 1));
-    return `${raw}: ${total} page(s). Page ${rangesOf(pages)} attached below as a PDF (its text and page images).\n[PDF pages attached: ${slice}]`;
+    return `${raw}: ${total} page(s). Page ${rangesOf(pages)} attached below as a PDF (its text and page images). Where that only says it was saved to a file, you see the pages with Read {file_path: "${slice}"} (no pages in the call).\n[PDF pages attached: ${slice}]`;
   } finally {
     void doc.destroy();
   }

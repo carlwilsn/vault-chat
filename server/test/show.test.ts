@@ -135,7 +135,7 @@ describe("Show on the laptop: a signal, and success only on the ack", () => {
     const leave = feedOpened(vault, "laptop");
     const from = emitted.length;
     const pdf = await show(deps(), { path: "papers/lec7.pdf", where: "laptop", line: 4 });
-    expect(pdf.text).toBe("Error: lec7.pdf is a PDF, which takes page, text — not line.");
+    expect(pdf.text).toBe("Error: lec7.pdf is a PDF, which takes page, text, area — not line.");
     const code = await show(deps(), { path: "papers/vi.py", where: "laptop", endLine: 9 });
     expect(code.text).toMatch(/endLine needs line/);
     const img = await show(deps(), { path: "papers/plot.png", where: "laptop", page: 2 });

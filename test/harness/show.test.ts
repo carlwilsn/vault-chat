@@ -270,7 +270,7 @@ test("a place that does not fit the type is refused before anything is sent", as
   const n = sent.length;
   const r = await Show({ path: "papers/lec7.pdf", heading: "Bellman" });
   assert.equal(r.ok, false);
-  assert.match(r.text, /a PDF, which takes page, text — not heading/);
+  assert.match(r.text, /a PDF, which takes page, text, area — not heading/);
   assert.equal(sent.length, n, "no signal");
 });
 
