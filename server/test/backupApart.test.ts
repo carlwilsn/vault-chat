@@ -1,7 +1,7 @@
 // The daily backup beside a working server (server/dailyBackup.ts): made in its own process while the logs grow, whole at
 // one moment of each file, never a cut-short one taken for a day, and put back it opens as the log it was.
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
@@ -11,10 +11,16 @@ import { _resetConvLogs, convLog } from "../convlog/log";
 const home = mkdtempSync(join(tmpdir(), "vc-backup-apart-"));
 const D = Date.parse("2026-11-21T12:00:00Z");
 let cmd: string[];
+/** The same, ending itself (kill) or hanging (hang) at its n-th step on the disk. */
+const at = (how: "kill" | "hang", n: number) => [cmd[0]!, "--import", join(home, "at.mjs"), cmd[1]!].map((x) => (x.endsWith("at.mjs") ? `${x}?${how}=${n}` : x));
 beforeAll(async () => {
   const out = join(home, "b.mjs");
   await build({ stdin: { contents: `import { dailyBackupMain } from "./server/dailyBackup.ts"; process.exitCode = dailyBackupMain(process.argv[2]);`, resolveDir: resolve(__dirname, "../.."), loader: "ts" }, outfile: out, bundle: true, platform: "node", format: "esm", logLevel: "error" });
   cmd = [process.execPath, out];
+  writeFileSync(join(home, "at.mjs"), `import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module";
+    const [how, n] = new URL(import.meta.url).search.slice(1).split("="); let i = 0;
+    for (const f of ["fdatasyncSync", "fsyncSync", "linkSync", "renameSync"]) { const was = fs[f]; fs[f] = (...a) => { if (++i === +n) how === "kill" ? process.kill(process.pid, "SIGKILL") : Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); return was(...a); }; }
+    syncBuiltinESMExports();`);
 });
 afterAll(() => (_resetConvLogs(), rmSync(home, { recursive: true, force: true })));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -58,22 +64,54 @@ it("while everything changes under it: logs whole to a line, other files one ver
   expect(silent, "the longest this process was held").toBeLessThan(1000);
 }, 60_000);
 
-it("killed part way: no day, the last good one untouched, and the next try makes it", async () => {
-  const src = join(home, "big");
-  const days = join(home, "days2");
-  mkdirSync(src);
+it("killed at any step: no day or a whole one, the last good one untouched, and the next try makes it", async () => {
+  const src = join(home, "small");
+  mkdirSync(join(src, "sub"), { recursive: true });
   writeFileSync(join(src, "a.json"), "1");
-  expect((await backupApart(days, [{ label: "v", dir: src }], D, cmd).done).copied).toBe(1);
-  for (let i = 0; i < 40; i++) writeFileSync(join(src, `${i}.jsonl`), `${"z".repeat(4 << 20)}\n`);
-  const run = backupApart(days, [{ label: "v", dir: src }], D + 86_400_000, cmd);
-  const part = join(days, ".2026-11-22.partial", "v");
-  while (!existsSync(part) || readdirSync(part).length < 4) await sleep(5);
+  const root = join(home, "days2");
+  expect((await backupApart(root, [{ label: "v", dir: src }], D, cmd).done).copied).toBe(1);
+  for (const f of ["b.jsonl", "c.jsonl", "_seq", "sub/d.jsonl"]) writeFileSync(join(src, f), `${"z".repeat(5000)}\n`);
+  const tomorrow = join(root, "2026-11-22");
+  const all = () => ["a.json", "b.jsonl", "c.jsonl", "_seq", "sub/d.jsonl"].every((f) => readFileSync(join(tomorrow, "v", f), "utf8") === readFileSync(join(src, f), "utf8"));
+  let cut = 0;
+  for (let n = 1; ; n++) {
+    const r = await backupApart(root, [{ label: "v", dir: src }], D + 86_400_000, at("kill", n)).done;
+    expect(readFileSync(join(root, "2026-11-21", "v", "a.json"), "utf8")).toBe("1");
+    if (existsSync(tomorrow)) expect(all(), `step ${n}`).toBe(true);
+    if (!r.error) break;
+    expect(r.error).toMatch(/cut short \(SIGKILL\)/);
+    cut++;
+    expect((await backupApart(root, [{ label: "v", dir: src }], D + 86_400_000, cmd).done).error).toBeUndefined();
+    expect(all(), `after step ${n}`).toBe(true);
+    expect(readdirSync(root).sort()).toEqual(["2026-11-21", "2026-11-22"]);
+    rmSync(tomorrow, { recursive: true });
+  }
+  expect(cut).toBeGreaterThanOrEqual(9);
+}, 60_000);
+
+it("stopped by the server while it copies: cut short, and no day", async () => {
+  const src = join(home, "small");
+  const root = join(home, "days4");
+  const run = backupApart(root, [{ label: "v", dir: src }], D, at("hang", 3));
+  while (!existsSync(join(root, ".2026-11-21.partial", "v", "b.jsonl"))) await sleep(5);
   run.stop();
-  expect((await run.done).error).toMatch(/cut short/);
-  expect(existsSync(join(days, "2026-11-22"))).toBe(false);
-  expect(readFileSync(join(days, "2026-11-21", "v", "a.json"), "utf8")).toBe("1");
-  expect(await backupApart(days, [{ label: "v", dir: src }], D + 86_400_000, cmd).done).toMatchObject({ copied: 40, linked: 1 });
-  expect(readdirSync(days).sort()).toEqual(["2026-11-21", "2026-11-22"]);
+  expect((await run.done).error).toMatch(/cut short \(SIGKILL\)/);
+  expect(readdirSync(root)).toEqual([".2026-11-21.partial"]);
+}, 60_000);
+
+it("what did not change is not copied again, whatever its time's fraction of a millisecond", async () => {
+  const src = join(home, "same");
+  mkdirSync(src);
+  for (let i = 0; i < 40; i++) {
+    writeFileSync(join(src, `${i}.json`), "1");
+    const t = 1_790_000_000 + i * 397.0137 + i / 40 / 1000;
+    utimesSync(join(src, `${i}.json`), t, t);
+  }
+  const go = (d: number) => backupApart(join(home, "days5"), [{ label: "v", dir: src }], D + d * 86_400_000, cmd).done;
+  expect(await go(0)).toMatchObject({ copied: 40, linked: 0 });
+  expect(await go(1)).toMatchObject({ copied: 0, linked: 40 });
+  writeFileSync(join(src, "7.json"), "2");
+  expect(await go(2)).toMatchObject({ copied: 1, linked: 39 });
 }, 60_000);
 
 it("put back, a vault's log opens as it was, checkpoint and all; never into a folder with something in it", async () => {

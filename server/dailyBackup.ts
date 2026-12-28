@@ -83,7 +83,7 @@ function copyWhole(s: string, d: string, rest: number): number {
       }
       const now = fstatSync(from);
       // One written in place may be caught empty or half there: touched this moment, it is read again.
-      const settling = !log && tries < 4 && Date.now() - st.mtimeMs < 100;
+      const settling = !log && tries < 4 && Math.abs(Date.now() - st.mtimeMs) < 100;
       const same = !settling && now.size === st.size && now.mtimeMs === st.mtimeMs && at === st.size;
       // A log's line still being written is the next day's.
       if (log && at === st.size && whole < at) {
@@ -97,7 +97,7 @@ function copyWhole(s: string, d: string, rest: number): number {
         at = whole;
       }
       if (same || (log && now.size >= st.size)) {
-        utimesSync(d, st.atime, st.mtime);
+        utimesSync(d, st.atimeMs / 1000, st.mtimeMs / 1000);
         return at;
       }
     } finally {
@@ -137,7 +137,8 @@ function copyTree(src: string, dst: string, prev: string | null, r: BackupReport
     r.files++;
     try {
       const ps = p && existsSync(p) ? statSync(p) : null;
-      if (ps && ps.size === st.size && Math.trunc(ps.mtimeMs) === Math.trunc(st.mtimeMs)) {
+      // (A copy's time is its file's to within a rounding: compared by whole milliseconds, half of all files looked changed.)
+      if (ps && ps.size === st.size && Math.abs(ps.mtimeMs - st.mtimeMs) < 1) {
         linkSync(p!, d);
         r.linked++;
       } else {
