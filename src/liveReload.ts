@@ -106,6 +106,9 @@ export function registerDirty(path: string, isDirty: () => boolean, hooks?: Edit
   };
 }
 
+/** Typing in `path` that is not on disk yet. */
+export const isUnsaved = (path: string): boolean => [...(dirtyChecks.get(norm(path)) ?? [])].some((r) => r.isDirty());
+
 /**
  * `text` is now what `path` holds underneath its open panes (the disk, or the box's copy ahead of it): show it.
  * An echo of the editor's own content changes nothing; a clean buffer takes it silently; unsaved typing merges with

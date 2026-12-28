@@ -33,9 +33,11 @@ import { awaitScroll } from "./scrollTarget";
 import { encodeTarget, hasTarget, type ViewTarget } from "./viewTarget";
 import { layoutLine, placeInPane, PANE_SIDES, type PaneSide } from "./paneLayout";
 import { openWebInPane } from "./webPane";
+import { openFree } from "./tiles";
+import { noRoom, VIEWER_FULL, type NoRoom } from "./plugins/ask/room";
 
 /** `sha`: the sha256 (hex) of the box's copy of `path`. */
-export type ShowSignal = { type: "show"; id: string; to?: string; path?: string; vault?: string; url?: string; target?: ViewTarget; pane?: string; sha?: string };
+export type ShowSignal = { type: "show"; id: string; to?: string; path?: string; vault?: string; url?: string; target?: ViewTarget; pane?: string; sha?: string; /** Beside what he has, which stays (Ctrl+K). */ beside?: boolean };
 /** `pane`: the pane it was put in (only when one was asked for — an older app has none). `layout`: the split afterwards. */
 export type ShowAck = { ok: boolean; landed?: string; error?: string; pane?: PaneSide; layout?: string; vault?: string };
 
@@ -52,6 +54,9 @@ export type ShowDeps = {
 
 const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 const nameOf = (p: string) => p.split(/[\\/]/).pop() ?? p;
+
+/** No free spot: the Ctrl+K box asks him which tile makes way. */
+const viewerFull = (what: NoRoom): ShowAck => ({ ok: false, error: noRoom(what) ? VIEWER_FULL : "the viewer is full; nothing was opened" });
 
 /** The laptop path for a vault-relative one. */
 function localPath(vault: string, rel: string): string {
@@ -121,7 +126,9 @@ export async function showOnLaptop(sig: ShowSignal, deps: ShowDeps = {}): Promis
       if (!/^https?:\/\//i.test(sig.url)) return { ok: false, error: "a url opens only when it is http(s)" };
       const pane = PANE_SIDES.includes(sig.pane as PaneSide) ? (sig.pane as PaneSide) : undefined;
       if (sig.pane !== undefined && !pane) return { ok: false, error: `pane is "left" or "right", not "${sig.pane}"` };
-      const { landed } = openWebInPane(sig.url, pane);
+      const beside = sig.beside && !pane;
+      if (beside && !openFree({ file: sig.url, text: "" })) return viewerFull({ file: sig.url, text: "" });
+      const landed = beside ? `opened ${sig.url}` : openWebInPane(sig.url, pane).landed;
       const after = useStore.getState();
       const layout = after.panes.length >= 2 ? layoutLine(after, after.vaultPath) : "";
       return { ok: true, landed: `${landed}${layout ? `. ${layout}` : ""} (its title row has Open in browser)`, ...(pane ? { pane } : {}), ...(layout ? { layout } : {}) };
@@ -165,6 +172,10 @@ export async function showOnLaptop(sig: ShowSignal, deps: ShowDeps = {}): Promis
       const r = placeInPane(pane, path, shown ? "" : await read());
       // A file already on screen keeps its live content: the swap / focus moved it, nothing was read.
       opened = r.opened;
+    } else if (sig.beside) {
+      const what = { file: path, text: shown ? "" : await read() };
+      if (!openFree(what)) return viewerFull({ ...what, ...(hasTarget(sig.target ?? {}) ? { target: encodeTarget(sig.target!) } : {}) });
+      opened = !shown;
     } else if (!shown) {
       useStore.getState().setCurrentFile(path, await read());
       opened = true;

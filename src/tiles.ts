@@ -521,6 +521,15 @@ export function openFree(what: TileWhat): string | null {
   return null;
 }
 
+/** Open something in the place of a tile he picked for it: that one closes (`keepAsk`: not the Ctrl+K box
+ *  it asks from). False: the tile is gone. */
+export function openInstead(what: TileWhat, tile: string, keepAsk = false): boolean {
+  const slot = findSlot(slots(), tile);
+  if (!slot) return false;
+  if (slot.content?.type === "file" && !keepAsk) openAsks.drop(fileIn(slot.content));
+  return !!openAt(what, tile);
+}
+
 /** The tile of an address app (src/apps/model.ts `url`): the one opened from it, wherever its page has gone since, or a
  *  web tile at its address. An app without an address bar is its address: a tile on the same page of the same site is
  *  it (whatever that page shows now), and one typed away to another site is it no more. */

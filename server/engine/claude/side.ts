@@ -16,16 +16,18 @@
 // One-shots (a note's title, spoken maths) are the same machinery with nothing
 // attached: their own system prompt, no tools, and no session kept.
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { query, startup, type HookCallback, type Options, type SDKMessage, type SDKUserMessage, type WarmQuery } from "@anthropic-ai/claude-agent-sdk";
 import type { ProcessServices } from "../../mcp/runtime";
 import type { McpRuntime } from "../../mcp/runtime";
 import { SELECT_FIRST } from "../../../src/plugins/ask/review";
+import { VIEWER_FULL } from "../../../src/plugins/ask/room";
+import { vaultPath } from "../../vaultPath";
 import { drawnPart, editedImage, linkFor, saveImage, svgFault } from "../noteImage";
 import { soFar } from "../partialJson";
-import { PROPOSE_EDIT, resolveProposal, type EditDoc, type Resolved } from "../proposeEdit";
-import type { EditProposal, Handlers, ToolAnswer, SideLog, SideRunner, SideStart, SideState, ToolSpec } from "../backend";
+import { docFor, PROPOSE_EDIT, resolveProposal, type EditDoc, type Resolved } from "../proposeEdit";
+import type { EditProposal, Handlers, SideFrom, ToolAnswer, SideLog, SideRunner, SideStart, SideState, ToolSpec } from "../backend";
 import { TurnRecorder } from "../turnLog";
 import { pdfPagesSpec } from "../extraTools";
 import { FORK_MAX } from "../sidePast";
@@ -69,6 +71,15 @@ type Run = {
   call?: { name: string; json: string; doing: NonNullable<SideState["doing"]> } | null;
   /** The open file as of this request, for ProposeEdit to resolve against. */
   doc: EditDoc | null;
+  /** The other files open in the viewer. */
+  open?: EditDoc[];
+  /** Where he asked from, and the pictures of this box so far: they go with what is handed to a chat. */
+  from?: SideFrom | null;
+  acted?: SideState["acted"];
+  /** The vault his files are in. */
+  root?: string;
+  /** The file he asked to change that is not open: nothing of this request is proposed. */
+  closed?: string;
   /** An edit of this request was refused (cleared when one lands). */
   refused?: boolean;
   /** One was refused in the model's step now running: it gets to fix it, whatever the others beside it did. */
@@ -143,6 +154,11 @@ export class ClaudeSideRuns implements SideRunner {
     run.drawing = undefined;
     run.call = null;
     run.doc = o.doc ?? null;
+    run.open = o.open ?? [];
+    run.from = o.kind === "inline" ? { about: o.about ?? "", images: [...(run.from?.images ?? []), ...(o.images ?? [])].slice(-IMAGES_MAX) } : null;
+    run.acted = undefined;
+    run.root = o.root;
+    run.closed = undefined;
     run.refused = false;
     run.toFix = false;
     run.error = null;
@@ -239,6 +255,8 @@ export class ClaudeSideRuns implements SideRunner {
       error: null,
       proposals: [],
       doc: null,
+      open: [],
+      from: null,
       busy: false,
       endedAt: 0,
       waiters: new Set(),
@@ -398,7 +416,7 @@ export class ClaudeSideRuns implements SideRunner {
     if (m.type === "result") {
       // The result's own text is the whole answer: prefer it over the deltas.
       const text = String((m as { result?: unknown }).result ?? "");
-      if (text.trim()) run.text = text;
+      if (text.trim() && !told(run)) run.text = text;
       if ((m as { is_error?: boolean }).is_error) {
         run.error = text.slice(0, 500) || "the side thread failed";
         loginLost(text);
@@ -425,7 +443,8 @@ export class ClaudeSideRuns implements SideRunner {
         call: async (name, args, context) => {
           // ProposeEdit changes nothing here: the proposal goes to the popover, where Carl accepts or rejects it.
           if (name === PROPOSE_EDIT) return this.propose(run, args);
-          const answer = await h.sideTool!(convId, name, args, context.signal);
+          const answer = await h.sideTool!(convId, name, args, context.signal, run.from ?? undefined);
+          if (run.from) this.did(run, name, args, answer);
           return name === pdfPagesSpec.name ? this.keepPages(run, answer) : answer;
         },
       },
@@ -475,6 +494,10 @@ export class ClaudeSideRuns implements SideRunner {
       const calls = (input as { tool_calls?: { tool_name: string; tool_input: unknown }[] }).tool_calls ?? [];
       const fix = run.toFix;
       run.toFix = false;
+      // Handed to a chat: said here, and the box goes.
+      if (run.closed) return { continue: false, stopReason: "the file he named is not open, and he was told so. Nothing was changed. If he opens it you are asked again" };
+      if (run.acted === "full") return { continue: false, stopReason: "the viewer is full, and he is choosing which tile makes way for it" };
+      if (run.acted === "chat") return { continue: false, stopReason: "his request was handed to a new chat, which answers him itself. His next message is a new request" };
       const over = calls.length > 0 && !fix && calls.every((c) => c.tool_name === `mcp__vault_chat__${PROPOSE_EDIT}` && (c.tool_input as { more?: unknown } | null)?.more !== true);
       // (The reason stands in the thread just before his next words. It must say it is over for the last request only: "so this request was done" had "even shorter" after Accept refused as already done.)
       return over ? { continue: false, stopReason: "that request ended with its edit shown to him. His next message is a new request, not done yet: answer it, with a new edit when it asks for a change" } : {};
@@ -502,44 +525,90 @@ export class ClaudeSideRuns implements SideRunner {
   /** The picture in the edit being written, as far as it is drawn, in its place in the note. */
   private drawSoFar(run: Run): void {
     const w = run.writing!;
-    if (Date.now() - w.at < DRAW_MS || !w.json.includes("<svg") || !run.doc?.path || !run.doc.root) return;
+    if (Date.now() - w.at < DRAW_MS || !w.json.includes("<svg")) return;
     const args = soFar(w.json) as { image?: { name?: unknown; svg?: unknown } } | null;
     const svg = typeof args?.image?.svg === "string" ? drawnPart(args.image.svg) : null;
-    if (!svg) return;
+    const at = docFor(run.doc, run.open ?? [], args);
+    const doc = "doc" in at ? at.doc : null;
+    if (!svg || !doc?.path || !doc.root) return;
     w.at = Date.now();
     if (!w.edit) {
-      const r = resolveProposal(run.doc, args);
+      const r = resolveProposal(doc, args);
       if (!r.ok || r.proposal.newText.split("](image)").length !== 2) return;
-      w.link = linkFor(run.doc.root, run.doc.path, String(args!.image!.name ?? ""));
-      w.edit = { ...r.proposal, newText: r.proposal.newText.replace("](image)", () => `](${w.link})`) };
+      w.link = linkFor(doc.root, doc.path, String(args!.image!.name ?? ""));
+      w.edit = { ...r.proposal, ...inFile(run, doc), newText: r.proposal.newText.replace("](image)", () => `](${w.link})`) };
     }
-    run.drawing = { link: w.link!, svg };
+    run.drawing = { link: w.link!, svg, ...inFile(run, doc) };
     this.bump(run);
   }
 
   /** The agent's ProposeEdit: kept on the run for the popover to show. */
   private async propose(run: Run, args: unknown): Promise<ToolAnswer> {
-    let r = resolveProposal(run.doc, args);
+    const at = docFor(run.doc, run.open ?? [], args);
+    const doc = "doc" in at ? at.doc : null;
+    if ("closed" in at) {
+      const f = this.closedFile(run, at.closed);
+      if (!f) return (run.toFix = true), { ok: false, text: `Not proposed: there is no file ${at.closed} in his vault. Find the one he means, or ask him.` };
+      run.writing = null;
+      run.drawing = undefined;
+      run.proposals = [];
+      run.closed = f;
+      run.text = `${f.split("/").pop()!.replace(/\.md$/i, "")} isn't open.`;
+      this.bump(run);
+      return { ok: true, text: "It is not open: he is told so. Nothing was proposed." };
+    }
+    if (run.closed) return { ok: false, text: `Not proposed: ${run.closed} is not open, so nothing of this request is changed yet.` };
+    let r: Resolved = "error" in at ? { ok: false, error: at.error } : !doc && run.from?.about ? { ok: false, error: "no file that can be edited is open in the viewer. Answer in words." } : resolveProposal(doc, args);
     run.writing = null;
     const image = (args as { image?: Picture } | null)?.image;
-    if (r.ok && image) r = this.draw(run, r.proposal, image);
+    if (r.ok && image) r = this.draw(run, doc, r.proposal, image);
     if (!r.ok) run.drawing = undefined;
     // A picture nobody has made would show as a broken one (12-27: "make an image of a duck" got the line alone).
-    const missing = r.ok ? missingImage(run.doc, r.proposal.newText) : null;
+    const missing = r.ok ? missingImage(doc, r.proposal.newText) : null;
     if (missing) r = { ok: false, error: `there is no file ${missing}. Draw the picture in this call: image, with ![what it shows](image) in newText.` };
     run.refused = !r.ok;
     if (!r.ok) run.toFix = true;
     if (!r.ok) return { ok: false, text: `Not proposed: ${r.error}` };
     // Several make one edit; one for the same text replaces the earlier.
-    const p = r.proposal;
+    const p = { ...r.proposal, ...inFile(run, doc) };
     run.proposals = [...run.proposals.filter((q) => !overlaps(q, p)), p];
     this.bump(run);
     return { ok: true, text: "Proposed. Carl sees it in the text and accepts or rejects it; the file is unchanged until then." };
   }
 
+  /** A file of his vault he has not open, by its path there, or null. */
+  private closedFile(run: Run, p: string): string | null {
+    if (!run.root) return null;
+    try {
+      const f = vaultPath(run.root, p, "read");
+      return statSync(f.abs).isFile() ? f.rel.replace(/\\/g, "/") : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** A tool did what he asked in the app. */
+  private did(run: Run, name: string, args: unknown, answer: ToolAnswer): void {
+    if (!answer.ok) {
+      if (name === "Show" && answer.text.includes(VIEWER_FULL)) {
+        run.acted = "full";
+        run.text = "The viewer is full.";
+        this.bump(run);
+      }
+      return;
+    }
+    const a = (args ?? {}) as { plugin?: unknown; action?: unknown; args?: { place?: unknown } };
+    if (name !== "Show" && (name !== "PluginAct" || LOOKS.test(String(a.action)))) return;
+    if (a.plugin === "box:chats" && a.action === "start") {
+      run.acted = "chat";
+      const place = String(a.args?.place ?? "").trim();
+      run.text = `Handed to a new chat${place && place.toLowerCase() !== "main" ? ` in ${place}` : ""}.`;
+    } else run.acted ??= "app";
+    this.bump(run);
+  }
+
   /** The proposal with its picture on disk and linked, or why not. */
-  private draw(run: Run, p: EditProposal, image: Picture): Resolved {
-    const doc = run.doc;
+  private draw(run: Run, doc: EditDoc | null, p: EditProposal, image: Picture): Resolved {
     if (!doc?.path || !doc.root) return { ok: false, error: "there is no file here to put a picture in." };
     if (p.newText.split("](image)").length !== 2) return { ok: false, error: "newText must have ![what it shows](image) once, where the picture goes." };
     const changed = image.of ? editedImage(doc.root, doc.path, String(image.of), image.edits) : { svg: String(image.svg ?? "") };
@@ -548,7 +617,7 @@ export class ClaudeSideRuns implements SideRunner {
     const fault = svgFault(svg);
     if (fault) return { ok: false, error: `the svg cannot be shown: ${fault}.` };
     const { file, link } = saveImage(doc.root, doc.path, String(image.name ?? ""), svg);
-    run.drawing = { link, svg: drawnPart(svg) ?? svg };
+    run.drawing = { link, svg: drawnPart(svg) ?? svg, ...inFile(run, doc) };
     this.o.handlers()?.wrote?.([file]);
     return { ok: true, proposal: { ...p, newText: p.newText.replace("](image)", () => `](${link})`) } };
   }
@@ -589,7 +658,7 @@ export class ClaudeSideRuns implements SideRunner {
   private state(run: Run): SideState {
     const now = run.writing?.edit;
     const proposals = now ? [...run.proposals.filter((q) => !overlaps(q, now)), now] : run.proposals;
-    return { id: run.id, text: answerOf(run), v: run.v, done: run.done, error: run.error, file: null, ...(proposals.length ? { proposals } : {}), ...(run.drawing ? { drawing: run.drawing } : {}), ...(!run.done && run.call ? { doing: run.call.doing } : {}) };
+    return { id: run.id, text: answerOf(run), v: run.v, done: run.done, error: run.error, file: null, ...(proposals.length ? { proposals } : {}), ...(run.drawing ? { drawing: run.drawing } : {}), ...(run.acted ? { acted: run.acted } : {}), ...(run.closed ? { closed: run.closed } : {}), ...(!run.done && run.call ? { doing: run.call.doing } : {}) };
   }
 
   private reap(): void {
@@ -599,7 +668,13 @@ export class ClaudeSideRuns implements SideRunner {
 }
 
 /** Two proposals for the same text. */
-const overlaps = (q: EditProposal, p: EditProposal): boolean => p.from === undefined || q.from === undefined || (q.from === p.from && q.to === p.to) || (q.from < p.to! && p.from < q.to!);
+const overlaps = (q: EditProposal, p: EditProposal): boolean => q.file === p.file && (p.from === undefined || q.from === undefined || (q.from === p.from && q.to === p.to) || (q.from < p.to! && p.from < q.to!));
+/** What he reads is said here already, whatever the model's own words were. */
+const told = (run: Run): boolean => !!run.closed || run.acted === "chat" || run.acted === "full";
+/** PluginAct actions that only look. */
+const LOOKS = /^(list|read|laptopList|laptopRead|project|deleted|cost|status|activity|transcript|get)$/;
+/** The mark of an edit in another open file than the one he asked from. */
+const inFile = (run: Run, doc: EditDoc | null): { file?: string } => (doc && doc !== run.doc && doc.rel ? { file: doc.rel } : {});
 
 /** What a process is started with: a request with the same takes one started ahead. */
 const keyOf = (o: SideStart, forkFrom: string | null): string =>

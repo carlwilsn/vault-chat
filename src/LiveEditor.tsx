@@ -17,6 +17,7 @@ import { history, historyKeymap, defaultKeymap, historyField } from "@codemirror
 import type { InlineEditRequest } from "./InlineEditPrompt";
 import { leaveKeyboard } from "./noteKeyboard";
 import { openAsks } from "./openAsks";
+import { focusAskBox } from "./plugins/ask/view";
 import { useStore } from "./store";
 import { NoteSurface, reviewMarks } from "./noteReview";
 import { reportScroll } from "./scrollTarget";
@@ -324,7 +325,7 @@ export function LiveEditor({
     const look = () => [LOOK, currentFileField.init(() => asked ?? null)];
     return (surfaceRef.current = new NoteSurface(view, look, () => currentFileRef.current === asked));
   };
-  const openInline = (view: EditorView) => openAsks.open(currentFileRef.current, buildInlineEditContext(view, "md"), surfaceOn(view));
+  const openInline = (view: EditorView) => openAsks.visited(currentFileRef.current) ? focusAskBox() : openAsks.open(currentFileRef.current, buildInlineEditContext(view, "md"), surfaceOn(view));
 
   // Refs so the once-built paste handler (extensions useMemo has empty
   // deps) always sees the current file/vault without rebuilding the view.
@@ -522,8 +523,11 @@ export function LiveEditor({
   // (After the file's text is in, above.)
   useEffect(() => {
     const view = viewRef.current;
-    if (view) openAsks.sit(file, () => surfaceOn(view));
-    return () => openAsks.leave(surfaceRef.current);
+    const off = view && openAsks.sit(file, () => surfaceOn(view));
+    return () => {
+      off?.();
+      openAsks.leave(surfaceRef.current);
+    };
   }, [file]);
 
   return <div ref={hostRef} className="live-editor h-full" />;

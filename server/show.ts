@@ -138,6 +138,8 @@ export type ShowDeps = {
   dev?: (port: number) => Promise<{ origin: string } | { error: string }>;
   /** The registered vaults (name, box path): a `vault` argument or an absolute path names one. Absent: only `vault`. */
   vaults?: () => NamedVault[];
+  /** The laptop opens it beside what he has, closing nothing (Ctrl+K). */
+  beside?: boolean;
 };
 
 export type ShowResult = { ok: boolean; text: string; where?: Device };
@@ -292,7 +294,7 @@ async function toClient(d: ShowDeps, where: Device, payload: Record<string, unkn
   const ms = d.ackMs?.[where] ?? (where === "laptop" ? 20_000 : 10_000);
   const t0 = Date.now();
   const got = waitAck(id, ms);
-  d.emit({ type: "show", id, to: where, ...payload });
+  d.emit({ type: "show", id, to: where, ...payload, ...(d.beside && !payload.pane ? { beside: true } : {}) });
   const ack = await got;
   console.log(`[show] to=${where} ${ack ? (ack.ok ? "ok" : "refused") : "no-ack"} ${Date.now() - t0}ms`);
   if (!ack) return fail(`Sent ${what} to the ${dev}${because}, but it did not confirm within ${Math.round(ms / 1000)} s — it may not have opened. Don't tell Carl it's open; ask him to check (the image in your reply still shows in the chat).`, where);

@@ -4,7 +4,7 @@
 //  - while the records are not known yet, or app/ask is turned off, the same box is drawn here in the app's own tree
 //    (nothing looks different; off, the agent cannot reach it);
 //  - failing to mount or render (the built-in copy too), a plain box says so, with Reload and Close.
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { ASK_PLUGIN } from "./appPlugins";
 import { PlaceMount, type PluginFallbackInfo } from "./PluginMount";
@@ -12,7 +12,8 @@ import { placeModule } from "./places";
 import { openAsks } from "./openAsks";
 import * as askPlugin from "./plugins/ask";
 import { AskPrompt, type AskPromptProps } from "./plugins/ask/Prompt";
-import { shortcutHint } from "./shortcuts";
+import { focusAskBox } from "./plugins/ask/view";
+import { hit, shortcutHint } from "./shortcuts";
 
 // The built-in module(s) of the places below (src/places.ts).
 placeModule(ASK_PLUGIN, () => askPlugin.prompt, "prompt");
@@ -36,8 +37,25 @@ export function InlineEditPrompt(props: AskPromptProps) {
   );
 }
 
+/** Ctrl+K where nothing on screen took it (the chat, an empty tile, the file tree): the box with no file in it. */
+function askAnywhere(e: KeyboardEvent): void {
+  if (!hit(e, "edit.inline") || e.defaultPrevented) return;
+  e.preventDefault();
+  if (focusAskBox()) return;
+  const at = { left: window.innerWidth / 2 - 190, top: window.innerHeight * 0.3, bottom: window.innerHeight * 0.3 + 20 };
+  openAsks.open(ANYWHERE, { anchor: at, selection: "", before: "", after: "", anywhere: true });
+}
+/** That box's place among the files' (src/openAsks.ts). */
+const ANYWHERE = "\0anywhere";
+
 /** The boxes the editors have open (src/openAsks.ts), drawn by the app: a tile can go and its box stay. */
 export function OpenAskBoxes() {
+  useEffect(() => {
+    // Last of all who listen for it: added as the key comes down, after every other.
+    const down = (e: KeyboardEvent) => void (hit(e, "edit.inline") && window.addEventListener("keydown", askAnywhere, { once: true }));
+    window.addEventListener("keydown", down, true);
+    return () => window.removeEventListener("keydown", down, true);
+  }, []);
   const list = useSyncExternalStore(openAsks.on, openAsks.all, openAsks.all);
   return (
     <>

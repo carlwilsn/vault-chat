@@ -1,5 +1,6 @@
 import { CACHE_PREFIX, encodeBoxCache, pruneBoxCaches, type CacheFile } from "./boxCache";
 import { saveBeforeSend } from "./saveBeforeSend";
+import type { EditProposal } from "./complete";
 import { INTENT_BACKOFF_MS, ONE_RETRY_MS, withRetry } from "./boxRetry";
 // Box-mode chat. When a vault's `.vault-chat/sync.json` names a box, every
 // agent turn runs on the box and the box's event log is the conversation
@@ -269,8 +270,8 @@ export async function boxSideAhead(req: Record<string, unknown>, vaultPath: stri
  *  Throws with the reason when there is no box or it does not answer. */
 export async function boxSide(
   req: Record<string, unknown>,
-  o: { onText?: (text: string, proposals?: { newText: string; note?: string }[], drawing?: { link: string; svg: string }, doing?: { name: string; input?: unknown }) => void; signal?: AbortSignal; vaultPath?: string | null } = {},
-): Promise<{ text: string; side: string; proposals?: { newText: string; note?: string }[] }> {
+  o: { onText?: (text: string, proposals?: EditProposal[], drawing?: { link: string; svg: string; file?: string }, doing?: { name: string; input?: unknown }) => void; signal?: AbortSignal; vaultPath?: string | null } = {},
+): Promise<{ text: string; side: string; proposals?: EditProposal[]; acted?: "app" | "chat" | "full"; closed?: string }> {
   // Capture before the first await: changing the viewer or active project must
   // not move a running side thread (or its abort) to another conversation.
   const convId = typeof req.convId === "string" ? req.convId : null;
@@ -288,7 +289,7 @@ export async function boxSide(
   if (o.signal?.aborted) stop();
   try {
     for (;;) {
-      let s: { text?: string; v?: number; done?: boolean; error?: string | null; proposals?: { newText: string; note?: string }[]; drawing?: { link: string; svg: string }; doing?: { name: string; input?: unknown } };
+      let s: { text?: string; v?: number; done?: boolean; error?: string | null; proposals?: EditProposal[]; drawing?: { link: string; svg: string; file?: string }; doing?: { name: string; input?: unknown }; acted?: "app" | "chat" | "full"; closed?: string };
       try {
         s = await httpGet(link, `${sidePath()}?after=${v}&wait=20000${context ? `&${context}` : ""}`, 35_000);
       } catch (e) {
@@ -300,7 +301,7 @@ export async function boxSide(
       if (!o.signal?.aborted) o.onText?.(text, s.proposals, s.drawing, s.doing);
       if (s.done) {
         if (s.error && !o.signal?.aborted) throw new Error(`The box could not answer: ${s.error}`);
-        return { text, side: id, ...(s.proposals?.length ? { proposals: s.proposals } : {}) };
+        return { text, side: id, ...(s.proposals?.length ? { proposals: s.proposals } : {}), ...(s.acted ? { acted: s.acted } : {}), ...(s.closed ? { closed: s.closed } : {}) };
       }
     }
   } finally {

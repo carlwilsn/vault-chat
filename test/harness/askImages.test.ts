@@ -179,7 +179,7 @@ test("no picture: the request is exactly the one it was", async () => {
   const doc = { text: "# A\n\nplain words\n", from: 5, to: 10 };
   show(`${vault}/note.md`, "<p>plain words</p>");
   const [q] = await ask({ doc, selection: "plain", before: "# A\n\n", after: " words\n" }, "shorter");
-  const was = buildInlineRequest({ prompt: "shorter", selection: "plain", before: "# A\n\n", after: " words\n", language: "md", doc, file: "note.md", editable: true, convId: useStore.getState().activeConversationId });
+  const was = buildInlineRequest({ prompt: "shorter", selection: "plain", before: "# A\n\n", after: " words\n", language: "md", doc, file: "note.md", editable: true, screen: "- file tree: open; chat panel: closed", convId: useStore.getState().activeConversationId });
   assert.deepEqual(q, JSON.parse(JSON.stringify(was)));
   assert.deepEqual(reads, []);
 });

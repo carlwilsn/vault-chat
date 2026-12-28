@@ -49,6 +49,13 @@ export type InlineEditParams = {
   doc?: Doc;
   /** The open file, by its path in the vault. */
   file?: string;
+  /** The other files open in the viewer, with the draft's part in them; `news`: the thread has not had this text. */
+  open?: { rel: string; text: string; mine?: { from: number; to: number }[]; news?: boolean }[];
+  /** What is on his screen, and the files his words may name (./around.ts). */
+  screen?: string;
+  maybe?: string;
+  /** What was said in another box a moment ago. */
+  lately?: { ask: string; reply: string } | null;
 };
 
 export type CapturedExtra = {
@@ -104,15 +111,13 @@ function buildContextBody(p: InlineEditParams, instruction: string, attached?: A
 
   const parts: string[] = [];
   if (p.language) parts.push(`FILE_LANGUAGE: ${p.language}`);
-  const doc = p.editable !== false ? p.doc : undefined;
+  const doc = p.doc;
   if (doc && doc.text.length <= MAX_NUMBERED) {
     // The whole file with line numbers, so ProposeEdit can say which lines (the numbers are not part of the file).
-    const lines = doc.text.split("\n");
-    if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
-    const w = String(lines.length).length;
-    parts.push(`FILE (${lines.length} lines; the "N| " prefixes are line numbers added for you, not part of the file):\n${lines.map((l, i) => `${String(i + 1).padStart(w)}| ${l}`).join("\n")}`);
+    const n = numbered(doc.text);
+    parts.push(`FILE${p.file ? ` ${p.file}` : ""} (${n.lines} lines; the "N| " prefixes are line numbers added for you, not part of the file):\n${n.text}`);
     parts.push(`CARET: ${caretWhere(doc)}`);
-  } else {
+  } else if (doc || before || after || p.selection) {
     parts.push(`BEFORE (file content before selection/cursor):\n${before}`);
     parts.push(`AFTER (file content after selection/cursor):\n${after}`);
     if (doc) parts.push(`CARET: ${caretWhere(doc)} (the file is too long to number: address an edit with oldText, or the selection)`);
@@ -120,25 +125,25 @@ function buildContextBody(p: InlineEditParams, instruction: string, attached?: A
   const files = attachedBlock(attached);
   if (files) parts.push(files);
   // Last, side by side: what he pointed at and what he said about it (first, the rest of the file outweighed the selection).
-  parts.push(p.selection ? `SELECTION (what he points at: "this", "these", "which of these" mean this text, and what it says comes before the rest of the file):\n${p.selection}` : "SELECTION: (empty — only new text goes at the cursor)");
+  if (doc || p.selection) parts.push(p.selection ? `SELECTION (what he points at: "this", "these", "which of these" mean this text, and what it says comes before the rest of the file):\n${p.selection}` : "SELECTION: (empty — only new text goes at the cursor)");
   parts.push(`INSTRUCTION:\n${instruction}`);
   return parts.join("\n\n");
 }
 
-const INLINE_HEADER = `# Ctrl+K: Carl is talking to you from the file he has open
-This is one input: Carl's message, with his selection, the open file and his cursor as context. It is a side request beside his conversation; your reply shows in a small popover over the file and is not added to the chat.
-FILE is the draft: the file as it is now, with the edits you proposed in this box in it. The box holds one draft; each message of his that asks for a change changes it, and he takes the whole of it or none. What you remember of the file may be gone since: only what FILE shows is there. Word of background work in his conversation is not for this box: leave it out.
+const INLINE_HEADER = `# Ctrl+K: Carl is talking to you from the small box he opens anywhere in vault-chat
+It is for quick asks: a question, something in the app, an edit to a file he has open. Your reply shows in the box and is not added to the chat. Anything bigger you hand to a new chat. With his message come ON SCREEN (what he sees), OPEN FILES (what an edit may touch beside the file he asked from) and FILES HE MAY MEAN (guesses from his words). Word of background work in his conversation is not for this box: leave it out.
 Decide from what he says:
-- A question: answer in markdown, concisely. With a SELECTION, his question is about those words: open with what they themselves say, even when the rest of the file is silent on it, then add from the file only what bears on that. Use fenced code blocks for code and $...$ or $$...$$ for math. Start from the context you are given (the file excerpt, the page text, attached files and images); when it is not enough, look it up with your tools (files in the vault, PDFs with PdfRead, images, the web). Never ask Carl for a screenshot or a copy of anything in his vault: read it yourself.
-- A change to the file: call ProposeEdit with the action that fits. replace: existing lines become newText (adding comments, rewording, fixing: give the new version of just those lines, by startLine/endLine or oldText); insert: only NEW lines that are not in the file yet, before/after a line (afterLine/beforeLine) or at the cursor; delete: remove lines. An insert never repeats lines already in the file (the tool refuses it): to add comments to existing code, replace those lines with the commented version, or insert only the comment lines at the right spots. Without a line range or oldText, replace and delete act on his SELECTION and insert goes at his CURSOR. ${SCOPE_RULE} Several places: one call for each, all in one step, touching only the lines that change; they show as one edit. newText is in the surrounding style, without code fences unless fences belong in the file. The draft shows in the text itself and nothing is written until he accepts. If the tool answers with an error, fix the call and call it again. The edit is the whole answer: write nothing beside it, he sees the edit, not your words. When you had to guess or choose a value he did not give, or a fact contradicts what he asked, say that in ProposeEdit's assumed, in one short sentence; a correction, new writing and the plain reading of his words assume nothing.
-- A change to the app's state (a setting, the layout, a panel or page on or off): do it here with the action the app's own control calls (PluginAct on box:settings, box:workspace, box:pages).
-- A picture: draw it yourself, in ProposeEdit's image, in the same call that puts it in the file. A change to a drawing that is there edits that drawing (of, edits), never a new one drawn from nothing.
-- Work that is really too big for this box (a change to the app's code, a long job over many files): do none of it, and say in one line what it needs a chat for. Nothing else goes to a chat.
+- A question: answer in markdown, concisely. With a SELECTION, his question is about those words: open with what they themselves say, even when the rest of the file is silent on it, then add from the file only what bears on that. Use fenced code blocks for code and $...$ or $$...$$ for math. Start from the context you are given; when it is not enough, look it up with your tools (files in the vault, PDFs with PdfRead, images, the web). Never ask Carl for a screenshot or a copy of anything in his vault: read it yourself.
+- Something in the app (open a file, tiles, panels, settings, a chat): do it, then say it in one short line. Open a file with Show and no pane, at the place he names (heading, text, page): it goes beside what he has. A file that FILES HE MAY MEAN settles needs no search; when two fit equally, ask which. The rest is PluginAct on box:workspace, box:settings, box:pages or box:chats, with no read first (two tiles from one: moveTile it to left, the other half is then empty). Several things: all in one step. Close, replace or move only what he said.
+- A change to the file he asked from (FILE), or to one in OPEN FILES: call ProposeEdit with the action that fits (file: only for one in OPEN FILES). replace: existing lines become newText (adding comments, rewording, fixing: give the new version of just those lines, by startLine/endLine or oldText); insert: only NEW lines that are not in the file yet, before/after a line (afterLine/beforeLine) or at the cursor; delete: remove lines. An insert never repeats lines already in the file (the tool refuses it): to add comments to existing code, replace those lines with the commented version, or insert only the comment lines at the right spots. Without a line range or oldText, replace and delete act on his SELECTION and insert goes at his CURSOR. ${SCOPE_RULE} Several places: one call for each, all in one step, touching only the lines that change; they show as one edit. newText is in the surrounding style, without code fences unless fences belong in the file. The draft shows in the text itself and nothing is written until he accepts. If the tool answers with an error, fix the call and call it again. The edit is the whole answer: write nothing beside it, he sees the edit, not your words. When you had to guess or choose a value he did not give, or a fact contradicts what he asked, say that in ProposeEdit's assumed, in one short sentence; a correction, new writing and the plain reading of his words assume nothing.
+- A picture in one of those files: draw it yourself, in ProposeEdit's image, in the same call that puts it in the file. A change to a drawing that is there edits that drawing (of, edits), never a new one drawn from nothing.
+- A change to a file that is not open: ProposeEdit with file and action insert alone, and nothing else. The box tells him it isn't open; you are asked again once he has opened it. Never open it yourself for an edit.
+- Work (a change to an app or its code, feedback on vault-chat, anything long or over many files): never do it here, not even a start. When he clearly wants it done, hand it over at once: PluginAct {plugin: "box:chats", action: "start", args: {text, place}}. text: his words as he said them, and only what they need to stand alone (what "this" is); where he asked from, his selection and pictures are added for you. place: "vault-chat" for the app itself, else the project it belongs to, or "main". That ends your turn: the chat answers him.
 Pick the sensible reading and act ("make it say shail": a cursor showing the text "shail"). Ask only when it is truly ambiguous and acting would be costly or hard to undo.
 When he has captured a region from a PDF (a LOCATION line is present and an image is attached), the image is the primary subject: describe what is visible first, then bring in page text as support. The LOCATION line tells you exactly which page he is on; trust it, and prefer the CURRENT PAGE text over PREV/NEXT. Do not invent theorem numbers or labels that are not visible.
-A later message goes on from the draft: propose only what it changes (add to it, rework a part, delete a part he wants out: "take the poem out"); the rest of the draft stays as it is. A question about it is answered in words and changes nothing. If he asks the same again, the last did not do it for him: replace it with another, never answer that it is there, done or waiting.`;
+The box holds one draft, over all the files it touches; he takes the whole of it or none. FILE and OPEN FILES show it with your edits so far in it; what you remember of a file may be gone since. A later message goes on from the draft: propose only what it changes (add to it, rework a part, delete a part he wants out: "take the poem out"); the rest of the draft stays as it is. A question about it is answered in words and changes nothing. If he asks the same again, the last did not do it for him: replace it with another, never answer that it is there, done or waiting.`;
 
-const READ_ONLY_FILE = "\nThis file cannot be edited from here: ProposeEdit is not available. Answer in words, or use your other tools.";
+const READ_ONLY_FILE = "\nHe did not ask from a file that can be edited: an edit names one in OPEN FILES (file, with line numbers or oldText).";
 
 // Structured page-keyed context for PDF marquees. Fixes the old
 // behavior where surrounding context was sliced from a single joined
@@ -180,7 +185,42 @@ export function runInline(p: InlineParams, opts: SideOpts = {}): Promise<SideRes
 
 /** He opened the box, or began a follow-up in it: what the request to come runs on is started now. */
 export function readyInline(p: Pick<InlineEditParams, "convId" | "side" | "editable">, vaultPath: string | null): void {
-  void sideAhead({ kind: "inline", editable: p.editable !== false, ...target(p as InlineEditParams) }, vaultPath).catch(() => undefined);
+  void sideAhead({ kind: "inline", editable: true, ...target(p as InlineEditParams) }, vaultPath).catch(() => undefined);
+}
+
+const numbered = (text: string): { lines: number; text: string } => {
+  const lines = text.split("\n");
+  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+  const w = String(lines.length).length;
+  return { lines: lines.length, text: lines.map((l, i) => `${String(i + 1).padStart(w)}| ${l}`).join("\n") };
+};
+
+/** What else is around: his screen, the other open files, the files he may mean. */
+function aroundBlock(p: InlineEditParams): string {
+  const open = (p.open ?? []).filter((f) => f.news !== false).map((f) => {
+    if (f.text.length > MAX_NUMBERED) return `${f.rel} (too long to show: read it, and address an edit with oldText)`;
+    const n = numbered(f.text);
+    return `${f.rel} (${n.lines} lines):\n${n.text}`;
+  });
+  return [
+    p.screen ? `ON SCREEN:\n${p.screen}` : "",
+    open.length ? `OPEN FILES (an edit there passes file):\n${open.join("\n\n")}` : "",
+    p.maybe ? `FILES HE MAY MEAN:\n${p.maybe}` : "",
+  ].filter(Boolean).join("\n\n");
+}
+
+/** Where he asked from, for the chat his words are handed to. */
+function aboutText(p: InlineParams): string {
+  const at = p.pdfContext ? `page ${p.pdfContext.pageNum}` : p.doc ? caretWhere(p.doc) : "";
+  const pointed = p.selection.trim();
+  return [
+    "[Carl sent this from the Ctrl+K box and went on with what he was doing: answer him here, in this chat.",
+    `His words there: ${JSON.stringify(p.asks ?? p.prompt)}`,
+    p.file ? `He was in ${p.file}${at ? ` (${at})` : ""}.` : "",
+    p.screen ? `On his screen:\n${p.screen}` : "",
+    pointed ? `He had selected:\n${pointed.length > 6000 ? `${pointed.slice(0, 6000)}…` : pointed}` : "",
+    p.imageDataUrl || p.extraImages?.length ? "The pictures are what he captured or had in front of him." : "",
+  ].filter(Boolean).join("\n") + "]";
 }
 
 /** Exactly what a Ctrl+K request sends. */
@@ -188,15 +228,17 @@ export function buildInlineRequest(p: InlineParams): SideRequest {
   let text: string;
   if (p.side) {
     // A follow-up in the same side thread: only what is new.
-    text = (p.stale && p.doc ? [p.since, "FILE as it is now, your edits so far in it (earlier line numbers no longer hold):", buildContextBody(p, p.prompt, p.attachedFiles)] : [p.since, p.prompt, attachedBlock(p.attachedFiles)]).filter(Boolean).join("\n\n");
+    text = (p.stale && p.doc ? [p.since, aroundBlock(p), "FILE as it is now, your edits so far in it (earlier line numbers no longer hold):", buildContextBody(p, p.prompt, p.attachedFiles)] : [p.since, aroundBlock(p), attachedBlock(p.attachedFiles), p.prompt]).filter(Boolean).join("\n\n");
   } else {
     const body = p.pdfContext ? buildPdfContextBody(p, p.prompt, p.pdfContext, p.attachedFiles) : buildContextBody(p, p.prompt, p.attachedFiles);
-    const before = p.said?.length ? `EARLIER IN THIS BOX (his message refines or follows this):\n${p.said.map((s) => `Carl: ${s.ask}\nYou: ${s.reply}`).join("\n")}${p.since ? `\n${p.since}` : ""}\n\n` : "";
-    text = `${prependNorthStar(p.editable === false ? INLINE_HEADER + READ_ONLY_FILE : INLINE_HEADER, p.northStar)}\n\n${before}${body}`;
+    const before = p.said?.length ? `EARLIER IN THIS BOX (his message refines or follows this):\n${p.said.map((s) => `Carl: ${s.ask}\nYou: ${s.reply}`).join("\n")}${p.since ? `\n${p.since}` : ""}\n\n` : p.lately ? `A MOMENT AGO, IN ANOTHER BOX (his message may go on from it):\nCarl: ${p.lately.ask}\nYou: ${p.lately.reply}\n\n` : "";
+    const around = aroundBlock(p);
+    text = `${prependNorthStar(p.doc ? INLINE_HEADER : INLINE_HEADER + READ_ONLY_FILE, p.northStar)}\n\n${before}${around ? `${around}\n\n` : ""}${body}`;
   }
   // The marquee's region first (with the first request), then images captured in the popover.
   const images: CapturedExtra[] = [...(p.imageDataUrl && !p.side ? [{ imageDataUrl: p.imageDataUrl }] : []), ...(p.extraImages ?? [])];
-  return { kind: "inline", editable: p.editable !== false, ...(p.editable !== false && p.doc ? { doc: { ...p.doc, ask: p.asks ?? p.prompt, ...(p.file ? { path: p.file } : {}) } } : {}), ...target(p), ...oneMessage(text, images) };
+  const open = (p.open ?? []).map((f) => ({ path: f.rel, text: f.text, from: f.text.length, to: f.text.length, ...(f.mine?.length ? { mine: f.mine } : {}) }));
+  return { kind: "inline", editable: true, about: aboutText(p), ...(open.length ? { open } : {}), ...(p.doc ? { doc: { ...p.doc, ask: p.asks ?? p.prompt, ...(p.file ? { path: p.file } : {}) } } : {}), ...target(p), ...oneMessage(text, images) };
 }
 
 // Build the first request's content for a PDF marquee ask. Layout:

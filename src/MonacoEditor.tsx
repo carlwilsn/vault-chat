@@ -8,6 +8,7 @@ import { monacoKeys } from "./shortcuts";
 import { decodeTarget, landLines } from "./viewTarget";
 import { extToMonacoLang } from "./monaco-setup";
 import { openAsks } from "./openAsks";
+import { focusAskBox } from "./plugins/ask/view";
 import { CodeSurface } from "./codeReview";
 
 export function MonacoEditor({
@@ -30,6 +31,7 @@ export function MonacoEditor({
   // Its Ctrl+K box is the file's (src/openAsks.ts); this is what it draws in here.
   const surfaceRef = useRef<CodeSurface | null>(null);
   const sitRef = useRef<() => void>(() => {});
+  const sitOffRef = useRef(() => {});
 
   // Scroll-to-anchor on "Open anchor" from the Notes panel. Matches
   // "L42" or "L42-L58"; scrolls to the first line and reveals it in
@@ -116,11 +118,14 @@ export function MonacoEditor({
       const asked = caretPathRef.current;
       return (surfaceRef.current = new CodeSurface(monacoNs, editor, () => editorRef.current === editor && caretPathRef.current === asked));
     };
-    sitRef.current = () => openAsks.sit(caretPathRef.current, surfaceOn);
+    sitRef.current = () => {
+      sitOffRef.current();
+      sitOffRef.current = openAsks.sit(caretPathRef.current, surfaceOn);
+    };
     sitRef.current();
     const openInline = () => {
       const model = editor.getModel();
-      if (!model) return;
+      if (!model || (openAsks.visited(caretPathRef.current) && focusAskBox())) return;
       const selection = editor.getSelection();
       const range: monaco.IRange = selection ?? {
         startLineNumber: 1,
@@ -187,7 +192,10 @@ export function MonacoEditor({
   // (After the file's text is in: the editor's own effects run first.)
   useEffect(() => {
     if (editorRef.current) sitRef.current();
-    return () => openAsks.leave(surfaceRef.current);
+    return () => {
+      sitOffRef.current();
+      openAsks.leave(surfaceRef.current);
+    };
   }, [path]);
 
   return (

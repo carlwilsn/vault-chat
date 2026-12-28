@@ -12,7 +12,7 @@ export const proposeEditSpec: ToolSpec = {
   type: "function",
   name: PROPOSE_EDIT,
   description:
-    "Change the draft: the file Carl has open, with your edits so far in it. The file is not written; he sees the draft in the text itself and takes all of it or none. " +
+    "Change the draft: the file Carl asked from, or with file another one open in the viewer, with your edits so far in it. The file is not written; he sees the draft in the text itself and takes all of it or none. " +
     `${SCOPE_RULE} ` +
     "Pick the action that matches the change: " +
     "replace = existing text becomes newText (rewording, adding comments to existing code, fixing, reformatting: the result REPLACES the old lines, so newText is the new version of just that range, not an addition next to it); " +
@@ -24,6 +24,7 @@ export const proposeEditSpec: ToolSpec = {
   inputSchema: {
     type: "object",
     properties: {
+      file: { type: "string", description: "First, and only for another file than the one he asked from: its path as OPEN FILES gives it. Line numbers then mean that file, and wider is not needed. A move between two files is a delete in one and an insert in the other, in one step. A file that is not open in the viewer: file and action alone (insert), once, and nothing beside it: he is told it is not open, and you are asked again once he has opened it." },
       action: { type: "string", enum: ["replace", "insert", "delete"], description: "replace existing text, insert new text, or delete existing text." },
       newText: { type: "string", description: "replace: the new text for the range. insert: the new lines only. delete: omit." },
       startLine: { type: "integer", description: "replace/delete: first line of the range (1-based)." },
@@ -57,7 +58,7 @@ export const proposeEditSpec: ToolSpec = {
 };
 
 /** The open file as the popover saw it: its text and the selection (from === to: the cursor), as character offsets; `path`: where it is, `root`: its vault. */
-export type EditDoc = Doc & { path?: string; root?: string };
+export type EditDoc = Doc & { path?: string; root?: string; /** Its path in the vault, as the agent names it. */ rel?: string };
 
 const lineOf = (t: string, at: number): number => t.slice(0, at).split("\n").length;
 /** Why an edit reaches too far, said to the agent. */
@@ -147,6 +148,20 @@ function clearOfQuote(t: string, at: number, out: string): string {
   const above = /([^\n]*)(\n*)$/.exec(t.slice(0, at))!;
   const quote = /^\s*>(?!>)/;
   return above[2]!.length + gap!.length === 1 && quote.test(above[1]!) && first!.trim() && !quote.test(first!) ? "\n" + out : out;
+}
+
+const slashed = (p: string) => p.replace(/\\/g, "/").toLowerCase();
+/** The open file an edit names (`file`), the one he asked from when it names none, or why it can't be changed. */
+export function docFor(own: EditDoc | null, open: EditDoc[], args: unknown): { doc: EditDoc | null } | { closed: string } | { error: string } {
+  const raw = (args as { file?: unknown } | null)?.file;
+  const want = typeof raw === "string" ? slashed(raw.trim()).replace(/^\.?\//, "") : "";
+  const files = open.map((d) => d.rel).join(", ");
+  if (!want) return own || !open.length ? { doc: own } : { error: `say which file: ${files}.` };
+  const is = (d: EditDoc) => !!d.rel && slashed(d.rel) === want;
+  if (own && is(own)) return { doc: own };
+  const named = open.filter((d) => d.rel && slashed(d.rel).split("/").pop() === want.split("/").pop());
+  const doc = open.find(is) ?? (named.length === 1 ? named[0] : undefined);
+  return doc ? { doc } : { closed: String(raw).trim() };
 }
 
 /** Turn the agent's call into one concrete range of the open file, or the reason it cannot. */

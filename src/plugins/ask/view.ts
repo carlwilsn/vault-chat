@@ -43,6 +43,8 @@ export type InlineEditRequest = {
   before: string;
   after: string;
   language?: string;
+  /** Opened with no file in it (over the chat, an empty tile, the file tree). */
+  anywhere?: boolean;
   // Optional screenshot (data URL) sent to the agent alongside the
   // text context. Not shown to the user.
   imageDataUrl?: string;
@@ -80,6 +82,12 @@ export type AskBoxState = {
   tell: string;
   /** The draft showing in the text, change by change: what was there, what it becomes, and which of the two shows (all alike). */
   changes: { before: string; after: string; showing: "before" | "after" }[];
+  /** The draft's part in other open files (a move between two notes): Accept takes it all, or nothing. */
+  also?: { file: string; changes: { before: string; after: string }[] }[];
+  /** No free spot for a file he asked for: the tiles he can pick to make way. */
+  makeWay?: { tile: string; spot: string; name: string; mark?: string }[];
+  /** The note he asked to change is not open: its name. */
+  notOpen?: string;
   /** The change he is on (an index in changes), or null: no edit. */
   change: number | null;
   turns: number;
@@ -95,6 +103,8 @@ export type AskBoxState = {
 /** An open box's handle: what it shows and what its controls do (each the same as the click or key). */
 export type AskBox = {
   read(): AskBoxState;
+  /** The files (absolute) its draft is in. */
+  drafts?(): string[];
   type(text: string): void;
   submit(text?: string): Promise<void> | void;
   accept(): boolean;
@@ -139,6 +149,13 @@ export function askBox(id?: unknown): [string, AskBox] {
   const hit = all.find(([k]) => k === String(id));
   if (!hit) throw new Error(`no open box "${String(id)}" (open: ${all.map(([k]) => k).join(", ")})`);
   return hit;
+}
+
+/** The keyboard goes to the open box, if there is one. */
+export function focusAskBox(): boolean {
+  const last = askBoxes().pop();
+  last?.[1].focus();
+  return !!last;
 }
 
 /** What the boxes did (opened, closed, asked, answered, accepted, rejected, sentToChat), for the offers' events. */

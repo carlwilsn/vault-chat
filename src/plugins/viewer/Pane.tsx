@@ -6,7 +6,7 @@
 // draws this same component in the app's tree while the records are unknown or the plugin is off. A pane holding a web
 // page is ./WebPane.tsx. Each pane registers
 // its Reload / Keep mine with ./panes.ts for the offers.
-import { registerAskOpener } from "../ask/view";
+import { focusAskBox, registerAskOpener } from "../ask/view";
 import { noteSaved } from "../../editorState";
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ComponentPropsWithoutRef, MouseEvent as ReactMouseEvent } from "react";
@@ -18,7 +18,7 @@ import { useStore } from "../../store";
 import { EDITOR_CHAIN, ViewerBody, type ViewerProps } from "./builtins";
 import { editable, subscribeViewers, viewerById, viewerChain, viewersVersion } from "../../viewerRegistry";
 import { VAULT_PANE_MIME } from "../../dnd";
-import { InlineEditPrompt, type InlineEditRequest } from "../../InlineEditPrompt";
+import type { InlineEditRequest } from "../../InlineEditPrompt";
 import { openAsks } from "../../openAsks";
 import { fileKind } from "../../fileKind";
 import { placeInView, showInView } from "../../modePlace";
@@ -322,7 +322,8 @@ function FilePane({ paneId }: Props) {
       modePlace.current.place = modePlace.current.take ? modePlace.current.take() : placeInView(viewScrollRef.current, latest.current);
     });
   }, [paneId]);
-  const [inlineAsk, setInlineAsk] = useState<InlineEditRequest | null>(null);
+  /** Ctrl+K over what has no editor: its box is the file's too (src/openAsks.ts), and stays when the tile goes. */
+  const setInlineAsk = (request: InlineEditRequest) => void (file && !(openAsks.visited(file) && focusAskBox()) && openAsks.open(file, request));
 
   useEffect(() => {
     lastSaved.current = content;
@@ -837,12 +838,6 @@ function FilePane({ paneId }: Props) {
       </div>
       )}
       <ViewerBody chain={editing ? EDITOR_CHAIN : chain} props={viewerProps} />
-      {inlineAsk && (
-        <InlineEditPrompt
-          request={inlineAsk}
-          onCancel={() => setInlineAsk(null)}
-        />
-      )}
     </div>
   );
 }

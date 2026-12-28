@@ -162,7 +162,7 @@ test("the Ctrl+K box through the host: drawn from its props, its offers read and
   const d = listOffers().find((p: any) => p.id === "app/ask");
   assert.ok(d, "listed while it runs");
   assert.deepEqual(d.state.map((s: any) => s.name), ["open"]);
-  assert.deepEqual(d.actions.map((a: any) => a.name), ["open", "mention", "capture", "removeImage", "move", "resize", "type", "submit", "goTo", "flip", "accept", "close", "sendToChat", "focus"]);
+  assert.deepEqual(d.actions.map((a: any) => a.name), ["open", "mention", "capture", "openIt", "makeWay", "removeImage", "move", "resize", "type", "submit", "goTo", "flip", "accept", "close", "sendToChat", "focus"]);
   assert.deepEqual(d.events.map((e: any) => e.name), ["opened", "closed", "asked", "answered", "accepted", "rejected", "sentToChat", "stateChanged"]);
   assert.deepEqual((await readOffers("app/ask", "open")).state.open, []);
   const nobox = await actOffers("app/ask", "type", { text: "x" });

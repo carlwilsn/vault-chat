@@ -98,7 +98,9 @@ export type ToolCallHandler = (threadId: string, name: string, args: any, signal
  * conversation it was forked from (`convId`, or none). */
 export type YouHandler = (q: { threadId?: string; convId?: string | null; since: number | null }) => Promise<{ text: string; until: number }>;
 /** A read-only vault-chat tool called from a Ctrl+K side thread, as of the conversation it was opened from (or none). */
-export type SideToolHandler = (convId: string | null, name: string, args: any, signal?: AbortSignal) => Promise<ToolAnswer>;
+export type SideToolHandler = (convId: string | null, name: string, args: any, signal?: AbortSignal, from?: SideFrom) => Promise<ToolAnswer>;
+/** Ctrl+K: where he asked from, in words, and the pictures he sent (data: URLs): a chat it starts is told them. */
+export type SideFrom = { about: string; images: string[] };
 /** Host policy identifiers, not persisted schema snapshots. */
 export type HostLoadout = "conversation" | "readOnly" | "voiceRead" | "voiceAct";
 export type Handlers = {
@@ -169,7 +171,13 @@ export type SideStart = {
   context?: string;
   text: string;
   /** Ctrl+K: the open file and Carl's selection in it (offsets), for ProposeEdit to resolve against. */
-  doc?: { text: string; from: number; to: number; ask?: string; mine?: { from: number; to: number }[]; root?: string; path?: string };
+  doc?: { text: string; from: number; to: number; ask?: string; mine?: { from: number; to: number }[]; root?: string; path?: string; rel?: string };
+  /** Ctrl+K: the other files open in the viewer that it may change. */
+  /** Ctrl+K: the vault his files are in (a file he names and has not open is looked up there). */
+  root?: string;
+  open?: { text: string; from: number; to: number; root?: string; path?: string; rel?: string; whole?: boolean; mine?: { from: number; to: number }[] }[];
+  /** Ctrl+K: where he asked from (file, place, selection), for a chat it hands his words to. */
+  about?: string;
   /** data: URLs. */
   images?: string[];
   /** The box's turn log (turnLog.ts): one line per request of this side thread, mode "side". Kept for its next requests. */
@@ -181,6 +189,8 @@ export type SideLog = { vault: string; conv: string | null; via: string; version
 
 /** An edit the agent proposed with ProposeEdit (Ctrl+K): the open file's selection (or the cursor) becomes `newText` when Carl accepts. */
 export type EditProposal = {
+  /** The open file it changes, when that is not the one he asked from (its path in the vault). */
+  file?: string;
   newText: string;
   /** Something he must know and cannot see in the edit. */
   tell?: string;
@@ -194,7 +204,7 @@ export type EditProposal = {
   removed?: string;
 };
 
-export type SideState = { id: string; text: string; v: number; done: boolean; error: string | null; file: string | null; proposals?: EditProposal[]; /** The last picture of the proposals, as far as it is drawn: what `link` in them shows until its file is there. */ drawing?: { link: string; svg: string }; /** The tool call it is on now (none: it thinks or writes). */ doing?: { name: string; input?: unknown } };
+export type SideState = { id: string; text: string; v: number; done: boolean; error: string | null; file: string | null; proposals?: EditProposal[]; /** The last picture of the proposals, as far as it is drawn: what `link` in them shows until its file is there. */ drawing?: { link: string; svg: string; file?: string }; /** It did something in the app he can see (opened, closed, changed); "chat": it was handed to a new chat; "full": the file he asked for has no free spot, the box asks him which tile makes way. */ acted?: "app" | "chat" | "full"; /** He asked to change this file (its path in the vault), and it is not open. */ closed?: string; /** The tool call it is on now (none: it thinks or writes). */ doing?: { name: string; input?: unknown } };
 
 /** The side-thread runs of one backend, as /api/v1/side drives them. */
 export type SideRunner = {

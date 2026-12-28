@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copiesOutside, resolveProposal, rewordedCopy } from "../engine/proposeEdit";
+import { copiesOutside, docFor, resolveProposal, rewordedCopy } from "../engine/proposeEdit";
 import { SELECT_FIRST } from "../../src/plugins/ask/review";
 
 // Psych 221/vite.config.ts as Carl had it open (9 lines), asked "add some comments".
@@ -289,5 +289,24 @@ ${ITEMS}
     expect(resolveProposal(at, { action: "insert", newText: "New.\n" })).toMatchObject({ ok: true, proposal: { from: at.from, to: at.from, removed: "" } });
     expect(resolveProposal(at, { action: "insert", afterLine: 5, newText: "New.\n" }).ok).toBe(false);
     expect(resolveProposal(at, { action: "delete", startLine: 3 }).ok).toBe(false);
+  });
+});
+
+describe("an edit in another file open in the viewer", () => {
+  const own = { text: "a\n", from: 0, to: 0, rel: "Todo.md" };
+  const other = { text: "# T\n\nOne.\n", from: 10, to: 10, rel: "Notes/Thoughts.md", whole: true };
+  it("goes by its path or its name; none named is the one he asked from; anything else is not open", () => {
+    expect(docFor(own, [other], {})).toEqual({ doc: own });
+    expect(docFor(own, [other], { file: "todo.md" })).toEqual({ doc: own });
+    expect(docFor(own, [other], { file: "Notes/Thoughts.md" })).toEqual({ doc: other });
+    expect(docFor(own, [other], { file: "./notes/thoughts.md" })).toEqual({ doc: other });
+    expect(docFor(own, [other], { file: "Thoughts.md" })).toEqual({ doc: other });
+    expect(docFor(own, [other, { ...other, rel: "Old/Thoughts.md" }], { file: "Thoughts.md" })).toEqual({ closed: "Thoughts.md" });
+    expect(docFor(own, [other], { file: "Else.md" })).toEqual({ closed: "Else.md" });
+    expect(docFor(null, [other], {})).toHaveProperty("error");
+  });
+  it("any of it may change without his words quoted, and an insert with no place goes at the end", () => {
+    expect(resolveProposal(other, { action: "insert", newText: "Two.\n" })).toMatchObject({ ok: true, proposal: { from: 10, to: 10 } });
+    expect(resolveProposal(other, { action: "replace", startLine: 3, newText: "1." })).toMatchObject({ ok: true, proposal: { from: 5, removed: "One.\n" } });
   });
 });

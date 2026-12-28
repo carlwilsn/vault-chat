@@ -18,7 +18,7 @@ import { all, folded, watchDir } from "../model/watch";
 import { existsSync, readFileSync, statSync, mkdirSync, writeFileSync } from "node:fs";
 import { LIVE_LIMITS, allowRate, liveAskText } from "../../src/liveBridge";
 import { holdRun, registerRun, unregisterRun } from "../../src/runRegistry";
-import type { BackendEvent, CutWork, EngineBackend, ToolSpec, HostLoadout, Interaction } from "./backend";
+import type { BackendEvent, CutWork, EngineBackend, ToolSpec, HostLoadout, Interaction, SideFrom } from "./backend";
 import {
   withVault,
   chatListText,
@@ -438,11 +438,11 @@ export function agentToolSpecs(): ToolSpec[] {
   return [...ENGINE_TOOL_SPECS, pdfPagesSpec, ...pluginOfferToolSpecs] as ToolSpec[];
 }
 /** The open file as a request sends it, checked: its text, his selection in it, and what he asked (it decides how far an edit may reach). */
-export function sideDoc(d: { text?: unknown; from?: unknown; to?: unknown; ask?: unknown; path?: unknown; mine?: unknown } | undefined, root?: string): EditDoc | undefined {
+export function sideDoc(d: { text?: unknown; from?: unknown; to?: unknown; ask?: unknown; path?: unknown; mine?: unknown; whole?: unknown } | undefined, root?: string): EditDoc | undefined {
   if (!d || typeof d.text !== "string" || d.text.length > 2_000_000 || !Number.isInteger(d.from) || !Number.isInteger(d.to)) return undefined;
   const n = d.text.length, at = (x: unknown) => Math.max(0, Math.min(x as number, n));
   const mine = (Array.isArray(d.mine) ? d.mine : []).filter((r) => Number.isInteger(r?.from) && Number.isInteger(r?.to) && r.from <= r.to).map((r) => ({ from: at(r.from), to: at(r.to) }));
-  return { text: d.text, from: at(d.from), to: at(d.to), ...(typeof d.ask === "string" ? { ask: d.ask } : {}), ...(mine.length ? { mine } : {}), ...(root && typeof d.path === "string" && d.path && d.path.length < 1000 ? { root, path: join(root, d.path) } : {}) };
+  return { text: d.text, from: at(d.from), to: at(d.to), ...(typeof d.ask === "string" ? { ask: d.ask } : {}), ...(mine.length ? { mine } : {}), ...(root && typeof d.path === "string" && d.path && d.path.length < 1000 ? { root, path: join(root, d.path), rel: d.path } : {}), ...(d.whole === true ? { whole: true } : {}) };
 }
 /** The agent's tools that change nothing (marked readOnly where they are defined). */
 export function sideToolSpecs(): ToolSpec[] {
@@ -721,9 +721,9 @@ export class Engine {
         if (p) this.d.onFilesWritten?.([p]);
       },
       wrote: (paths) => this.d.onFilesWritten?.(paths),
-      sideTool: (convId, name, args, signal) =>
+      sideTool: (convId, name, args, signal, from) =>
         this.scoped(async () => {
-          const r: any = await this.onToolCall({ side: { convId }, tool: name, arguments: args, signal });
+          const r: any = await this.onToolCall({ side: { convId, from }, tool: name, arguments: args, signal });
           return toolAnswer(r);
         }),
     });
@@ -1488,7 +1488,7 @@ export class Engine {
 
   /** box:chats for one asking conversation (server/model/chats.ts): Carl's chats and projects in every vault, read and
    *  changed through the same paths as the app's own intents. `self`: the asking chat ("" for an outside client). */
-  private chatsCtl(vault: string, self: string, conv: { project?: unknown }): ChatsCtl {
+  private chatsCtl(vault: string, self: string, conv: { project?: unknown }, from?: SideFrom): ChatsCtl {
     const convs = async () => (await this.convsEverywhere(vault)) as any[];
     const when = (t: number) => (t ? new Date(t).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "earlier");
     const said = (r: { ok?: boolean; text: string }) => ({ ok: r.ok !== false, text: r.text });
@@ -1519,7 +1519,12 @@ export class Engine {
               : `No project "${place}" (only Carl makes projects). Nothing was made.`,
           };
         const id = `chat-${randomUUID().slice(0, 12)}`;
-        const r = await this.message({ convId: id, text, via: "handoff", ...(p ? { project: p.slug } : {}) });
+        // From the Ctrl+K box: what he was looking at goes with his words.
+        const images = (from?.images ?? []).flatMap((u) => {
+          const m = /^data:(image\/[a-z]+);base64,(.+)$/.exec(u);
+          return m ? [{ mime: m[1]!, dataBase64: m[2]! }] : [];
+        });
+        const r = await this.message({ convId: id, text: from?.about ? `${text}\n\n${from.about}` : text, via: "handoff", ...(images.length ? { images } : {}), ...(p ? { project: p.slug } : {}) });
         if (!r || r.error) return { ok: false, text: `Not started: ${String(r?.error ?? "no answer")}.` };
         return { ok: true, text: `Started a new chat (${id})${p ? ` in ${p.name}` : ""}; it takes its own turn and tells Carl itself, so do not wait or report for it.` };
       },
@@ -1646,6 +1651,8 @@ export class Engine {
     const kind = b.kind === "once" ? "once" : b.kind === "inline" ? "inline" : b.kind === "edit" ? "edit" : "ask";
     const editable = b.editable === true;
     const doc = kind === "inline" && editable ? sideDoc(b.doc, viewerRoot) : undefined;
+    const open = kind === "inline" && Array.isArray(b.open) ? b.open.slice(0, 8).flatMap((d) => sideDoc({ ...d, whole: true }, viewerRoot) ?? []) : [];
+    const from = { ...(kind === "inline" ? { root: viewerRoot } : {}), ...(open.length ? { open } : {}), ...(kind === "inline" && typeof b.about === "string" ? { about: b.about.slice(0, 20_000) } : {}) };
     const images: string[] = (Array.isArray(b.images) ? b.images : []).filter((u: unknown) => typeof u === "string" && u.startsWith("data:image/"));
     let model = kind === "once" && onceModel ? onceModel : kind === "once" && b.fast ? ctxConfig().recapModel : this.d.model();
     // Ctrl+K draws and writes in the note itself: on what his chats run on, effort too.
@@ -1665,7 +1672,7 @@ export class Engine {
         s = await side.start({ kind, system: String(b.system ?? ""), cwd: this.d.vault, model, tools: [], ephemeral: true, thinking: "off", sessionDir: dir("once"), text, images, log: this.sideLog(null, "once", []) });
       } else if (typeof b.side === "string" && b.side) {
         const inlineTools = kind === "inline" ? await this.inlineHostTools(editable) : null;
-        s = await start({ kind, side: b.side, cwd: this.d.vault, model, effort, tools: READ_ONLY_TOOLS, hostLoadout: kind === "inline" ? "voiceAct" : "readOnly", hostTools: inlineTools ?? sideToolSpecs(), sessionDir: "", text, images, ...(doc ? { doc } : {}) });
+        s = await start({ kind, side: b.side, cwd: this.d.vault, model, effort, tools: READ_ONLY_TOOLS, hostLoadout: kind === "inline" ? "voiceAct" : "readOnly", hostTools: inlineTools ?? sideToolSpecs(), sessionDir: "", text, images, ...(doc ? { doc } : {}), ...from });
       } else {
         conv = typeof b.convId === "string" && b.convId ? await readConv(this.d.vault, b.convId) : null;
         const src = conv?.threadId ? this.d.backend.threadSource(conv.threadId) : null;
@@ -1688,7 +1695,7 @@ export class Engine {
         const context = viewerRoot !== this.d.vault
           ? `<file-context conversation=${JSON.stringify(conv?.id ?? null)}>Viewer/file-context vault root: ${viewerRoot}/. Conversation owner: ${this.d.vault}/. Resolve viewer-relative file references under that viewer root; relative tools still use the thread/project cwd. This is the captured side-request file context, not later viewer state.</file-context>`
           : undefined;
-        s = await start({ kind, context, fork: src?.file ?? null, ...(kind === "inline" && conv ? { past: chatAsText(conv.messages, conv.id) } : {}), instr, ...(system ? { system } : {}), cwd: src?.cwd || this.d.vault, model, effort, tools, hostTools, hostLoadout, sessionDir: dir(conv?.id ?? "none"), text, images, ...(doc ? { doc } : {}), you: { convId: conv?.id ?? null }, log: this.sideLog(conv?.id ?? null, page ? `page:${page}` : String(b.kind ?? kind).slice(0, 40), tools) });
+        s = await start({ kind, context, fork: src?.file ?? null, ...(kind === "inline" && conv ? { past: chatAsText(conv.messages, conv.id) } : {}), instr, ...(system ? { system } : {}), cwd: src?.cwd || this.d.vault, model, effort, tools, hostTools, hostLoadout, sessionDir: dir(conv?.id ?? "none"), text, images, ...(doc ? { doc } : {}), ...from, you: { convId: conv?.id ?? null }, log: this.sideLog(conv?.id ?? null, page ? `page:${page}` : String(b.kind ?? kind).slice(0, 40), tools) });
       }
       if (ahead) return { ok: true };
       this.log(`side ${kind} ${s.id}${conv ? ` (forked from ${conv.id})` : ""} on ${model}${s.file ? `: ${s.file}` : ""}`);
@@ -3365,7 +3372,7 @@ export class Engine {
   private async onToolCall(p: any): Promise<unknown> {
     const name = String(p?.tool ?? "");
     // A Ctrl+K side thread (p.side): only the read-only tools, as of the conversation it was opened from (or none).
-    const side: { convId: string | null } | null = p?.side ?? null;
+    const side: { convId: string | null; from?: SideFrom } | null = p?.side ?? null;
     // (Each side thread's own list is enforced in pi/side.ts: voice's Asks may also Show, an action the
     // notes, and both Carl's vault tools. A turn's own tools never run in a side thread.)
     if (side && agentToolSpecs().some((t) => t.name === name) && !voiceSideToolSpecs(true).some((t) => t.name === name)) return { success: false, contentItems: [{ type: "inputText", text: `${name} is not available here: this request has read-only tools.` }] };
@@ -3423,12 +3430,13 @@ export class Engine {
           if ((!a.where || a.where === "here") && interaction.device === "laptop" && /\b(?:not|away from)\s+(?:near\s+)?(?:at\s+)?my\s+(?:laptop|computer)\b/i.test(interaction.request)) {
             return { success: false, contentItems: [{ type: "inputText", text: "Nothing opened: Carl said he is away from his laptop. Keep it in the reply, or Notify him if he should see it on his phone (it lands in its alerts)." }] };
           }
-          const r = await show({ vault, device: interaction.device, emit: (ev) => this.d.broadcast?.(ev), dev: (port) => this.devUrl(port), vaults: this.d.vaultList }, a);
+          // (Ctrl+K is on his laptop, and opens a file beside what he has.)
+          const r = await show({ vault, device: side?.from ? "laptop" : interaction.device, beside: !!side?.from, emit: (ev) => this.d.broadcast?.(ev), dev: (port) => this.devUrl(port), vaults: this.d.vaultList }, a);
           return { success: r.ok, contentItems: [{ type: "inputText", text: r.text }] };
         }
         case "PluginRead":
         case "PluginAct": {
-          const r = await pluginOfferTool({ vault, emit: (ev) => this.d.broadcast?.(ev), vaults: this.d.vaultList, stateDir: loadConfig().stateDir, jobs: this.jobsCtl(conv.threadId, convId, !side), chats: this.chatsCtl(vault, convId, conv), conv: convId, apps: appsAt(vault), dev: (port) => this.devUrl(port) }, name, a);
+          const r = await pluginOfferTool({ vault, emit: (ev) => this.d.broadcast?.(ev), vaults: this.d.vaultList, stateDir: loadConfig().stateDir, jobs: this.jobsCtl(conv.threadId, convId, !side), chats: this.chatsCtl(vault, convId, conv, side?.from), conv: convId, apps: appsAt(vault), dev: (port) => this.devUrl(port) }, name, a);
           return { success: r.ok, contentItems: [{ type: "inputText", text: r.text }, ...(r.images ?? []).map((im) => ({ type: "inputImage", ...im }))] };
         }
         case "Screen": {

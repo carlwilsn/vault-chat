@@ -2,6 +2,7 @@
 // scripted stand-in (./claudeFakeApi.ts) so the answers are fixed; the CLI, the
 // forking and the /api/v1/side shape are real.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { VIEWER_FULL } from "../../src/plugins/ask/room";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { deflateSync, crc32 } from "node:zlib";
 import { randomBytes } from "node:crypto";
@@ -236,6 +237,45 @@ describe("a side thread on Claude Code", () => {
     // A refinement starts with none.
     const again = await side.start(base({ kind: "inline", side: r.id, text: "thanks", hostTools: [...READ_ONLY, proposeEditSpec] }));
     expect((await side.wait(again.id)).proposals).toBeUndefined();
+  }, 180_000);
+
+  const ACT: ToolSpec[] = ["Show", "PluginAct"].map((name) => ({ type: "function", name, description: name, inputSchema: { type: "object", properties: {}, additionalProperties: true } }));
+  const inline = (call: string, o: Partial<SideStart> = {}) => side.start(base({ kind: "inline", about: "He was in Todo.md.", text: `CALL mcp__vault_chat__${call}`, hostTools: [...ACT, proposeEditSpec], ...o })).then((r) => side.wait(r.id));
+
+  it("an edit in another open file carries its path; in one that is not open nothing is proposed, and that is said at once", async () => {
+    const vault = join(root, "vault-open");
+    mkdirSync(vault, { recursive: true });
+    writeFileSync(join(vault, "Thoughts.md"), "One.\n");
+    const doc = { text: "todo\n", from: 0, to: 0, rel: "Todo.md", root: vault, path: join(vault, "Todo.md") };
+    const open = [{ text: "One.\n", from: 5, to: 5, whole: true, rel: "Thoughts.md", root: vault, path: join(vault, "Thoughts.md") }];
+    const there = await inline('ProposeEdit {"file":"Thoughts.md","action":"insert","newText":"Two.\\n"}', { doc, open, root: vault });
+    expect(there.proposals).toMatchObject([{ file: "Thoughts.md", from: 5, to: 5, newText: "Two.\n" }]);
+    const n = api.requests.length;
+    const closed = await inline('ProposeEdit {"file":"Thoughts.md","action":"insert"}', { doc, root: vault });
+    expect(closed).toMatchObject({ closed: "Thoughts.md", text: "Thoughts isn't open." });
+    expect(closed.proposals).toBeUndefined();
+    expect(api.requests.length - n).toBe(1);
+    // A file that is not there: the agent hears it, he does not.
+    const none = await inline('ProposeEdit {"file":"Nope.md","action":"insert"}', { doc, root: vault });
+    expect(none.closed).toBeUndefined();
+  }, 180_000);
+
+  it("handed to a chat, or the viewer full: over at that, in one line; where he asked from goes along", async () => {
+    const real = handlers.sideTool;
+    const got: any[] = [];
+    try {
+      handlers.sideTool = async (_c, name, args, _s, from) => (got.push([name, args, from]), name === "Show" ? { ok: false, text: `On the laptop: ${VIEWER_FULL}` } : { ok: true, text: "Started a new chat" });
+      const n = api.requests.length;
+      const sent = await inline('PluginAct {"plugin":"box:chats","action":"start","args":{"text":"this gap is too big","place":"vault-chat"}}', { images: [] });
+      expect(sent).toMatchObject({ acted: "chat", text: "Handed to a new chat in vault-chat." });
+      expect(api.requests.length - n).toBe(1);
+      expect(got[0][2]).toEqual({ about: "He was in Todo.md.", images: [] });
+      expect(await inline('Show {"path":"Calc.md"}')).toMatchObject({ acted: "full", text: "The viewer is full." });
+      expect((await inline('PluginAct {"plugin":"box:workspace","action":"closeLeftPanel"}')).acted).toBe("app");
+      expect((await inline('PluginAct {"plugin":"box:chats","action":"list"}')).acted).toBeUndefined();
+    } finally {
+      handlers.sideTool = real;
+    }
   }, 180_000);
 
   it("ProposeEdit against the open file: a duplicating insert is answered with an error, a replace becomes a range", async () => {

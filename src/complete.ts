@@ -28,6 +28,10 @@ export type SideRequest = {
   editable?: boolean;
   /** The open file and Carl's selection in it (offsets): what ProposeEdit's lines and text are resolved against. */
   doc?: { text: string; from: number; to: number; ask?: string; path?: string; mine?: { from: number; to: number }[] };
+  /** The other files open in the viewer: an edit may name one of them. */
+  open?: { text: string; from: number; to: number; path: string; mine?: { from: number; to: number }[] }[];
+  /** Where he asked from, for a chat it hands his words to. */
+  about?: string;
   text: string;
   /** data: URLs. */
   images?: string[];
@@ -39,6 +43,8 @@ export type SideRequest = {
 
 /** An edit the agent proposed (ProposeEdit): `newText` replaces the range from..to of the open file (an insert, a replace or a delete). */
 export type EditProposal = {
+  /** The open file it changes (its path in the vault), when not the one the box is on. */
+  file?: string;
   newText: string;
   /** Something he must know and cannot see in the edit. */
   tell?: string;
@@ -51,8 +57,8 @@ export type EditProposal = {
   /** The text now in that range (shown struck). */
   removed?: string;
 };
-export type SideResult = { text: string; side: string; proposals?: EditProposal[] };
-export type SideOpts = { onText?: (text: string, proposals?: EditProposal[], drawing?: { link: string; svg: string }, doing?: { name: string; input?: unknown }) => void; signal?: AbortSignal; /** Captured file workspace, independent of conversation owner. */ vaultPath?: string | null };
+export type SideResult = { text: string; side: string; proposals?: EditProposal[]; /** It did something in the app; "chat": handed to a new one; "full": no free spot for the file he asked for. */ acted?: "app" | "chat" | "full"; /** The file he asked to change, which is not open. */ closed?: string };
+export type SideOpts = { onText?: (text: string, proposals?: EditProposal[], drawing?: { link: string; svg: string; file?: string }, doing?: { name: string; input?: unknown }) => void; signal?: AbortSignal; /** Captured file workspace, independent of conversation owner. */ vaultPath?: string | null };
 
 let impl: Complete | null = null;
 

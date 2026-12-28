@@ -7,7 +7,7 @@
 /** One change: `old` (at from..to of the file) becomes `neu`; `off`: drawn as it was (Before). */
 export type Change = { from: number; to: number; old: string; neu: string; off?: boolean };
 /** The open file, his selection (from === to: the cursor), and what he asked (all he has asked in the box, a line each). */
-export type Doc = { text: string; from: number; to: number; ask?: string; /** What the draft changed in it (offsets of `text`): the box's own words, never his. */ mine?: { from: number; to: number }[] };
+export type Doc = { text: string; from: number; to: number; ask?: string; /** What the draft changed in it (offsets of `text`): the box's own words, never his. */ mine?: { from: number; to: number }[]; /** Another file open in the viewer, that his words named: nothing is selected in it, and any of it may change. */ whole?: boolean };
 export type Edit = { from: number; to: number; newText: string; wider?: string };
 
 export const SELECT_FIRST = "Select the text you want changed.";
@@ -36,7 +36,7 @@ const asksWider = (doc: Doc, wider?: string) => !!wider && said(wider).length > 
 /** The edit cut down to what the selection allows (text it repeats around the selection left out), or null: it reaches further. */
 export function fitScope(doc: Doc, e: Edit): Edit | null {
   const t = doc.text;
-  if (asksWider(doc, e.wider)) return e;
+  if (doc.whole || asksWider(doc, e.wider)) return e;
   // (Its last line may be taken with its newline.)
   if (doc.mine?.some((m) => e.from >= m.from && (e.to <= m.to || (e.to === m.to + 1 && t[m.to] === "\n" && (!e.newText || e.newText.endsWith("\n")))))) return e;
   if (doc.from !== doc.to && !t.slice(0, doc.from).trim() && !t.slice(doc.to).trim()) return e;

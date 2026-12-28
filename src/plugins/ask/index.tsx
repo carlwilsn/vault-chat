@@ -92,6 +92,16 @@ export function askOffers(): Offers {
         args: ONLY_BOX,
         run: (a) => more(a.id, "capture"),
       },
+      openIt: {
+        description: "The note he asked to change is not open (open: notOpen): open it in a free spot, as his click on Open does; the box then goes on with what he asked.",
+        args: ONLY_BOX,
+        run: (a) => more(a.id, "openIt"),
+      },
+      makeWay: {
+        description: "The viewer is full (open: makeWay lists its tiles): the tile Carl picks goes and the file he asked for takes its place. His pick, never yours.",
+        args: { type: "object", properties: { ...BOX, tile: { type: "string", description: "Its id in makeWay." } }, required: ["tile"], additionalProperties: false },
+        run: (a) => more(a.id, "makeWay", { tile: a.tile }),
+      },
       removeImage: {
         description: "Take a captured picture off a box (its ×): index in captured.",
         args: { type: "object", properties: { ...BOX, index: { type: "integer", minimum: 0 } }, required: ["index"], additionalProperties: false },

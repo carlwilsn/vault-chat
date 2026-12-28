@@ -13,11 +13,16 @@ import { StreamingMarkdown } from "../../Markdown";
 import { Camera, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "../../store";
-import { isUnreadableAsText } from "../../fileKind";
+import { fileKind, isUnreadableAsText } from "../../fileKind";
 import { cn } from "../../lib/utils";
 import { readyInline, runInline, stripCodeFence, type InlineTurn } from "./request";
 import { askImages } from "./images";
-import type { EditProposal } from "../../complete";
+import type { EditProposal, SideResult } from "../../complete";
+import { openAsks, type AskVisit } from "../../openAsks";
+import { openFree, openInstead } from "../../tiles";
+import { filesHeMayMean, noteName, onScreenNow, openFiles, tilesToPick, wayNamed, type OpenFile } from "./around";
+import { inVault } from "./images";
+import { onNoRoom, type NoRoom } from "./room";
 import { loadVaultNorthStar } from "../../meta";
 import { contextImageFor, fitCapture, flushActivity, recordActivity } from "../../activity";
 import { editSummary } from "../../activityCore";
@@ -27,7 +32,7 @@ import { toolPhrase, workingWords } from "../chat-rows/phrase";
 import { LINE, Words } from "../chat-rows/words";
 import { endDrawing, setDrawing } from "../../drawings";
 import { resolveImageSrc } from "../../livePreview";
-import { carried, carryOn, keepWords, keptWords, type Said } from "./carry";
+import { carried, carryOn, keepWords, keptWords, lately, type Said } from "./carry";
 import type { AskSurface } from "./surface";
 import { askChanged, emitAskEvent, nextAskId, registerAskBox, type InlineEditAnchor, type InlineEditRequest } from "./view";
 
@@ -53,6 +58,14 @@ export type AskPromptProps = {
 
 /** The draft: the changes in the text, the one he is on, and whether he is looking at the text as it was. */
 type Review = { changes: Change[]; i: number; before?: boolean; /** The question that last changed it (its place in the box). */ turn: number; /** Not drawn now: he is typing in the text, or it is not on screen. */ held?: boolean };
+/** The draft's part in another open file than the one the box is on: `changes` of its text `base`. */
+type Part = { file: string; rel: string; base: string; changes: Change[]; visit: AskVisit; prose: boolean; again?: ReturnType<typeof setTimeout> };
+/** An open file as a question took it along: the text with the draft's part in it, and the text under that. */
+type Sent = OpenFile & { base: string };
+const YES = /^(y|yes|yep|yeah|ok|okay|sure|do it|go ahead|please|(yes,? |ok,? )?(add|open) (it|that)( to the viewer)?)[.! ]*$/i;
+const NO = /^(n|no|nope|never ?mind|cancel|leave it|forget it|no,? (thanks|leave it))[.! ]*$/i;
+/** After something done in the app, or handed to a chat, the box says so this long and goes (ms). */
+const GONE_AFTER = 1000;
 /** He types in the text: no edit is drawn over it until he has paused this long (ms). */
 const PAUSE = 900;
 const THINKING = workingWords([]);
@@ -64,12 +77,17 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   // later viewer/project selection. File context and conversation owner differ.
   const [origin] = useState(() => {
     const s = useStore.getState();
-    return { vaultPath: s.vaultPath, currentFile: s.currentFile, convId: s.activeConversationId };
+    return { vaultPath: s.vaultPath, currentFile: request.anywhere ? null : s.currentFile, convId: s.activeConversationId };
   });
+  // Its draft is in another open file than it was opened on: the box goes there, and that file is the one it is on (moveTo).
+  const host = useRef<AskVisit | null>(null);
+  const [, hosted] = useState(0);
+  if (host.current) surface = host.current.surface();
   const { vaultPath, currentFile } = origin;
-  const [{ editable, prose }] = useState({ editable: !!surface, prose: !!surface?.prose });
+  const [kind] = useState({ editable: !!surface, prose: !!surface?.prose });
+  const { editable } = kind;
   // Opened again where the last box was: it goes on from there (./carry.ts).
-  const [on] = useState(() => (surface && request.doc ? carried(origin, request.doc) : null));
+  const [on] = useState(() => (request.imageDataUrl || !!surface !== !!request.doc ? null : carried(origin, request.doc)));
   // The editor now: an ask outlives the one it was sent from.
   const surf = useRef(surface);
   surf.current = surface;
@@ -82,7 +100,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     return () => { useStore.setState((s) => ({ inlinePromptCount: s.inlinePromptCount - 1 })); };
   }, [away]);
   // Gone (another box opened, its tile closed): nothing it asked for draws in the text any more.
-  useEffect(() => () => keepRef.current(), []);
+  useEffect(() => () => (keepRef.current(), clearParts(), host.current?.off(), backToReading()), []);
   const files = useStore((s) => s.files);
   // The edit the agent proposed, showing in the text until Carl accepts or closes.
   const [review, setReview] = useState<Review | null>(null);
@@ -111,6 +129,10 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   // Something he must know and cannot see in the edit, said over its buttons.
   const [tell, setTell] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // He asked to change a note that is not open; what he asked goes on once it is.
+  const [closed, setClosed] = useState<{ file: string; ask: string } | null>(null);
+  // No free spot for a file: he picks which tile makes way.
+  const [full, setFull] = useState<NoRoom | null>(null);
   const [priorTurns, setPriorTurns] = useState<InlineTurn[]>([]);
   const [lastPrompt, setLastPrompt] = useState<string | null>(null);
   // @mention autocomplete.
@@ -187,6 +209,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   const imagesGivenRef = useRef<string[]>(on?.given.images ?? []);
   // The pictures on screen it already sent, by content (./images.ts).
   const picturesGivenRef = useRef(on?.given.pictures ?? new Set<string>());
+  // What is around, as the thread was told it: each open file's text, his screen, the files he may mean.
+  const givenRef = useRef(on?.given.texts ?? new Map<string, string>());
   const popupRef = useRef<HTMLDivElement | null>(null);
   const resultRef = useRef<HTMLDivElement | null>(null);
   // Set by the bottom edge: the answer's height.
@@ -344,6 +368,19 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   const submit = async (waiting?: string) => {
     const currentPrompt = (waiting ?? prompt).trim();
     if (!currentPrompt) return;
+    clearTimeout(goneRef.current);
+    // His word on a file that is not open, or on which tile makes way.
+    if (!waiting && !streaming && (closed || full)) {
+      if (NO.test(currentPrompt)) {
+        setPrompt("");
+        if (!review) return cancelRef.current();
+        return setClosed(null), setFull(null), setResult("");
+      }
+      const way = full && wayNamed(currentPrompt, tilesToPick());
+      if (way) return setPrompt(""), makeWay(way.tile);
+      if (closed && !full && YES.test(currentPrompt)) return setPrompt(""), void openIt();
+    }
+    setFull(null);
     if (streaming) {
       setNext((n) => [n, currentPrompt].filter(Boolean).join("\n"));
       setPrompt("");
@@ -399,6 +436,17 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     if (docRef.current) docRef.current = { ...docRef.current, mine: mine.length ? shownAt(mine) : undefined };
     noteRef.current = note ?? docRef.current?.text ?? "";
     const doc = docRef.current;
+    // The other open files, the draft's parts in them.
+    const askedFile = origin.currentFile;
+    const askedRel = (askedFile && vaultPath && inVault(vaultPath, askedFile)) || "";
+    const hadParts = [...parts.current.values()].map((p) => ({ ...p }));
+    sentTo.current = new Map(
+      openFiles(vaultPath, doc ? askedFile : null).map((f) => {
+        const p = parts.current.get(f.file);
+        return [f.rel, p ? { ...f, base: p.base, text: applied(p.base, p.changes) } : { ...f, base: f.text }];
+      }),
+    );
+    const open = [...sentTo.current.values()].map((f) => ({ rel: f.rel, text: f.text, ...(parts.current.has(f.file) ? { mine: shownAt(parts.current.get(f.file)!.changes) } : {}) }));
     const selection = picked();
     const asks = [...saidRef.current.map((s) => s.ask), currentPrompt].join("\n");
     const since = sinceRef.current;
@@ -407,21 +455,22 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     let picture: string | null = null;
     let landed = false;
     let began = false;
-    const onText = (t: string, proposals?: EditProposal[], drawing?: { link: string; svg: string }, now?: { name: string; input?: unknown }) => {
+    const onText = (t: string, proposals?: EditProposal[], drawing?: { link: string; svg: string; file?: string }, now?: { name: string; input?: unknown }) => {
       if (ac.signal.aborted) return;
       if (t && !began) setAnswerHeight(null);
       began ||= !!t;
       setResult(t);
       setDoing(now ? toolPhrase(now.name, now.input) : THINKING);
-      if (drawing && currentFile) {
-        const at = resolveImageSrc(currentFile, drawing.link);
+      const drawnIn = drawing?.file ? sentTo.current.get(drawing.file)?.file : askedFile;
+      if (drawing && drawnIn) {
+        const at = resolveImageSrc(drawnIn, drawing.link);
         if (picture && picture !== at) endDrawing(picture);
         setDrawing((picture = at), drawing.svg);
       }
       const edits = proposals?.length ? JSON.stringify(proposals) : "";
       if (edits === shown) return;
       shown = edits;
-      if (edits) land(proposals!, asks);
+      if (edits) land(proposals!, asks, askedRel);
       // A picture that was being drawn was not taken: the draft as it was, until it is drawn again.
       else back();
     };
@@ -430,6 +479,13 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       const before = had && now !== null ? rebase(had.changes, had.base, now) : null;
       if (before?.length) hold({ ...had!, changes: before }, now!);
       else undo();
+      if (!before?.length) return;
+      clearParts();
+      for (const p of hadParts) {
+        const visit = visitTo(p.file);
+        if (visit) parts.current.set(p.file, { ...p, visit });
+      }
+      drawParts();
     };
     // "This figure", "what I circled": the latest capture itself, when the
     // request is about it and carries no image of its own (one, capped, once
@@ -443,8 +499,11 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
         turnImages = [{ imageDataUrl: img.dataUrl, sourcePath: img.sourcePath, sourceAnchor: img.sourceAnchor ?? null, caption: img.caption }];
       }
     }
+    const offRoom = onNoRoom((what) => !ac.signal.aborted && setFull(what));
     try {
       const attachedFiles = await resolveAttachedFiles(currentPrompt);
+      const maybe = await filesHeMayMean(currentPrompt, vaultPath).catch(() => "");
+      const screen = onScreenNow(vaultPath);
       // What he is looking at, unless he pointed at a region himself (a marquee or a capture is the subject).
       if (captured.length === 0 && !request.imageDataUrl) {
         const seen = await askImages({ vault: vaultPath, file: currentFile, doc, mentioned: attachedFiles.map((f) => f.path), given: picturesGivenRef.current }).catch(() => []);
@@ -475,7 +534,12 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
           northStar: northStarRef.current,
           editable,
           doc,
-          file: currentFile && vaultPath && currentFile.startsWith(vaultPath + "/") ? currentFile.slice(vaultPath.length + 1) : undefined,
+          file: askedRel || undefined,
+          open: open.map((f) => ({ ...f, news: !sideId || givenRef.current.get(f.rel) !== f.text })),
+          // (What the thread was told already is not said again.)
+          screen: sideId && givenRef.current.get("screen") === screen ? undefined : screen,
+          maybe: sideId && givenRef.current.get("maybe") === maybe ? undefined : maybe,
+          lately: lately(),
         },
         { onText, signal: ac.signal, vaultPath },
       );
@@ -487,6 +551,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       });
       if (ac.signal.aborted) return;
       sideRef.current = out.side;
+      givenRef.current.set("screen", screen).set("maybe", maybe);
+      for (const f of open) givenRef.current.set(f.rel, f.text);
       // Never over with nothing to show and nothing said.
       if (!out.text.trim() && !out.proposals?.length) throw new Error("No answer came back. Send it again.");
       sinceRef.current = "";
@@ -494,12 +560,13 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       sentRef.current.push(...captured);
       setExtraImages((prev) => prev.filter((x) => !captured.includes(x)));
       const edits = out.proposals ?? [];
-      const fits = !edits.length || land(edits, asks);
+      const fits = !edits.length || land(edits, asks, askedRel);
       setResult(fits ? out.text : SELECT_FIRST);
       const prop = fits ? edits : [];
       const did = prop.map((e) => `proposed edit: ${editSummary(e.removed ?? selection, e.newText)}`);
       saidRef.current = [...saidRef.current, { ask: currentPrompt, reply: [out.text, ...did].filter(Boolean).join("\n"), text: fits ? out.text : SELECT_FIRST }];
       landed = true;
+      after(out, currentPrompt);
       if (prop.length) setTell(prop.find((p) => p.tell)?.tell ?? "");
       emitAskEvent("answered", { id: boxId, proposal: !!prop.length });
       if (out.text.trim() || prop.length) {
@@ -521,6 +588,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
         });
       }
     } finally {
+      offRoom();
       if (picture) endDrawing(picture);
       if (abortRef.current === ac) {
         flushSync(() => setStreaming(false));
@@ -531,9 +599,66 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     }
   };
 
+  const sentTo = useRef(new Map<string, Sent>());
+  const goneRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(goneRef.current), []);
+  /** What it did beside answering: the file he named is not open, or something in the app is done and the box goes. */
+  const after = (out: SideResult, ask: string) => {
+    if (out.closed) return setClosed({ file: `${vaultPath}/${out.closed}`, ask: closed?.ask ?? ask });
+    if (out.acted === "full") return;
+    setFull(null);
+    // The one he was asked about is open now: on to what he wanted there.
+    if (closed && openFiles(vaultPath).some((f) => f.file === closed.file)) return goOn(closed);
+    setClosed(null);
+    if (!out.acted || out.proposals?.length || (out.acted === "app" && (out.text.length > 160 || /[?\n]/.test(out.text.trim())))) return;
+    goneRef.current = setTimeout(() => {
+      const l = live.current;
+      if (!l.streaming && !l.prompt.trim() && !l.next && !l.review) cancelRef.current();
+    }, GONE_AFTER);
+  };
+  /** It is open: what he asked first, now that it can be done. */
+  const goOn = (c: { file: string; ask: string }) => {
+    setClosed(null);
+    setFull(null);
+    editing(c.file);
+    sinceRef.current = [sinceRef.current, `${noteName(c.file)} is open now.`].filter(Boolean).join(" ");
+    setTimeout(() => void live.current.submit(c.ask), 0);
+  };
+  /** The note he named goes beside what he has. */
+  const openIt = async () => {
+    if (!closed) return;
+    try {
+      const what = { file: closed.file, text: await invoke<string>("read_text_file", { path: closed.file }) };
+      if (openFree(what)) return goOn(closed);
+      setResult("The viewer is full.");
+      setFull(what);
+    } catch {
+      setError(`${noteName(closed.file)} could not be opened.`);
+    }
+  };
+  /** The tile he picked goes, and the file takes its place. */
+  const makeWay = (tile: string) => {
+    if (!full) return;
+    const { file, target } = full;
+    // The tile the box itself is on: it goes along to the file that comes.
+    const own = !!origin.currentFile && tilesToPick().find((w) => w.tile === tile)?.file === origin.currentFile;
+    if (own) undo();
+    if (!openInstead(full, tile, own)) return;
+    if (own && kind.editable) {
+      const f = openFiles(vaultPath).find((x) => x.file === file);
+      if (f) moveTo({ ...f, base: f.text });
+      else return cancelRef.current();
+    }
+    if (closed && closed.file === file) return goOn(closed);
+    setFull(null);
+    if (target) useStore.getState().requestScrollAnchor(file, target);
+    setResult(`${noteName(file)} is open.`);
+    goneRef.current = setTimeout(() => !live.current.prompt.trim() && !live.current.streaming && cancelRef.current(), GONE_AFTER);
+  };
+
   // Where a Ctrl+K entry points: the file (vault-relative) and the spot in it.
   const activityWhere = () => {
-    const f = currentFile ?? "";
+    const f = origin.currentFile ?? "";
     const path = vaultPath && f.startsWith(vaultPath + "/") ? f.slice(vaultPath.length + 1) : f;
     const where = request.pdfContext ? `page ${request.pdfContext.pageNum}` : request.sourceAnchor?.replace(/^page=/, "page ");
     const s = useStore.getState();
@@ -541,18 +666,191 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     return { ...(path ? { path } : {}), ...(where ? { where } : {}), ...(project ? { project } : {}) };
   };
 
-  // The proposals as changes in the text, kept to what he selected. False: nothing left to show.
-  const land = (proposals: EditProposal[], ask: string): boolean => {
+  // The proposals as changes in the text, each in its file. False: nothing left to show.
+  const land = (all: EditProposal[], ask: string, askedRel: string): boolean => {
+    const files = new Map<string, EditProposal[]>();
+    for (const p of all) files.set(p.file ?? askedRel, [...(files.get(p.file ?? askedRel) ?? []), p]);
+    const here = () => (origin.currentFile && vaultPath && inVault(vaultPath, origin.currentFile)) || "";
+    // Nothing for the file it is on: the box goes to where the draft is.
+    if ((!files.has(here()) || !docRef.current) && !live.current.review) {
+      const to = sentTo.current.get([...files.keys()].pop()!);
+      if (!to) return false;
+      if (!moveTo(to)) return taken(to.file);
+    }
+    const own = files.get(here());
+    if (own && !fitted(own, ask).length) return false;
+    files.delete(here());
+    for (const [rel, props] of files) {
+      const to = sentTo.current.get(rel);
+      if (!to) return false;
+      const did = landPart(to, props);
+      if (did !== "ok") return did === "taken" ? taken(to.file) : (lose(), true);
+    }
+    if (own) return landHere(own, ask);
+    if (live.current.review?.turn !== turnRef.current) {
+      draftAsks.current.push(live.current.lastPrompt ?? "");
+      flushSync(() => setReview({ ...live.current.review!, turn: turnRef.current }));
+    }
+    return true;
+  };
+
+  // ---- the draft's parts in other open files
+  const parts = useRef(new Map<string, Part>());
+  const isProse = (file: string) => fileKind(file).kind === "markdown";
+  const visitTo = (file: string): AskVisit | null => {
+    const v = openAsks.visit(file, { moved: () => followPart(file), gone: () => gone(file) }, request);
+    if (v) editing(file);
+    return v;
+  };
+  /** Rendered, a note has no text to draw in: it shows its source while the draft is in it. */
+  const flipped = useRef(new Set<string>());
+  const editing = (file: string) => {
+    const s = useStore.getState();
+    const pane = s.panes.find((p) => p.file === file);
+    if ((pane ? pane.mode : s.currentFile === file ? s.mode : "edit") !== "view") return;
+    if (fileKind(file).kind !== "markdown" && fileKind(file).kind !== "tex") return;
+    flipped.current.add(file);
+    pane ? s.togglePaneMode(pane.id) : s.toggleMode();
+  };
+  const backToReading = () => {
+    const files = [...flipped.current];
+    flipped.current.clear();
+    // (After Accept's text is in and on its way to the file.)
+    if (files.length)
+      setTimeout(() => {
+        const s = useStore.getState();
+        for (const file of files) {
+          const pane = s.panes.find((p) => p.file === file);
+          if (pane?.mode === "edit") s.togglePaneMode(pane.id);
+          else if (!pane && s.currentFile === file && s.mode === "edit") s.toggleMode();
+        }
+      }, 600);
+  };
+  const landPart = (to: Sent, props: EditProposal[]): "ok" | "lost" | "taken" => {
+    let p = parts.current.get(to.file);
+    if (!p) {
+      const visit = visitTo(to.file);
+      if (!visit) return "taken";
+      p = { file: to.file, rel: to.rel, base: to.base, changes: [], visit, prose: isProse(to.file) };
+      parts.current.set(to.file, p);
+    }
+    const edits = props.map((e) => ({ from: e.from ?? to.text.length, to: e.to ?? to.text.length, newText: e.newText }));
+    const drafted = redraft(to.base, to.text, edits, p.prose);
+    const now = p.visit.surface()?.text() ?? null;
+    const changes = now === null ? drafted : rebase(drafted, to.base, now);
+    if (!changes) return "lost";
+    const was = p.changes;
+    Object.assign(p, { base: now ?? to.base, changes });
+    if (!changes.length) dropPart(p);
+    else drawPart(p, changes.flatMap((c, k) => (was.some((o) => o.old === c.old && o.neu === c.neu) ? [] : [k])), true);
+    askChanged();
+    return "ok";
+  };
+  const drawPart = (p: Part, fresh: number[], reveal = false) => {
+    const s = p.visit.surface();
+    clearTimeout(p.again);
+    if (!s || s.text() === null) return;
+    if ((s.idle() ?? PAUSE) < PAUSE) {
+      s.clear();
+      p.again = setTimeout(() => parts.current.get(p.file) === p && drawPart(p, []), 150);
+      return;
+    }
+    s.open({ moved: () => {}, grew: () => {}, pick: () => {}, press: () => {}, changed: () => followPart(p.file) }, { from: 0, to: 0 });
+    s.show(live.current.review?.before ? p.changes.map((c) => ({ ...c, off: true })) : p.changes, 0, fresh);
+    if (reveal) s.reveal(0, p.changes.length - 1, false, 24, false);
+  };
+  const drawParts = () => {
+    for (const p of parts.current.values()) drawPart(p, []);
+  };
+  /** Its text changed under it, or its editor came or went. */
+  const followPart = (file: string) => {
+    const p = parts.current.get(file);
+    // (The box's own file, after it moved there.)
+    if (!p) return void (file === origin.currentFile && hosted((n) => n + 1));
+    const now = p.visit.surface()?.text() ?? null;
+    if (now === null) return;
+    const changes = rebase(p.changes, p.base, now);
+    if (!changes) return lose();
+    Object.assign(p, { base: now, changes });
+    if (changes.length) drawPart(p, []);
+    else dropPart(p);
+  };
+  const dropPart = (p: Part) => {
+    clearTimeout(p.again);
+    parts.current.delete(p.file);
+    p.visit.surface()?.clear();
+    p.visit.off();
+  };
+  const clearParts = () => [...parts.current.values()].forEach(dropPart);
+  /** He closed a file the draft is in. */
+  const gone = (file: string) => {
+    if (!parts.current.has(file)) return cancelRef.current();
+    lose(`${noteName(file)} was closed. Nothing was written.`);
+  };
+  /** Another box's draft is in that file. */
+  const taken = (file: string): boolean => {
+    undo();
+    setError(`${noteName(file)} has another draft open. Accept or close that one first.`);
+    giveBack(live.current.lastPrompt ?? "");
+    return true;
+  };
+  /** What the draft was on is gone: none of it stands, and his words are back. */
+  const lose = (why = MOVED) => {
+    undo();
+    sinceRef.current = LOST;
+    setResult("");
+    if (live.current.streaming) return;
+    setError(why);
+    giveBack(draftAsks.current.join("\n"));
+  };
+  /** The box is on this open file from now on: its text is what a follow-up is about. */
+  const moveTo = (to: Sent, visit = visitTo(to.file)): boolean => {
+    if (!visit) return false;
+    surf.current?.clear();
+    host.current?.off();
+    host.current = visit;
+    origin.currentFile = to.file;
+    Object.assign(kind, { editable: true, prose: isProse(to.file) });
+    docRef.current = { text: to.text, from: to.text.length, to: to.text.length, whole: true };
+    noteRef.current = to.base;
+    staleRef.current = true;
+    dragged.current = false;
+    flushSync(() => hosted((n) => n + 1));
+    return true;
+  };
+  /** Nothing of the draft is left in the file it is on: the box goes to one where there is. */
+  const settle = (): true => {
+    const p = [...parts.current.values()].pop();
+    const turn = turnRef.current;
+    if (!p) return undo(), true;
+    clearTimeout(p.again);
+    parts.current.delete(p.file);
+    p.visit.surface()?.clear();
+    const { base, changes } = p;
+    p.visit.off();
+    if (!moveTo({ file: p.file, rel: p.rel, base, text: applied(base, changes) })) return undo(), true;
+    const r = { changes, i: 0, turn };
+    surf.current?.text() == null ? hold(r, base) : draw(r, { reveal: true });
+    return true;
+  };
+
+  /** The proposals for the file the box is on, kept to what he selected. */
+  const fitted = (proposals: EditProposal[], ask: string) => {
     const doc = docRef.current && { ...docRef.current, ask };
-    if (!editable || !doc) return false;
-    const edits = proposals.flatMap((p) => {
+    if (!kind.editable || !doc) return [];
+    return proposals.flatMap((p) => {
       const whole = p.from === undefined || p.to === undefined;
       const fit = fitScope(doc, whole ? { from: doc.from, to: doc.to, newText: stripCodeFence(p.newText) } : { from: p.from!, to: p.to!, newText: p.newText, wider: p.wider });
       return fit ? [fit] : [];
     });
+  };
+  const landHere = (proposals: EditProposal[], ask: string): boolean => {
+    const { prose } = kind;
+    const doc = docRef.current;
     // Another file is on screen: kept as proposed, drawn when this one is back.
     const now = surf.current?.text() ?? null;
-    if (!edits.length) return false;
+    const edits = fitted(proposals, ask);
+    if (!doc || !edits.length) return false;
     const drafted = redraft(noteRef.current, doc.text, edits, prose);
     const changes = now === null ? drafted : rebase(drafted, noteRef.current, now);
     const was = live.current.review;
@@ -569,8 +867,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       giveBack(draftAsks.current.join("\n"));
       return true;
     }
-    // Nothing of it left, or the note has it already.
-    if (!changes.length) return undo(), true;
+    // Nothing of it left here, or the note has it already.
+    if (!changes.length) return settle();
     const fresh = changes.flatMap((c, k) => (was?.changes.some((o) => o.old === c.old && o.neu === c.neu) ? [] : [k]));
     const r = { changes, i: next ? (fresh[0] ?? 0) : Math.min(was!.i, changes.length - 1), turn: turnRef.current };
     if (now === null || typing()) hold(r, now ?? noteRef.current);
@@ -602,21 +900,13 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   };
   /** The review on the text as it is now (it changed, he paused, its file is back). */
   const follow = (reveal = false) => {
-    const { review: r, streaming } = live.current;
+    const { review: r } = live.current;
     const now = surf.current?.text() ?? null;
     if (!r || now === null) return;
     const changes = rebase(r.changes, baseRef.current, now);
-    if (!changes) {
-      undo();
-      sinceRef.current = LOST;
-      setResult("");
-      if (!streaming) {
-        setError(MOVED);
-        giveBack(draftAsks.current.join("\n"));
-      }
-      return;
-    }
-    if (!changes.length) return undo();
+    if (!changes) return lose();
+    if (!changes.length) return void settle();
+    if (reveal) drawParts();
     if (typing()) return hold({ ...r, changes }, now);
     // With the keyboard in the text, what he is at stays on screen.
     draw({ ...r, changes }, { fresh: drawn.current ? [] : changes.map((_, k) => k), reveal: reveal || (!drawn.current && surf.current!.idle() === null) });
@@ -654,12 +944,14 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   const flip = () => {
     const r = live.current.review;
     if (r) draw({ ...r, before: !r.before }, { fresh: r.changes.map((_, k) => k), stay: true });
+    drawParts();
   };
   const spot = useRef<Spot>({ dock: false, end: 0, by: 0, tail: false });
   /** The change on screen, with room for the box as tall as it is. */
   const reveal = (i: number, smooth: boolean) => surf.current?.reveal(i, spot.current.end, smooth, Math.max(120, (popupRef.current?.offsetHeight ?? 0) + 16), spot.current.tail);
   /** Take the edit off the text. */
   const undo = () => {
+    clearParts();
     if (!live.current.review) return;
     clearTimeout(again.current);
     drawn.current = false;
@@ -671,6 +963,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
 
   // A Ctrl+K edit into the shared stream: what was asked, what changed, kept or not.
   const recordEdit = (outcome: "accepted" | "rejected", changes: Change[]) => {
+    for (const p of parts.current.values())
+      recordActivity(vaultPath, { kind: "edit", modality: "ctrl-k", text: draftAsks.current.map((a) => `"${a}"`).join(", "), detail: p.changes.map((c) => editSummary(c.old, c.neu)).join("\n"), outcome, ...activityWhere(), path: p.rel });
     recordActivity(vaultPath, {
       kind: "edit",
       modality: "ctrl-k",
@@ -681,12 +975,23 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     });
   };
 
-  const bag = (now: string) => ({ at: docNow(request.doc!, now), side: sideRef.current!, said: saidRef.current, moved: live.current.moved, given: { images: imagesGivenRef.current, pictures: picturesGivenRef.current } });
+  const bag = (now: string) => ({ at: docNow(host.current ? docRef.current! : request.doc!, now), side: sideRef.current!, said: saidRef.current, moved: live.current.moved, given: { images: imagesGivenRef.current, pictures: picturesGivenRef.current, texts: givenRef.current } });
   const accept = () => {
     if (!review || review.held || streaming) return;
     // The whole draft, also while he looks at Before.
     if (review.before) flip();
     const { changes } = review;
+    // All of it or nothing: every file still has the text its part was drawn on.
+    const others = [...parts.current.values()];
+    const off = others.find((p) => p.visit.surface()?.text() == null);
+    if (off) return setError(`${noteName(off.file)} is not on screen. Nothing was written.`);
+    if (others.some((p) => p.visit.surface()!.text() !== p.base) || surface?.text() !== baseRef.current) return others.forEach((p) => followPart(p.file)), follow(true);
+    for (const p of others) {
+      const s = p.visit.surface()!;
+      // (Drawn, though he may be typing in it.)
+      s.show(p.changes, 0, []);
+      s.accept();
+    }
     recordEdit("accepted", changes);
     emitAskEvent("accepted", { id: boxId });
     const asked = docRef.current;
@@ -767,7 +1072,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       ? visiblePrefixParts.join("\n\n") + "\n\n"
       : "";
 
-    const hiddenPreamble = [moved ? "" : buildHiddenFilePreamble(request, currentFile), review ? pendingDraft(currentFile, review.changes) : ""].filter(Boolean).join("\n\n");
+    const hiddenPreamble = [moved ? "" : buildHiddenFilePreamble(request, currentFile), review ? pendingDraft(currentFile, review.changes) : "", ...(review ? [...parts.current.values()].map((p) => pendingDraft(p.file, p.changes)) : [])].filter(Boolean).join("\n\n");
     // The box writes the chat; these lines go to it as they are.
     const { boxLines } = await import("../../boxChat");
     const [first, ...rest] = turns;
@@ -814,6 +1119,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
         // Stopped: its thread may still be busy, so the next is a new one, told what was said.
         ...(streaming ? { side: null, given: { images: [], pictures: new Set<string>() } } : {}),
       });
+    else if (!docRef.current && saidRef.current.length && !streaming)
+      carryOn(origin, { side: sideRef.current, said: saidRef.current, moved: live.current.moved, stale: false, since: sinceRef.current, given: { images: imagesGivenRef.current, pictures: picturesGivenRef.current, texts: givenRef.current } });
     onCancel();
   };
 
@@ -851,7 +1158,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       e.stopPropagation();
-      if (review && !prompt.trim()) accept();
+      if (closed && !full && !prompt.trim()) void openIt();
+      else if (review && !full && !prompt.trim()) accept();
       else submit(); // data-offer="app/ask.submit"
       return;
     }
@@ -908,6 +1216,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       left.current = true;
       const l = live.current;
       clearTimeout(again.current);
+      for (const p of parts.current.values()) p.visit.surface()?.clear();
       if (l.review) setReview({ ...l.review, held: true });
       // Nothing in it: nothing to keep.
       else if (!l.streaming && !l.prompt.trim() && !l.result) cancelRef.current();
@@ -998,8 +1307,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
 
   // The box on screen, for app/ask's offers (./view.ts): what it shows and its controls, the newest of each.
   const [boxId] = useState(nextAskId);
-  const live = useRef({ prompt, moved, next, streaming, doing, result, tell, error, review, priorTurns, lastPrompt, extraImages, submit, accept, cancel, sendToChat, setPrompt, attachedMentions, capturing, answerHeight, captureRegion, removeExtraImage });
-  live.current = { prompt, moved, next, streaming, doing, result, tell, error, review, priorTurns, lastPrompt, extraImages, submit, accept, cancel, sendToChat, setPrompt, attachedMentions, capturing, answerHeight, captureRegion, removeExtraImage };
+  const live = useRef({ prompt, moved, next, streaming, doing, result, tell, error, review, priorTurns, lastPrompt, extraImages, submit, accept, cancel, sendToChat, setPrompt, attachedMentions, capturing, answerHeight, captureRegion, removeExtraImage, closed, full, openIt, makeWay });
+  live.current = { prompt, moved, next, streaming, doing, result, tell, error, review, priorTurns, lastPrompt, extraImages, submit, accept, cancel, sendToChat, setPrompt, attachedMentions, capturing, answerHeight, captureRegion, removeExtraImage, closed, full, openIt, makeWay };
   keepRef.current = keep;
   const cancelRef = useRef(cancel);
   cancelRef.current = cancel;
@@ -1007,6 +1316,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   useEffect(
     () =>
       away ? undefined : registerAskBox(boxId, {
+        drafts: () => (live.current.review && origin.currentFile ? [origin.currentFile, ...parts.current.keys()] : []),
         read: () => {
           const l = live.current;
           const f = origin.currentFile;
@@ -1027,6 +1337,9 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
             tell: l.review ? l.tell : "",
             error: l.error,
             changes: (l.review?.changes ?? []).map((c) => ({ before: c.old, after: c.neu, showing: l.review!.before ? ("before" as const) : ("after" as const) })),
+            ...(parts.current.size ? { also: [...parts.current.values()].map((p) => ({ file: p.rel, changes: p.changes.map((c) => ({ before: c.old, after: c.neu })) })) } : {}),
+            ...(l.full ? { makeWay: tilesToPick() } : {}),
+            ...(l.closed ? { notOpen: noteName(l.closed.file) } : {}),
             change: l.review?.i ?? null,
             turns: l.priorTurns.length + (l.lastPrompt !== null ? 1 : 0),
             images: l.extraImages.length + (request.imageDataUrl ? 1 : 0),
@@ -1037,6 +1350,14 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
           };
         },
         more: {
+          openIt: () => {
+            if (!live.current.closed) throw new Error("the box asks about no file that is not open");
+            return live.current.openIt();
+          },
+          makeWay: (a) => {
+            if (!live.current.full) throw new Error("the box asks for no tile to make way");
+            live.current.makeWay(String(a.tile ?? ""));
+          },
           mention: (a) => {
             const s = useStore.getState();
             const v = (s.vaultPath ?? "").replace(/\\/g, "/");
@@ -1206,7 +1527,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       {(streaming && !speaks) || review?.held ? (
         // (Not working: its edit waits until he pauses in the text.)
         <div className="flex shrink-0 overflow-hidden px-3 pb-2.5" data-el="ask-thinking"><RowChat.Provider value={boxId}><Words text={streaming ? doing : "Edit ready"} live={streaming} className={LINE} /></RowChat.Provider></div>
-      ) : review && !streaming ? (
+      ) : review && !streaming && !closed && !full ? (
         <>
           {tell && <div data-el="ask-tell" className="vc-tell mx-3 mb-1.5 shrink-0 rounded px-1.5 py-0.5 text-[11px]">{tell}</div>}
           <div className="flex shrink-0 items-center gap-1 pb-2 pl-1 pr-2 text-[11px] text-muted-foreground" data-el="ask-review">
@@ -1219,8 +1540,23 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
             </button>
           </div>
         </>
+      ) : full ? (
+        <div data-el="ask-way" className="flex shrink-0 flex-wrap gap-1 px-2 pb-2 text-[11px]">
+          {tilesToPick().map((w) => (
+            <button key={w.tile} data-offer="app/ask.makeWay" onClick={() => makeWay(w.tile)} className="vc-ask-btn vc-ask-word h-6 max-w-full truncate px-2 hover:text-foreground">
+              {w.name}
+              {w.mark && <span className="text-muted-foreground"> ({w.mark})</span>}
+            </button>
+          ))}
+        </div>
+      ) : closed && !streaming ? (
+        <div data-el="ask-closed" className="flex shrink-0 justify-end px-2 pb-2 text-[11px]">
+          <button data-offer="app/ask.openIt" onClick={() => void openIt()} className="vc-ask-word vc-ask-accept h-6 px-2">
+            Open
+          </button>
+        </div>
       ) : null}
-      {(!review || review.held) && toChat && <div className="flex shrink-0 pb-2 pl-1">{toChat}</div>}
+      {(!review || review.held) && !closed && !full && toChat && <div className="flex shrink-0 pb-2 pl-1">{toChat}</div>}
     </div>,
     document.body,
   );

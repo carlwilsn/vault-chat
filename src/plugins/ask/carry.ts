@@ -13,19 +13,20 @@ export type Carry = {
   said: Said[];
   /** How many of them the chat has (Continue in chat). */
   moved?: number;
-  /** The file as the box left it, and what it was about in it. */
-  doc: Doc;
+  /** The file as the box left it, and what it was about in it (none: a box with no text of its own). */
+  doc?: Doc;
   /** His selection (or cursor) where that box was opened. */
-  at: { from: number; to: number };
+  at?: { from: number; to: number };
   /** He accepted its edit: where each change ends. The cursor there, as Accept leaves it, goes on from it. */
   ends?: number[];
   since: string;
   stale: boolean;
   /** Pictures the thread has. */
-  given: { images: string[]; pictures: Set<string> };
+  given: { images: string[]; pictures: Set<string>; texts?: Map<string, string> };
 };
 
 const SOON = 10 * 60_000;
+const LATELY = 2 * 60_000;
 let last: { place: Place; carry: Carry; at: number } | null = null;
 
 let kept: { place: Place; words: string; at: number } | null = null;
@@ -37,16 +38,20 @@ export function keepWords(place: Place, words: string): void {
 }
 export const keptWords = (place: Place, now = Date.now()): string => (kept && now - kept.at <= SOON && samePlace(kept.place, place) ? kept.words : "");
 
+/** What was said last in a box closed a moment ago, wherever it was: "put the PDF next to it" may be about that. */
+export const lately = (now = Date.now()): Said | null => (last && now - last.at <= LATELY ? (last.carry.said[last.carry.said.length - 1] ?? null) : null);
+
 export function carryOn(place: Place, carry: Carry): void {
   last = { place, carry, at: Date.now() };
 }
 
 /** What a box opened at `doc` goes on from, or null. */
-export function carried(place: Place, doc: Doc, now = Date.now()): Carry | null {
+export function carried(place: Place, doc: Doc | undefined, now = Date.now()): Carry | null {
   if (!last || now - last.at > SOON) return null;
   const { carry: c } = last;
-  if (!samePlace(last.place, place) || c.doc.text !== doc.text) return null;
-  const same = doc.from === c.at.from && doc.to === c.at.to;
+  if (!samePlace(last.place, place) || c.doc?.text !== doc?.text) return null;
+  if (!doc) return c;
+  const same = doc.from === c.at?.from && doc.to === c.at.to;
   // (After what changed, or just past the table or code it is in.)
   const after = doc.from === doc.to && !!c.ends?.some((e) => doc.from >= e && !/\n[ \t]*\n/.test(doc.text.slice(e, doc.from)));
   return same || after ? c : null;
