@@ -219,6 +219,14 @@ describe("a side thread on Claude Code", () => {
     expect(run({ refused: true, doc, text: "It is 20 minutes." })).toBe("It is 20 minutes.");
   });
 
+  it("what it said before it handed the work over is not the answer once the edit is there", async () => {
+    const run: any = { id: "x", v: 1, done: true, error: null, text: "On it, I'll report here.", handed: "On it, I'll report here.", proposals: [], waiters: new Set(), doc: { text: "one\n", from: 0, to: 0 } };
+    expect((side as any).state(run).text).toBe("On it, I'll report here.");
+    await (side as any).propose(run, { action: "insert", afterLine: 0, newText: "zero" });
+    (side as any).onMessage(run, { type: "result", result: "On it, I'll report here." });
+    expect((side as any).state(run)).toMatchObject({ text: "Done.", proposals: [{ newText: "zero\n" }] });
+  });
+
   it("a one-shot has its own prompt, no tools and nothing kept", async () => {
     const r = await side.start(base({ kind: "title", system: "You name notes. Answer with the title only.", ephemeral: true, text: "ONE-SHOT: name this note" }));
     const done = await side.wait(r.id);

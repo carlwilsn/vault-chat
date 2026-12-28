@@ -285,3 +285,82 @@ test("stopped mid-answer: opened again there, the box has his words back, once, 
   assert.equal(b.read().prompt, "");
   await b.close();
 });
+
+test("sent while an answer is on its way: the field clears, the words show as sent, typing on does not call them off, and they go when it is there", async () => {
+  const { e, open } = editor(TEXT);
+  const b = await open(AT, END);
+  await b.send("fix this", { done: false });
+  const box = askBoxes()[0]![1] as any;
+  b.type("why");
+  box.submit();
+  await until("queued", () => b.read().waiting === "why");
+  assert.equal(b.read().prompt, "");
+  b.type("and how");
+  box.submit();
+  await until("both queued", () => b.read().waiting === "why\nand how");
+  b.type("still typ");
+  assert.equal(asked.length, 1);
+  answers.push({ text: "It was said twice." });
+  threads.set(`s${made}`, { proposals: [edit(TEXT, "the the", "the")] });
+  await until("the next one answered", () => asked.length === 2 && !b.read().streaming);
+  assert.equal(asked[1].side, `s${made}`);
+  assert.match(asked[1].text, /why\nand how$/);
+  assert.equal(b.read().waiting, "");
+  assert.equal(b.read().prompt, "still typ");
+  assert.equal(b.read().answer, "It was said twice.");
+  // The edit the first one brought is still there to take.
+  assert.equal(b.read().changes.length, 1);
+  await b.accept();
+  assert.equal(e.text, TEXT.replace("the the", "the"));
+});
+
+test("the answer fails with words waiting: nothing is sent, all of them are in the field, in order", async () => {
+  const { open } = editor(TEXT);
+  const b = await open(AT, END);
+  await b.send("fix this", { done: false });
+  b.type("then shorten it");
+  (askBoxes()[0]![1] as any).submit();
+  await until("queued", () => b.read().waiting);
+  b.type("fix");
+  threads.set(`s${made}`, { error: "no connection" });
+  await until("failed", () => !b.read().streaming);
+  assert.equal(b.read().prompt, "fix this\nthen shorten it\nfix");
+  assert.equal(b.read().waiting, "");
+  assert.equal(asked.length, 1);
+  await b.close();
+});
+
+test("closed with words waiting: the next box in the file has them all, wherever it opens, once", async () => {
+  const { open } = editor(TEXT);
+  let b = await open(AT, END);
+  await b.send("fix this", { done: false });
+  b.type("then shorten it");
+  (askBoxes()[0]![1] as any).submit();
+  await until("queued", () => b.read().waiting);
+  await b.close();
+  b = await open(TEXT.indexOf("Another"));
+  assert.equal(b.read().prompt, "fix this\nthen shorten it");
+  await b.close();
+  b = await open(AT, END);
+  assert.equal(b.read().prompt, "");
+  assert.equal(asked.length, 1);
+  await b.close();
+});
+
+test("Accept with Before showing: a single change goes in; of several, those that show", async () => {
+  let { e, open } = editor(TEXT);
+  let b = await open(AT, END);
+  await b.ask("fix this", { proposals: [edit(TEXT, "the the", "the")] });
+  (askBoxes()[0]![1] as any).flip();
+  assert.equal(b.read().changes[0].showing, "before");
+  await b.accept();
+  assert.equal(e.text, TEXT.replace("the the", "the"));
+  ({ e, open } = editor(TEXT));
+  b = await open(0, TEXT.length);
+  await b.ask("fix both", { proposals: [edit(TEXT, "The cat sat on the the mat.", "The cat sat."), edit(TEXT, "Another line.", "One more line.")] });
+  assert.equal(b.read().changes.length, 2);
+  (askBoxes()[0]![1] as any).flip();
+  const off = b.read().changes.findIndex((c: any) => c.showing === "before");
+  await b.accept();
+  assert.equal(e.text, off === 0 ? TEXT.replace("Another line.", "One more line.") : TEXT.replace("The cat sat on the the mat.", "The cat sat."));
+});

@@ -10,8 +10,6 @@ type Place = { vaultPath: string | null; currentFile: string | null; convId: str
 export type Carry = {
   /** None: he stopped it mid-answer; the new box starts a thread that is told what was said. */
   side: string | null;
-  /** The words he had sent when he stopped it. */
-  unsent?: string;
   said: Said[];
   /** The file as the box left it, and what it was about in it. */
   doc: Doc;
@@ -28,6 +26,15 @@ export type Carry = {
 const SOON = 10 * 60_000;
 let last: { place: Place; carry: Carry; at: number } | null = null;
 
+let kept: { place: Place; words: string; at: number } | null = null;
+const samePlace = (a: Place, b: Place) => a.vaultPath === b.vaultPath && a.currentFile === b.currentFile && a.convId === b.convId;
+
+/** The words a box had not had an answer to when it closed, for the next box in the same file and chat ("": none). */
+export function keepWords(place: Place, words: string): void {
+  kept = words ? { place, words, at: Date.now() } : null;
+}
+export const keptWords = (place: Place, now = Date.now()): string => (kept && now - kept.at <= SOON && samePlace(kept.place, place) ? kept.words : "");
+
 export function carryOn(place: Place, carry: Carry): void {
   last = { place, carry, at: Date.now() };
 }
@@ -35,8 +42,8 @@ export function carryOn(place: Place, carry: Carry): void {
 /** What a box opened at `doc` goes on from, or null. */
 export function carried(place: Place, doc: Doc, now = Date.now()): Carry | null {
   if (!last || now - last.at > SOON) return null;
-  const { place: p, carry: c } = last;
-  if (p.vaultPath !== place.vaultPath || p.currentFile !== place.currentFile || p.convId !== place.convId || c.doc.text !== doc.text) return null;
+  const { carry: c } = last;
+  if (!samePlace(last.place, place) || c.doc.text !== doc.text) return null;
   const same = doc.from === c.at.from && doc.to === c.at.to;
   // (After what changed, or just past the table or code it is in.)
   const after = doc.from === doc.to && !!c.ends?.some((e) => doc.from >= e && !/\n[ \t]*\n/.test(doc.text.slice(e, doc.from)));

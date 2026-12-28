@@ -66,6 +66,8 @@ type Run = {
   busy: boolean;
   endedAt: number;
   waiters: Set<() => void>;
+  /** What it had said when its Handoff came back ("On it…"): not the answer once the edit is there. */
+  handed?: string;
   /** The PDF each PdfPages answer of this request goes with, by the answer's text, until `showPages` hands it over. */
   pages: Map<string, string>;
   /** What it was opened with, so its next question runs the same way. */
@@ -129,6 +131,7 @@ export class ClaudeSideRuns implements SideRunner {
     run.doc = o.doc ?? null;
     run.refused = false;
     run.toFix = false;
+    run.handed = undefined;
     run.error = null;
     run.done = false;
     run.busy = true;
@@ -369,7 +372,7 @@ export class ClaudeSideRuns implements SideRunner {
     if (m.type === "result") {
       // The result's own text is the whole answer: prefer it over the deltas.
       const text = String((m as { result?: unknown }).result ?? "");
-      if (text.trim()) run.text = text;
+      if (text.trim() && !(run.proposals.length && text.trim() === run.handed?.trim())) run.text = text;
       if ((m as { is_error?: boolean }).is_error) {
         run.error = text.slice(0, 500) || "the side thread failed";
         loginLost(text);
@@ -397,6 +400,7 @@ export class ClaudeSideRuns implements SideRunner {
           // ProposeEdit changes nothing here: the proposal goes to the popover, where Carl accepts or rejects it.
           if (name === PROPOSE_EDIT) return this.propose(run, args);
           const answer = await h.sideTool!(convId, name, args, context.signal, run.doc?.path);
+          if (name === "Handoff") run.handed = run.text;
           return name === pdfPagesSpec.name ? this.keepPages(run, answer) : answer;
         },
       },
@@ -469,6 +473,7 @@ export class ClaudeSideRuns implements SideRunner {
     const p = r.proposal;
     const same = (q: EditProposal) => p.from === undefined || q.from === undefined || (q.from === p.from && q.to === p.to) || (q.from < p.to! && p.from < q.to!);
     run.proposals = [...run.proposals.filter((q) => !same(q)), p];
+    if (run.handed && run.text.startsWith(run.handed)) run.text = run.text.slice(run.handed.length);
     this.bump(run);
     return { ok: true, text: "Proposed. Carl sees it in the text and accepts or rejects it; the file is unchanged until then." };
   }

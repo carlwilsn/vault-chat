@@ -60,7 +60,7 @@ export function askOffers(): Offers {
     state: {
       open: {
         description:
-          "The Ctrl+K boxes open now (usually one): id, file (vault-relative), editable (Ctrl+K in an editor: it may propose an edit), selection, where (a page or line), prompt (typed, not sent), asked (the question it last sent), answer (so far; a follow-up answered in words leaves the edit it was about showing), streaming, error, tell (what the agent says he must know about the edit, or empty), changes (the edit as it shows in the text, change by change: before, after, showing: which of the two shows and Accept keeps), change (the index of the one he is on, or null), turns, images, references (@-mentioned files), captured (pictures captured in it), capturing, position (moved, left, top, answerHeight).",
+          "The Ctrl+K boxes open now (usually one): id, file (vault-relative), editable (Ctrl+K in an editor: it may propose an edit), selection, where (a page or line), prompt (typed, not sent), waiting (sent while it was answering: goes next), asked (the question it last sent), answer (so far; a follow-up answered in words leaves the edit it was about showing), streaming, error, tell (what the agent says he must know about the edit, or empty), changes (the edit as it shows in the text, change by change: before, after, showing: which of the two shows and Accept keeps), change (the index of the one he is on, or null), turns, images, references (@-mentioned files), captured (pictures captured in it), capturing, position (moved, left, top, answerHeight).",
         read: () => askBoxes().map(([, b]) => b.read()),
       },
     },
@@ -117,7 +117,7 @@ export function askOffers(): Offers {
         },
       },
       submit: {
-        description: "Send what is typed in a box (or `text`), as Enter: the agent answers or proposes an edit in the box. Returns at once; read open for the answer.",
+        description: "Send what is typed in a box (or `text`), as Enter: the agent answers or proposes an edit in the box. While it is answering, the words wait their turn. Returns at once; read open for the answer.",
         args: { type: "object", properties: { ...BOX, text: { type: "string", description: "Type this first." } }, additionalProperties: false },
         run: (a) => {
           const [id, b] = askBox(a.id);
@@ -135,7 +135,7 @@ export function askOffers(): Offers {
         },
       },
       flip: {
-        description: "Show the change he is on as it was, or as it becomes (as its Before / After button). Accept keeps what shows.",
+        description: "Show the change he is on as it was, or as it becomes (as its Before / After button). Accept keeps what shows, of several changes; a single one it always takes.",
         args: ONLY_BOX,
         run: (a) => {
           const [, b] = askBox(a.id);
@@ -144,7 +144,7 @@ export function askOffers(): Offers {
         },
       },
       accept: {
-        description: "Accept the edit showing in the text (as its Accept): the file takes what shows for each change, as one undo step, and the box closes. Only when Carl asks.",
+        description: "Accept the edit showing in the text (as its Accept): the file takes what shows for each change (a single change: always the change), as one undo step, and the box closes. Only when Carl asks.",
         args: ONLY_BOX,
         run: (a) => {
           const [id, b] = askBox(a.id);

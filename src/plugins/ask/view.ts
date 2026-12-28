@@ -65,6 +65,8 @@ export type AskBoxState = {
   where: string | null;
   /** What is typed in it, not sent yet. */
   prompt: string;
+  /** Sent while an answer was on its way: it goes when that answer is there ("": none). */
+  waiting?: string;
   /** The question it last sent, and its answer so far. */
   asked: string | null;
   answer: string;
