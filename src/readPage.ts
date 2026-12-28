@@ -3,6 +3,7 @@
 // book's page turned. At the end of a file the book's next one is opened in its place, and read on.
 import { vlog } from "./debugLog";
 import { likeness, norm } from "./scrollTarget";
+import { relToVault } from "./paneLayout";
 import { useStore } from "./store";
 import { paneKey, webPaneHandle } from "./webPane";
 
@@ -22,7 +23,7 @@ const panes = (): { key: string; file: string }[] => {
   const all = s.panes.length >= 2 ? s.panes.map((p) => ({ key: paneKey(p.id), file: p.file })) : [{ key: paneKey(null), file: s.currentFile }];
   return all.filter((p): p is { key: string; file: string } => !!p.file && /\.html?$/i.test(p.file) && !!webPaneHandle(p.key)?.drive);
 };
-const pages = (path?: string) => panes().filter((p) => !path || p.file === path || p.file.replace(/\\/g, "/").endsWith(`/${path.replace(/^\/+/, "")}`));
+const pages = (path?: string) => panes().filter((p) => !path || rel(p.file) === rel(path) || p.file.replace(/\\/g, "/").endsWith(`/${path.replace(/^\/+/, "")}`));
 const ask = async (key: string, op: unknown) => {
   const r = (await webPaneHandle(key)?.drive?.(op as never)) as (Record<string, unknown> & { error?: string }) | undefined;
   if (!r) throw new Error("the page is not open");
@@ -34,7 +35,7 @@ function pageOf(path?: string): { key: string; file: string } {
   const found = pages(path ?? now?.path ?? last?.path);
   const all = found.length || path ? found : panes();
   if (all.length === 1 || (all.length && path)) return all[0]!;
-  throw new Error(all.length ? `which page: ${all.map((p) => p.file).join(", ")}` : path ? `${path} is not open in the viewer as a page: open it first (box:workspace openInPane, in a free spot), then read` : "no page is open in the viewer");
+  throw new Error(all.length ? `which page: ${all.map((p) => rel(p.file)).join(", ")}` : path ? `${path} is not open in the viewer as a page: open it first (box:workspace openInPane, in a free spot), then read` : "no page is open in the viewer");
 }
 
 /** The sentence it says to begin with: its own words, else the likest. */
@@ -50,6 +51,9 @@ function startAt(lines: string[], from?: string): number {
   throw new Error(`no sentence of the page reads "${from.slice(0, 120)}"`);
 }
 
+/** Its path as the agent and the box know it (the laptop's own is another). */
+const rel = (file: string) => relToVault(useStore.getState().vaultPath, file);
+
 export type Post = (body: Record<string, unknown>) => Promise<{ ok: boolean; error?: string }>;
 let post: Post | null = null;
 /** The voice's way to the box (src/speakAloud.ts), while it is on. */
@@ -61,19 +65,19 @@ export async function readPage(a: { path?: string; from?: string }): Promise<Rec
   const r = (await ask(p.key, { op: "lines" })) as unknown as Lines;
   if (!r.lines?.length) throw new Error("there is no text to read on that page");
   const from = startAt(r.lines, a.from);
-  const sent = await post({ path: p.file, title: r.title ?? "", lines: r.lines, from });
+  const sent = await post({ path: rel(p.file), title: r.title ?? "", lines: r.lines, from });
   if (!sent.ok) throw new Error(sent.error ?? "the box did not take it");
   vlog("voice reads", { path: p.file, from, lines: r.lines.length });
-  return { reading: p.file, from: r.lines[from], sentences: r.lines.length - from, note: "It is read from here to its end by itself, the page following. Write nothing after this." };
+  return { reading: rel(p.file), from: r.lines[from], sentences: r.lines.length - from, note: "It is read from here to its end by itself, the page following. Write nothing after this." };
 }
 
 /** Marked on his screen at once; the file is a worker's to change. */
 export async function markInPage(a: { path?: string; text?: string }): Promise<Record<string, unknown>> {
   const p = pageOf(a.path);
-  const text = a.text?.trim() || (last && last.path === p.file ? last.text : "");
+  const text = a.text?.trim() || (last && last.path === rel(p.file) ? last.text : "");
   if (!text) throw new Error("which sentence: text");
   const r = await ask(p.key, { op: "mark", text });
-  return { marked: r.marked, path: p.file, note: "On his screen only. To keep it, a worker wraps the sentence in <mark>…</mark> in the file." };
+  return { marked: r.marked, path: rel(p.file), note: "On his screen only. To keep it, a worker wraps the sentence in <mark>…</mark> in the file." };
 }
 
 /** The box's word, as each sentence is heard. */

@@ -434,6 +434,9 @@ function read(a: Aloud, b: any): { status: number; body: Record<string, unknown>
     a.pieces.push({ text, reply: a.reply, from: a.total, to: (a.total += n), line: i });
   }
   a.reading = { path: b.path, title: String(b.title ?? "").slice(0, 200), lines, i: -1 };
+  // What this turn still writes ("it is being read now") is in the chat, not after the last page.
+  a.silent = a.engine.isRunning(a.convId);
+  written(a);
   feed(a);
   log(a.deps, { ev: "aloud.read", call: a.id, path: b.path, from, lines: lines.length });
   reached(a);

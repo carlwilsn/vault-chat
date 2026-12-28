@@ -13,6 +13,8 @@ const DRIVEN = "data-vc-driven";
 let n = 0;
 
 export function usePageDrive(frame: RefObject<HTMLIFrameElement | null>, path: string | null | undefined, doc: string | null): void {
+  // One viewer that becomes two tiles (or back) keeps this page and gives its pane another name: registered again under it.
+  const names = useStore((s) => (s.panes.length >= 2 ? s.panes.map((p) => p.id).join() : ""));
   useEffect(() => {
     const key = frame.current?.closest("[data-look-pane]")?.getAttribute("data-look-pane");
     if (!key || !path) return;
@@ -68,5 +70,5 @@ export function usePageDrive(frame: RefObject<HTMLIFrameElement | null>, path: s
       // Another page, or this one loaded again: the refs of the last read are gone.
       useStore.getState().setWebPage(path, null);
     };
-  }, [frame, path, doc]);
+  }, [frame, path, doc, names]);
 }
