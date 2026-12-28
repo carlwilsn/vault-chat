@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chatAsText, sessionTokens } from "../engine/sidePast";
+import { historyNoun } from "../model/history";
 import type { ChatMessage } from "../../src/store";
 
 const m = (role: string, content: string, more: object = {}) => ({ role, content, ...more }) as ChatMessage;
@@ -43,4 +44,15 @@ it("a session's size: its last answer's count and what came since, a summary sta
   put(answer(300_000), { type: "system", subtype: "compact_boundary", compactMetadata: { postTokens: 9000 } }, answer(400_000, { isSidechain: true }));
   expect(sessionTokens(f)).toBe(9000);
   expect(sessionTokens(`${f}.gone`)).toBe(Infinity);
+});
+
+// 12-28: it named box:chats read, which gives at most the last 50 messages: nothing old was in reach.
+it("what is left out can be reached: the search over the whole chat, never a read of its last messages", () => {
+  const many = Array.from({ length: 400 }, (_, i) => m(i % 2 ? "assistant" : "user", i === 2 ? "booked at Harbour Cycles" : `#${i} ${"x".repeat(1000)}`));
+  const t = chatAsText(many, "c1");
+  expect(t).not.toContain("Harbour");
+  const [, plugin, action, args] = /PluginAct \{plugin: "([^"]+)", action: "([^"]+)", args: \{(\w+):/.exec(t)!;
+  expect([plugin, action, args]).toEqual(["box:history", "transcript", "query"]);
+  const noun = historyNoun({ vault: "/nowhere", conv: "c1" });
+  expect(noun.actions![action!]).toMatchObject({ readOnly: true, args: { required: [args] } });
 });
