@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useHeldDoc } from "./pageHold";
 import { rewriteAssetUrls, resolveRelative, pageBaseUrl, withBase } from "./htmlAssets";
 import { invoke } from "@tauri-apps/api/core";
 import { isUnreadableAsText } from "./fileKind";
@@ -149,14 +150,16 @@ export function HtmlView({ content, path }: { content: string; path?: string | n
   // Not known yet whether it runs: nothing of it is shown (a plugin turned off is never painted).
   const pending = pluginId !== null && desired === null;
   const fromBox = useBoxAssets(content, path, vaultRoot);
-  const srcDoc = useMemo(() => {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const fresh = useMemo(() => {
     if (base === undefined) return null;
     const page = fromBox ?? content;
     const html = path ? rewriteAssetUrls(page, path, !base) : page;
     return injectHeadScripts(base ? withBase(html, base) : html, appPageTheme(), scrollRef.current.y, live);
   }, [content, fromBox, path, base, live]);
+  // Not swapped under him while he is using it (src/pageHold.ts).
+  const srcDoc = useHeldDoc(() => iframeRef.current, fresh, path ?? "");
   const mode = useAppMode();
-  const iframeRef = useRef<HTMLIFrameElement | null>(null);
   usePageDrive(iframeRef, path, srcDoc);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [marqueeOn, setMarqueeOn] = useState(false);

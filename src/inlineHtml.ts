@@ -9,6 +9,7 @@
 
 import { liveScript } from "./liveBridge";
 import { PAGE_COMPAT } from "./pageCompat";
+import { PAGE_USE_SCRIPT } from "./pageHold";
 import { pageLineMark } from "./pageReport";
 import { PAGE_SNAP_BRIDGE } from "./pageSnap";
 import { PAGE_DRIVE_BRIDGE } from "./webDrive";
@@ -204,7 +205,7 @@ export function inlineHtmlDocument(html: string, opts: { css: string; theme?: st
   const styles = `<style data-vc-app-styles>${safeCss}</style><style>html,body{height:auto;overflow:visible}</style>`;
   const body = html.replace(LINK_RE, () => styles);
   const head =
-    `<meta http-equiv="Content-Security-Policy" content="${HTML_CSP}">` + pageThemeHead(opts.pageTheme ?? pageThemeFor(modeOf(opts.theme === "graphite" ? "dark" : opts.theme))) + PAGE_COMPAT + (html.includes(MEDIA_HANDOFF_PREFIX) ? pageMediaScript() : "") + (opts.live ? liveScript() : "") + sizeScript(opts.theme ?? null) + PAGE_SNAP_BRIDGE + PAGE_DRIVE_BRIDGE;
+    `<meta http-equiv="Content-Security-Policy" content="${HTML_CSP}">` + pageThemeHead(opts.pageTheme ?? pageThemeFor(modeOf(opts.theme === "graphite" ? "dark" : opts.theme))) + PAGE_COMPAT + PAGE_USE_SCRIPT + (html.includes(MEDIA_HANDOFF_PREFIX) ? pageMediaScript() : "") + (opts.live ? liveScript() : "") + sizeScript(opts.theme ?? null) + PAGE_SNAP_BRIDGE + PAGE_DRIVE_BRIDGE;
   // The CSP first in <head>, after any doctype (a tag before the doctype would put the page in quirks mode).
   // Last in what is added: the mark that says how many lines went in above the page's own (src/pageReport.ts).
   const insertAfter = (m: RegExpExecArray, s: string) => body.slice(0, m.index + m[0].length) + s.replace(/(<\/head>)?$/, pageLineMark(body.slice(0, m.index)) + "$1") + body.slice(m.index + m[0].length);

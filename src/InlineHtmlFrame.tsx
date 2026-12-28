@@ -23,6 +23,7 @@ import { isNewestEmbed, newestEmbed, registerEmbed, subscribeEmbeds } from "./in
 import { changedRev, useChangedFiles } from "./liveReload";
 import { appPageTheme, PAGE_FRAME_ATTR, PAGE_FRAME_ALLOW } from "./pageTheme";
 import { isTheme } from "./firstTheme";
+import { useHeldDoc } from "./pageHold";
 import { embedRelativeImages, joinPagePath, relativeAssetRefs, planPageAssets, pageMediaRequest, assetMime, PAGE_MEDIA_MSG, frameHeight, inlineHtmlCollapses, inlineHtmlDocument, inlineHtmlReport, inlineHtmlThrew, parseFrameHint, parseFrameHintFromHtml, HTML_MAX_H, HTML_MIN_FRAME_H, type FrameHint, type FrameReport } from "./inlineHtml";
 
 let appStyles: Promise<string> | null = null;
@@ -272,7 +273,9 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
   // state, and Carl's input in it recorded for the agent (PluginRead {plugin: <its path>}).
   const pagePath = (() => { const p = localPathFromUrl(src); return pageIsLive(p, vaultPath) ? p : null; })();
   const live = state?.key === key ? state : null;
-  const doc = useMemo(() => (live?.html != null ? inlineHtmlDocument(live.html, { css: live.css, theme: themeNow(), pageTheme: appPageTheme(), live: pagePath !== null }) : null), [live, pagePath]);
+  const fresh = useMemo(() => (live?.html != null ? inlineHtmlDocument(live.html, { css: live.css, theme: themeNow(), pageTheme: appPageTheme(), live: pagePath !== null }) : null), [live, pagePath]);
+  // Not swapped under him while he is using it (src/pageHold.ts).
+  const doc = useHeldDoc(() => wrapRef.current?.querySelector("iframe"), fresh, key);
   // Read aloud, a first version that throws as it starts stays "Making…" while a worker is still on it: the next one shows.
   const [threw, setThrew] = useState<string | null>(null);
   useEffect(() => {

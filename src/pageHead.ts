@@ -7,6 +7,7 @@ import { PAGE_DRIVE_BRIDGE } from "./webDrive";
 import { liveScript } from "./liveBridge";
 import { pageThemeHead, type PageTheme } from "./pageTheme";
 import { PAGE_COMPAT } from "./pageCompat";
+import { PAGE_USE_SCRIPT } from "./pageHold";
 import { pageLineMark } from "./pageReport";
 
 const LINK_INTERCEPT = `<script>(function(){
@@ -264,7 +265,7 @@ const scrollKeeper = (y: number) => `<script>(function(){
 })();</script>`;
 
 export function injectHeadScripts(html: string, theme: PageTheme, scrollY = 0, live = false): string {
-  const payload = pageThemeHead(theme) + PAGE_COMPAT + (live ? liveScript() : "") + SCROLLBAR_INJECT + LINK_INTERCEPT + MARQUEE_BRIDGE + SCROLL_BRIDGE + PAGE_SNAP_BRIDGE + PAGE_DRIVE_BRIDGE + scrollKeeper(scrollY);
+  const payload = pageThemeHead(theme) + PAGE_COMPAT + PAGE_USE_SCRIPT + (live ? liveScript() : "") + SCROLLBAR_INJECT + LINK_INTERCEPT + MARQUEE_BRIDGE + SCROLL_BRIDGE + PAGE_SNAP_BRIDGE + PAGE_DRIVE_BRIDGE + scrollKeeper(scrollY);
   const head = /<head[^>]*>/i.exec(html);
   // Last: the mark that says how many lines went in above the page's own (src/pageReport.ts).
   if (head) return html.slice(0, head.index + head[0].length) + payload + pageLineMark(html.slice(0, head.index)) + html.slice(head.index + head[0].length);

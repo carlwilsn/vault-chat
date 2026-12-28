@@ -325,6 +325,8 @@ vc.mic=async function(o){
 };
 function jfetch(path,init){return vc.fetch(path,init).then(function(r){return r.json().catch(function(){return {};}).then(function(j){if(!r.ok){var e=new Error(j.error||("the box refused ("+r.status+")"));e.status=r.status;throw e;}return j;});});}
 var JSONH={"content-type":"application/json"};
+// A game says when a round runs: a newer version of the page waits for its end (src/pageHold.ts).
+vc.playing=function(on){parent.postMessage({vcUse:on?"play":"over"},"*");};
 vc.state=function(key){return vc.state.get(key);};
 vc.state.get=function(key){return jfetch("/api/v2/plugin/state").then(function(j){var s=j.state||{};return key==null?s:s[String(key)];});};
 vc.state.set=function(key,value){return jfetch("/api/v2/plugin/state",{method:"POST",headers:JSONH,body:JSON.stringify({key:String(key),value:value===undefined?null:value})}).then(function(j){return j.seq;});};
