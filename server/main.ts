@@ -135,10 +135,11 @@ async function main(): Promise<void> {
       },
     });
   }
+  let stopBackup = () => {};
   // A daily copy of every vault's event log and the engine's transcripts (server/dailyBackup.ts).
   {
     const { startDailyBackup } = await import("./dailyBackup");
-    startDailyBackup(cfg.stateDir, () => [
+    stopBackup = startDailyBackup(cfg.stateDir, () => [
       ...vaultRefs().map((v) => ({ label: `vault-${v.name}`, dir: join(v.path, ".vault-chat", "events") })),
       { label: "claude-projects", dir: join(process.env.VC_CLAUDE_CONFIG_DIR || join(cfg.stateDir, "claude", "config"), "projects") },
     ]);
@@ -551,6 +552,7 @@ async function main(): Promise<void> {
     console.log(`[vault-chat-server] ${sig} — shutting down`);
     // pi's processes die with the server: not a crash. Their turns stay "running" for the next boot to resume once.
     engineShuttingDown();
+    stopBackup();
     // A stop too passes every idle session to whichever server comes next (a turn in flight still ends here, and is
     // resumed there as before); a hand-over did it already.
     if (!handedOver) await engine.handOver?.(true).catch((e) => console.error(`[vault-chat-server] could not hand the sessions over: ${(e as Error).message}`));

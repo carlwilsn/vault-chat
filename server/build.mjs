@@ -134,12 +134,17 @@ if (process.argv.length === 3 && process.argv[2] === "build-info") {
   const { fetchClaudeCliMain } = await import("./server/engine/claude/cliFetch.ts");
   const code = await fetchClaudeCliMain(process.argv.slice(3));
   process.stdout.write("", () => process.exit(code));
+} else if (process.argv[2] === "daily-backup") {
+  // The day's backup, copied beside the server (server/dailyBackup.ts); nothing else loaded.
+  process.exitCode = (await import("./server/dailyBackup.ts")).dailyBackupMain(process.argv[3] ?? "{}");
+} else if (process.argv[2] === "restore-backup" && process.argv.length === 5) {
+  console.log(JSON.stringify((await import("./server/dailyBackup.ts")).restoreBackup(process.argv[3], process.argv[4])));
 } else if (process.argv.length === 2 ||
     (process.argv.length === 3 && process.argv[2] === "record-ui") ||
     ["master", "projects", "install-claude-cli", "apps-agents"].includes(process.argv[2])) {
   await import("./server/main.ts");
 } else {
-  console.error("Unsupported server command; use no arguments, build-info, record-ui, install-claude-cli, apps-agents, master or projects");
+  console.error("Unsupported server command; use no arguments, build-info, record-ui, install-claude-cli, apps-agents, daily-backup, restore-backup <from> <to>, master or projects");
   process.exitCode = 2;
 }`,
     resolveDir: root,
