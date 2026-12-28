@@ -4,8 +4,9 @@
 //
 //   - All the prose he is written is read, in order, one reply after the other, however many he asked for meanwhile (not
 //     code, tables, equations on their own line, images, link addresses or tool steps).
-//   - When he talks (he dictates), or presses the switch while it speaks, the reply being said is cut, that one only. What
-//     comes while he dictates waits until he is done.
+//   - He cuts in: he stops it (the composer's Stop, Esc), starts to dictate, or sends a message. It is silent at once, the
+//     turn ends (its workers go on), the text ends at the last word he heard, and the agent is told so (engine cutIn, heardTo).
+//     From then on nothing is said that he did not ask for (a worker's report) until his next message is answered.
 //
 // The sound is made by the same pipeline as a call's (voice-pipeline/bot.py with nothing to hear), which reaches this
 // server at a call's addresses: GET .../call/<id>/speak (what to say), .../speakable/<n> (still to be said?), POST .../cue
@@ -13,13 +14,19 @@
 // is still ending changes nothing. While his page reloads what is left waits, and goes on when it is back.
 //
 //   POST /api/v1/brain/aloud/start {convId, device, resume?}  -> {callId, convId}   (409 taken: another window has it now)
-//   POST /api/v1/brain/aloud/<id>/move {convId} | /offer {sdp, type} | /dictating {on} | /skip | /away | /end
+//   POST /api/v1/brain/aloud/<id>/move {convId} | /offer {sdp, type} | /cut | /dictating {on} | /away | /end
 //   GET  /api/v1/brain/aloud
+//   GET  /api/v1/brain/aloud/<id>/at?after=<v>  -> {v, replies}   (waits for something newer than v)
+//
+// The chat shows a reply's text as it is said (src/readAlong.ts): `at` gives each reply that is not said to its end yet and
+// how much of its text the voice has reached. A reply that is not there is shown whole: said, cut, or never to be said.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Speakable, isCuePiece } from "./speakable";
+import { cutText } from "../src/convlog/cutText";
+import { inked, places } from "./readAlong";
 import { speechReady } from "./speakMath";
 import { connectPipeline, spokenWords, type BrainDeps, type BrainEngine } from "./voiceBrain";
 
@@ -32,6 +39,25 @@ export const DICTATING_MS = 5_000;
 
 /** One sentence of reply number `reply`, at its place in all that was given to say: words `from` up to `to`. */
 type Piece = { text: string; reply: number; from: number; to: number };
+/** A reply whose text is shown as it is said. */
+type Along = {
+  n: number;
+  /** His line it answers; null: a turn he did not start. */
+  line: string | null;
+  /** How its text begins (no white space). */
+  head: string;
+  /** Its text shown now, and all that was given to say, in characters that are not white space. */
+  shown: number;
+  given: number;
+  /** After word `word` (as `played` counts), this much. In order. */
+  marks: { word: number; ink: number }[];
+  /** Written to its end. */
+  done: boolean;
+  /** All of it, as written. */
+  text: string;
+  /** He cut in on it: it stays as it is until the chat has it so. */
+  cut?: boolean;
+};
 type Aloud = {
   id: string;
   deps: BrainDeps;
@@ -62,6 +88,16 @@ type Aloud = {
   /** Something was last said or given to say. */
   movedAt: number;
   dictating: NodeJS.Timeout | null;
+  /** He cut in or dictates, and has sent nothing since: a turn he did not start is not said. `cut`: there was something to cut. */
+  quiet: { cut: boolean } | null;
+  /** What such a turn wrote. */
+  missed: string | null;
+  /** The written text of the message that is not given to say yet. */
+  raw: string;
+  along: Along[];
+  /** One more at every change of `along`; who waits for the next. */
+  v: number;
+  waits: Set<() => void>;
   awayTimer: NodeJS.Timeout | null;
 };
 
@@ -86,7 +122,7 @@ export const aloudNow = (): { id: string; convId: string; connected: boolean; sa
 function attach(a: Aloud): void {
   if (a.untap) return;
   a.silent = a.engine.isRunning(a.convId);
-  a.engine.setAloud?.(a.convId, true);
+  a.engine.setAloud?.(a.convId, (by) => cut(a, by));
   a.untap = a.engine.tap(a.convId, (ev) => onEvent(a, ev));
 }
 
@@ -94,11 +130,61 @@ function detach(a: Aloud, why: string): void {
   log(a.deps, { ev: "aloud.stop", call: a.id, why, left: a.total - a.played });
   a.untap?.();
   a.untap = null;
-  a.engine.setAloud?.(a.convId, false);
+  a.engine.setAloud?.(a.convId, null);
+  a.quiet = a.missed = null;
   a.speakable.flush();
+  a.raw = "";
   a.pieces = [];
+  a.along = [];
+  changed(a);
   a.played = a.base = a.total;
   hush(a);
+}
+
+const HEAD = 80;
+/** How far the text of each reply is shown, told to his page. */
+function changed(a: Aloud): void {
+  a.v++;
+  const w = [...a.waits];
+  a.waits.clear();
+  for (const f of w) f();
+}
+function reached(a: Aloud): void {
+  let moved = false;
+  for (const r of a.along) {
+    let k = 0;
+    while (k < r.marks.length && r.marks[k]!.word <= a.played) r.shown = Math.max(r.shown, r.marks[k++]!.ink);
+    if (k) r.marks.splice(0, k);
+    moved ||= k > 0;
+  }
+  const left = a.along.filter((r) => !r.done || r.marks.length || r.cut);
+  if (!moved && left.length === a.along.length) return;
+  a.along = left;
+  changed(a);
+}
+/** This reply is shown as in any chat from here on. */
+function free(a: Aloud, which: (r: Along) => boolean): void {
+  const left = a.along.filter((r) => !which(r));
+  if (left.length === a.along.length) return;
+  a.along = left;
+  changed(a);
+}
+/** The reply is written to its end. */
+function written(a: Aloud): void {
+  for (const r of a.along) if (r.n === a.reply) r.done = true;
+  reached(a);
+}
+/** Its page asks: the replies not said to their end, once that is newer than what it has. */
+async function at(a: Aloud, after: number, res: ServerResponse): Promise<true> {
+  const till = Date.now() + 20_000;
+  while (a.v <= after && now === a && Date.now() < till && !res.destroyed)
+    await new Promise<void>((r) => {
+      const go = () => (clearTimeout(t), a.waits.delete(go), r());
+      const t = setTimeout(go, till - Date.now());
+      a.waits.add(go);
+      res.once("close", go);
+    });
+  return json(res, 200, { v: a.v, replies: a.along.map((r) => ({ n: r.n, line: r.line, head: r.head, shown: r.shown, ...(r.cut ? { cut: true } : {}) })) });
 }
 
 /** Silence now. */
@@ -119,30 +205,47 @@ function goOn(a: Aloud): void {
   if (a.channel && !a.dictating) for (const p of a.pieces) tell(a, { text: p.text, utt: a.utt, at: Date.now() });
 }
 
-/** Cut the reply being said, that one only: the ones after it follow. */
-function skip(a: Aloud, why: string): void {
-  const cut = a.pieces.find((p) => p.to > a.played)?.reply;
-  if (cut === undefined) return hush(a); // at most its last word
-  log(a.deps, { ev: "aloud.skip", call: a.id, why, reply: cut, left: a.total - a.played });
-  if (cut === a.reply) {
-    a.silent = true;
-    a.speakable.flush();
-  }
-  a.pieces = a.pieces.filter((p) => p.reply > cut);
-  a.played = a.pieces[0]?.from ?? a.total;
+/** Words were waiting and none has sounded for this long: he sees the text whole (src/readAlong.ts), so none of it goes. */
+const DEAD_MS = 4_000;
+/** The chat keeps what he heard: shown so until his page has that. */
+const KEPT_MS = 1_500;
+
+const cutIn = (a: Aloud, by: "stop" | "dictation" | "send"): Promise<void> => Promise.resolve(a.engine.cutIn?.(a.convId, by));
+
+/** He cuts in (the engine asks): silence, and what he heard of each reply is what stays of it. */
+function cut(a: Aloud, by: "stop" | "dictation" | "send"): void {
+  const dead = !a.channel || (a.played < a.total && Date.now() - a.movedAt > DEAD_MS);
+  const cuts = dead ? [] : a.along.filter((r) => !r.cut && r.head);
+  const running = a.engine.isRunning(a.convId);
+  log(a.deps, { ev: "aloud.cut", call: a.id, by, replies: cuts.length, left: a.total - a.played, running, dead });
+  for (const r of cuts) Object.assign(r, { cut: true, done: true, marks: [] });
+  a.along = a.along.filter((r) => r.cut);
+  changed(a);
+  a.silent = running;
+  a.speakable.flush();
+  a.raw = "";
+  a.pieces = [];
+  a.played = a.base = a.total;
   hush(a);
-  goOn(a);
+  a.quiet = { cut: cuts.length > 0 || running || !!a.quiet?.cut };
+  const missed = by === "send" ? a.missed : null;
+  if (by === "send") a.missed = null;
+  if (!cuts.length && missed === null) return;
+  const told = a.engine.heardTo?.(a.convId, cuts.map((r) => ({ after: r.line, head: r.head, ink: r.shown, text: cutText(r.text, r.shown), whole: r.text })), missed);
+  void Promise.resolve(told).then(() => setTimeout(() => free(a, (r) => cuts.includes(r)), KEPT_MS).unref?.());
 }
 
-/** He dictates: the reply being said is over, and nothing new is said until he has done. */
+/** He dictates: he cuts in, and nothing is said until he has done. */
 function dictating(a: Aloud, on: boolean): void {
   const was = a.dictating;
   if (was) clearTimeout(was);
   a.dictating = on ? setTimeout(() => dictating(a, false), DICTATING_MS) : null;
   a.dictating?.unref?.();
   if (on === !!was) return;
-  if (on) skip(a, "dictation");
-  else goOn(a);
+  if (on) return void cutIn(a, "dictation");
+  // He had cut nothing: what comes now is said also when he sends nothing.
+  if (a.quiet && !a.quiet.cut) a.quiet = null;
+  goOn(a);
 }
 
 export async function startAloud(d: BrainDeps, b: { convId?: unknown; resume?: unknown }): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -162,7 +265,7 @@ export async function startAloud(d: BrainDeps, b: { convId?: unknown; resume?: u
   const a: Aloud = {
     id: `aloud-${randomBytes(9).toString("hex")}`, deps: d, engine, convId, token: null, channel: null, untap: null,
     utt: 0, speakable: new Speakable(false), wrote: false, reply: 0, line: null, silent: false, pieces: [], total: 0, played: 0, base: 0,
-    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, awayTimer: null,
+    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], v: 0, waits: new Set(),
   };
   now = a;
   attach(a);
@@ -179,6 +282,7 @@ export function endAloud(why: string, id = now?.id): boolean {
   if (a.dictating) clearTimeout(a.dictating);
   a.channel?.end();
   now = null;
+  changed(a);
   log(a.deps, { ev: "aloud.end", call: a.id, why });
   return true;
 }
@@ -211,29 +315,59 @@ function onEvent(a: Aloud, ev: any): void {
     const line = typeof ev.clientId === "string" ? ev.clientId : null;
     // The line a turn starts with is also told as delivered.
     if (ev.type === "vc_delivered" && line === a.line) return;
+    written(a);
+    // His next message is taken up: from here on all is said again.
+    if (line) a.quiet = a.missed = null;
     a.reply++;
     a.line = line;
-    a.silent = false;
+    a.raw = "";
+    a.silent = !!a.quiet;
+    if (a.quiet) a.missed ??= "";
+    // Known before its first word is written.
+    else a.along.push({ n: a.reply, line, head: "", shown: 0, given: 0, marks: [], done: false, text: "" });
+    changed(a);
     a.speakable = new Speakable(false);
     return;
   }
-  if (a.silent) return;
+  if (ev?.type === "vc_turn_end") written(a);
+  if (a.silent) {
+    if (a.missed !== null && ev?.type === "message_update" && ev.assistantMessageEvent?.type === "text_delta") a.missed += String(ev.assistantMessageEvent.delta ?? "");
+    return;
+  }
   if (ev?.type === "message_start") a.wrote = false;
   else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "text_delta") {
     a.wrote = true;
-    say(a, a.speakable.push(String(ev.assistantMessageEvent.delta ?? "")));
-  } else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "toolcall_start") say(a, a.speakable.flush());
+    say(a, String(ev.assistantMessageEvent.delta ?? ""));
+  } else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "toolcall_start") say(a, null);
   else if (ev?.type === "message_end" && ev.message?.role === "assistant") {
     const c = ev.message.content;
     // A provider that sent no deltas: the final text.
-    if (!a.wrote) say(a, a.speakable.push(Array.isArray(c) ? c.filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n") : String(c ?? "")));
-    say(a, a.speakable.flush());
+    if (!a.wrote) say(a, Array.isArray(c) ? c.filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n") : String(c ?? ""));
+    say(a, null);
   }
 }
 
 const SENTENCE = /(?<=[.!?]["'\u2019\u201d)\]]*)\s+(?=\S)/;
 
-function say(a: Aloud, list: string[]): void {
+/** What is written next of the reply (null: its message ends here), given to say. */
+function say(a: Aloud, delta: string | null): void {
+  const text = (delta ?? "").replace(/\r\n?/g, "\n");
+  a.raw += text;
+  const r = a.along.find((x) => x.n === a.reply);
+  if (r) r.text += text;
+  if (r && text && r.head.length < HEAD) {
+    r.head = (r.head + text.replace(/\s+/g, "")).slice(0, HEAD);
+    changed(a);
+  }
+  const list = delta === null ? a.speakable.flush() : a.speakable.push(text);
+  const taken = a.raw.slice(0, a.raw.length - a.speakable.unread().length);
+  a.raw = a.raw.slice(taken.length);
+  if (r && taken) {
+    const { ends, first } = places(taken, list);
+    if (first) r.marks.push({ word: a.total, ink: r.given + inked(taken.slice(0, first)) });
+    ends.forEach((end, i) => r.marks.push({ word: a.total + i + 1, ink: r.given + inked(taken.slice(0, end)) }));
+    r.given += inked(taken);
+  }
   // A table, a block, an image, a link's file: the chat has it.
   for (const p of list.filter((x) => x && !isCuePiece(x)))
     for (const text of p.split(SENTENCE)) {
@@ -243,6 +377,7 @@ function say(a: Aloud, list: string[]): void {
       a.pieces.push({ text, reply: a.reply, from: a.total, to: (a.total += n) });
       if (!a.dictating) tell(a, { text, utt: a.utt, at: Date.now() });
     }
+  reached(a);
 }
 
 // ---------------------------------------------------------------- the pipeline and his device
@@ -277,6 +412,7 @@ function heard(a: Aloud, b: any): void {
   if (at <= a.played) return;
   a.played = at;
   a.movedAt = Date.now();
+  reached(a);
   // The sentence it is in stays: after a reload it goes on from its start.
   a.pieces = a.pieces.filter((p) => p.to >= at);
 }
@@ -305,14 +441,16 @@ export async function aloudRoute(d: BrainDeps, req: IncomingMessage, res: Server
     const r = await startAloud(d, await readJson());
     return json(res, r.status, r.body);
   }
-  const m = /^\/api\/v1\/brain\/aloud\/(aloud-[0-9a-f]+)\/(move|offer|dictating|skip|away|end)$/.exec(path);
+  const seen = /^\/api\/v1\/brain\/aloud\/(aloud-[0-9a-f]+)\/at$/.exec(path);
+  if (seen && method === "GET") return now?.id === seen[1] ? at(now!, Number(new URL(req.url ?? "/", "http://x").searchParams.get("after") ?? -1), res) : json(res, 404, { error: "no such call" });
+  const m = /^\/api\/v1\/brain\/aloud\/(aloud-[0-9a-f]+)\/(move|offer|cut|dictating|away|end)$/.exec(path);
   if (!m || method !== "POST") return false;
   const a = now?.id === m[1] ? now : null;
   if (!a) return json(res, 404, { error: "no such call", ...(now ? { taken: true } : {}) });
   const b = await readJson().catch(() => ({}));
   if (m[2] === "end") endAloud("off", a.id);
   else if (m[2] === "away") away(a);
-  else if (m[2] === "skip") skip(a, "switch");
+  else if (m[2] === "cut") await cutIn(a, "stop");
   else if (m[2] === "dictating") dictating(a, b?.on === true);
   else if (m[2] === "move") {
     const to = String(b?.convId ?? "");

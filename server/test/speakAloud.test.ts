@@ -1,5 +1,5 @@
-// Speak out loud (server/speakAloud.ts): what the pipeline is given to say, stacked messages, a skip,
-// dictating over it, a reload in the middle; and that the chat itself is never touched but
+// Speak out loud (server/speakAloud.ts): what the pipeline is given to say, stacked messages, cutting in on it
+// (Stop, dictation, a message), a reload in the middle; and that the chat itself is never touched but
 // for how its replies are to be written.
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
@@ -11,11 +11,15 @@ import { speechReady } from "../speakMath";
 let taps: Map<string, (ev: any) => void>;
 let running: Set<string>;
 let touched: string[];
-let aloud: Set<string>;
+let aloud: Map<string, (by: string) => void>;
+let heard: { cuts: any[]; missed: string | null }[];
 let offers: any[];
 // Anything but listening to the chat is recorded.
 const own: Record<string, unknown> = {
-  setAloud: (c: string, on: boolean) => void (on ? aloud.add(c) : aloud.delete(c)),
+  setAloud: (c: string, cut: ((by: string) => void) | null) => void (cut ? aloud.set(c, cut) : aloud.delete(c)),
+  // As the engine does: the voice first, then the turn ends.
+  cutIn: async (c: string, by: string) => (aloud.get(c)?.(by), running.delete(c) && ev(c, { type: "vc_turn_end", status: "interrupted" })),
+  heardTo: async (_c: string, cuts: any[], missed: string | null) => void heard.push({ cuts, missed }),
   isRunning: (c: string) => running.has(c),
   tap: (c: string, fn: (ev: any) => void) => (taps.set(c, fn), () => void taps.delete(c)),
 };
@@ -37,7 +41,7 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${await listen(server)}/api/v1/brain`;
 });
 afterAll(() => (server.closeAllConnections(), server.close(), bot.close()));
-beforeEach(() => void ((taps = new Map()), (running = new Set()), (touched = []), (aloud = new Set()), (offers = [])));
+beforeEach(() => void ((taps = new Map()), (running = new Set()), (touched = []), (aloud = new Map()), (heard = []), (offers = [])));
 afterEach(() => (expect(touched).toEqual([]), vi.useRealTimers(), resetBrainForTests()));
 
 const post = async (path: string, b: unknown = {}, token?: string) => {
@@ -143,59 +147,84 @@ it("a message sent when all is written and only the voice goes on takes its turn
   expect(p.got.some((m) => m.interrupt)).toBe(false);
 });
 
-it("a skip in the middle of a stack cuts the reply being said, that one only", async () => {
+/** His message: the engine cuts in, then its turn begins. */
+const sends = (line: string, text: string) => (void (own.cutIn as any)("main", "send"), reply("main", line, text));
+const heardOf = () => heard.flatMap((h) => h.cuts.map((c) => [c.after, c.text]));
+
+it("he cuts in: silent, the turn over, what he heard is kept of it, and nothing more of it is said", async () => {
+  for (const how of ["cut", "dictating"]) {
+    const id = await on();
+    const p = await pipeline(id);
+    heard = [];
+    reply("main", "m1", LONG, false);
+    await until(() => p.text());
+    await p.words(5);
+    await post(`/aloud/${id}/${how}`, { on: true });
+    await until(() => p.got.at(-1).interrupt);
+    expect([running.size, heardOf()]).toEqual([0, [["m1", "The first sentence of this"]]]);
+    expect(await seen(id)).toMatchObject([{ line: "m1", shown: ink("The first sentence of this"), cut: true }]);
+    const n = p.got.length;
+    ev("main", { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: " A late word. And one more." } });
+    await p.cut();
+    if (how === "dictating") await post(`/aloud/${id}/dictating`, { on: false });
+    sends("m2", A1);
+    await until(() => p.text(n) === A1);
+    expect(heardOf()).toHaveLength(1);
+    expect((await seen(id)).map((r) => r.line)).toEqual(["m1", "m2"]);
+    await new Promise((r) => setTimeout(r, 1_600));
+    expect((await seen(id)).map((r) => r.line)).toEqual(["m2"]);
+  }
+});
+
+it("a message sent while only the voice goes on: the rest is not said, its answer is next", async () => {
+  const p = await pipeline(await on());
+  reply("main", "m1", LONG);
+  await until(() => p.text() === LONG);
+  await p.words(10);
+  const n = p.got.length;
+  sends("m2", A1);
+  await until(() => p.text(n) === A1);
+  expect(p.got[n]).toMatchObject({ interrupt: true });
+  expect(heardOf()).toEqual([["m1", LONG.split(" ").slice(0, 10).join(" ")]]);
+});
+
+it("a worker's report after he cut in is not said, and is passed on with his next message; after the answer it is said again", async () => {
   const id = await on();
   const p = await pipeline(id);
   reply("main", "m1", LONG, false);
   await until(() => p.text());
-  ev("main", { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: LONG }] } });
-  stacked("m2", A1, false);
-  stacked("m3", A2, false);
-  await until(() => p.text().endsWith(A2));
-  await p.words(24); // in the first answer
-  const n = p.got.length;
-  await post(`/aloud/${id}/skip`);
-  await until(() => p.text(n) === A2);
-  await p.words(26); // counted before it heard of the cut
+  await p.words(5);
+  await post(`/aloud/${id}/cut`);
   await p.cut();
-  await p.words(2);
-  const k = p.got.length;
-  stacked("m4", A3, false);
-  await until(() => p.text(k) === A3);
-  await post(`/aloud/${id}/skip`);
-  await until(() => p.text(k) === `${A3} ${A3}`);
-});
-
-it("dictating cuts the reply being said, also what is still to be written of it; the ones after it wait until he is done", async () => {
-  const id = await on();
-  const p = await pipeline(id);
-  reply("main", "m1", LONG, false);
-  await p.words(14);
-  await post(`/aloud/${id}/dictating`, { on: true });
-  await until(() => p.got.at(-1).interrupt);
   const n = p.got.length;
-  await p.cut();
-  ev("main", { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: " And one more sentence at the end. " } });
-  stacked("m2", A1, false);
-  await post(`/aloud/${id}/dictating`, { on: true }); // still
-  stacked("m3", A2, false);
+  reply("main", null, "Your page is ready. ");
+  await new Promise((r) => setTimeout(r, 30));
   expect(p.text(n)).toBe("");
-  await post(`/aloud/${id}/dictating`, { on: false });
-  await until(() => p.text(n) === `${A1} ${A2}`);
+  sends("m2", A1);
+  await until(() => p.text(n) === A1);
+  expect(heard.at(-1)).toEqual({ cuts: [], missed: "Your page is ready. " });
+  reply("main", null, "The other one is ready too.");
+  await until(() => p.text(n) === `${A1} The other one is ready too.`);
 });
 
-it("dictating while it works in silence cuts nothing", async () => {
+it("dictation that cut nothing and was not sent: a report is said again", async () => {
   const id = await on();
   const p = await pipeline(id);
-  reply("main", "m1", "Let me look at the file. ", false);
-  ev("main", { type: "message_update", assistantMessageEvent: { type: "toolcall_start" } });
-  await p.words(6);
   await post(`/aloud/${id}/dictating`, { on: true });
   await post(`/aloud/${id}/dictating`, { on: false });
-  ev("main", { type: "message_start", message: { role: "assistant" } });
-  ev("main", { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: A1 } });
-  finish("main", A1);
-  await until(() => p.text() === `Let me look at the file. ${A1}`);
+  reply("main", null, A1);
+  await until(() => p.text() === A1);
+});
+
+it("the voice is dead: he has the whole text on screen, and none of it goes", async () => {
+  const id = await on();
+  const p = await pipeline(id);
+  reply("main", "m1", LONG);
+  await until(() => p.text());
+  p.drop();
+  await new Promise((r) => setTimeout(r, 50));
+  await post(`/aloud/${id}/cut`);
+  expect([heardOf(), await seen(id)]).toEqual([[], []]);
 });
 
 it("a device that goes silent while he dictates: the next reply is said all the same", async () => {
@@ -239,7 +268,7 @@ it("one chat at a time: another takes it, a window that lost it is told so, movi
   const p = await pipeline(id);
   reply("a", "m1", LONG);
   await post(`/aloud/${id}/move`, { convId: "b" });
-  expect([[...taps.keys()], [...aloud]]).toEqual([["b"], ["b"]]);
+  expect([[...taps.keys()], [...aloud.keys()]]).toEqual([["b"], ["b"]]);
   await until(() => p.got.at(-1).interrupt);
   const other = await on("c");
   expect([...taps.keys()]).toEqual(["c"]);
@@ -270,4 +299,50 @@ it("no page for a minute: what was left is dropped, and the chat it is on is kep
   reply("main", "m2", "Only this new answer is said when he is back.");
   await until(() => p.text());
   expect(p.text()).toBe("Only this new answer is said when he is back.");
+});
+
+/** What the page is told of the texts still being said. */
+const seen = async (id: string, after = -1) => ((await (await fetch(`${base}/aloud/${id}/at?after=${after}`)).json()) as any).replies as { n: number; line: string | null; head: string; shown: number }[];
+const ink = (t: string) => t.replace(/\s+/g, "").length;
+/** `text` as far as the page may show it. */
+const cut = (text: string, shown: number) => { let i = 0; for (let n = 0; i < text.length && n < shown; i++) if (/\S/.test(text[i]!)) n++; return text.slice(0, i); };
+
+it("text in time with the voice: word by word, a table with the word before it, a formula as its words begin, all of it at the end", async () => {
+  const id = await on();
+  const p = await pipeline(id);
+  const text = "**Two rivers** meet [near here](https://x.org/a) now:\n\n| a | b |\n|---|---|\n| now | then |\n\n1. The now [Nile](notes/nile.md) is $x^2$ long.\n\nThe end 🙂\n";
+  reply("main", "L1", text);
+  const at = async (n: number) => (await p.words(n), cut(text, (await seen(id))[0]!.shown));
+  expect((await seen(id))[0]).toMatchObject({ line: "L1", shown: 0, head: text.replace(/\s+/g, "").slice(0, 80) });
+  expect(await at(1)).toBe("**Two");
+  expect(await at(2)).toBe("**Two rivers**");
+  expect(await at(4)).toBe("**Two rivers** meet [near");
+  expect(await at(5)).toBe("**Two rivers** meet [near here](https://x.org/a)");
+  expect(await at(6)).toMatch(/\| now \| then \|$/);
+  expect(await at(8)).toMatch(/1\. The now$/);
+  expect(await at(9)).toMatch(/\[Nile\]\(notes\/nile\.md\)$/);
+  expect(await at(11)).toMatch(/is \$x\^2\$$/);
+  ev("main", { type: "vc_turn_end", status: "completed" });
+  await p.words(99);
+  expect(await seen(id)).toEqual([]);
+});
+
+it("three stacked: the first is in time, the others wait at nothing", async () => {
+  const id = await on();
+  const p = await pipeline(id);
+  for (const l of ["A", "B", "C"]) reply("main", l, `${l} one two three.`);
+  await p.words(2);
+  expect((await seen(id)).map((r) => [r.line, r.shown])).toEqual([["A", 4], ["B", 0], ["C", 0]]);
+});
+
+it("the page is told as soon as a word is said; off: nothing is held", async () => {
+  const id = await on();
+  const p = await pipeline(id);
+  reply("main", "A", "One two three.");
+  const r = (await (await fetch(`${base}/aloud/${id}/at?after=-1`)).json()) as any;
+  const next = fetch(`${base}/aloud/${id}/at?after=${r.v}`).then((x) => x.json()) as Promise<any>;
+  await p.words(1);
+  expect((await next).replies[0].shown).toBe(3);
+  await post(`/aloud/${id}/end`);
+  expect((await fetch(`${base}/aloud/${id}/at?after=0`)).status).toBe(404);
 });

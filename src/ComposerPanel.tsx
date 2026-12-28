@@ -17,6 +17,7 @@ import { Button, Textarea } from "./ui";
 import { useChatGate } from "./chatGate";
 import { ChatFooterTools } from "./ChatFooter";
 import { ClaudeSignInPrompt } from "./ClaudeCodeSignIn";
+import { useSaying } from "./speakAloud";
 import * as composerPlugin from "./plugins/composer";
 import { Composer } from "./plugins/composer/Composer";
 import { sendDraft, setInput, stopAgent, useDraft } from "./plugins/composer/draft";
@@ -31,7 +32,9 @@ export const ComposerSlot = memo(function ComposerSlot() {
 
 /** The minimal built-in composer: the same draft's text, Enter or Send to send, Stop while the agent works. */
 export function ComposerFallback({ info }: { info: PluginFallbackInfo }) {
-  const busy = useStore((s) => s.busy);
+  const working = useStore((s) => s.busy);
+  const speaks = useSaying(useStore((s) => s.activeConversationId));
+  const busy = working || speaks;
   const { ready, aiBlocked, archived, held } = useChatGate();
   const input = useDraft((d) => d.input);
   const attached = useDraft((d) => d.images.length + d.files.length);

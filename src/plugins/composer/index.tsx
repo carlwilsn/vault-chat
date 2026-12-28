@@ -10,6 +10,7 @@
 // model and effort, and whether a message can go (and whether one is going) as readable state; set the draft, attach a
 // vault file, detach, clear, pick the model or effort, send, stop and focus as actions; `sent` and `attached` events.
 // The agent reaches them through PluginRead / PluginAct (server/pluginOffersTool.ts); nothing here is agent-specific.
+import { isSaying } from "../../speakAloud";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import type { PluginApi } from "../../mountHost";
@@ -80,7 +81,7 @@ const sendState = () => {
     waiting: s.messages.filter((m) => m.waiting).length,
     queued: queuedMessages(),
     canSend: g.ready && !blocked && hasDraft(),
-    button: (s.busy || g.held) && !hasDraft() ? "stop" : "send",
+    button: (s.busy || g.held || isSaying(s.activeConversationId)) && !hasDraft() ? "stop" : "send",
   };
 };
 
@@ -267,18 +268,18 @@ export function composerOffers() {
         },
       },
       stop: {
-        description: "Stop the agent's run in this chat (Esc), or, held for the usage limit, don't pick it up at the reset. id: another chat's run (a chat tile's Stop).",
+        description: "Stop the agent's run in this chat, and its voice (Esc), or, held for the usage limit, don't pick it up at the reset. id: another chat's run (a chat tile's Stop).",
         args: { type: "object", properties: { id: { type: "string" } }, additionalProperties: false },
         run: (a: Record<string, unknown> = {}) => {
           if (typeof a.id === "string" && a.id && a.id !== S().activeConversationId) {
             const c = S().conversations.find((x) => x.id === a.id);
             if (!c) throw new Error(`no chat "${a.id}"`);
-            if (c.status !== "running") throw new Error("nothing is running in that chat");
+            if (c.status !== "running" && !isSaying(a.id)) throw new Error("nothing is running in that chat");
             stopChat(a.id);
             return { stopped: true, id: a.id };
           }
           const g = chatGateOf(S());
-          if (!S().busy && !g.held) throw new Error("nothing is running in this chat");
+          if (!S().busy && !g.held && !isSaying(S().activeConversationId)) throw new Error("nothing is running in this chat");
           stopAgent();
           return { stopped: true };
         },

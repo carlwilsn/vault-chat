@@ -214,6 +214,11 @@ export class Speakable {
   /** `equations` false: one on lines of its own is shown, not said (as a table is). */
   constructor(private readonly equations = true) {}
 
+  /** What was pushed and not read yet. */
+  unread(): string {
+    return this.buf.slice(this.spokenInLine);
+  }
+
   push(delta: string): string[] {
     this.buf = this.buf + delta.replace(/\r\n?/g, "\n");
     const out: string[] = [];

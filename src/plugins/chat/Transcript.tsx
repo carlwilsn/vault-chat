@@ -38,6 +38,7 @@ import { RowChat } from "../../rowOpen";
 import { WordFade } from "../../wordFade";
 import { gateReply, useDrawn } from "../../voiceGate";
 import { captionReply } from "../../voiceCaptions";
+import { holds, inTime, useAlong } from "../../readAlong";
 
 const NO_SUBAGENTS: TaskRec[] = [];
 const NO_LIVE_TOOLS: LiveTool[] = [];
@@ -95,12 +96,16 @@ export function Transcript() {
   // A voice saying the reply (a call, or a page reading it aloud): the chat shows only its captions, exactly the words
   // the voice has reached (src/voiceCaptions.ts).
   const saying = activeConv?.saying ?? null;
-  const voice = !!activeConv?.voiceCall || drawn !== null;
+  // Speak out loud: a reply shows as it is said (src/readAlong.ts).
+  const along = useAlong(activeConversationId);
+  const voice = !!activeConv?.voiceCall || drawn !== null || along !== null;
   const caption = saying?.text ?? "";
   const shown = useMemo(() => {
     const g = gateReply(messages, streamingText, drawn);
-    return captionReply(g.messages, g.live, saying, caption, voice);
-  }, [messages, streamingText, drawn, saying, caption, voice]);
+    const c = captionReply(g.messages, g.live, saying, caption, voice && !along);
+    return inTime(c.messages, c.live, along);
+  }, [messages, streamingText, drawn, saying, caption, voice, along]);
+  useEffect(() => holds(shown.held), [shown.held]);
   // What the thread shows beside the text (chatExtras.tsx; uiChoices.ts picks
   // where each goes while Carl decides). Stable props, so the bubbles' memo
   // holds while a reply streams.
@@ -223,7 +228,7 @@ export function Transcript() {
       // A wheel tick whose scroll event is still on its way counts already.
       readPlace(el);
       if (!pinnedToBottomRef.current) {
-        if (messages.length > was.count || streamingText || streamingReasoning || liveTools.length || caption) arrivedRef.current = true;
+        if (messages.length > was.count || streamingText || streamingReasoning || liveTools.length || caption || along) arrivedRef.current = true;
         showJump();
       }
     }
@@ -234,17 +239,22 @@ export function Transcript() {
     if (pinnedToBottomRef.current) toEnd(el);
     riseSent(el, messages);
     // A call's captions grow word by word with no new message: the thread follows them too.
-  }, [activeConversationId, messages, streamingText, streamingReasoning, liveTools, caption]);
+  }, [activeConversationId, messages, streamingText, streamingReasoning, liveTools, caption, along]);
 
   // The thread's box shrinks when something appears above the composer (the
   // pinned plan, the subagent strip): stay at the bottom if we were there.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
+    // So do its rows: one that goes (Thinking) pulls the end up, and the next to come would find him above it, as if he had
+    // scrolled. (He may have: his own move is read first.)
     const ro = new ResizeObserver(() => {
+      if (!el.clientHeight) return;
+      readPlace(el);
       if (pinnedToBottomRef.current) toEnd(el);
     });
     ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
     return () => ro.disconnect();
     // (The thread is not drawn while the box starts or there is none.)
   }, [starting, noBox]);

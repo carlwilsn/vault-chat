@@ -82,7 +82,7 @@ const until = async (what: string, f: () => boolean) => {
   assert.fail(`never: ${what}`);
 };
 
-test("the switch: on, moving only while heard, a press skips, in silence it turns off; the agent's action is the same press", async () => {
+test("the switch: on, moving only while heard; Stop cuts in and it stays on; a press while it speaks turns it off; the agent's action is the same press", async () => {
   useStore.setState({ vaultPath: vault, activeConversationId: "c1" });
   const el = document.createElement("div");
   document.body.appendChild(el);
@@ -98,16 +98,16 @@ test("the switch: on, moving only while heard, a press skips, in silence it turn
   await until("on, still", () => look() === "true still");
   loud = true;
   await until("moving", () => look() === "true 1");
-  S.pressAloud("c1", "button");
+  assert.equal(S.cutIn("c2", "stop"), false, "another chat's");
+  assert.equal(S.isSaying("c1"), true);
+  S.cutIn("c1", "stop");
+  assert.equal(S.aloud().speaking, false);
   assert.equal(S.aloud().chat, "c1", "it stays on");
-  await until("the box skips", () => sent.includes("a1/skip"));
+  await until("the box ends it", () => sent.includes("a1/cut"));
   await new Promise((r) => setTimeout(r, 1000)); // silent itself until the box has stopped
   await until("the next reply is heard", () => S.aloud().speaking);
-  loud = false;
-  await until("still", () => look() === "true still");
-  await new Promise((r) => setTimeout(r, 1000));
-  const o = speakOffers().actions.speak.run({});
-  assert.deepEqual([o.skipped, o.chat], [false, null]);
+  assert.equal(speakOffers().actions.speak.run({}).chat, null);
+  assert.equal(S.aloud().speaking, false);
   await until("off", () => look() === "false still" && sent.includes("a1/end"));
   assert.equal(mics, 0);
 });

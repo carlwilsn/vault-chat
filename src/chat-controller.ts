@@ -2,6 +2,7 @@
 // the message (into the running turn, if one runs), "send now", the take-back or the stop to the box
 // (boxChat.ts) and shows the box's conversation feed. With no box connected,
 // or the box unreachable, nothing runs here: the chat pane says so.
+import { cutIn } from "./speakAloud";
 import { isArchivedThread } from "./conversations";
 import { newChatInProject } from "./projects";
 import { placeOf } from "./threads";
@@ -53,17 +54,20 @@ export async function sendMessage(text: string, contextPreamble?: string, attach
   if (t && isArchivedThread(t)) return;
   const bc = await boxReady();
   if (!bc) return;
+  cutIn(convId ?? s.activeConversationId, "send");
   await bc.boxSend({ text, contextPreamble, attachments, uploads, convId: convId ?? null });
 }
 
 /** Stop is the box's /kill. The thread reads running until the box says it ended. */
 export function stopAgent(): void {
   const id = useStore.getState().activeConversationId;
+  cutIn(id, "stop");
   void import("./boxChat").then((bc) => bc.boxChatOn() && bc.boxStop(id));
 }
 
 /** Stop one chat's run by its id (a chat tile's Stop; the composer's stop {id}). */
 export function stopChat(id: string): void {
+  cutIn(id, "stop");
   void import("./boxChat").then((bc) => bc.boxChatOn() && bc.boxStop(id));
 }
 

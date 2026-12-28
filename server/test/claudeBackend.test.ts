@@ -594,6 +594,43 @@ describe("a conversation on Claude Code", () => {
     expect(all.filter(([r, c]: any) => r === "assistant" && String(c).trim() && !String(c).includes("and now")).length).toBe(1);
   }, 240_000);
 
+  it("he cuts in on a chat read aloud: it keeps the words he heard, Claude is told, his message is answered next", async () => {
+    const convId = "cc-aloud";
+    const by: string[] = [];
+    let cuts: any[] = [];
+    let missed: string | null = null;
+    engine.setAloud(convId, (how: string) => {
+      by.push(how);
+      if (cuts.length || missed) void engine.heardTo(convId, cuts, missed);
+      cuts = [];
+      missed = null;
+    });
+    // The turn is over, its voice is not: "REPLY to: tell" is what he heard.
+    await engine.intent({ type: "send", convId, clientId: "al1", text: "tell me of the sea" });
+    await answered(convId, "tell me of the sea");
+    cuts = [{ after: "al1", head: "REPLYto:tellmeofthesea", ink: 12, text: "REPLY to: tell", whole: "REPLY to: tell me of the sea" }];
+    await engine.intent({ type: "send", convId, clientId: "al2", text: "go on then" });
+    await answered(convId, "go on then");
+    expect(sentText("go on then")).toContain('The last words he heard: "REPLY to: tell".');
+    expect((await shown(convId)).slice(0, 2)).toEqual([["user", "tell me of the sea"], ["assistant", "REPLY to: tell"]]);
+    // While it works: no queue, the turn ends, no line about it; what a worker reported meanwhile goes with his message.
+    api.script.push({ delayMs: 20_000 });
+    await engine.intent({ type: "send", convId, clientId: "al3", text: "a slow one" });
+    await until(() => engine.live.get(convId)?.started);
+    missed = "Your page is ready.";
+    const t0 = Date.now();
+    await engine.intent({ type: "steer", convId, clientId: "al4", text: "never mind that" });
+    await answered(convId, "never mind that");
+    expect(Date.now() - t0).toBeLessThan(15_000);
+    expect(sentText("never mind that")).toContain('You wrote: "Your page is ready."');
+    expect(engine.picture(convId).items.filter((i: any) => i.kind === "notice")).toEqual([]);
+    expect(by).toEqual(["send", "send", "send", "send"]);
+    // The same message again (a retry) cuts nothing.
+    await engine.intent({ type: "send", convId, clientId: "al4", text: "never mind that" });
+    expect(by).toHaveLength(4);
+    engine.setAloud(convId, null);
+  }, 240_000);
+
   it("a session Claude Code turns out not to have, or that ended while a message was on its way: the same turn, once, in a new one", async () => {
     // Its transcript is there but not a conversation: only the CLI can tell, a second into the turn.
     const convId = "cc-refused";

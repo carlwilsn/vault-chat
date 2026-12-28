@@ -571,7 +571,7 @@ export function SpeakSwitch({ convId }: { convId: string | null }) {
   const vaultPath = useStore((x) => x.vaultPath);
   if (isPopout || !convId) return null;
   const on = s.chat === convId;
-  const tip = failed && !on ? `Voice failed: ${failed}` : on ? (s.speaking ? "Skip this reply" : "Speaking out loud") : "Speak out loud";
+  const tip = failed && !on ? `Voice failed: ${failed}` : on ? "Speaking out loud: press to turn off" : "Speak out loud";
   return (
     <button
       data-offer="app/voice.speak"

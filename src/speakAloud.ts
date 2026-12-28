@@ -1,10 +1,14 @@
 // Speak out loud: the switch on a chat that has its replies said aloud (server/speakAloud.ts makes the speech). One chat
-// has it at a time. The chat itself is as always: typing and sending change nothing here. It opens no microphone;
-// dictating cuts the reply it was saying. It is this module's, not a component's, so the chat may be closed; it is kept across a load, and
-// the speech goes on where it was.
-import { boxLinkFor, boxPost } from "./boxChat";
+// has it at a time, and only while it is open on screen: closed, it is off (./chatOnScreen.ts). The chat itself is as always:
+// its replies show as they are said (./readAlong.ts). He cuts in with Stop or Esc, by starting to dictate, or by sending a
+// message (cutIn): silence at once, and the turn ends. It opens no microphone. It is kept across a load, and the speech
+// goes on where it was.
+import { useSyncExternalStore } from "react";
+import { boxGet, boxLinkFor, boxPost } from "./boxChat";
 import { dictationState, watchDictation } from "./dictation/session";
+import { chatOnScreen, whenClosed } from "./chatOnScreen";
 import { vlog } from "./debugLog";
+import { checkVoice, reached, readAlong, saying, showAll, watchAlong, type Along } from "./readAlong";
 import { useStore } from "./store";
 import { isPopout, windowNo } from "./windowKind";
 
@@ -42,6 +46,48 @@ function keep(k: Kept | null): void {
   }
 }
 
+/** The chat is watched while it is on. */
+let watched: { chat: string; off: () => void } | null = null;
+function watchChat(chat: string | null, loading = false): void {
+  if (watched?.chat === chat) return;
+  watched?.off();
+  watched = null;
+  if (chat) watched = { chat, off: whenClosed(chat, () => state.chat === chat && speakAloud(chat, false, "closed"), loading) };
+}
+
+/** The box's word on how far each reply is said, as it changes; `later`: how long after the box the sound is heard here. */
+let later = 250;
+let following: string | null = null;
+async function follow(id: string, chat: string, vault: string): Promise<void> {
+  if (following === `${id} ${chat}`) return;
+  const mine = (following = `${id} ${chat}`);
+  readAlong(chat);
+  let v = -1;
+  let drawn = -1;
+  while (following === mine) {
+    const link = await boxLinkFor(vault);
+    const r = link && following === mine ? await boxGet(link, `/api/v1/brain/aloud/${id}/at?after=${v}`, 30_000).catch(() => null) : null;
+    if (following !== mine) return;
+    const d = r as { v?: number; replies?: Along[] } | null;
+    if (typeof d?.v !== "number") {
+      // How far it is is not known: nothing is held back for it.
+      showAll();
+      await new Promise((f) => setTimeout(f, 400));
+      continue;
+    }
+    const at = (v = d.v);
+    setTimeout(() => {
+      if (following !== mine || at < drawn) return;
+      drawn = at;
+      reached(d.replies ?? []);
+    }, later);
+  }
+}
+function unfollow(): void {
+  following = null;
+  readAlong(null);
+}
+
 /** A press asks this long for a box whose voice is still starting. */
 const START_MS = 40_000;
 const RETRY_MS = [500, 1_000, 2_000, 4_000, 8_000, 15_000];
@@ -52,8 +98,6 @@ const HUSH_MS = 900;
 const STILL_MS = 2_000;
 const PLAYING_RMS = 0.004;
 const QUIET_MS = 600;
-/** A pause between two sentences is not the end: a press this soon after its last sound skips the reply. */
-const PAUSE_MS = 1_500;
 
 type Sound = { pc: RTCPeerConnection; el: HTMLAudioElement; an: AnalyserNode | null };
 let sound: Sound | null = null;
@@ -69,7 +113,6 @@ async function post(path: string, body: Record<string, unknown> = {}, vault = ke
 
 function close(): void {
   attempt++;
-  soundedAt = -Infinity;
   const s = sound;
   sound = null;
   if (s) {
@@ -104,6 +147,8 @@ async function connect(pressedAt: number | null, tries = 0): Promise<void> {
   const mine = attempt;
   const k = kept;
   if (!k) return;
+  if (!hears) watchDictation(dictates);
+  hears = true;
   const old = () => mine !== attempt;
   set({ connecting: true });
   const fail = (why: string, status?: number) => {
@@ -123,11 +168,13 @@ async function connect(pressedAt: number | null, tries = 0): Promise<void> {
     const id = r.data?.callId;
     if (!r.ok || typeof id !== "string") return fail(r.error ?? "the box did not answer", r.status);
     keep({ ...k, id });
+    void follow(id, k.chat, k.vault);
     dictates();
     const pc = new RTCPeerConnection();
     const s: Sound = (sound = { pc, el: new Audio(), an: null });
     if (quietFor) hush();
     pc.addTransceiver("audio", { direction: "recvonly" });
+    was = { delay: 0, n: 0 };
     pc.ontrack = (ev) => {
       const stream = ev.streams[0] ?? new MediaStream([ev.track]);
       s.el.srcObject = stream;
@@ -165,6 +212,8 @@ async function connect(pressedAt: number | null, tries = 0): Promise<void> {
 function off(error: string | null): void {
   close();
   keep(null);
+  unfollow();
+  watchChat(null);
   set({ chat: null, connecting: false, error });
 }
 
@@ -178,48 +227,60 @@ export function speakAloud(chat: string, on: boolean, by: string): void {
     return off(null);
   }
   const vault = useStore.getState().vaultPath;
-  if (!vault) return;
+  if (!vault || chatOnScreen(chat) === false) return;
   if (useStore.getState().voiceError) useStore.setState({ voiceError: null });
   const was = kept;
   const live = !!was?.id && was.vault === vault && sound?.pc.connectionState === "connected";
   keep({ chat, vault, id: live ? was!.id : null });
   set({ chat, error: null });
+  watchChat(chat);
   // The press lets this page play sound.
   void (ctx ??= new AudioContext()).resume().catch(() => {});
   if (!live) return void connect(Date.now());
   hush();
   setTimeout(() => !quietFor && loud(), HUSH_MS);
-  void post(`${was!.id}/move`, { convId: chat }).then((r) => !r.ok && state.chat === chat && void connect(null));
+  unfollow();
+  void post(`${was!.id}/move`, { convId: chat }).then((r) => {
+    if (state.chat !== chat) return;
+    if (r.ok) void follow(was!.id!, chat, vault);
+    else void connect(null);
+  });
 }
 
 /** When it was last audible (performance.now()). */
 let soundedAt = -Infinity;
-/** The switch's press. In the chat that speaks: while it speaks, the reply being said is skipped and it stays on; silent,
- *  it is turned off. In any other chat it is turned on there. `skipped`: which of these it was. */
-export function pressAloud(chat: string, by: string): { skipped: boolean } {
-  const skipped = state.chat === chat && performance.now() - soundedAt < PAUSE_MS;
-  if (skipped) skipAloud(by);
-  else speakAloud(chat, state.chat !== chat, by);
-  return { skipped };
-}
-export function skipAloud(by: string): void {
-  if (!kept?.id) return;
-  vlog("voice aloud skip", { by });
+/** The switch's press: on in this chat (from another: it moves here), or off. */
+export const pressAloud = (chat: string, by: string): void => speakAloud(chat, state.chat !== chat, by);
+
+/** He cuts in on this chat's voice (Stop, Esc, a message sent; dictating: below): silent at once, and the box ends the
+ *  turn. False: this chat is not read aloud. */
+export function cutIn(chat: string | null, by: string): boolean {
+  if (!chat || state.chat !== chat) return false;
+  if (!sayingNow(chat)) return true;
+  vlog("voice aloud cut", { by });
   hush();
   setTimeout(() => !quietFor && loud(), HUSH_MS);
-  void post(`${kept.id}/skip`);
+  if (kept?.id) void post(`${kept.id}/cut`);
+  return true;
 }
+/** This chat's voice is saying a reply, or has one to say: Stop shows and Esc works. */
+const sayingNow = (chat: string | null): boolean => !!chat && state.chat === chat && (state.speaking || saying(chat));
+export const useSaying = (chat: string | null): boolean =>
+  useSyncExternalStore((f) => {
+    const offs = [watchAloud(f), watchAlong(f)];
+    return () => offs.forEach((o) => o());
+  }, () => sayingNow(chat), () => false);
+export const isSaying = sayingNow;
 
 /** Silent here at once; the box stops it meanwhile. */
 function hush(): void {
-  soundedAt = -Infinity;
   if (sound) sound.el.volume = 0;
   set({ speaking: false });
 }
 const loud = (): void => void (sound && (sound.el.volume = 1));
 
-/** What the dictation key does to the voice, all of it: he dictates, so the reply being said is cut at once, that one only
- *  (the box: server/speakAloud.ts dictating); the ones after it are said when he is done, never over his words. */
+/** What the dictation key does to the voice, all of it: he dictates, so he cuts in (the box: server/speakAloud.ts
+ *  dictating), and nothing is said over his words. */
 let quietFor: { since: number; still: ReturnType<typeof setInterval> } | null = null;
 function dictates(): void {
   const on = dictationState().on;
@@ -241,13 +302,29 @@ function dictates(): void {
     tell(false);
   }, Math.max(0, p.since + HUSH_MS - Date.now()));
 }
-watchDictation(dictates);
+let hears = false;
 
+/** The voice's word times are this inexact: a word is drawn as it is heard, or just after, never before. */
+const MARGIN_MS = 130;
+/** How long the sound takes here to be heard: the browser's buffer, then the speaker's. */
+let was = { delay: 0, n: 0 };
+async function askLater(pc: RTCPeerConnection): Promise<void> {
+  for (const s of (await pc.getStats()).values())
+    if (s.type === "inbound-rtp" && s.jitterBufferEmittedCount > 0) {
+      const now = { delay: s.jitterBufferDelay as number, n: s.jitterBufferEmittedCount as number };
+      if (now.n > was.n) later = MARGIN_MS + Math.min(600, Math.round(((now.delay - was.delay) / (now.n - was.n) + (ctx?.outputLatency || 0)) * 1000));
+      was = now;
+    }
+}
 let timer: ReturnType<typeof setInterval> | null = null;
+let ticks = 0;
 function watchSound(): void {
   const buf = new Float32Array(512);
   timer ??= setInterval(() => {
-    if (!sound) return void (clearInterval(timer!), (timer = null));
+    if (!state.chat) return void (clearInterval(timer!), (timer = null));
+    if (checkVoice(soundedAt)) vlog("voice aloud silent: text shown", {});
+    if (!sound) return;
+    if (++ticks % 10 === 0) void askLater(sound.pc).catch(() => {});
     if (!sound.an || sound.el.volume === 0) return;
     sound.an.getFloatTimeDomainData(buf);
     const now = performance.now();
@@ -264,6 +341,15 @@ export function aloudLevels(): number[] | null {
   return Array.from(a, (v) => v / 255);
 }
 
+/** Esc is Stop also with the caret nowhere (he clicked in the chat); a text, a dialog or anything that took the key keeps it. */
+if (typeof window !== "undefined" && typeof window.addEventListener === "function")
+  window.addEventListener("keydown", (e) => {
+    const t = e.target as HTMLElement | null;
+    if (e.key !== "Escape" || e.defaultPrevented || !sayingNow(state.chat) || t?.closest?.("input, textarea, [contenteditable], .cm-editor, [role=dialog], [role=menu]") || document.querySelector("[role=dialog], [role=menu]")) return;
+    e.preventDefault();
+    cutIn(state.chat, "esc");
+  });
+
 /** At a start: on again where it was. Returns nothing to undo (the window's own life). */
 export function resumeAloud(): void {
   if (isPopout || kept) return;
@@ -275,6 +361,7 @@ export function resumeAloud(): void {
     return;
   }
   set({ chat: kept.chat });
+  watchChat(kept.chat, true);
   void connect(null);
 }
 if (typeof window !== "undefined" && typeof window.addEventListener === "function")

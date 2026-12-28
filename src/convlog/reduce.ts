@@ -17,6 +17,7 @@
 // reconnect, a checkpoint plus its tail) never applies anything twice.
 import { boxInputOf, isReminder } from "./boxInputs";
 import { isCommentary } from "./commentary";
+import { cutText } from "./cutText";
 import type { ConvMeta, ConvRow, ItemImage, LogRecord, PendingInput, PiBlock, PiEntry, PiMessage, StoredRecord, StoredSubagentsRecord, SubagentRec, Todo } from "./protocol";
 import { VC_NOTE, VC_VOICE } from "./protocol";
 import { answerOf } from "../review";
@@ -304,6 +305,10 @@ function onEntry(d: Draft, r: Extract<LogRecord, { type: "entry" }>): void {
       saidReply(d, typeof data.after === "string" ? data.after : null, String(data.text ?? ""), data.cut === true, r.at);
       return;
     }
+    if (data.kind === "heard") {
+      heardReply(d, typeof data.after === "string" ? data.after : null, String(data.head ?? ""), Math.max(0, Number(data.ink) || 0), String(data.text ?? ""), r.at);
+      return;
+    }
     if (data.kind === "tool") {
       // A tool call voice made (its result with it): a tool row, as the text agent's are.
       const result = String(data.result ?? "");
@@ -334,6 +339,37 @@ function saidReply(d: Draft, after: string | null, text: string, cut: boolean, a
   const drop = new Set((cut && !text.trim() ? reply : reply.slice(1)).map((x) => x.id));
   // The captions are the record whole: what a call showed at a word (a table, an image, a page) is in them, in its place.
   d.items = d.items.filter((x) => !drop.has(x.id)).map((x) => (x === keep ? { ...x, text, said: cut ? "cut" : "done", at: x.at || at } : x));
+}
+
+const inkOf = (t: string): string => t.replace(/\s+/g, "");
+
+/** He cut in on a reply that was read aloud: it ends at the last word he heard (`ink` characters that are not white space;
+ *  `text`: that much of it), its tool steps stay. `after`: his line it answers; null: the turn whose text begins with `head`. */
+function heardReply(d: Draft, after: string | null, head: string, ink: number, text: string, at: number): void {
+  const starts = d.items.flatMap((x, i) => (x.kind === "user" ? [i] : []));
+  const endOf = (k: number) => starts[k + 1] ?? d.items.length;
+  let k = starts.length - 1;
+  if (after) while (k >= 0 && d.items[starts[k]!]!.id !== after) k--;
+  else
+    for (; k >= 0; k--) {
+      const t = inkOf(d.items.slice(starts[k]! + 1, endOf(k)).filter((x) => x.kind === "assistant").map((x) => x.text ?? "").join(""));
+      if (t && head && (t.startsWith(head) || head.startsWith(t))) break;
+    }
+  if (k < 0) return;
+  const [from, to] = [starts[k]! + 1, endOf(k)];
+  // Cut before the runtime kept any of it: what he heard is all there is.
+  if (!d.items.slice(from, to).some((x) => x.kind === "assistant" && x.text)) {
+    if (text.trim()) d.items = [...d.items.slice(0, to), { id: `heard-${after ?? at}`, kind: "assistant", status: "done", text, at } as Item, ...d.items.slice(to)];
+    return;
+  }
+  let left = ink;
+  d.items = d.items.flatMap((x, i) => {
+    if (i < from || i >= to || x.kind !== "assistant" || !x.text) return [x];
+    const n = inkOf(x.text).length;
+    const t = left >= n ? x.text : left > 0 ? cutText(x.text, left) : "";
+    left = Math.max(0, left - n);
+    return t ? [t === x.text ? x : { ...x, text: t }] : [];
+  });
 }
 
 /** A notice's change (src/changeFlow.ts), when it names one. */

@@ -53,7 +53,11 @@ export type BrainEngine = {
   /** A voice is saying the reply: captions as it goes, its record when it ends (server/engine/engine.ts said). */
   said?(convId: string, b: { add?: string; ms?: number; end?: "done" | "cut"; text?: string; after?: string }): void;
   /** This chat's replies are read aloud (server/speakAloud.ts): the agent is told how to write them. Nothing else changes. */
-  setAloud?(convId: string, on: boolean): void;
+  setAloud?(convId: string, cut: ((by: "stop" | "dictation" | "send") => void) | null): void;
+  /** He cuts in: silent at once, the turn ends (it calls the `cut` above). */
+  cutIn?(convId: string, by: "stop" | "dictation" | "send"): Promise<void>;
+  /** How far he heard the replies he cut; what he was not told of. */
+  heardTo?(convId: string, cuts: { after: string | null; head: string; ink: number; text: string; whole: string }[], missed: string | null): Promise<void>;
   /** He heard no word of the reply to this line of his: the chat drops it, the agent is told. */
   unheard?(convId: string, after: string): void;
   /** The reply points at a vault file (a link to it) and the voice has reached it: open it on his screen. */

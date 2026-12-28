@@ -1,4 +1,5 @@
 import { CACHE_PREFIX, encodeBoxCache, pruneBoxCaches, type CacheFile } from "./boxCache";
+import { aloud } from "./speakAloud";
 import { saveBeforeSend } from "./saveBeforeSend";
 import type { EditProposal } from "./complete";
 import { INTENT_BACKOFF_MS, ONE_RETRY_MS, withRetry } from "./boxRetry";
@@ -1442,7 +1443,8 @@ export async function boxSend(opts: { text: string; contextPreamble?: string; at
   }
   const row = sess.row(convId);
   const conv = useStore.getState().conversations.find((c) => c.id === convId);
-  const kind: "steer" | "send" = row?.running || conv?.status === "running" ? "steer" : "send";
+  // (A chat read aloud has no queue: the message cuts in, server/engine/engine.ts cutIn.)
+  const kind: "steer" | "send" = (row?.running || conv?.status === "running") && aloud().chat !== convId ? "steer" : "send";
   // Shown at once, under the id the box echoes back; a message into a running turn waits for the agent's next step.
   sess.addOutgoing(convId, { id: clientId, text: shown, attachments: opts.attachments, ...(kind === "steer" ? { steer: true } : {}) });
   const refused = (r: { network?: boolean; error?: string }, what: string) =>

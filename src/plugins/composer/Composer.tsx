@@ -5,6 +5,7 @@
 // fallback share it, and it reads whether a message can go from src/chatGate.ts, as the pane does.
 //
 // Its own React root: a keystroke redraws the composer alone, never the chat pane around it.
+import { useSaying } from "../../speakAloud";
 import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Plus, Square, ArrowUp, X, Paperclip, Scan, AtSign, AlertCircle, FileText, SquareMousePointer } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -86,9 +87,12 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
   } = draftFor(chatId);
   const vaultPath = useStore((s) => s.vaultPath);
   const skills = useStore((s) => s.skills);
-  const busy = useStore((s) => scopedState(s, chatId).busy);
+  const working = useStore((s) => scopedState(s, chatId).busy);
   const files = useStore((s) => s.files);
   const convId = useStore((s) => chatId ?? s.activeConversationId);
+  // Stop and Esc are there while its voice still speaks, too.
+  const speaks = useSaying(convId);
+  const busy = working || speaks;
   const capturable = useStore((s) => {
     const paths: string[] = [];
     if (s.currentFile) paths.push(s.currentFile);
@@ -592,7 +596,7 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
                       icon={<Scan className="h-3.5 w-3.5" />}
                       label="Capture a region"
                       hint={capturable ? "Drag over the open file" : "Open a PDF, HTML file or image first"}
-                      disabled={!capturable || busy}
+                      disabled={!capturable || working}
                       onClick={captureRegion}
                     />
                     <PlusItem icon={<AtSign className="h-3.5 w-3.5" />} label="Mention a vault file" onClick={mentionVaultFile} />
@@ -641,7 +645,7 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
                   <Square className="h-3 w-3 fill-current" />
                 </Button>
               ) : (
-                <Button data-offer="app/composer.send" size="icon" onClick={send} disabled={!ready || !hasDraft} className="h-7 w-7 rounded-lg" title={busy ? "Send — the agent reads it at its next step" : "Send"} data-el="composer-send">
+                <Button data-offer="app/composer.send" size="icon" onClick={send} disabled={!ready || !hasDraft} className="h-7 w-7 rounded-lg" title={working ? "Send — the agent reads it at its next step" : "Send"} data-el="composer-send">
                   <ArrowUp className="h-3.5 w-3.5" />
                 </Button>
               )}
