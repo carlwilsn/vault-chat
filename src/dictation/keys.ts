@@ -20,7 +20,8 @@ export function startDictationKeys(): () => void {
     clearTimeout(repeat);
     if (chord.held && down && e.repeat) repeat = setTimeout(lost, REPEAT_GAP_MS);
     if (down && e.repeat && !/^(Alt|Meta)$/.test(e.key)) return;
-    const r = chord.key({ type: down ? "down" : "up", key: e.key, code: e.code, alt: e.altKey, meta: e.metaKey, other: e.ctrlKey || e.shiftKey, at: performance.now() }, () => !dictationBlocked());
+    // When it was pressed, not when a busy page got to it: a tap whose release waits in line is still a tap.
+    const r = chord.key({ type: down ? "down" : "up", key: e.key, code: e.code, alt: e.altKey, meta: e.metaKey, other: e.ctrlKey || e.shiftKey, at: e.timeStamp || performance.now() }, () => !dictationBlocked());
     if (r.ours) {
       e.preventDefault();
       e.stopImmediatePropagation();
