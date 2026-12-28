@@ -161,7 +161,7 @@
 [data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) tbody tr:last-child td { border-bottom: 0; }
 
 /* Less air around a note, so a tile holds more of it (Carl, 12-26). View and Edit alike. */
-html[data-look="soft"] [data-look-scroll]:has(> .prose-md), html[data-look="soft"] .cm-editor .cm-content { padding: 2px 20px 16px; }
+html[data-look="soft"] [data-look-scroll]:has(> .prose-md), html[data-look="soft"] .cm-editor .cm-content { padding: 10px 20px 16px; }
 html[data-look="soft"] :is(.prose-md:not(.note-flow), .cm-code-block) pre:has(> code.hljs) { padding: 0; }
 
 /* ---- Names are words, not paths ---- */
