@@ -1837,15 +1837,20 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
    * submitter is told not to wait, so no worker sits in a wait loop that a restart kills.
    */
   private shipSubmitted(threadId: string, tool: string, input: Record<string, unknown>, response: unknown, agentId?: string): string | null {
-    if (tool !== "Bash" || !/\bsubmit\b/.test(String(input?.command ?? ""))) return null;
+    const command = String(input?.command ?? "");
+    if (tool !== "Bash" || !/\b(submit|mockup)\b/.test(command)) return null;
     const out = typeof response === "string" ? response : JSON.stringify(response ?? "");
+    const title = agentId ? (this.live.get(threadId)?.translator.workerViews().find((w) => w.id === agentId)?.title ?? agentId) : "";
+    const who = { since: Date.now(), ...(agentId ? { agentId, title } : {}) };
+    // `mockup add`: the box waits for what the Mockup says about the change, for as long as it is in.
+    for (const [, result, name] of /\bmockup\b.*\badd\b/.test(command) ? out.matchAll(/the box waits on (\/[^\s"\\]+\/told\/([\w.-]+)\.result) for you/g) : [])
+      this.ev({ kind: "shipSubmitted", threadId, name: name!, mockup: true, result: result!, ...who });
     const m = /submitted (\/[^\s"\\]+\/ship-requests\/([\w.-]+)\.req)/.exec(out);
     if (!m) return null;
     const name = m[2]!;
     const result = join(dirname(dirname(m[1]!)), "ship-results", `${name}.result`);
-    const title = agentId ? (this.live.get(threadId)?.translator.workerViews().find((w) => w.id === agentId)?.title ?? agentId) : "";
     const request = shipRequestTitle(m[1]!, result);
-    this.ev({ kind: "shipSubmitted", threadId, name, ...(request ? { request } : {}), result, since: Date.now(), ...(agentId ? { agentId, title } : {}) });
+    this.ev({ kind: "shipSubmitted", threadId, name, ...(request ? { request } : {}), result, ...who });
     return (
       `vault-chat: the box now waits for ${result} and wakes ${agentId ? "your chat, which resumes you with it," : "you"} the moment it lands. ` +
       `Do not wait for it yourself (no wait loop, Monitor or StartJob): finish what else this change needs, then end your turn with one line saying it is submitted.`

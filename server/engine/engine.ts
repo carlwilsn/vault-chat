@@ -259,6 +259,7 @@ export function shipLanded(s: ShipWait): boolean {
 
 /** What the chat is told when a ship result it (or its worker) waits for is in, or the wait gave up. */
 export function shipText(s: ShipWait, body: string | null): string {
+  if (s.mockup) return `The Mockup: ${(body ?? "").slice(0, 1500)}\n${s.agent ? `Your worker "${s.agent.title.slice(0, 80)}" owns that change. Pass this on: SendMessage {to: "${s.agent.id}"} (load it with ToolSearch {query: "select:SendMessage"} if you do not have it). Then end your turn with at most one short line.` : "Handle it now, on the branch: the Mockup takes the new commit up by itself. Tell Carl only if it changes what he is trying."}`;
   const first = (body ?? "").split("\n").find((l) => l.trim())?.trim().slice(0, 200) ?? "";
   const head = body === null ? `No ship result for ${s.name} after ${Math.round(SHIP_WAIT_MS / 3_600_000)} h (${s.result} is not there). Check the ship queue and its log.` : `Ship result for ${s.name} is in (${s.result}):\n${body.slice(0, 1500)}`;
   if (!s.agent) return `${head}\nYou submitted it: handle it now (on a failure read its .log, fix and submit again; on acceptance finish the change and tell Carl in one line).`;
@@ -269,6 +270,7 @@ export function shipText(s: ShipWait, body: string | null): string {
 /** The line Carl sees for it: how the ship ended, by its title (its name, when the title is not known). */
 export function shipShown(s: ShipWait, body: string | null): string {
   const what = s.request || s.name;
+  if (s.mockup) return `Needs a fix before it can ship: ${what}`;
   if (body === null) return `No ship result after ${Math.round(SHIP_WAIT_MS / 3_600_000)} h: ${what}`;
   if (!/^exit=0$/m.test(body)) return `Ship failed: ${what}`;
   return /SLOW CHECKS FAILED AFTER ACCEPTANCE/.test(body) ? `Shipped to main, but its slow checks failed: ${what}` : `Shipped to main: ${what}`;
@@ -2837,8 +2839,8 @@ export class Engine {
         } else {
           // The box's own wait for the result: one per result file, fired when it lands (tickWakes).
           removeWakes(this.d.vault, (w) => w.ship?.result === e.result);
-          const ship: ShipWait = { name: e.name, ...(e.request ? { request: e.request } : {}), result: e.result, since: e.since, thread: e.threadId, ...(e.agentId ? { agent: { id: e.agentId, title: e.title || e.agentId } } : {}) };
-          addWake(this.d.vault, { conv: convId, at: e.since + SHIP_WAIT_MS, reason: `ship ${e.name}`, ship });
+          const ship: ShipWait = { name: e.name, ...(e.request ? { request: e.request } : {}), ...(e.mockup ? { mockup: true } : {}), result: e.result, since: e.since, thread: e.threadId, ...(e.agentId ? { agent: { id: e.agentId, title: e.title || e.agentId } } : {}) };
+          addWake(this.d.vault, { conv: convId, at: e.since + (e.mockup ? 30 * 86_400_000 : SHIP_WAIT_MS), reason: `${e.mockup ? "mockup" : "ship"} ${e.name}`, ship });
           this.log(`waiting for ship result ${e.result} for ${convId}${e.agentId ? ` (worker ${e.agentId})` : ""}`);
         }
       } catch (err) {
@@ -3505,9 +3507,21 @@ export class Engine {
       // A retry, the same: a turn running now is taking it up (or failing, and its own end says what then).
       if ((w.limit || w.retry) && l && !l.finished) continue;
       this.firing.add(w.id);
-      removeWakes(this.d.vault, (x) => x.id === w.id);
+      this.takeWake(w);
+      if (w.ship?.mockup && (!shipLanded(w.ship) || /^gone\b/.test(readFileSync(w.ship.result, "utf8")))) {
+        this.firing.delete(w.id);
+        continue;
+      }
       void this.fireWake(w).finally(() => this.firing.delete(w.id));
     }
+  }
+
+  /** A wake is used up; the Mockup's waits on for the next thing it says, until the change is out of it. */
+  private takeWake(w: Wake): void {
+    removeWakes(this.d.vault, (x) => x.id === w.id);
+    if (!w.ship?.mockup || !shipLanded(w.ship)) return;
+    const since = Math.ceil(statSync(w.ship.result).mtimeMs) + 2_001;
+    if (!/^gone\b/.test(readFileSync(w.ship.result, "utf8"))) addWake(this.d.vault, { conv: w.conv, at: w.at, reason: w.reason, ship: { ...w.ship, since } });
   }
 
   /** When the next look at a landed ship result's worker is due (it was mid-run), by wake id. */
@@ -3527,7 +3541,7 @@ export class Engine {
     }
     this.shipLooks.delete(w.id);
     if (seen === "saw") {
-      removeWakes(this.d.vault, (x) => x.id === w.id);
+      this.takeWake(w);
       this.log(`ship result ${s.name}: worker ${s.agent!.id} already read it; no wake`);
       return false;
     }
