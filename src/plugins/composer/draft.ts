@@ -20,6 +20,7 @@ import { scopedState } from "../../chatScope";
 
 import { splitFilesLine } from "../../filesLine";
 import { finishDictationIn } from "../../dictation/session";
+import { change, puttingWords } from "../../dictation/composerText";
 import { pickContext, type WebPick } from "../../webDrive";
 
 export type PendingImage = { imageDataUrl: string; sourcePath?: string; sourceAnchor?: string | null; capturedFilePath?: string };
@@ -304,8 +305,16 @@ function createDraft(convId: string | null) {
   async function sendDraft(): Promise<string | null> {
     if (aiBlockedNow()) return "signed out of Claude";
     if (!chatGateOf(scopedState(useStore.getState(), convId)).ready) return "the chat can't take a message now (no box, the box out of reach, or a read-only chat)";
-    // A second Enter while the first is still on its way is the same send.
-    if (sendingNow) return sendingNow;
+    // A second Enter while the first is still on its way is the same send, unless he has typed the next message meanwhile.
+    if (sendingNow) return next.trim() ? sendingNow.then(() => sendDraft()) : sendingNow;
+    // What he types at the end while his last words are still coming in is the next message.
+    next = "";
+    const off = store.subscribe((d, was) => {
+      if (d.input === was.input || puttingWords()) return;
+      const c = change(was.input, d.input);
+      const from = was.input.length - next.length;
+      next = c.from >= from ? d.input.slice(from) : d.input.slice(Math.max(0, d.input.length - Math.min(next.length, was.input.length - c.to)));
+    });
     const run = (async () => {
       // Words still being dictated here are finished first (at most a few seconds).
       const spoken = await finishDictationIn(convId);
@@ -314,6 +323,7 @@ function createDraft(convId: string | null) {
         return spoken;
       }
       let went: string | null = null;
+      off();
       try {
         return await sendNow((text) => (went = text));
       } finally {
@@ -324,15 +334,20 @@ function createDraft(convId: string | null) {
     try {
       return await run;
     } finally {
+      off();
       sendingNow = null;
+      next = "";
     }
   }
   let sendingNow: Promise<string | null> | null = null;
+  /** The end of the text that he typed after Enter, for the message after this one. */
+  let next = "";
 
   async function sendNow(went: (text: string) => void): Promise<string | null> {
     const st = useStore.getState();
     const draft = store.getState();
-    let text = draft.input.trim();
+    const mine = draft.input.slice(0, draft.input.length - next.length);
+    let text = mine.trim();
     const { mentions, images: pendingImages, files: pendingFiles, picks } = draft;
     if (!text && pendingImages.length === 0 && pendingFiles.length === 0 && picks.length === 0) return "nothing to send";
     const vaultPath = st.vaultPath;
@@ -407,7 +422,7 @@ function createDraft(convId: string | null) {
       const now = store.getState();
       const later = <T,>(is: T[], was: T[]) => is.filter((x) => !was.includes(x));
       store.setState({
-        input: now.input.startsWith(draft.input) ? now.input.slice(draft.input.length).trimStart() : "",
+        input: now.input.startsWith(mine) ? now.input.slice(mine.length).trimStart() : "",
         mentions: later(now.mentions, draft.mentions),
         images: later(now.images, draft.images),
         files: later(now.files, draft.files),

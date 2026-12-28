@@ -24,7 +24,8 @@ fake.setHandler("box_post_json", async ({ url, body }: { url: string; body: stri
   }
   return { status: 200, body: '{"ok":true}' };
 });
-fake.setHandler("box_get_json", () => ({ status: 200, body: "{}" }));
+// (Not at once: a send makes the app ask for the chat again and again.)
+fake.setHandler("box_get_json", () => new Promise((r) => setTimeout(() => r({ status: 200, body: "{}" }), 50)));
 
 const G = globalThis as any;
 G.window ??= G;
@@ -97,7 +98,7 @@ G.WebSocket = Scribe;
 
 const { useStore } = await import("../../src/store.ts");
 const { parkedDrafts, startTiles } = await import("../../src/tiles.ts");
-const { activeDraft, draftFor } = await import("../../src/plugins/composer/draft.ts");
+const { activeDraft, draftFor, onDraftEvent } = await import("../../src/plugins/composer/draft.ts");
 const { hearCall, endCallWords, callTakesWords, callWordsFor } = await import("../../src/dictation/call.ts");
 startTiles();
 
@@ -294,6 +295,28 @@ test("a slow or failed cleaning never holds or loses a word: at a send they go a
   cleaning = { ms: 5, text: () => null };
   sentence("uh not cleaned");
   await until("as heard", () => box() === "uh not cleaned");
+});
+
+test("what he types right after Enter, while his last words still come in, is the next message", async () => {
+  const sent: string[] = [];
+  const off = onDraftEvent({ sent: (m) => sent.push(m.text) });
+  useStore.setState({ vaultPath: vault, boxChat: { on: true, reachable: true, reason: "" } } as any);
+  cleaning = { ms: 400, text: () => "What is a prism?" };
+  sentence("what is a prism");
+  const first = activeDraft.sendDraft();
+  await wait(20);
+  // (As the box gives it: the end of what it shows.)
+  const { dictatedIn } = await import("../../src/dictation/composerText.ts");
+  for (const t of ["And ", "And in one", "And in one sentence, a rainbow?"]) {
+    dictatedIn("", activeDraft.useDraft, activeDraft.setInputOnly).setShown(`what is a prism${t}`);
+    await wait(10);
+  }
+  const second = activeDraft.sendDraft();
+  assert.equal(await first, null);
+  assert.equal(await second, null);
+  off();
+  assert.deepEqual(sent, ["What is a prism?", "And in one sentence, a rainbow?"]);
+  assert.equal(box(), "");
 });
 
 test("typed text stays; words go after what he typed since, and an edit while he talks keeps both", async () => {

@@ -65,6 +65,10 @@ export function onEdited(fn: (key: string, draft: string) => void): () => void {
   return () => void editors.delete(fn);
 }
 
+/** Spoken words are being put into a draft right now: the change is not his typing. */
+let putting = false;
+export const puttingWords = (): boolean => putting;
+
 export type DictatedIn = ReturnType<typeof makeDictatedIn>;
 const made = new WeakMap<object, DictatedIn>();
 /** Spoken words into one draft, whether its composer is on screen or not: one per draft, so the place, and what can be
@@ -86,12 +90,13 @@ function makeDictatedIn(key: string, draft: DraftStore, setInput: (v: string) =>
   let on: Heard | null = null;
   /** A change of the draft made here: the place is already moved for it. */
   let mine = false;
-  const write = (v: string) => {
+  const write = (v: string, typed = false) => {
     mine = true;
+    putting = !typed;
     try {
       setInput(v);
     } finally {
-      mine = false;
+      mine = putting = false;
     }
   };
   /** Redraw with the cursor kept: `from`..`to` of what is shown became `size` long. */
@@ -197,13 +202,13 @@ function makeDictatedIn(key: string, draft: DraftStore, setInput: (v: string) =>
     /** The box's new text (typed, picked from a menu): the draft's edit, and the place moved with it. */
     setShown(value: string): void {
       const s = get();
-      if (!s) return write(value);
+      if (!s) return write(value, true);
       const d = draft.getState().input;
       if (value !== d.slice(0, s.at) + s.grey + d.slice(s.at)) queueMicrotask(() => editors.forEach((f) => f(key, draft.getState().input)));
       const r = readBack(d, s, value, box()?.selectionStart ?? value.length);
       set({ at: r.at, grey: r.dropped ? "" : s.grey, last: moved(s.last, change(d, r.draft, r.dropped ? r.at : box()?.selectionStart)) });
       if (r.dropped) on?.dropped();
-      write(r.draft);
+      write(r.draft, true);
     },
     /** Ctrl+Z right after a dictated sentence takes back that sentence. False: not one, the box undoes its own. */
     undo(): boolean {
