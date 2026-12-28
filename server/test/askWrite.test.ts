@@ -8,11 +8,14 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeRig, until, type Rig } from "./longRig";
 import { cleanup } from "./helpers";
+import { assistant, userMsg } from "./fakePi";
 
 let rig: Rig;
 const sides: any[] = [];
 /** What the "model" does with a request: called with the engine's tool handler and the request. */
 let script: (call: (name: string, args: unknown) => Promise<{ ok: boolean; text: string }>, o: any) => Promise<string> = async () => "ok";
+/** He closes the box. */
+let stop: AbortController | null = null;
 const results = new Map<string, { text: string; done: boolean }>();
 
 const CURSOR = (word: string) =>
@@ -30,7 +33,7 @@ beforeAll(async () => {
       results.set(id, { text: "", done: false });
       const call = async (name: string, args: unknown) => {
         if (!o.hostTools.some((t: any) => t.name === name)) return { ok: false, text: `${name} is not bound` };
-        return b.h.sideTool(o.you?.convId ?? null, name, args, new AbortController().signal);
+        return b.h.sideTool(o.you?.convId ?? null, name, args, stop?.signal ?? new AbortController().signal, o.doc?.path);
       };
       void script(call, o).then((text) => results.set(id, { text, done: true }));
       return { id, text: "", v: 0, done: false, error: null, file: null };
@@ -46,8 +49,8 @@ afterAll(() => {
   cleanup(rig?.root);
 });
 
-const ask = async (text: string) => {
-  const r = await rig.engine.sideStart({ kind: "inline", text, editable: true, doc: { text: "Hi\n", from: 0, to: 0 } });
+const ask = async (text: string, path?: string) => {
+  const r = await rig.engine.sideStart({ kind: "inline", text, editable: true, doc: { text: "Hi\n", from: 0, to: 0, ...(path ? { path } : {}) } });
   expect(r.ok).toBe(true);
   return (rig.backend as any).side.wait(r.id);
 };
@@ -113,5 +116,33 @@ describe("Ctrl+K can change the app", () => {
     rig.backend.ev(tid, { kind: "text", text: "The dashboard is in .vault-chat/plugins/dashboard.js." });
     rig.backend.end(tid);
     await until(() => rig.pings.some((p: any) => p.title === "Done: Dashboard" && /dashboard\.js/.test(p.body)));
+  }, 20_000);
+
+  it("work that ends in the open note is told to leave the note alone; sent again meanwhile, the same chat takes it up", async () => {
+    const before = rig.backend.turns.length;
+    const chats = (await rig.allConvs()).length;
+    script = async (call) => (await call("Handoff", { request: "Draw a duck and put it in Duck.md.", title: "Duck" })).text;
+    stop = new AbortController();
+    const first = ask("make and image of a duck", "Duck.md");
+    await until(() => rig.backend.turns.length > before);
+    const tid = rig.backend.turns[before].threadId;
+    expect(JSON.stringify(rig.backend.turns[before])).toContain(`${join(rig.vault, "Duck.md")} is open there under his hands: do not write to it`);
+    stop.abort();
+    expect((await first).text).toMatch(/Still working/);
+    stop = null;
+    const again = ask("make an image of a duck", "Duck.md");
+    await new Promise((r) => setTimeout(r, 300));
+    expect((await rig.allConvs()).length).toBe(chats + 1);
+    expect(rig.backend.followUps.filter((f: any) => f.threadId === tid)).toHaveLength(1);
+    // Taken up when the first work is done, as the runtime delivers what was sent meanwhile.
+    const pi = (...evs: any[]) => evs.flat().forEach((x) => rig.backend.emit("event", { threadId: tid, kind: "pi", ev: x }));
+    pi(...assistant([{ text: "First duck." }]), ...userMsg(rig.backend.followUps.at(-1).texts[0]), ...assistant([{ text: "Put in: ![a duck](duck.svg)" }]));
+    rig.backend.end(tid);
+    const text = (await again).text;
+    expect(text).toContain("Put in: ![a duck](duck.svg)");
+    expect(text).not.toContain("First duck.");
+    expect(text).toMatch(/ProposeEdit, now/);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(rig.pings.filter((p: any) => p.trigger === "handoff end" && /Duck/.test(p.title))).toEqual([]);
   }, 20_000);
 });

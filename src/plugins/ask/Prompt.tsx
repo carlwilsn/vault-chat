@@ -434,6 +434,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
           northStar: northStarRef.current,
           editable,
           doc,
+          file: currentFile && vaultPath && currentFile.startsWith(vaultPath + "/") ? currentFile.slice(vaultPath.length + 1) : undefined,
         },
         { onText, signal: ac.signal, vaultPath },
       );
@@ -511,10 +512,13 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     if (!changes) {
       undo();
       setError(MOVED);
+      sinceRef.current = LOST;
       giveBack(live.current.lastPrompt ?? "");
       return true;
     }
-    if (!changes.length) return false;
+    if (!proposed.length) return false;
+    // The note has it already.
+    if (!changes.length) return undo(), true;
     const was = live.current.review;
     const kept = changes.map((c) => (was?.changes.some((o) => o.off && o.from === c.from && o.neu === c.neu) ? { ...c, off: true } : c));
     const fresh = kept.flatMap((c, k) => (was?.changes.some((o) => o.from === c.from && o.neu === c.neu) ? [] : [k]));
@@ -553,6 +557,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     const changes = rebase(r.changes, baseRef.current, now);
     if (!changes) {
       undo();
+      sinceRef.current = LOST;
       setResult("");
       if (!streaming) {
         setError(MOVED);
@@ -560,6 +565,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       }
       return;
     }
+    if (!changes.length) return undo();
     if (typing()) return hold({ ...r, changes }, now);
     // With the keyboard in the text, what he is at stays on screen.
     draw({ ...r, changes }, { fresh: drawn.current ? [] : changes.map((_, k) => k), reveal: reveal || (!drawn.current && surf.current!.idle() === null) });
@@ -1197,6 +1203,8 @@ function buildHiddenFilePreamble(
   return parts.join("\n\n");
 }
 
+/** What the thread is told of an edit that MOVED took. */
+const LOST = "Your last edit is not in the note and no longer shows: he changed the text it was on.";
 const MOVED = "The text changed while this was open. Ask again.";
 
 /** The answer: it scrolls past ANSWER_HEIGHT, with a thin bar while it does and a fade where there is more below; its

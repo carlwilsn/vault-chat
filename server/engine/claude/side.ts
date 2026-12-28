@@ -15,6 +15,8 @@
 // One-shots (a note's title, spoken maths) are the same machinery with nothing
 // attached: their own system prompt, no tools, and no session kept.
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { query, startup, type HookCallback, type Options, type SDKMessage, type SDKUserMessage, type WarmQuery } from "@anthropic-ai/claude-agent-sdk";
 import type { ProcessServices } from "../../mcp/runtime";
 import type { McpRuntime } from "../../mcp/runtime";
@@ -394,7 +396,7 @@ export class ClaudeSideRuns implements SideRunner {
         call: async (name, args, context) => {
           // ProposeEdit changes nothing here: the proposal goes to the popover, where Carl accepts or rejects it.
           if (name === PROPOSE_EDIT) return this.propose(run, args);
-          const answer = await h.sideTool!(convId, name, args, context.signal);
+          const answer = await h.sideTool!(convId, name, args, context.signal, run.doc?.path);
           return name === pdfPagesSpec.name ? this.keepPages(run, answer) : answer;
         },
       },
@@ -457,6 +459,9 @@ export class ClaudeSideRuns implements SideRunner {
     if (r.ok && was && was.newText === r.proposal.newText && was.from === r.proposal.from && was.to === r.proposal.to) {
       r = { ok: false, error: "that is the edit he already sees, and he has just asked for it to be different. Read his last message again and propose the edit it asks for." };
     }
+    // A picture nobody has made yet would show as a broken one (12-27: "make an image of a duck" got the line alone).
+    const missing = r.ok ? missingImage(run.doc, r.proposal.newText) : null;
+    if (missing) r = { ok: false, error: `there is no file ${missing} yet. Make the image first (Handoff), then propose the line with the path it was given.` };
     run.refused = !r.ok;
     if (!r.ok) run.toFix = true;
     if (!r.ok) return { ok: false, text: `Not proposed: ${r.error}` };
@@ -512,6 +517,23 @@ export class ClaudeSideRuns implements SideRunner {
 /** What a process is started with: a request with the same takes one started ahead. */
 const keyOf = (o: SideStart, forkFrom: string | null): string =>
   JSON.stringify([o.side ?? null, forkFrom, o.cwd, o.model, o.instr ?? "", o.system ?? "", !!o.ephemeral, o.you?.convId ?? null, (o.hostTools ?? []).map((t) => t.name)]);
+
+/** The first picture `text` adds to the note that is not on disk, or null. */
+export function missingImage(doc: EditDoc | null, text: string): string | null {
+  if (!doc?.path) return null;
+  for (const m of text.matchAll(/!\[[^\]\n]*\]\((<[^>\n]+>|[^)\s]+)[^)\n]*\)/g)) {
+    const src = m[1]!.replace(/^<|>$/g, "");
+    if (/^[a-z][a-z\d+.-]+:/i.test(src) || doc.text.includes(m[1]!)) continue;
+    let rel = src;
+    try {
+      rel = decodeURIComponent(src);
+    } catch {
+      /* a bare % in its name */
+    }
+    if (!existsSync(resolve(dirname(doc.path), rel)) && !existsSync(resolve(dirname(doc.path), src))) return src;
+  }
+  return null;
+}
 
 /** "Done." after an edit that was refused is not an answer: nothing changed, and he is told what would. */
 function answerOf(run: Run): string {

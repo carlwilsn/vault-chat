@@ -40,8 +40,8 @@ export const proposeEditSpec: ToolSpec = {
   },
 };
 
-/** The open file as the popover saw it: its text and the selection (from === to: the cursor), as character offsets. */
-export type EditDoc = Doc;
+/** The open file as the popover saw it: its text and the selection (from === to: the cursor), as character offsets; `path`: where it is. */
+export type EditDoc = Doc & { path?: string };
 
 const lineOf = (t: string, at: number): number => t.slice(0, at).split("\n").length;
 /** Why an edit reaches too far, said to the agent. */
@@ -213,7 +213,7 @@ export function resolveProposal(doc: EditDoc | null, args: unknown): Resolved {
   if (wholeLines && out !== "") {
     // Whole lines stay whole lines: a newline where the neighbours need one.
     if (!out.endsWith("\n") && (t.slice(from, to).endsWith("\n") || action === "insert")) out += "\n";
-    if (action === "insert" && from === t.length && from > 0 && !t.endsWith("\n")) out = "\n" + out.replace(/\n$/, "");
+    if (action === "insert" && from === t.length && from > 0 && !t.endsWith("\n")) out = "\n" + (/(^|\n)!\[[^\n]*\)\n$/.test(out) ? out : out.replace(/\n$/, "")); // (a picture keeps its newline: the cursor goes after it, not on it)
   }
   if (action === "insert") out = clearOfQuote(t, from, out);
   // Whole lines around a part of a line he selected: only his part.

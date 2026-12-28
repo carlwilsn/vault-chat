@@ -111,3 +111,20 @@ test("he writes in the paragraph an edit is in: beside the words that change bot
   }
   for (const now of [edit("evening", "eveningXYZ"), edit("evening", "late evening"), edit("every evening for", "most days for")]) assert.equal(rebase(cs, was, now), null, now);
 });
+
+test("the file changed around or at an edit: it goes where its text now is; what the file has already is left out", () => {
+  const LINE = "![a duck](duck.svg)\n";
+  const put1 = (was: string, at: number, neu: string, now: string) => { const r = rebase([{ from: at, to: at, old: "", neu }], was, now); return r && put(now, r); };
+  // Our own agent wrote the same line there.
+  assert.deepEqual(rebase([{ from: 7, to: 7, old: "", neu: LINE }], "\n".repeat(7), "\n".repeat(7) + LINE), []);
+  // He wrote at the spot: after his words, on a line of its own.
+  assert.equal(put1("a\n\n", 3, LINE, "a\n\nhis words"), "a\n\nhis words\n" + LINE);
+  assert.equal(put1("a\n\n", 3, LINE, "A!\n\nhis words"), "A!\n\nhis words\n" + LINE, "and above it too");
+  assert.equal(put1("a\n\n", 3, LINE, "a\n\nhis words\nmore\n"), "a\n\nhis words\nmore\n" + LINE);
+  assert.equal(put1("one\ntwo\nthree\n", 8, LINE, "ONE\ntwo\nTHREE\n"), "ONE\ntwo\n" + LINE + "THREE\n", "he wrote above and below");
+  // A rewording, with text changed above and below it; and the words themselves gone.
+  const was = "Top.\n\nThe cat sat.\n\nEnd.\n";
+  const cs = whole(was, was.replace("cat", "dog"));
+  assert.equal(put("Top!\n\nThe cat sat.\n\nEnd!\n", rebase(cs, was, "Top!\n\nThe cat sat.\n\nEnd!\n")!), "Top!\n\nThe dog sat.\n\nEnd!\n");
+  assert.equal(rebase(cs, was, "Top!\n\nA bird.\n\nEnd!\n"), null);
+});

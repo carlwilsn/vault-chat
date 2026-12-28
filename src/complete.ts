@@ -27,7 +27,7 @@ export type SideRequest = {
   /** Whether the open file can take an edit (the agent gets ProposeEdit). */
   editable?: boolean;
   /** The open file and Carl's selection in it (offsets): what ProposeEdit's lines and text are resolved against. */
-  doc?: { text: string; from: number; to: number; ask?: string };
+  doc?: { text: string; from: number; to: number; ask?: string; path?: string };
   text: string;
   /** data: URLs. */
   images?: string[];

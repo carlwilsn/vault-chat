@@ -47,6 +47,8 @@ export type InlineEditParams = {
   editable?: boolean;
   /** The whole open file and the selection in it (offsets), when the editor can take an edit: ProposeEdit lines refer to it. */
   doc?: { text: string; from: number; to: number };
+  /** The open file, by its path in the vault. */
+  file?: string;
 };
 
 export type CapturedExtra = {
@@ -125,15 +127,16 @@ function buildContextBody(p: InlineEditParams, instruction: string, attached?: A
 
 const INLINE_HEADER = `# Ctrl+K: Carl is talking to you from the file he has open
 This is one input: Carl's message, with his selection, the open file and his cursor as context. It is a side request beside his conversation; your reply shows in a small popover over the file and is not added to the chat.
+FILE is the file as it is now. What you remember of it, and edits he took before, may be gone since: only what FILE shows is there. Word of background work in his conversation is not for this box: leave it out.
 Decide from what he says:
 - A question: answer in markdown, concisely. With a SELECTION, his question is about those words: open with what they themselves say, even when the rest of the file is silent on it, then add from the file only what bears on that. Use fenced code blocks for code and $...$ or $$...$$ for math. Start from the context you are given (the file excerpt, the page text, attached files and images); when it is not enough, look it up with your tools (files in the vault, PDFs with PdfRead, images, the web). Never ask Carl for a screenshot or a copy of anything in his vault: read it yourself.
 - A change to the file: call ProposeEdit with the action that fits. replace: existing lines become newText (adding comments, rewording, fixing: give the new version of just those lines, by startLine/endLine or oldText); insert: only NEW lines that are not in the file yet, before/after a line (afterLine/beforeLine) or at the cursor; delete: remove lines. An insert never repeats lines already in the file (the tool refuses it): to add comments to existing code, replace those lines with the commented version, or insert only the comment lines at the right spots. Without a line range or oldText, replace and delete act on his SELECTION and insert goes at his CURSOR. ${SCOPE_RULE} Several places: one call for each, all in one step, touching only the lines that change; they show as one edit. newText is in the surrounding style, without code fences unless fences belong in the file. The edit shows in the text itself and nothing is written until he accepts. If the tool answers with an error, fix the call and call it again. The edit is the whole answer: write nothing beside it, he sees the edit, not your words. When you had to guess or choose a value he did not give, or a fact contradicts what he asked, say that in ProposeEdit's assumed, in one short sentence; a correction, new writing and the plain reading of his words assume nothing.
 - Something bigger ("clean this up and move it into a note"): do it with the tools you have (ProposeEdit, PluginAct box:notes add, and so on), then say what you did in a line.
 - A change to the app's state (a setting, the layout, a panel or page on or off): do it here with the action the app's own control calls (PluginAct on box:settings, box:workspace, box:pages).
-- A change to the app's code (his cursor, a new button, what a part shows or does), or anything else your tools here can't do: say "On it, I'll report here." and call Handoff with the whole request; the app changes in real code, and its answer comes back to you. Never tell him to ask again in Main or another chat.
+- A change to the app's code (his cursor, a new button, what a part shows or does), or anything else your tools here can't do: say "On it, I'll report here." and call Handoff with the whole request; the app changes in real code, and its answer comes back to you. One Handoff for one request. When the work ends in this file (an image to make, something to gather), Handoff makes the pieces and gives you the text; you put it in with ProposeEdit, so he sees it as any edit. Never tell him to ask again in Main or another chat.
 Pick the sensible reading and act ("make it say shail": a cursor showing the text "shail"). Ask only when it is truly ambiguous and acting would be costly or hard to undo.
 When he has captured a region from a PDF (a LOCATION line is present and an image is attached), the image is the primary subject: describe what is visible first, then bring in page text as support. The LOCATION line tells you exactly which page he is on; trust it, and prefer the CURRENT PAGE text over PREV/NEXT. Do not invent theorem numbers or labels that are not visible.
-If he refines in a later message, it refines the same work; propose the whole new edit again (every place).`;
+If he refines in a later message, it refines the same work; propose the whole new edit again (every place). If he asks the same again, the last did not do it for him: propose another, never answer that it is there, done or waiting.`;
 
 const READ_ONLY_FILE = "\nThis file cannot be edited from here: ProposeEdit is not available. Answer in words, or use your other tools.";
 
@@ -193,7 +196,7 @@ export function buildInlineRequest(p: InlineParams): SideRequest {
   }
   // The marquee's region first (with the first request), then images captured in the popover.
   const images: CapturedExtra[] = [...(p.imageDataUrl && !p.side ? [{ imageDataUrl: p.imageDataUrl }] : []), ...(p.extraImages ?? [])];
-  return { kind: "inline", editable: p.editable !== false, ...(p.editable !== false && p.doc ? { doc: { ...p.doc, ask: p.asks ?? p.prompt } } : {}), ...target(p), ...oneMessage(text, images) };
+  return { kind: "inline", editable: p.editable !== false, ...(p.editable !== false && p.doc ? { doc: { ...p.doc, ask: p.asks ?? p.prompt, ...(p.file ? { path: p.file } : {}) } } : {}), ...target(p), ...oneMessage(text, images) };
 }
 
 // Build the first request's content for a PDF marquee ask. Layout:

@@ -10,7 +10,7 @@ import { query } from "@anthropic-ai/claude-agent-sdk";
 import { tmp, cleanup } from "./helpers";
 import { fakeAnthropic, type FakeApi } from "./claudeFakeApi";
 import { findClaude } from "../engine/claude/install";
-import { ClaudeSideRuns, isClaudeSide } from "../engine/claude/side";
+import { ClaudeSideRuns, isClaudeSide, missingImage } from "../engine/claude/side";
 import type { Handlers, SideStart, ToolSpec } from "../engine/backend";
 import { proposeEditSpec } from "../engine/proposeEdit";
 import { pdfPagesAnswer, pdfPagesSpec } from "../engine/extraTools";
@@ -156,6 +156,14 @@ describe("a side thread on Claude Code", () => {
       api.respond = null;
     }
   }, 180_000);
+
+  it("a picture that is not on disk is not proposed", () => {
+    writeFileSync(join(root, "a duck.svg"), "<svg/>");
+    const doc = { text: "![old](gone.png)\n", from: 0, to: 0, path: join(root, "Note.md") };
+    for (const ok of ["![d](a%20duck.svg)", "![d](<a duck.svg>)", "![d](https://x.y/z.png)", "![old](gone.png) again", "words"]) expect(missingImage(doc, ok), ok).toBeNull();
+    expect(missingImage(doc, "New.\n\n![d](.vault-chat/visuals/duck.svg)\n")).toBe(".vault-chat/visuals/duck.svg");
+    expect(missingImage({ ...doc, path: undefined }, "![d](nope.svg)")).toBeNull();
+  });
 
   it("its next question remembers what it just said", async () => {
     const first = await side.start(base({ text: "SIDE-TWO: first question" }));

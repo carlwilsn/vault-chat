@@ -97,8 +97,8 @@ export type ToolCallHandler = (threadId: string, name: string, args: any, signal
  * conversation's thread names itself by `threadId`; a Ctrl+K side thread by the
  * conversation it was forked from (`convId`, or none). */
 export type YouHandler = (q: { threadId?: string; convId?: string | null; since: number | null }) => Promise<{ text: string; until: number }>;
-/** A read-only vault-chat tool called from a Ctrl+K side thread, as of the conversation it was opened from (or none). */
-export type SideToolHandler = (convId: string | null, name: string, args: any, signal?: AbortSignal) => Promise<ToolAnswer>;
+/** A read-only vault-chat tool called from a Ctrl+K side thread, as of the conversation it was opened from (or none); `note`: the file it may edit. */
+export type SideToolHandler = (convId: string | null, name: string, args: any, signal?: AbortSignal, note?: string) => Promise<ToolAnswer>;
 /** Host policy identifiers, not persisted schema snapshots. */
 export type HostLoadout = "conversation" | "readOnly" | "voiceRead" | "voiceAct";
 export type Handlers = {

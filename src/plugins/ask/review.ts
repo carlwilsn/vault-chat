@@ -15,7 +15,7 @@ export const SELECT_FIRST = "Select the text you want changed.";
 export const shownText = (c: Change): string => (c.off ? c.old : c.neu);
 export const otherText = (c: Change): string => (c.off ? c.neu : c.old);
 
-const lineStart = (t: string, at: number): number => t.lastIndexOf("\n", at - 1) + 1;
+const lineStart = (t: string, at: number): number => (at > 0 ? t.lastIndexOf("\n", at - 1) + 1 : 0);
 /** Where the line `at` is on ends, its newline included. */
 const lineEnd = (t: string, at: number): number => {
   const nl = t.indexOf("\n", at);
@@ -287,21 +287,44 @@ function beside(c: Change, a: number, end: number, by: number, now: string): Cha
   return null;
 }
 
-/** The changes on the file as it is now (it changed at one place since `was`), or null: that place is on what one changes. */
+/** Change `c`, met by what changed since `was` (a..end of it), found again by its text: where that stands now, once; new
+ *  text after the line it followed, else after what was written there. "there": the file has it already. Null: it is gone. */
+function again(c: Change, was: string, now: string, a: number, put: number): Change | "there" | null {
+  const once = (t: string) => (t.trim() && was.indexOf(t) === was.lastIndexOf(t) && now.indexOf(t) >= 0 && now.indexOf(t) === now.lastIndexOf(t) ? now.indexOf(t) : -1);
+  if (c.old) {
+    const from = once(c.old);
+    return from < 0 ? null : { ...c, from, to: from + c.old.length };
+  }
+  if (now.slice(lineStart(now, a), lineEnd(now, put)).includes(c.neu.trim())) return "there";
+  const above = was.slice(lineStart(was, Math.max(0, c.from - 1)), c.from);
+  const at = once(above);
+  const from = at < 0 ? put : at + above.length;
+  return ownLine(c, { ...c, from, to: from }, was, now);
+}
+
+/** New text that was a line of its own stays one (he wrote on the line it was to go on). */
+function ownLine(c: Change, moved: Change, was: string, now: string): Change {
+  if (c.old || lineStart(was, c.from) !== c.from || lineStart(now, moved.from) === moved.from) return moved;
+  const from = lineEnd(now, moved.from);
+  return { ...moved, from, to: from, neu: now[from - 1] === "\n" ? c.neu : "\n" + c.neu };
+}
+
+/** The changes on the file as it is now (it changed since `was`), without those it already has; or null: what one changes is gone. */
 export function rebase(changes: Change[], was: string, now: string): Change[] | null {
   if (was === now) return changes;
   const { a, end, by } = moved(was, now);
   const out: Change[] = [];
   for (const c of changes) {
     if (c.to < a || (c.to === a && c.from < c.to)) out.push(c);
-    else if (c.from >= end && (c.from > a || c.from < c.to)) out.push({ ...c, from: c.from + by, to: c.to + by });
+    else if (c.from >= end && (c.from > a || c.from < c.to)) out.push(ownLine(c, { ...c, from: c.from + by, to: c.to + by }, was, now));
     else {
-      const both = beside(c, a, end, by, now);
+      const both = beside(c, a, end, by, now) ?? again(c, was, now, a, end + by);
       if (!both) return null;
-      out.push(both);
+      if (both !== "there") out.push(both);
     }
   }
-  return out.every((c) => now.slice(c.from, c.to) === c.old) ? out : null;
+  out.sort((x, y) => x.from - y.from);
+  return out.every((c, i) => now.slice(c.from, c.to) === c.old && (!i || out[i - 1]!.to <= c.from)) ? out : null;
 }
 
 /** The last change of the run `i` is in: no text between them. */
