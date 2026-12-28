@@ -26,10 +26,11 @@ G.getComputedStyle ??= () => ({ getPropertyValue: () => "" });
 G.MutationObserver ??= class { observe() {} disconnect() {} };
 G.ResizeObserver ??= class { observe() {} disconnect() {} };
 G.requestAnimationFrame ??= (f: () => void) => setTimeout(f, 0);
+(Object.getPrototypeOf(document.createElement("textarea")) as any).select ??= () => {};
 
 /** What the box was sent on /api/v1/side, and what it answers next. */
 const asked: any[] = [];
-let answers: { text?: string; proposals?: any[] }[] = [];
+let answers: { text?: string; proposals?: any[]; error?: string; done?: boolean }[] = [];
 const threads = new Map<string, any>();
 let made = 0;
 const box = http.createServer((req, res) => {
@@ -38,17 +39,18 @@ const box = http.createServer((req, res) => {
   req.on("end", () => {
     const send = (o: unknown, status = 200) => (res.writeHead(status, { "content-type": "application/json" }), res.end(JSON.stringify(o)));
     const url = req.url ?? "";
+    const id = /\/side\/([^/?]+)/.exec(url)?.[1];
+    if (id && url.includes("/stop")) return threads.set(id, { text: "" }), send({ ok: true });
     if (req.method === "POST" && url.startsWith("/api/v1/side")) {
       const b = JSON.parse(raw);
       if (b.warm) return send({ ok: true });
       asked.push(b);
       if (b.side && !threads.has(b.side)) return send({ error: "that side thread is gone" }, 502);
-      const id = b.side ?? `s${++made}`;
-      threads.set(id, answers.shift() ?? { text: "answered" });
-      return send({ ok: true, id, v: 1 });
+      const now = b.side ?? `s${++made}`;
+      threads.set(now, answers.shift() ?? { text: "answered" });
+      return send({ ok: true, id: now, v: 1 });
     }
-    const id = /\/side\/([^/?]+)/.exec(url)?.[1];
-    if (id) return send({ id, text: "", v: 2, done: true, error: null, ...threads.get(id) });
+    if (id) return void setTimeout(send, threads.get(id)?.done === false ? 20 : 0, { id, text: "", v: 2, done: true, error: null, ...threads.get(id) });
     send({ ok: true, image: null });
   });
 });
@@ -103,7 +105,15 @@ function editor(text: string, file = `${vault}/n${Math.random()}.md`) {
     const b = askBoxes()[0]![1] as any;
     return {
       read: () => b.read(),
-      async ask(q: string, a: { text?: string; proposals?: any[] } = {}) {
+      type: (t: string) => b.type(t),
+      /** Sent, and on its way. */
+      async send(q: string, a: (typeof answers)[number]) {
+        answers.push(a);
+        const n = asked.length;
+        void b.submit(q);
+        await until(`"${q}" sent`, () => asked.length > n);
+      },
+      async ask(q: string, a: (typeof answers)[number] = { text: "ok" }) {
         answers.push(a);
         const n = asked.length;
         void b.submit(q);
@@ -216,5 +226,62 @@ test("the box no longer has the thread: a new one, told what was said", async ()
   assert.match(q.text, /EARLIER IN THIS BOX[^\n]*\nCarl: is this right\?\nYou: No, 'the' is there twice\.\n/);
   assert.equal(b.read().error, null);
   assert.equal(b.read().answer, "ok");
+  await b.close();
+});
+
+test("sending clears the field: with the edit there it is empty for the next one, which goes on in the same thread", async () => {
+  const { e, open } = editor(TEXT);
+  const b = await open(AT, END);
+  await b.send("fix this", { done: false });
+  assert.equal(b.read().prompt, "");
+  assert.equal(b.read().asked, "fix this");
+  // Typed while the answer is on its way: his, not cleared.
+  b.type("now sho");
+  threads.set(`s${made}`, { proposals: [edit(TEXT, "the the", "the")] });
+  await until("answered", () => !b.read().streaming);
+  assert.equal(b.read().prompt, "now sho");
+  assert.equal(b.read().changes.length, 1);
+  const q = await b.ask("now shorter", { proposals: [edit(TEXT, "The cat sat on the the mat.", "The cat sat.")] });
+  assert.equal(q.side, `s${made}`);
+  assert.equal(b.read().prompt, "");
+  await b.accept();
+  assert.equal(e.text, TEXT.replace("The cat sat on the the mat.", "The cat sat."));
+});
+
+test("a request that fails gives its words back, before what he typed since; sent again they go", async () => {
+  const { open } = editor(TEXT);
+  const b = await open(AT, END);
+  await b.ask("fix this", { error: "no connection" });
+  assert.match(b.read().error, /no connection/);
+  assert.equal(b.read().prompt, "fix this");
+  await b.send("fix this", { done: false });
+  b.type("and shorter");
+  threads.set(`s${made}`, { error: "no connection" });
+  await until("failed", () => !b.read().streaming);
+  assert.equal(b.read().prompt, "fix this\nand shorter");
+  // Over with nothing said: as a failure, not a box that does nothing.
+  await b.ask("fix this", { text: "" });
+  assert.match(b.read().error, /No answer came back/);
+  assert.equal(b.read().prompt, "fix this");
+  await b.ask("fix this");
+  assert.equal(b.read().prompt, "");
+  assert.equal(b.read().error, null);
+  await b.close();
+});
+
+test("stopped mid-answer: opened again there, the box has his words back, once, and the thread's story", async () => {
+  const { open } = editor(TEXT);
+  let b = await open(AT, END);
+  await b.ask("is this right?", { text: "No: 'the the'." });
+  await b.send("ok fix it", { done: false });
+  await b.close();
+  b = await open(AT, END);
+  assert.equal(b.read().prompt, "ok fix it");
+  const q = await b.ask("ok fix it");
+  assert.equal(q.side, undefined);
+  assert.match(q.text, /EARLIER IN THIS BOX[^\n]*\nCarl: is this right\?\nYou: No: 'the the'\.\n/);
+  await b.close();
+  b = await open(AT, END);
+  assert.equal(b.read().prompt, "");
   await b.close();
 });

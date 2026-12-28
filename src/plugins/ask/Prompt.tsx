@@ -89,7 +89,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       cancelled = true;
     };
   }, [vaultPath]);
-  const [prompt, setPrompt] = useState("");
+  const [prompt, setPrompt] = useState(on?.unsent ?? "");
   // The last answer, showing until the next begins.
   const [was, setWas] = useState("");
   const [streaming, setStreaming] = useState(false);
@@ -161,9 +161,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   const sinceRef = useRef(on?.since ?? "");
   // The file is not as the thread last had it: the next question brings it along.
   const staleRef = useRef(!!on?.stale);
-  // His questions in this box, counted; the words in the field are ones he typed since the last; Enter pressed on them early.
+  // His questions in this box, counted; Enter pressed on the next one early.
   const turnRef = useRef(0);
-  const touched = useRef(false);
   const queued = useRef(false);
   // The file and what he asked about in it, as the thread was given them.
   const docRef = useRef<Doc | undefined>(on?.doc ?? request.doc);
@@ -182,6 +181,11 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   // At once, so his first letter lands in the box and not over his selection; and again after the editor's own key handling.
   useLayoutEffect(() => {
     inputRef.current?.focus();
+    // The ask he stopped here is back, once: Enter sends it, typing replaces it.
+    if (on?.unsent) {
+      inputRef.current?.select();
+      on.unsent = undefined;
+    }
     const t = setTimeout(() => inputRef.current?.focus(), 0);
     return () => clearTimeout(t);
   }, []);
@@ -237,12 +241,12 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
 
   const matchedFiles = fileMention ? filterFilesForMention(fileMention.query) : [];
 
-  /** Words he typed: a new question, even the same ones again. */
   const write = (v: string | ((was: string) => string)) => {
-    touched.current = true;
     queued.current = false;
     setPrompt(v);
   };
+  /** An ask that came to nothing: its words are in the field again, before any he typed since. */
+  const giveBack = (ask: string) => write((p) => (p.startsWith(ask) ? p : [ask, p].filter(Boolean).join("\n")));
   const onPromptChange = (v: string) => {
     write(v);
     const el = inputRef.current;
@@ -350,10 +354,9 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     setResult("");
     setStreaming(true);
     turnRef.current++;
-    touched.current = false;
-    queued.current = false;
-    // What he types next is the next question.
-    if (inputRef.current && document.activeElement === inputRef.current) inputRef.current.select();
+    // The field is free for the next one; this one stays in the thread.
+    write("");
+    setFileMention(null);
     const ac = new AbortController();
     abortRef.current = ac;
     // The box forks the open conversation (its history, the agent's
@@ -442,6 +445,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       });
       if (ac.signal.aborted) return;
       sideRef.current = out.side;
+      // Never over with nothing to show and nothing said.
+      if (!out.text.trim() && !out.proposals?.length) throw new Error("No answer came back. Send it again.");
       sinceRef.current = "";
       staleRef.current = false;
       sentRef.current.push(...captured);
@@ -465,15 +470,16 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
         });
       }
     } catch (e: any) {
-      if (!ac.signal.aborted) setError(e?.message ?? String(e));
+      if (!ac.signal.aborted)
+        flushSync(() => {
+          setError(e?.message ?? String(e));
+          giveBack(currentPrompt);
+        });
     } finally {
       if (abortRef.current === ac) {
         flushSync(() => setStreaming(false));
         abortRef.current = null;
       }
-      // What he types next replaces the ask he sees; Enter with it unchanged accepts.
-      const q = inputRef.current;
-      if (q && document.activeElement === q && !touched.current) q.select();
       // He typed the next one and pressed Enter meanwhile.
       if (again) setTimeout(() => void live.current.submit(), 0);
     }
@@ -505,6 +511,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     if (!changes) {
       undo();
       setError(MOVED);
+      giveBack(live.current.lastPrompt ?? "");
       return true;
     }
     if (!changes.length) return false;
@@ -547,7 +554,10 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     if (!changes) {
       undo();
       setResult("");
-      if (!streaming) setError(MOVED);
+      if (!streaming) {
+        setError(MOVED);
+        giveBack(editAsk.current);
+      }
       return;
     }
     if (typing()) return hold({ ...r, changes }, now);
@@ -728,8 +738,15 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       surface?.clear();
     }
     const now = surf.current?.text() ?? null;
-    if (docRef.current && now !== null && sideRef.current && turnRef.current && !streaming)
-      carryOn(origin, { ...bag(now), doc: docNow(docRef.current, now), stale: staleRef.current || now !== docRef.current.text, since: review ? "He closed your last edit without taking it." : sinceRef.current });
+    if (docRef.current && now !== null && turnRef.current && (sideRef.current || streaming))
+      carryOn(origin, {
+        ...bag(now),
+        doc: docNow(docRef.current, now),
+        stale: staleRef.current || now !== docRef.current.text,
+        since: review ? "He closed your last edit without taking it." : sinceRef.current,
+        // Stopped: its thread may still be busy, so the next is a new one, told what was said, and his words are kept.
+        ...(streaming ? { side: null, given: { images: [], pictures: new Set<string>() }, unsent: [lastPrompt, prompt.trim()].filter(Boolean).join("\n") } : {}),
+      });
     onCancel();
   };
 
@@ -769,14 +786,12 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       e.stopPropagation();
       if (streaming) {
         // Sent as soon as this answer is there.
-        queued.current = touched.current && !!prompt.trim();
+        queued.current = !!prompt.trim();
         return;
       }
       if (review?.held) return;
-      // (A new picture asks again.)
-      const same = !prompt.trim() || (prompt.trim() === lastPrompt && !touched.current && !extraImages.length);
-      if (review && same) accept();
-      else if (!result || error || !same) submit(); // data-offer="app/ask.submit"
+      if (review && !prompt.trim()) accept();
+      else submit(); // data-offer="app/ask.submit"
       return;
     }
     if (review && review.changes.length > 1 && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
@@ -843,8 +858,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       pick: (i) => goTo(i),
       // A click back into the text puts the box away, but never takes an ask on its way or words he has not sent.
       press: () => {
-        const { streaming, prompt, lastPrompt } = live.current;
-        if (!streaming && (!prompt.trim() || (prompt.trim() === lastPrompt && !touched.current))) cancelRef.current();
+        const { streaming, prompt } = live.current;
+        if (!streaming && !prompt.trim()) cancelRef.current();
       },
       changed: () => follow(),
     }, docRef.current ? docNow(docRef.current, surface.text() ?? docRef.current.text) : { from: 0, to: 0 });
@@ -1006,7 +1021,6 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     [boxId, away],
   );
 
-  const asked = prompt.trim() === lastPrompt && !touched.current;
   const answered = !!result && !streaming && !review && !error && result !== SELECT_FIRST;
   const first = placed.current;
   return createPortal(
@@ -1060,7 +1074,6 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       <div className="vc-ask-row flex shrink-0 items-start gap-1 p-2 pl-3">
         <textarea data-offer="app/ask.type"
           data-perf-target="ctrl-k"
-          data-asked={asked && (streaming || review || result || error) ? (review && !streaming ? "edit" : "answer") : undefined}
           ref={inputRef}
           rows={1}
           spellCheck={false}
@@ -1074,7 +1087,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
             <Camera className="h-3 w-3" />
           </button>
         )}
-        {answered && asked && (
+        {answered && !prompt.trim() && (
           <button data-offer="app/ask.sendToChat" onClick={() => void sendToChat()} className="vc-ask-btn vc-ask-word mt-[3px] h-6 shrink-0 px-2 text-[11px] text-muted-foreground hover:text-foreground">
             Continue in chat
           </button>

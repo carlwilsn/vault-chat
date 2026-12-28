@@ -8,7 +8,10 @@ import type { Doc } from "./review";
 export type Said = { ask: string; reply: string };
 type Place = { vaultPath: string | null; currentFile: string | null; convId: string | null };
 export type Carry = {
-  side: string;
+  /** None: he stopped it mid-answer; the new box starts a thread that is told what was said. */
+  side: string | null;
+  /** The words he had sent when he stopped it. */
+  unsent?: string;
   said: Said[];
   /** The file as the box left it, and what it was about in it. */
   doc: Doc;
