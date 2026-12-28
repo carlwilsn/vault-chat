@@ -6,6 +6,7 @@ import { describe, it, expect, afterAll } from "vitest";
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmp, cleanup } from "./helpers";
+import { pagesShown } from "../engine/engine";
 import { OpenFileWatch, layoutFiles } from "../openFileWatch";
 import { LiveEdits } from "../liveEdits";
 
@@ -62,4 +63,13 @@ describe("the files on the laptop's screen", () => {
     expect(events[3]).toEqual({ vault: "research", type: "file_changed", path: "pages/not-yet.html" });
     live.stop();
   });
+});
+
+it("the pages shown in a chat read aloud are watched, also one named in the line before a tool call (kept as thinking)", () => {
+  expect(pagesShown([
+    { kind: "user", text: "![x](mine.html)" },
+    { kind: "thinking", text: "A worker makes it.\n\n![Duck game](.vault-chat/local/pages/duck.html)" },
+    { kind: "tool" },
+    { kind: "assistant", text: "![Web](https://a.b/c.html) ![Up](../x.html) ![Again](.vault-chat/local/pages/duck.html)" },
+  ])).toEqual([".vault-chat/local/pages/duck.html"]);
 });

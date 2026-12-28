@@ -15,6 +15,7 @@ import { aloud, watchAloud } from "./speakAloud";
 import { boxLinkFor, fetchBoxFile } from "./boxChat";
 import { insideVault, LIVE_CONV_ATTR, pageIsLive, parseLiveMount, vaultRelative } from "./liveBridge";
 import { useChatScope } from "./chatScope";
+import { taskState } from "./backgroundTasks";
 import { PluginMount } from "./PluginMount";
 import { PluginOff } from "./PluginOff";
 import { usePluginDesired } from "./pluginSupervisorApp";
@@ -22,7 +23,7 @@ import { isNewestEmbed, newestEmbed, registerEmbed, subscribeEmbeds } from "./in
 import { changedRev, useChangedFiles } from "./liveReload";
 import { appPageTheme, PAGE_FRAME_ATTR, PAGE_FRAME_ALLOW } from "./pageTheme";
 import { isTheme } from "./firstTheme";
-import { embedRelativeImages, joinPagePath, relativeAssetRefs, planPageAssets, pageMediaRequest, assetMime, PAGE_MEDIA_MSG, frameHeight, inlineHtmlCollapses, inlineHtmlDocument, inlineHtmlReport, parseFrameHint, parseFrameHintFromHtml, HTML_MAX_H, HTML_MIN_FRAME_H, type FrameHint, type FrameReport } from "./inlineHtml";
+import { embedRelativeImages, joinPagePath, relativeAssetRefs, planPageAssets, pageMediaRequest, assetMime, PAGE_MEDIA_MSG, frameHeight, inlineHtmlCollapses, inlineHtmlDocument, inlineHtmlReport, inlineHtmlThrew, parseFrameHint, parseFrameHintFromHtml, HTML_MAX_H, HTML_MIN_FRAME_H, type FrameHint, type FrameReport } from "./inlineHtml";
 
 let appStyles: Promise<string> | null = null;
 
@@ -272,6 +273,19 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
   const pagePath = (() => { const p = localPathFromUrl(src); return pageIsLive(p, vaultPath) ? p : null; })();
   const live = state?.key === key ? state : null;
   const doc = useMemo(() => (live?.html != null ? inlineHtmlDocument(live.html, { css: live.css, theme: themeNow(), pageTheme: appPageTheme(), live: pagePath !== null }) : null), [live, pagePath]);
+  // Read aloud, a first version that throws as it starts stays "Making…" while a worker is still on it: the next one shows.
+  const [threw, setThrew] = useState<string | null>(null);
+  useEffect(() => {
+    if (!making || !doc) return;
+    const onMsg = (e: MessageEvent) => {
+      const frame = wrapRef.current?.querySelector("iframe");
+      if (frame && e.source === frame.contentWindow && inlineHtmlThrew(e.data)) setThrew(doc);
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, [making, doc]);
+  const working = useStore((s) => making && (s.conversations.find((c) => c.id === convId)?.subagents ?? []).some((t) => taskState(t) === "running"));
+  const unready = working && doc !== null && threw === doc;
   const name = src.split(/[\\/]/).pop()?.split(/[?#]/)[0] ?? src;
   const title = alt || name;
   // A vault page is a plugin: stopped by the supervisor (src/pluginSupervisorApp.ts), its copy here is taken down too.
@@ -345,8 +359,9 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
     const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); };
     el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
   };
-  return (
-    <span ref={wrapRef} className={big ? "fixed inset-3 top-12 z-[60] flex flex-col rounded-md border border-border bg-background shadow-2xl overflow-hidden" : "block my-2 rounded-md border border-border/60 overflow-hidden"} data-el="chat-html-wrap" data-big={big ? "" : undefined}>
+  return (<>
+    {unready && <span className="block text-[11.5px] text-muted-foreground italic" data-el="chat-html-making">Making {title}…</span>}
+    <span ref={wrapRef} style={unready ? { display: "none" } : undefined} className={big ? "fixed inset-3 top-12 z-[60] flex flex-col rounded-md border border-border bg-background shadow-2xl overflow-hidden" : "block my-2 rounded-md border border-border/60 overflow-hidden"} data-el="chat-html-wrap" data-big={big ? "" : undefined}>
       {/* The header bar drags the page into the tiles (src/tileDrag.ts startPageDrag), as the docked chat's header. */}
       <span className="flex items-center gap-2 px-2 py-1 border-b border-border/60 bg-muted/40 text-[11px] text-muted-foreground shrink-0 cursor-grab" data-el="chat-html-head" data-page={viewerPath(src, vaultPath)} data-title={title}>
         <span className="truncate flex-1" title={`${src} (drag into the viewer)`}>{title}</span>
@@ -364,7 +379,7 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
         <span className="block h-1.5 cursor-ns-resize bg-muted/40 hover:bg-muted border-t border-border/40 touch-none" data-el="chat-html-resize" title="Drag to resize" onPointerDown={startDrag} onDoubleClick={() => setDrag(null)} />
       )}
     </span>
-  );
+  </>);
 }
 
 /** One live copy of a file in the feed: the newest embed is live (follows edits and the theme); older embeds of the same
