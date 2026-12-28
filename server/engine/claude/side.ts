@@ -84,6 +84,8 @@ type Run = {
   refused?: boolean;
   /** One was refused in the model's step now running: it gets to fix it, whatever the others beside it did. */
   toFix?: boolean;
+  /** The file it opened for him last. */
+  shown?: string;
   busy: boolean;
   endedAt: number;
   waiters: Set<() => void>;
@@ -161,6 +163,7 @@ export class ClaudeSideRuns implements SideRunner {
     run.closed = undefined;
     run.refused = false;
     run.toFix = false;
+    run.shown = undefined;
     run.error = null;
     run.done = false;
     run.busy = true;
@@ -427,7 +430,7 @@ export class ClaudeSideRuns implements SideRunner {
   /** vault-chat's read-only tools for this run, bound and revoked with it. */
   private async bind(run: Run): Promise<Bound | null> {
     const h = this.o.handlers();
-    const specs = run.meta.hostTools;
+    const specs = run.meta.hostTools.some((t) => t.name === PROPOSE_EDIT) ? run.meta.hostTools.map(withMore) : run.meta.hostTools;
     if (!specs.length) return null;
     // Asked for tools and unable to bind them: say so rather than answering the
     // question with no hands and letting it look like the model's choice.
@@ -443,7 +446,8 @@ export class ClaudeSideRuns implements SideRunner {
         call: async (name, args, context) => {
           // ProposeEdit changes nothing here: the proposal goes to the popover, where Carl accepts or rejects it.
           if (name === PROPOSE_EDIT) return this.propose(run, args);
-          const answer = await h.sideTool!(convId, name, args, context.signal, run.from ?? undefined);
+          const { more: _, ...rest } = (args ?? {}) as Record<string, unknown>;
+          const answer = await h.sideTool!(convId, name, ACTS.test(name) ? rest : args, context.signal, run.from ?? undefined);
           if (run.from) this.did(run, name, args, answer);
           return name === pdfPagesSpec.name ? this.keepPages(run, answer) : answer;
         },
@@ -488,7 +492,7 @@ export class ClaudeSideRuns implements SideRunner {
     };
   }
 
-  /** His edit is showing: that was the answer, so the model is not asked again only to say "Done." (0.6 to 4 s). */
+  /** His edit is showing, or what he asked for is done in the app: that was the answer, so the model is not asked again only to say "Done." (0.6 to 6 s). */
   private endAtEdit(run: Run): HookCallback {
     return async (input) => {
       const calls = (input as { tool_calls?: { tool_name: string; tool_input: unknown }[] }).tool_calls ?? [];
@@ -498,7 +502,16 @@ export class ClaudeSideRuns implements SideRunner {
       if (run.closed) return { continue: false, stopReason: "the file he named is not open, and he was told so. Nothing was changed. If he opens it you are asked again" };
       if (run.acted === "full") return { continue: false, stopReason: "the viewer is full, and he is choosing which tile makes way for it" };
       if (run.acted === "chat") return { continue: false, stopReason: "his request was handed to a new chat, which answers him itself. His next message is a new request" };
-      const over = calls.length > 0 && !fix && calls.every((c) => c.tool_name === `mcp__vault_chat__${PROPOSE_EDIT}` && (c.tool_input as { more?: unknown } | null)?.more !== true);
+      const over = calls.length > 0 && !fix && calls.every((c) => {
+        const name = c.tool_name.replace("mcp__vault_chat__", "");
+        return (name === PROPOSE_EDIT || (!!run.from && acts(name, c.tool_input))) && (c.tool_input as { more?: unknown } | null)?.more !== true;
+      });
+      if (over && run.acted === "app") {
+        // In a word or two: he sees it on his screen.
+        if (!run.proposals.length) run.text = run.shown ? `${run.shown} is open.` : "Done.";
+        this.bump(run);
+        return { continue: false, stopReason: "that request is done in the app, and he sees it. His next message is a new request" };
+      }
       // (The reason stands in the thread just before his next words. It must say it is over for the last request only: "so this request was done" had "even shorter" after Accept refused as already done.)
       return over ? { continue: false, stopReason: "that request ended with its edit shown to him. His next message is a new request, not done yet: answer it, with a new edit when it asks for a change" } : {};
     };
@@ -590,6 +603,7 @@ export class ClaudeSideRuns implements SideRunner {
   /** A tool did what he asked in the app. */
   private did(run: Run, name: string, args: unknown, answer: ToolAnswer): void {
     if (!answer.ok) {
+      if (acts(name, args)) run.toFix = true;
       if (name === "Show" && answer.text.includes(VIEWER_FULL)) {
         run.acted = "full";
         run.text = "The viewer is full. Which one goes?";
@@ -597,8 +611,9 @@ export class ClaudeSideRuns implements SideRunner {
       }
       return;
     }
-    const a = (args ?? {}) as { plugin?: unknown; action?: unknown; args?: { place?: unknown } };
-    if (name !== "Show" && (name !== "PluginAct" || LOOKS.test(String(a.action)))) return;
+    const a = (args ?? {}) as { plugin?: unknown; action?: unknown; path?: unknown; args?: { place?: unknown } };
+    if (!acts(name, args)) return;
+    if (name === "Show" && typeof a.path === "string") run.shown = a.path.split("/").pop()!.replace(/\.md$/i, "");
     if (a.plugin === "box:chats" && a.action === "start") {
       run.acted = "chat";
       const place = String(a.args?.place ?? "").trim();
@@ -673,6 +688,14 @@ const overlaps = (q: EditProposal, p: EditProposal): boolean => q.file === p.fil
 const told = (run: Run): boolean => !!run.closed || run.acted === "chat" || run.acted === "full";
 /** PluginAct actions that only look. */
 const LOOKS = /^(list|read|laptopList|laptopRead|project|deleted|cost|status|activity|transcript|get)$/;
+const ACTS = /^(Show|PluginAct)$/;
+/** This call does something in the app (a read does not). */
+const acts = (name: string, args: unknown): boolean => name === "Show" || (name === "PluginAct" && !LOOKS.test(String((args as { action?: unknown } | null)?.action)));
+/** As ProposeEdit's `more`: without it a thing done in the app ends the turn. */
+const withMore = (t: ToolSpec): ToolSpec => {
+  const s = t.inputSchema as { properties?: Record<string, unknown> } | undefined;
+  return !ACTS.test(t.name) || !s?.properties ? t : { ...t, inputSchema: { ...s, properties: { ...s.properties, more: { type: "boolean", description: "Only when another step he asked for must come after this one, or you need what it answers. Left out, a thing done ends your turn." } } } };
+};
 /** The mark of an edit in another open file than the one he asked from. */
 const inFile = (run: Run, doc: EditDoc | null): { file?: string } => (doc && doc !== run.doc && doc.rel ? { file: doc.rel } : {});
 

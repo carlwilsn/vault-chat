@@ -529,7 +529,7 @@ export function LiveEditor({
       const to = doc.line(r.endLine).to;
       view.dispatch({ selection: EditorSelection.range(from, to), effects: EditorView.scrollIntoView(from, { y: "center" }) });
       reportScroll(file, r.said);
-    });
+    }, () => !!viewRef.current);
   }, [pendingScrollAnchor, file]);
 
   // (After the file's text is in, above.)

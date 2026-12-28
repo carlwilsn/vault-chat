@@ -271,7 +271,13 @@ describe("a side thread on Claude Code", () => {
       expect(api.requests.length - n).toBe(1);
       expect(got[0][2]).toEqual({ about: "He was in Todo.md.", images: [] });
       expect(await inline('Show {"path":"Calc.md"}')).toMatchObject({ acted: "full", text: "The viewer is full. Which one goes?" });
-      expect((await inline('PluginAct {"plugin":"box:workspace","action":"closeLeftPanel"}')).acted).toBe("app");
+      // Done in the app: the model is not asked again, unless it says more is to come. `more` is the box's own word.
+      const m = api.requests.length;
+      expect(await inline('PluginAct {"plugin":"box:workspace","action":"closeLeftPanel"}')).toMatchObject({ acted: "app", text: "Done." });
+      expect(api.requests.length - m).toBe(1);
+      await inline('PluginAct {"plugin":"box:workspace","action":"closeLeftPanel","more":true}');
+      expect(api.requests.length - m).toBe(3);
+      expect(got.at(-1)![1]).not.toHaveProperty("more");
       expect((await inline('PluginAct {"plugin":"box:chats","action":"list"}')).acted).toBeUndefined();
     } finally {
       handlers.sideTool = real;
