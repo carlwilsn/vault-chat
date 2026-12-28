@@ -1,7 +1,7 @@
 // The Ctrl+K box (part `prompt` of app/ask, src/plugins/ask): one input to the agent with Carl's selection, the
 // open file and his cursor as context. A question is answered in the box and changes nothing. The box holds one draft of
 // the file: each edit (ProposeEdit) changes it, and it shows in the text itself, in place (./surface.ts, drawn by the editor
-// that opened the box). The box, under it, steps through its changes and turns it to Before for a look; Accept writes the
+// that opened the box). The box, under it, turns it to Before for a look; Accept writes the
 // whole draft, X drops it. src/InlineEditPrompt.tsx mounts it through
 // the plugin host (its props: the request, the editor's surface, onCancel), and draws this same component in the app's
 // tree while the records are unknown or the plugin is off. While it is open it registers with ./view.ts for the offers.
@@ -10,7 +10,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createPortal } from "react-dom";
 import { StreamingMarkdown } from "../../Markdown";
-import { Camera, ChevronDown, ChevronUp, X } from "lucide-react";
+import { Camera, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "../../store";
 import { isUnreadableAsText } from "../../fileKind";
@@ -1211,17 +1211,6 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
           {tell && <div data-el="ask-tell" className="vc-tell mx-3 mb-1.5 shrink-0 rounded px-1.5 py-0.5 text-[11px]">{tell}</div>}
           <div className="flex shrink-0 items-center gap-1 pb-2 pl-1 pr-2 text-[11px] text-muted-foreground" data-el="ask-review">
             {toChat}
-            {review.changes.length > 1 && (
-              <div className="flex items-center gap-px tabular-nums">
-                <button data-offer="app/ask.goTo" onClick={() => goTo(review.i - 1)} className={cn(ICON, "h-6 w-5")} aria-label="Previous">
-                  <ChevronUp className="h-3.5 w-3.5" />
-                </button>
-                <button data-offer="app/ask.goTo" onClick={() => goTo(review.i + 1)} className={cn(ICON, "h-6 w-5")} aria-label="Next">
-                  <ChevronDown className="h-3.5 w-3.5" />
-                </button>
-                <span className="pl-1">{review.i + 1} of {review.changes.length}</span>
-              </div>
-            )}
             <button data-offer="app/ask.flip" onClick={flip} className="vc-ask-btn vc-ask-word ml-auto h-6 w-[48px] hover:text-foreground">
               {review.before ? "After" : "Before"}
             </button>
