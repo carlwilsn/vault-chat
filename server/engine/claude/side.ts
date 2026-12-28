@@ -21,7 +21,9 @@ import { query, startup, type HookCallback, type Options, type SDKMessage, type 
 import type { ProcessServices } from "../../mcp/runtime";
 import type { McpRuntime } from "../../mcp/runtime";
 import { SELECT_FIRST } from "../../../src/plugins/ask/review";
-import { PROPOSE_EDIT, resolveProposal, type EditDoc } from "../proposeEdit";
+import { drawnPart, editedImage, linkFor, saveImage, svgFault } from "../noteImage";
+import { soFar } from "../partialJson";
+import { PROPOSE_EDIT, resolveProposal, type EditDoc, type Resolved } from "../proposeEdit";
 import type { EditProposal, Handlers, ToolAnswer, SideLog, SideRunner, SideStart, SideState, ToolSpec } from "../backend";
 import { TurnRecorder } from "../turnLog";
 import { pdfPagesSpec } from "../extraTools";
@@ -37,6 +39,9 @@ const FORGET_MS = 60 * 60_000;
 
 /** How long a process started ahead waits for its request (about 245 MB while it does). */
 const WARM_MS = 2 * 60_000;
+
+/** A picture being drawn is shown this often. */
+const DRAW_MS = 250;
 
 /** What the model's API takes as an image; one it refuses would fail the whole request. */
 const IMAGE_URL = /^data:image\/(png|jpeg|gif|webp);base64,/;
@@ -55,8 +60,11 @@ type Run = {
   done: boolean;
   error: string | null;
   proposals: EditProposal[];
-  /** The edit his last request left showing: this one asks for something else. */
-  shown?: EditProposal[];
+  /** The edit being written now, when it has a picture: its input so far, and the edit as it already shows. */
+  writing?: { json: string; at: number; link?: string; edit?: EditProposal } | null;
+  drawing?: SideState["drawing"];
+  /** The tool call it is on, as it is written and until its answer is in. */
+  call?: { name: string; json: string; doing: NonNullable<SideState["doing"]> } | null;
   /** The open file as of this request, for ProposeEdit to resolve against. */
   doc: EditDoc | null;
   /** An edit of this request was refused (cleared when one lands). */
@@ -66,14 +74,13 @@ type Run = {
   busy: boolean;
   endedAt: number;
   waiters: Set<() => void>;
-  /** What it had said when its Handoff came back ("On it…"): not the answer once the edit is there. */
-  handed?: string;
   /** The PDF each PdfPages answer of this request goes with, by the answer's text, until `showPages` hands it over. */
   pages: Map<string, string>;
   /** What it was opened with, so its next question runs the same way. */
   meta: {
     cwd: string;
     model: string;
+    effort?: SideStart["effort"];
     instr?: string;
     system?: string;
     hostTools: ToolSpec[];
@@ -90,6 +97,7 @@ type Run = {
 
 /** A process started ahead of its request: the run it will serve, and what it was started with. */
 type Warm = { run: Run; key: string; at: number; tools: Bound | null; ready: Promise<WarmQuery | null>; timer: ReturnType<typeof setTimeout> };
+type Picture = { name?: unknown; svg?: unknown; of?: unknown; edits?: unknown };
 type Bound = { servers: Record<string, unknown>; allowed: string[]; revoke: () => Promise<void> };
 
 export type ClaudeSideOptions = {
@@ -126,12 +134,13 @@ export class ClaudeSideRuns implements SideRunner {
     const run = warm?.run ?? this.runFor(o);
     this.runs.set(run.id, run);
     run.text = "";
-    run.shown = run.proposals;
     run.proposals = [];
+    run.writing = null;
+    run.drawing = undefined;
+    run.call = null;
     run.doc = o.doc ?? null;
     run.refused = false;
     run.toFix = false;
-    run.handed = undefined;
     run.error = null;
     run.done = false;
     run.busy = true;
@@ -231,6 +240,7 @@ export class ClaudeSideRuns implements SideRunner {
       meta: {
         cwd: o.cwd,
         model: o.model,
+        ...(o.effort ? { effort: o.effort } : {}),
         ...(o.instr ? { instr: o.instr } : {}),
         ...(o.system ? { system: o.system } : {}),
         hostTools: o.hostTools ?? [],
@@ -288,6 +298,7 @@ export class ClaudeSideRuns implements SideRunner {
       pathToClaudeCodeExecutable: this.o.cli(run.meta.cwd),
       cwd: run.meta.cwd,
       model: run.meta.model || this.o.fastModel || "haiku",
+      ...(run.meta.effort ? { effort: run.meta.effort } : {}),
       includePartialMessages: true,
       env: this.o.env(),
       settingSources: [],
@@ -362,17 +373,25 @@ export class ClaudeSideRuns implements SideRunner {
     }
     if (m.type === "stream_event") {
       const e = (m as { event: any }).event;
+      this.follow(run, e);
       if (e?.type === "content_block_start") run.rec?.pi({ type: "message_update", assistantMessageEvent: { type: "text_start" } });
       if (e?.type === "content_block_delta" && e.delta?.type === "text_delta") {
         run.text += String(e.delta.text ?? "");
         this.bump(run);
+      }
+      if (e?.type === "content_block_start") {
+        // (One with a picture shows until it is taken, whatever comes beside it.)
+        if (!run.writing?.edit && e.content_block?.type === "tool_use" && e.content_block.name === `mcp__vault_chat__${PROPOSE_EDIT}`) run.writing = { json: "", at: 0 };
+      } else if (e?.type === "content_block_delta" && e.delta?.type === "input_json_delta" && run.writing) {
+        run.writing.json += String(e.delta.partial_json ?? "");
+        this.drawSoFar(run);
       }
       return;
     }
     if (m.type === "result") {
       // The result's own text is the whole answer: prefer it over the deltas.
       const text = String((m as { result?: unknown }).result ?? "");
-      if (text.trim() && !(run.proposals.length && text.trim() === run.handed?.trim())) run.text = text;
+      if (text.trim()) run.text = text;
       if ((m as { is_error?: boolean }).is_error) {
         run.error = text.slice(0, 500) || "the side thread failed";
         loginLost(text);
@@ -399,8 +418,7 @@ export class ClaudeSideRuns implements SideRunner {
         call: async (name, args, context) => {
           // ProposeEdit changes nothing here: the proposal goes to the popover, where Carl accepts or rejects it.
           if (name === PROPOSE_EDIT) return this.propose(run, args);
-          const answer = await h.sideTool!(convId, name, args, context.signal, run.doc?.path);
-          if (name === "Handoff") run.handed = run.text;
+          const answer = await h.sideTool!(convId, name, args, context.signal);
           return name === pdfPagesSpec.name ? this.keepPages(run, answer) : answer;
         },
       },
@@ -456,26 +474,76 @@ export class ClaudeSideRuns implements SideRunner {
     };
   }
 
+  /** What it is doing now, for the words he sees while he waits. */
+  private follow(run: Run, e: any): void {
+    const c = run.call;
+    if (e?.type === "message_start" && c) run.call = null;
+    else if (e?.type === "content_block_start" && e.content_block?.type === "tool_use") run.call = { name: String(e.content_block.name), json: "", doing: { name: String(e.content_block.name) } };
+    else if (e?.type === "content_block_delta" && e.delta?.type === "input_json_delta" && c) {
+      c.json += String(e.delta.partial_json ?? "");
+      // Of an edit only what kind it is: the edit itself shows in the text.
+      if (!c.name.endsWith(PROPOSE_EDIT) || c.doing.input || !/"(svg|edits)"\s*:/.test(c.json)) return;
+      c.doing = { ...c.doing, input: { image: /"edits"\s*:/.test(c.json) ? { of: true } : {} } };
+    } else if (e?.type === "content_block_stop" && c && !c.name.endsWith(PROPOSE_EDIT)) {
+      const input = c.json.length < 4000 ? soFar(c.json) : null;
+      if (!input) return;
+      c.doing = { name: c.name, input };
+    } else return;
+    this.bump(run);
+  }
+
+  /** The picture in the edit being written, as far as it is drawn, in its place in the note. */
+  private drawSoFar(run: Run): void {
+    const w = run.writing!;
+    if (Date.now() - w.at < DRAW_MS || !w.json.includes("<svg") || !run.doc?.path || !run.doc.root) return;
+    const args = soFar(w.json) as { image?: { name?: unknown; svg?: unknown } } | null;
+    const svg = typeof args?.image?.svg === "string" ? drawnPart(args.image.svg) : null;
+    if (!svg) return;
+    w.at = Date.now();
+    if (!w.edit) {
+      const r = resolveProposal(run.doc, args);
+      if (!r.ok || r.proposal.newText.split("](image)").length !== 2) return;
+      w.link = linkFor(run.doc.root, run.doc.path, String(args!.image!.name ?? ""));
+      w.edit = { ...r.proposal, newText: r.proposal.newText.replace("](image)", () => `](${w.link})`) };
+    }
+    run.drawing = { link: w.link!, svg };
+    this.bump(run);
+  }
+
   /** The agent's ProposeEdit: kept on the run for the popover to show. */
   private async propose(run: Run, args: unknown): Promise<ToolAnswer> {
     let r = resolveProposal(run.doc, args);
-    const was = run.shown?.length === 1 ? run.shown[0]! : null;
-    if (r.ok && was && was.newText === r.proposal.newText && was.from === r.proposal.from && was.to === r.proposal.to) {
-      r = { ok: false, error: "that is the edit he already sees, and he has just asked for it to be different. Read his last message again and propose the edit it asks for." };
-    }
-    // A picture nobody has made yet would show as a broken one (12-27: "make an image of a duck" got the line alone).
+    run.writing = null;
+    const image = (args as { image?: Picture } | null)?.image;
+    if (r.ok && image) r = this.draw(run, r.proposal, image);
+    if (!r.ok) run.drawing = undefined;
+    // A picture nobody has made would show as a broken one (12-27: "make an image of a duck" got the line alone).
     const missing = r.ok ? missingImage(run.doc, r.proposal.newText) : null;
-    if (missing) r = { ok: false, error: `there is no file ${missing} yet. Make the image first (Handoff), then propose the line with the path it was given.` };
+    if (missing) r = { ok: false, error: `there is no file ${missing}. Draw the picture in this call: image, with ![what it shows](image) in newText.` };
     run.refused = !r.ok;
     if (!r.ok) run.toFix = true;
     if (!r.ok) return { ok: false, text: `Not proposed: ${r.error}` };
     // Several make one edit; one for the same text replaces the earlier.
     const p = r.proposal;
-    const same = (q: EditProposal) => p.from === undefined || q.from === undefined || (q.from === p.from && q.to === p.to) || (q.from < p.to! && p.from < q.to!);
-    run.proposals = [...run.proposals.filter((q) => !same(q)), p];
-    if (run.handed && run.text.startsWith(run.handed)) run.text = run.text.slice(run.handed.length);
+    run.proposals = [...run.proposals.filter((q) => !overlaps(q, p)), p];
     this.bump(run);
     return { ok: true, text: "Proposed. Carl sees it in the text and accepts or rejects it; the file is unchanged until then." };
+  }
+
+  /** The proposal with its picture on disk and linked, or why not. */
+  private draw(run: Run, p: EditProposal, image: Picture): Resolved {
+    const doc = run.doc;
+    if (!doc?.path || !doc.root) return { ok: false, error: "there is no file here to put a picture in." };
+    if (p.newText.split("](image)").length !== 2) return { ok: false, error: "newText must have ![what it shows](image) once, where the picture goes." };
+    const changed = image.of ? editedImage(doc.root, doc.path, String(image.of), image.edits) : { svg: String(image.svg ?? "") };
+    if ("error" in changed) return { ok: false, error: changed.error };
+    const { svg } = changed;
+    const fault = svgFault(svg);
+    if (fault) return { ok: false, error: `the svg cannot be shown: ${fault}.` };
+    const { file, link } = saveImage(doc.root, doc.path, String(image.name ?? ""), svg);
+    run.drawing = { link, svg: drawnPart(svg) ?? svg };
+    this.o.handlers()?.wrote?.([file]);
+    return { ok: true, proposal: { ...p, newText: p.newText.replace("](image)", () => `](${link})`) } };
   }
 
   /** What Carl did elsewhere, as of the conversation this was opened from. */
@@ -498,6 +566,8 @@ export class ClaudeSideRuns implements SideRunner {
   private finish(run: Run, error: string | null): void {
     if (run.done) return;
     run.busy = false;
+    if (run.writing?.edit) run.drawing = undefined; // (never finished)
+    run.writing = null;
     run.done = true;
     run.endedAt = Date.now();
     if (error && !run.error) run.error = error;
@@ -510,7 +580,9 @@ export class ClaudeSideRuns implements SideRunner {
   }
 
   private state(run: Run): SideState {
-    return { id: run.id, text: answerOf(run), v: run.v, done: run.done, error: run.error, file: null, ...(run.proposals.length ? { proposals: run.proposals } : {}) };
+    const now = run.writing?.edit;
+    const proposals = now ? [...run.proposals.filter((q) => !overlaps(q, now)), now] : run.proposals;
+    return { id: run.id, text: answerOf(run), v: run.v, done: run.done, error: run.error, file: null, ...(proposals.length ? { proposals } : {}), ...(run.drawing ? { drawing: run.drawing } : {}), ...(!run.done && run.call ? { doing: run.call.doing } : {}) };
   }
 
   private reap(): void {
@@ -519,9 +591,12 @@ export class ClaudeSideRuns implements SideRunner {
   }
 }
 
+/** Two proposals for the same text. */
+const overlaps = (q: EditProposal, p: EditProposal): boolean => p.from === undefined || q.from === undefined || (q.from === p.from && q.to === p.to) || (q.from < p.to! && p.from < q.to!);
+
 /** What a process is started with: a request with the same takes one started ahead. */
 const keyOf = (o: SideStart, forkFrom: string | null): string =>
-  JSON.stringify([o.side ?? null, forkFrom, o.cwd, o.model, o.instr ?? "", o.system ?? "", !!o.ephemeral, o.you?.convId ?? null, (o.hostTools ?? []).map((t) => t.name)]);
+  JSON.stringify([o.side ?? null, forkFrom, o.cwd, o.model, o.effort ?? "", o.instr ?? "", o.system ?? "", !!o.ephemeral, o.you?.convId ?? null, (o.hostTools ?? []).map((t) => t.name)]);
 
 /** The first picture `text` adds to the note that is not on disk, or null. */
 export function missingImage(doc: EditDoc | null, text: string): string | null {

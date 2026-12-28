@@ -125,8 +125,6 @@ export type EngineDeps = {
   turnLog?: (line: TurnLine) => void;
   /** The per-command sandbox RecordUI's browser runs in (server/sandboxRun.ts); null: none (not Linux). */
   shell?: () => string[] | null | undefined;
-  /** How long Ctrl+K's Handoff waits for the chat it started before it reports by an alert instead (tests). */
-  handoffWaitMs?: number;
   /** How often due wakes are checked (default 2 s; tests that repeat a timing on a quicker clock). */
   wakeTickMs?: number;
 };
@@ -297,6 +295,15 @@ function earlierConversation(conv: EngineConv, current: string | null = null): s
   return `<earlier_conversation>\n${t.slice(-12_000)}\n</earlier_conversation>`;
 }
 
+/** Lines a client brought into a chat (an exchange from Ctrl+K), as the chat's agent is told them. */
+export function broughtText(lines: { role?: unknown; text?: unknown; hidden?: unknown; images?: unknown }[]): string {
+  const say = (l: (typeof lines)[number]) => {
+    const n = Array.isArray(l.images) ? l.images.length : 0;
+    return `${l.hidden ? "" : l.role === "assistant" ? "assistant: " : "user: "}${String(l.text ?? "").slice(0, 100_000)}${n ? ` [${n} picture${n === 1 ? "" : "s"} he gave there, in this chat; you have not seen ${n === 1 ? "it" : "them"}]` : ""}`;
+  };
+  return `<moved_here>\nCarl moved this into this chat from elsewhere in the app; it was already said and done there, so go on from it and do none of it again.\n\n${lines.map(say).join("\n\n")}\n</moved_here>`;
+}
+
 /**
  * How many times in a row a lost thread is resumed before the engine stops and
  * says so, and the window that counts as "in a row".
@@ -429,39 +436,17 @@ export function agentToolSpecs(): ToolSpec[] {
   // names still answer (below) for a session that listed them before, one release, then they go.
   return [...ENGINE_TOOL_SPECS, pdfPagesSpec, ...pluginOfferToolSpecs] as ToolSpec[];
 }
-/** The model Ctrl+K runs on unless Carl picks another: small interactions want speed. */
-export const INLINE_DEFAULT_MODEL = "claude-haiku-5-5";
 /** The open file as a request sends it, checked: its text, his selection in it, and what he asked (it decides how far an edit may reach). */
-export function sideDoc(d: { text?: unknown; from?: unknown; to?: unknown; ask?: unknown; path?: unknown } | undefined, root?: string): EditDoc | undefined {
+export function sideDoc(d: { text?: unknown; from?: unknown; to?: unknown; ask?: unknown; path?: unknown; mine?: unknown } | undefined, root?: string): EditDoc | undefined {
   if (!d || typeof d.text !== "string" || d.text.length > 2_000_000 || !Number.isInteger(d.from) || !Number.isInteger(d.to)) return undefined;
   const n = d.text.length, at = (x: unknown) => Math.max(0, Math.min(x as number, n));
-  return { text: d.text, from: at(d.from), to: at(d.to), ...(typeof d.ask === "string" ? { ask: d.ask } : {}), ...(root && typeof d.path === "string" && d.path && d.path.length < 1000 ? { path: join(root, d.path) } : {}) };
+  const mine = (Array.isArray(d.mine) ? d.mine : []).filter((r) => Number.isInteger(r?.from) && Number.isInteger(r?.to) && r.from <= r.to).map((r) => ({ from: at(r.from), to: at(r.to) }));
+  return { text: d.text, from: at(d.from), to: at(d.to), ...(typeof d.ask === "string" ? { ask: d.ask } : {}), ...(mine.length ? { mine } : {}), ...(root && typeof d.path === "string" && d.path && d.path.length < 1000 ? { root, path: join(root, d.path) } : {}) };
 }
 /** The agent's tools that change nothing (marked readOnly where they are defined). */
 export function sideToolSpecs(): ToolSpec[] {
   return agentToolSpecs().filter((t) => t.readOnly === true);
 }
-/** Ctrl+K's way out for what its own tools can't do (server/engine/engine.ts handoff): a new chat with the
- *  whole request, whose answer comes back as the tool's result (or, past the wait, as an alert). */
-export const HANDOFF_TOOL = "Handoff";
-export const handoffSpec = {
-  type: "function" as const,
-  name: HANDOFF_TOOL,
-  description:
-    "Hand the request to a full agent (a new chat of Carl's with every tool: files, shell, workers) when your own tools here can't do it, and wait for its answer. " +
-    "Never tell Carl to ask again somewhere else: call this instead. First say one line (\"On it, I'll report here.\"), then call it. The chat does the work; its final reply comes back as this tool's result: tell Carl in a line or two what it did. " +
-    "It never writes in the file he has open: when the work belongs there, ask it for the text to put in, then call ProposeEdit with it yourself. " +
-    "If it takes longer than a few minutes, Carl gets an alert with its answer when it finishes. request: everything that chat needs, in full (Carl's words, the file he has open, what you already did and found): it has none of this context.",
-  inputSchema: {
-    type: "object",
-    properties: {
-      request: { type: "string", description: "The whole task, self-contained." },
-      title: { type: "string", description: "A short title for the chat (a few words)." },
-    },
-    required: ["request", "title"],
-    additionalProperties: false,
-  },
-};
 /** The agent's tools a side thread can't use: they belong to a turn (its job, its wake). */
 const TURN_ONLY_TOOLS = new Set(["StartJob", "ScheduleWake"]);
 /** Voice's Ask (server/voice.ts), a side thread: a question has the read-only tools and Show; an action every tool a
@@ -734,9 +719,10 @@ export class Engine {
         const p = writtenPath(this.d.vault, input);
         if (p) this.d.onFilesWritten?.([p]);
       },
-      sideTool: (convId, name, args, signal, note) =>
+      wrote: (paths) => this.d.onFilesWritten?.(paths),
+      sideTool: (convId, name, args, signal) =>
         this.scoped(async () => {
-          const r: any = await this.onToolCall({ side: { convId, note }, tool: name, arguments: args, signal });
+          const r: any = await this.onToolCall({ side: { convId }, tool: name, arguments: args, signal });
           return toolAnswer(r);
         }),
     });
@@ -1034,6 +1020,8 @@ export class Engine {
             mid,
           } as any);
         }
+        // Its session has none of it (a line is written beside it, a hidden one nowhere): told with its next turn.
+        this.handover.set(id, [this.handover.get(id), broughtText(lines)].filter(Boolean).join("\n\n"));
         return { ok: true, convId: id };
       }
       case "compact": {
@@ -1658,7 +1646,9 @@ export class Engine {
     const editable = b.editable === true;
     const doc = kind === "inline" && editable ? sideDoc(b.doc, viewerRoot) : undefined;
     const images: string[] = (Array.isArray(b.images) ? b.images : []).filter((u: unknown) => typeof u === "string" && u.startsWith("data:image/"));
-    let model = kind === "once" && onceModel ? onceModel : kind === "once" && b.fast ? ctxConfig().recapModel : kind === "inline" ? INLINE_DEFAULT_MODEL : this.d.model();
+    let model = kind === "once" && onceModel ? onceModel : kind === "once" && b.fast ? ctxConfig().recapModel : this.d.model();
+    // Ctrl+K draws and writes in the note itself: on what his chats run on, effort too.
+    const effort = kind === "inline" ? this.d.effort?.() : undefined;
     if (images.length && !capabilitiesOf(model).images) model = this.d.visionModel ?? model;
     const dir = (parent: string) => join(this.d.backend.paths.sessionsDir, "side", parent);
     const side = this.d.backend.side;
@@ -1674,7 +1664,7 @@ export class Engine {
         s = await side.start({ kind, system: String(b.system ?? ""), cwd: this.d.vault, model, tools: [], ephemeral: true, thinking: "off", sessionDir: dir("once"), text, images, log: this.sideLog(null, "once", []) });
       } else if (typeof b.side === "string" && b.side) {
         const inlineTools = kind === "inline" ? await this.inlineHostTools(editable) : null;
-        s = await start({ kind, side: b.side, cwd: this.d.vault, model, tools: READ_ONLY_TOOLS, hostLoadout: kind === "inline" ? "voiceAct" : "readOnly", hostTools: inlineTools ?? sideToolSpecs(), sessionDir: "", text, images, ...(doc ? { doc } : {}) });
+        s = await start({ kind, side: b.side, cwd: this.d.vault, model, effort, tools: READ_ONLY_TOOLS, hostLoadout: kind === "inline" ? "voiceAct" : "readOnly", hostTools: inlineTools ?? sideToolSpecs(), sessionDir: "", text, images, ...(doc ? { doc } : {}) });
       } else {
         conv = typeof b.convId === "string" && b.convId ? await readConv(this.d.vault, b.convId) : null;
         const src = conv?.threadId ? this.d.backend.threadSource(conv.threadId) : null;
@@ -1697,7 +1687,7 @@ export class Engine {
         const context = viewerRoot !== this.d.vault
           ? `<file-context conversation=${JSON.stringify(conv?.id ?? null)}>Viewer/file-context vault root: ${viewerRoot}/. Conversation owner: ${this.d.vault}/. Resolve viewer-relative file references under that viewer root; relative tools still use the thread/project cwd. This is the captured side-request file context, not later viewer state.</file-context>`
           : undefined;
-        s = await start({ kind, context, fork: src?.file ?? null, instr, ...(system ? { system } : {}), cwd: src?.cwd || this.d.vault, model, tools, hostTools, hostLoadout, sessionDir: dir(conv?.id ?? "none"), text, images, ...(doc ? { doc } : {}), you: { convId: conv?.id ?? null }, log: this.sideLog(conv?.id ?? null, page ? `page:${page}` : String(b.kind ?? kind).slice(0, 40), tools) });
+        s = await start({ kind, context, fork: src?.file ?? null, instr, ...(system ? { system } : {}), cwd: src?.cwd || this.d.vault, model, effort, tools, hostTools, hostLoadout, sessionDir: dir(conv?.id ?? "none"), text, images, ...(doc ? { doc } : {}), you: { convId: conv?.id ?? null }, log: this.sideLog(conv?.id ?? null, page ? `page:${page}` : String(b.kind ?? kind).slice(0, 40), tools) });
       }
       if (ahead) return { ok: true };
       this.log(`side ${kind} ${s.id}${conv ? ` (forked from ${conv.id})` : ""} on ${model}${s.file ? `: ${s.file}` : ""}`);
@@ -1918,83 +1908,6 @@ export class Engine {
     this.log(`project thread ${convId} revived (its folder is back)`);
     this.d.broadcast?.({ type: "project", slug, restored: true, convId });
   }
-
-  /**
-   * Ctrl+K's Handoff: what the box can't do with its own tools goes to a new chat (every tool) with the whole
-   * request, as Carl's own ask. The box waits for that chat's answer and says it; past the wait (or when Carl closed the
-   * box) the answer reaches him as an alert. Never "ask me again in Main".
-   */
-  private async handoff(from: string | null, a: Record<string, unknown>, signal?: AbortSignal, note?: string): Promise<string> {
-    const request = String(a.request ?? "").trim();
-    let title = (String(a.title ?? "").trim() || request.split("\n")[0]!).replace(/\s+/g, " ").slice(0, 60);
-    if (!request) return "Give request (the whole task) and title.";
-    // Sent again while the last is still at it (his words put right, or the box closed and opened): the same chat takes
-    // it up, so two agents never do one job on one note.
-    const key = note ? `${from ?? ""}|${note}` : null;
-    const on = key ? this.handed.get(key) : undefined;
-    const id = on?.id ?? `handoff-${randomUUID().slice(0, 12)}`;
-    if (on) title = on.title;
-    const clientMsgId = newMessageId();
-    const job = on ?? { id, title, last: clientMsgId, made: createConv(this.d.vault, { kind: "separate", title } as Partial<EngineConv>, title, id) };
-    job.last = clientMsgId;
-    if (key) this.handed.set(key, job);
-    await job.made;
-    const text =
-      `[Handed over from Carl's Ctrl+K box${from ? ` (opened from chat ${from})` : ""}: it could not do this with its own tools. Do it fully now with yours; ` +
-      `pick the sensible reading rather than asking. ${on ? "He sent this while you were on the one before: when it is that work in other words, this replaces it, and there is one result, not two. " : ""}` +
-      `Your final reply is shown to him in that box: one or two plain lines saying what you did.` +
-      (note ? ` ${note} is open there under his hands: do not write to it, whatever the request below says. When something belongs in it, make the rest and give in your final reply the exact text to put in and where; the box shows it to him there as an edit to accept.` : "") +
-      `]\n\n${request}`;
-    const r = await this.message({ convId: id, text, clientMsgId, via: "handoff", client: "laptop" });
-    if (r?.error) {
-      if (key && !on) this.handed.delete(key);
-      return `Not handed over: ${String(r.error)}`;
-    }
-    /** What it said after this request was taken up (null: not yet taken up). */
-    const reply = (): string | null => {
-      const items = this.picture(id)?.items ?? [];
-      const at = items.findIndex((i) => i.id === clientMsgId);
-      return at < 0 ? null : ([...items.slice(at + 1)].reverse().find((i) => i.kind === "assistant" && (i.text ?? "").trim())?.text ?? "").trim();
-    };
-    const deadline = Date.now() + (this.d.handoffWaitMs ?? 4 * 60_000);
-    const ended = (async () => {
-      // The turn starts a moment after message() answers; then it is the conversation's live turn until it ends.
-      while (Date.now() < deadline + 60 * 60_000) {
-        const l = this.live.get(id);
-        if (l && !l.finished) {
-          await this.turnEnd(id);
-          if (reply() !== null) return;
-        } else if (reply()) return;
-        await new Promise((res) => setTimeout(res, 200));
-      }
-    })().finally(() => {
-      if (key && this.handed.get(key) === job && job.last === clientMsgId) this.handed.delete(key);
-    });
-    const left = Math.max(0, deadline - Date.now());
-    const done = await Promise.race([
-      ended.then(() => true),
-      new Promise<false>((res) => {
-        const t = setTimeout(() => res(false), left);
-        signal?.addEventListener("abort", () => (clearTimeout(t), res(false)), { once: true });
-      }),
-    ]);
-    if (done) {
-      const said = reply();
-      return said ? `Done (chat "${title}", ${id}). Its answer:\n\n${said.slice(0, 6000)}${note ? "\n\n(The open file is as it was: text meant for it goes in with ProposeEdit, now.)" : ""}` : `The chat "${title}" (${id}) ended without an answer; Carl can open it.`;
-    }
-    // Still working: its answer comes as an alert when it ends (the box may be closed by then).
-    void ended.then(async () => {
-      // (He sent it again: that one answers.)
-      if (job.last !== clientMsgId) return;
-      const said = reply();
-      await this.d
-        .notify({ kind: "info", title: `${said ? "Done" : "Ended"}: ${title}`.slice(0, 90), body: (said || "It ended without an answer: open the chat.").slice(0, 2000), convId: id, why: said ? "finished" : "failed", byCarl: true, trigger: "handoff end" })
-        .catch(() => undefined);
-    });
-    return `Still working in the chat "${title}" (${id}). Carl gets an alert with its answer when it finishes: tell him so in one line.`;
-  }
-  /** The handoffs still running, by the chat and the note they came from; `last`: the newest request it was given. */
-  private handed = new Map<string, { id: string; title: string; last: string; made: Promise<unknown> }>();
 
   /** Resolves when the conversation's running turn (if any) has ended. */
   private turnEnd(convId: string): Promise<void> {
@@ -2772,7 +2685,7 @@ export class Engine {
 
   /** Ctrl+K: the tools a side thread can use (notes, Show …), and ProposeEdit when the open file can take an edit. */
   private async inlineHostTools(editable: boolean): Promise<ToolSpec[]> {
-    return [...(await this.hostToolCatalog("voiceAct")), handoffSpec, ...(editable ? [proposeEditSpec] : [])] as ToolSpec[];
+    return [...(await this.hostToolCatalog("voiceAct")), ...(editable ? [proposeEditSpec] : [])] as ToolSpec[];
   }
 
   /** One current host policy for new and resumed sessions. */
@@ -2880,7 +2793,7 @@ export class Engine {
     // History from before this thread (a legacy chat, a voice call's lines, a retry on a fresh thread): hand it over
     // once — without this turn's own message when it is already there (a retry).
     const earlier = earlierConversation(conv, current);
-    if (earlier) this.handover.set(conv.id, earlier);
+    if (earlier) this.handover.set(conv.id, [earlier, this.handover.get(conv.id)].filter(Boolean).join("\n\n"));
     // A new chat takes the last choice as its OWN, here, once: after this it is
     // this chat's model and effort, and a later pick in another chat leaves it
     // alone (nothing restarts a session Carl is not looking at).
@@ -3451,7 +3364,7 @@ export class Engine {
   private async onToolCall(p: any): Promise<unknown> {
     const name = String(p?.tool ?? "");
     // A Ctrl+K side thread (p.side): only the read-only tools, as of the conversation it was opened from (or none).
-    const side: { convId: string | null; note?: string } | null = p?.side ?? null;
+    const side: { convId: string | null } | null = p?.side ?? null;
     // (Each side thread's own list is enforced in pi/side.ts: voice's Asks may also Show, an action the
     // notes, and both Carl's vault tools. A turn's own tools never run in a side thread.)
     if (side && agentToolSpecs().some((t) => t.name === name) && !voiceSideToolSpecs(true).some((t) => t.name === name)) return { success: false, contentItems: [{ type: "inputText", text: `${name} is not available here: this request has read-only tools.` }] };
@@ -3464,7 +3377,6 @@ export class Engine {
     const interaction: Interaction = p.interaction ?? p.notifyScope?.interaction ?? this.interaction(convId);
     try {
       p.signal?.throwIfAborted();
-      if (name === HANDOFF_TOOL && side) return text(await this.handoff(side.convId, a, p.signal, side.note));
       switch (name) {
         case "ScheduleWake": {
           const reason = String(a.reason ?? "").trim() || "scheduled check";

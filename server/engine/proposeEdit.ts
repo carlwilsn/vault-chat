@@ -12,14 +12,14 @@ export const proposeEditSpec: ToolSpec = {
   type: "function",
   name: PROPOSE_EDIT,
   description:
-    "Propose an edit to the file Carl has open. Nothing is written; he sees it in the text itself and accepts or rejects it. " +
+    "Change the draft: the file Carl has open, with your edits so far in it. The file is not written; he sees the draft in the text itself and takes all of it or none. " +
     `${SCOPE_RULE} ` +
     "Pick the action that matches the change: " +
     "replace = existing text becomes newText (rewording, adding comments to existing code, fixing, reformatting: the result REPLACES the old lines, so newText is the new version of just that range, not an addition next to it); " +
     "insert = newText is NEW text that is not in the file yet, added at one spot (before/after a line, or at the cursor); it must carry only the new lines, never a copy of lines already in the file; " +
     "delete = existing text is removed. " +
     "Where: line numbers (startLine/endLine, 1-based, inclusive; afterLine/beforeLine for an insert, afterLine 0 = top of the file) as numbered in FILE, or oldText (exact text of the file, which must occur once). With neither: replace and delete act on his SELECTION, insert at his CURSOR. Organizing, cleaning up or rewriting is a replace of the lines it covers, never an insert of a new version. " +
-    "Several places: one call for each, all in the same step, touching only the lines that change (line numbers always mean FILE as you were given it); they show as one edit he steps through. Calling again for the same text replaces that proposal. If the tool returns an error, fix the call and call it again. Your turn ends once your edits are accepted by the tool, so do anything else he asked for first. newText has no code fences and no commentary, and is in the file's own style. " +
+    "Only what this message changes: what the draft already has stays. Several places: one call for each, all in the same step, touching only the lines that change (line numbers always mean FILE as you were given it); they show as one edit. Calling again for the same text replaces that proposal. If the tool returns an error, fix the call and call it again. Your turn ends once your edits are accepted by the tool, so do anything else he asked for first. newText has no code fences and no commentary, and is in the file's own style. " +
     "Use it when Carl asks for a change to the file; answer in words when he only asks a question.",
   inputSchema: {
     type: "object",
@@ -34,14 +34,30 @@ export const proposeEditSpec: ToolSpec = {
       more: { type: "boolean", description: "Only when another tool call he asked for must come after this step. Never to explain the edit: left out, it is your whole answer and your turn ends." },
       wider: { type: "string", description: "Needed for any edit past his selection (or, with nothing selected, any but new text at his cursor): the words of his message that name that text or ask for it, copied exactly." },
       assumed: { type: "string", description: "Usually left out. The value you had to guess or choose because he did not give it, or the fact in the file that contradicts what he asked, as one short sentence (\"Four of the five are due Dec 2, not Nov 30.\"). Shown to him as a warning. Not for what you corrected, wrote or changed, or why, nor for how you read his words when one reading is plain: he sees the edit." },
+      image: {
+        type: "object",
+        description: "A picture to put in, last in the call: he sees it being drawn. newText has ![what it shows](image) where it goes; the box saves it as a new file and puts its path there. A new one (a likeness, a scene, a diagram, a chart): svg, drawn with care, back to front: real proportions, shapes that join, nothing cut off by the viewBox, readable on a dark page (a background of its own). A change to one that is there: replace its line, with of and edits, touching only the shapes that change; the rest stays as he knows it.",
+        properties: {
+          name: { type: "string", description: "Its file name, a word or two." },
+          of: { type: "string", description: "The drawing to change: its path as the note links it." },
+          edits: {
+            type: "array",
+            description: "With of: exact text of that drawing's source (occurring once) and what it becomes. Its source unknown to you: none, and you are told it.",
+            items: { type: "object", properties: { old: { type: "string" }, new: { type: "string" } }, required: ["old", "new"], additionalProperties: false },
+          },
+          svg: { type: "string", description: "A new one: the whole <svg>, with a viewBox; nothing loaded from elsewhere." },
+        },
+        required: ["name"],
+        additionalProperties: false,
+      },
     },
     required: ["action"],
     additionalProperties: false,
   },
 };
 
-/** The open file as the popover saw it: its text and the selection (from === to: the cursor), as character offsets; `path`: where it is. */
-export type EditDoc = Doc & { path?: string };
+/** The open file as the popover saw it: its text and the selection (from === to: the cursor), as character offsets; `path`: where it is, `root`: its vault. */
+export type EditDoc = Doc & { path?: string; root?: string };
 
 const lineOf = (t: string, at: number): number => t.slice(0, at).split("\n").length;
 /** Why an edit reaches too far, said to the agent. */

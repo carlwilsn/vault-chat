@@ -60,7 +60,9 @@ async function answer(conv: string, text: string): Promise<void> {
     else if (m.type === "error") (end(), box.say(conv, m.text));
   };
   try {
-    const r = await fetch(`${VIA}/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ conv, text }) });
+    const brought = box.brought.get(conv);
+    box.brought.delete(conv);
+    const r = await fetch(`${VIA}/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ conv, text, brought }) });
     const rd = r.body!.pipeThrough(new TextDecoderStream()).getReader();
     for (let buf = ""; ; ) {
       const { done, value } = await rd.read();

@@ -110,6 +110,8 @@ const KNOWN: Record<string, (i: In) => string> = {
   recentactivity: () => "Looking at what you did",
   submitchange: () => "Sending the change for checks",
   note: () => "Writing a note",
+  // Ctrl+K's own (server/engine/proposeEdit.ts).
+  proposeedit: (i) => (!i.image ? "Writing the change" : (i.image as In).of ? "Changing the picture" : "Drawing the picture"),
 };
 
 /** A name in words: "ListProjects", "list_projects" → "list projects". */

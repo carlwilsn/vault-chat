@@ -326,7 +326,7 @@ describe("what each mode sends", () => {
       const names = o.hostTools.map((t: any) => t.name);
       expect(names).toEqual(expect.arrayContaining(["PdfRead", "WebFetch", "PluginRead", "PluginAct", "ProposeEdit"]));
       expect(names).not.toContain("CreateNote");
-      expect(o.model).toBe("claude-haiku-5-5");
+      expect(o.model).toBe("openai/gpt-6.1-sol"); // what his chats run on
       return o.text as string;
     };
     // What pi's extension adds after the request (before_agent_start): the layer since the chat's last one,

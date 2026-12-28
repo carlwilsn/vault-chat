@@ -4,10 +4,10 @@
 //  - rebase: the same changes on the file as it is now, or null when what they change is gone;
 //  - diffMarks: which words of a change to tint.
 
-/** One change: `old` (at from..to of the file) becomes `neu`; `off`: Before is showing, and is what Accept keeps. */
+/** One change: `old` (at from..to of the file) becomes `neu`; `off`: drawn as it was (Before). */
 export type Change = { from: number; to: number; old: string; neu: string; off?: boolean };
 /** The open file, his selection (from === to: the cursor), and what he asked (all he has asked in the box, a line each). */
-export type Doc = { text: string; from: number; to: number; ask?: string };
+export type Doc = { text: string; from: number; to: number; ask?: string; /** What the draft changed in it (offsets of `text`): the box's own words, never his. */ mine?: { from: number; to: number }[] };
 export type Edit = { from: number; to: number; newText: string; wider?: string };
 
 export const SELECT_FIRST = "Select the text you want changed.";
@@ -26,7 +26,7 @@ const lineEnd = (t: string, at: number): number => {
 export const SCOPE_RULE =
   "With text selected, an edit stays inside it, unless his words clearly ask for more (\"organize this file\", \"add it at the end\"; not \"this\", \"these\", \"each line\"). " +
   "With nothing selected, his words say where: when they name the text, by what it is, what it says, its place or its order (\"delete the first check\", \"tick the train one\", \"fix the typo in the heading\", \"organize this file\"), change exactly that, taking the plain reading of a loose name; when they ask for new text, it goes at his cursor, or where they say. " +
-  "Whenever the edit is not in his selection or new text at his cursor, pass ProposeEdit the words of his that say so, exactly as he wrote them (now, or earlier in this box when he goes on about the same text), as wider. " +
+  "Whenever the edit is not in his selection or new text at his cursor, pass ProposeEdit the words of his that say so, exactly as he wrote them (now, or earlier in this box when he goes on about the same text), as wider; not for text your draft already put there or changed. " +
   `Only when he asks to change existing text, nothing is selected, and nothing he says or has said here tells you which ("fix this", "make it shorter"), propose nothing and answer exactly: "${SELECT_FIRST}"`;
 
 const said = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
@@ -37,6 +37,8 @@ const asksWider = (doc: Doc, wider?: string) => !!wider && said(wider).length > 
 export function fitScope(doc: Doc, e: Edit): Edit | null {
   const t = doc.text;
   if (asksWider(doc, e.wider)) return e;
+  // (Its last line may be taken with its newline.)
+  if (doc.mine?.some((m) => e.from >= m.from && (e.to <= m.to || (e.to === m.to + 1 && t[m.to] === "\n" && (!e.newText || e.newText.endsWith("\n")))))) return e;
   if (doc.from !== doc.to && !t.slice(0, doc.from).trim() && !t.slice(doc.to).trim()) return e;
   const old = t.slice(e.from, e.to);
   if (doc.from === doc.to) {
@@ -248,6 +250,16 @@ export function changesOf(base: string, edits: Edit[], prose: boolean): Change[]
     neu += base.slice(at, g.to);
     return refine(base.slice(g.from, g.to), neu, prose).map((c) => ({ ...c, from: c.from + g.from, to: c.to + g.from }));
   });
+}
+
+/** `text` with the changes in it. */
+export const applied = (text: string, changes: Change[]): string => [...changes].reverse().reduce((t, c) => t.slice(0, c.from) + c.neu + t.slice(c.to), text);
+
+/** The draft after `edits` (offsets of `draft`, the note `base` with the changes so far), as changes of the note. */
+export function redraft(base: string, draft: string, edits: Edit[], prose: boolean): Change[] {
+  if (draft === base) return changesOf(base, edits, prose);
+  const now = applied(draft, changesOf(draft, edits, prose));
+  return now === base ? [] : refine(base, now, prose);
 }
 
 /** The one place two versions of a file differ: a..end of `was` became a..(end + by) of `now`. */

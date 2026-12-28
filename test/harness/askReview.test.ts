@@ -53,7 +53,7 @@ test("past the selection only by his own words", () => {
   assert.equal(fitScope(list, { from: 0, to: 12, newText: "" }), null, "without his words, as before");
 });
 
-test("each change keeps what shows: Before on one leaves only that one as it was", () => {
+test("a change drawn as it was leaves the others; where each is on screen", () => {
   const cs = whole(WAS, NOW).map((c, i) => (i === 0 ? { ...c, off: true } : c));
   const out = put(WAS, cs);
   assert.match(out, /The the trial had 40 pts\./);

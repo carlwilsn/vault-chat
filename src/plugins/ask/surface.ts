@@ -27,11 +27,11 @@ export type AskSurface = {
   bounds(): { left: number; top: number; right: number; bottom: number };
   /** Draw the changes in place; `now`: the one he is on; `fresh`: those that appear with a motion. */
   show(changes: Change[], now: number, fresh: number[]): void;
-  /** Bring changes `i` to `end` into view, with room for the box under them. */
-  reveal(i: number, end: number, smooth: boolean): void;
+  /** Bring changes `i` to `end` into view, with `room` for the box under them; `tail`: of more than fits, its end. */
+  reveal(i: number, end: number, smooth: boolean, room: number, tail: boolean): void;
   /** Where change `i` is on screen; `left`: the first tinted word of the one he is on. */
   at(i: number): { left: number; top: number; bottom: number } | null;
-  /** Put in what shows, as one undo step. */
+  /** Put in the changes, as one undo step. */
   accept(): void;
   /** Back to the text as it is. */
   clear(): void;

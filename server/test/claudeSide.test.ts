@@ -2,7 +2,7 @@
 // scripted stand-in (./claudeFakeApi.ts) so the answers are fixed; the CLI, the
 // forking and the /api/v1/side shape are real.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { deflateSync, crc32 } from "node:zlib";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
@@ -219,12 +219,69 @@ describe("a side thread on Claude Code", () => {
     expect(run({ refused: true, doc, text: "It is 20 minutes." })).toBe("It is 20 minutes.");
   });
 
-  it("what it said before it handed the work over is not the answer once the edit is there", async () => {
-    const run: any = { id: "x", v: 1, done: true, error: null, text: "On it, I'll report here.", handed: "On it, I'll report here.", proposals: [], waiters: new Set(), doc: { text: "one\n", from: 0, to: 0 } };
-    expect((side as any).state(run).text).toBe("On it, I'll report here.");
-    await (side as any).propose(run, { action: "insert", afterLine: 0, newText: "zero" });
-    (side as any).onMessage(run, { type: "result", result: "On it, I'll report here." });
-    expect((side as any).state(run)).toMatchObject({ text: "Done.", proposals: [{ newText: "zero\n" }] });
+  it("a picture: drawn in the edit, saved as a new file beside whatever is there, linked from the note", async () => {
+    const vault = join(root, "vault");
+    mkdirSync(join(vault, "sub"), { recursive: true });
+    const doc = { text: "one\n", from: 0, to: 0, root: vault, path: join(vault, "sub", "Note.md") };
+    const svg = '<svg viewBox="0 0 10 10"><g><circle r="4"/></g></svg>';
+    const call = (image: object, newText = "![Obama](image)") => {
+      const run: any = { proposals: [], waiters: new Set(), doc };
+      return (side as any).propose(run, { action: "insert", afterLine: 0, newText, image }).then((r: any) => ({ ...r, run }));
+    };
+    for (const link of ["../.vault-chat/visuals/barack-obama.svg", "../.vault-chat/visuals/barack-obama-2.svg"]) {
+      const r = await call({ name: "Barack Obama.svg", svg });
+      expect(r.run.proposals[0].newText).toBe(`![Obama](${link})\n`);
+      expect(readFileSync(join(vault, "sub", link), "utf8")).toContain('xmlns="http://www.w3.org/2000/svg"');
+      expect(readFileSync(join(vault, "sub", link), "utf8")).toMatch(/<svg width="480" height="480"[^>]*viewBox/); // else a note draws it at no width
+    }
+    const n = readdirSync(join(vault, ".vault-chat", "visuals")).length;
+    expect((await call({ name: "x", svg: '<svg viewBox="0 0 1 1"><g></svg>' })).text).toMatch(/closes a tag that is not open/);
+    expect((await call({ name: "x", svg: "<svg><script>1</script></svg>" })).text).toMatch(/no scripts/);
+    expect((await call({ name: "x", svg: '<svg><image href="https://a.b/c.png"/></svg>' })).text).toMatch(/from elsewhere/);
+    expect((await call({ name: "x", svg }, "no picture")).text).toMatch(/newText must have/);
+    // A name is only a name.
+    expect((await call({ name: "../../../out", svg })).run.proposals[0].newText).toContain("(../.vault-chat/visuals/out.svg)");
+    expect(readdirSync(join(vault, ".vault-chat", "visuals")).length).toBe(n + 1);
+  });
+
+  it("a picture shows while it is drawn: its whole tags so far, where the edit puts it, under the link it gets", async () => {
+    const vault = join(root, "vault-live");
+    mkdirSync(vault, { recursive: true });
+    const run: any = { id: "r", text: "", v: 0, proposals: [], waiters: new Set(), meta: {}, doc: { text: "one\n", from: 4, to: 4, root: vault, path: join(vault, "Note.md") } };
+    const s = side as any;
+    const event = (event: object) => s.onMessage(run, { type: "stream_event", event });
+    const svg = '<svg viewBox="0 0 10 20"><defs><linearGradient id="a"/></defs><g fill="url(#a)"><circle r="4"/><path d="M0 0L1 1"/></g></svg>';
+    const args = { action: "insert", newText: "![A \"dot\"](image)", image: { name: "dot", svg } };
+    const json = JSON.stringify(args);
+    run.v = 0;
+    event({ type: "content_block_start", content_block: { type: "tool_use", name: "mcp__vault_chat__ProposeEdit" } });
+    expect(s.state(run).doing).toEqual({ name: "mcp__vault_chat__ProposeEdit" });
+    const seen: string[] = [];
+    for (const c of json) {
+      event({ type: "content_block_delta", delta: { type: "input_json_delta", partial_json: c } });
+      if (run.writing) run.writing.at = 0;
+      const now = s.state(run);
+      expect(!!now.drawing).toBe(!!now.proposals);
+      if (now.drawing && now.drawing.svg !== seen.at(-1)) seen.push(now.drawing.svg);
+    }
+    expect(s.state(run).doing.input).toEqual({ image: {} });
+    const [open, end] = ['<svg width="240" height="480" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 20"><defs><linearGradient id="a"/></defs><g fill="url(#a)"><circle r="4"/>', "</g></svg>"];
+    expect(seen).toEqual([open + end, open + '<path d="M0 0L1 1"/>' + end]);
+    expect(s.state(run).proposals[0].newText).toBe('![A "dot"](.vault-chat/visuals/dot.svg)');
+    expect(readdirSync(vault)).toEqual([]); // nothing is written until it is whole
+    expect((await s.propose(run, args)).ok).toBe(true);
+    expect(s.state(run)).toMatchObject({ proposals: [{ newText: '![A "dot"](.vault-chat/visuals/dot.svg)' }], drawing: { link: ".vault-chat/visuals/dot.svg" } });
+    // A change to it: only what changes, as a new file; told its source when it is not known.
+    run.doc = { ...run.doc, text: "one\n![A dot](.vault-chat/visuals/dot.svg)\n", from: 0, to: 0, ask: "make it bigger" };
+    const change = (edits: object[]) => s.propose(run, { action: "replace", startLine: 2, wider: "make it bigger", newText: "![A dot](image)", image: { name: "dot", of: ".vault-chat/visuals/dot.svg", edits } });
+    expect((await change([])).text).toContain('<circle r="4"/>');
+    expect((await change([{ old: "nope", new: "" }])).text).toMatch(/0 times/);
+    run.proposals = [];
+    expect((await change([{ old: 'r="4"', new: 'r="5"' }])).text).toMatch(/^Proposed/);
+    expect(run.proposals[0].newText).toContain("visuals/dot-2.svg)");
+    expect(readFileSync(join(vault, ".vault-chat/visuals/dot-2.svg"), "utf8")).toContain('<circle r="5"/><path');
+    expect(readFileSync(join(vault, ".vault-chat/visuals/dot.svg"), "utf8")).toContain('<circle r="4"/>');
+    expect((await s.propose(run, { action: "replace", startLine: 2, wider: "make it bigger", newText: "![A dot](image)", image: { name: "x", of: "../../etc/x.svg", edits: [] } })).text).toMatch(/no drawing/);
   });
 
   it("a one-shot has its own prompt, no tools and nothing kept", async () => {
@@ -350,9 +407,5 @@ describe("a side thread on Claude Code", () => {
     expect(edit.s.proposals).toHaveLength(1);
     expect((await ask({ action: "replace", newText: "uno\n", more: true })).n).toBe(2);
     expect((await ask({ action: "replace", startLine: 2, newText: "dos\n" })).n).toBe(2);
-    // The next request wants something else than the edit he sees.
-    await side.start({ ...o, side: edit.s.id, text: 'CALL mcp__vault_chat__ProposeEdit {"action":"replace","newText":"uno\\n"}' });
-    expect((await side.wait(edit.s.id)).proposals).toBeUndefined();
-    expect(JSON.stringify(last().messages)).toContain("the edit he already sees");
   }, 180_000);
 });

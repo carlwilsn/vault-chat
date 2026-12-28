@@ -21,9 +21,9 @@ import { AppHost } from "../server/apps/host";
 import { appsRoute } from "../server/apps/routes";
 import { within } from "../server/apps/within";
 import { ClaudeSideRuns } from "../server/engine/claude/side";
-import { INLINE_DEFAULT_MODEL, sideDoc } from "../server/engine/engine";
+import { broughtText, sideDoc } from "../server/engine/engine";
 import { proposeEditSpec } from "../server/engine/proposeEdit";
-import { ENGINE_ROLE_PROMPT } from "../server/engine/prompt";
+import { ENGINE_ROLE_PROMPT, inlineSystemPrompt } from "../server/engine/prompt";
 import { McpRuntime } from "../server/mcp/runtime";
 
 const arg = (k: string, d?: string) => {
@@ -128,11 +128,11 @@ const env = () => Object.fromEntries(Object.entries(process.env).filter(([k]) =>
 const sides = new ClaudeSideRuns({ cli: () => CLI!, env, mcp: new McpRuntime(), handlers: () => ({ sideTool: async () => ({ ok: false, text: "not in this mockup" }) }) as never, sessionOf: () => null, log: console.error });
 async function sideStart(b: Record<string, any>) {
   const images = (Array.isArray(b.images) ? b.images : []).filter((u: unknown) => typeof u === "string" && u.startsWith("data:image/"));
-  const doc = b.editable ? sideDoc(b.doc) : undefined;
+  const doc = b.editable ? sideDoc(b.doc, VAULT) : undefined;
   const hostTools = b.kind === "inline" && b.editable ? [proposeEditSpec] : [];
   // He opened the box or began a follow-up: get ready, ask nothing (engine.sideStart does the same).
   const start = async (o: never) => (b.warm === true ? (sides.warm(o), { id: "", v: 0 }) : sides.start(o));
-  const s = await start({ kind: b.kind ?? "ask", ...(b.side ? { side: String(b.side) } : {}), ...(b.kind === "once" ? { system: String(b.system ?? ""), ephemeral: true } : { instr: ENGINE_ROLE_PROMPT }), cwd: VAULT, model: INLINE_DEFAULT_MODEL, tools: [], hostTools, sessionDir: "", text: String(b.text ?? ""), images, ...(doc ? { doc } : {}) } as never);
+  const s = await start({ kind: b.kind ?? "ask", ...(b.side ? { side: String(b.side) } : {}), ...(b.kind === "once" ? { system: String(b.system ?? ""), ephemeral: true } : b.kind === "inline" ? { system: inlineSystemPrompt(VAULT) } : { instr: ENGINE_ROLE_PROMPT }), cwd: VAULT, model: "claude-opus-5-6", effort: "medium", tools: [], hostTools, sessionDir: "", text: String(b.text ?? ""), images, ...(doc ? { doc } : {}) } as never);
   return { ok: true, id: s.id, v: s.v };
 }
 
@@ -147,7 +147,7 @@ const notes = () => createSdkMcpServer({ name: "notes", alwaysLoad: true, tools:
     return files().includes(relative(VAULT, p)) && within(VAULT, p) ? said(readFileSync(p, "utf8").slice(0, 60_000)) : { ...said(`No such file. There are:\n${files().join("\n")}`), isError: true };
   }),
 ] });
-async function chat(b: { conv?: string; text?: string }, res: ServerResponse): Promise<void> {
+async function chat(b: { conv?: string; text?: string; brought?: object[] }, res: ServerResponse): Promise<void> {
   res.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" });
   const out = (v: unknown) => void res.write(JSON.stringify(v) + "\n");
   if (!signedIn) return out({ type: "error", text: OFF }), void res.end();
@@ -155,7 +155,7 @@ async function chat(b: { conv?: string; text?: string }, res: ServerResponse): P
   let q: Query | undefined;
   res.on("close", () => { if (!res.writableEnded) void q?.interrupt().catch(() => {}); });
   try {
-    q = query({ prompt: String(b.text ?? ""), options: {
+    q = query({ prompt: [b.brought?.length ? broughtText(b.brought) : "", String(b.text ?? "")].filter(Boolean).join("\n\n"), options: {
       pathToClaudeCodeExecutable: CLI!, cwd: VAULT, env: env(), model: "claude-opus-5-6", settingSources: [], includePartialMessages: true, maxTurns: 24,
       systemPrompt: `${ENGINE_ROLE_PROMPT}\n\nHere you have two tools for his notes (List, Read) and the web. You cannot change his files from this chat: for that he selects text and presses Ctrl+K.`,
       tools: ["WebSearch", "WebFetch"], allowedTools: ["WebSearch", "WebFetch", "mcp__notes"], mcpServers: { notes: notes() }, ...(had ? { resume: had } : {}),

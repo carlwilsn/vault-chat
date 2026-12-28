@@ -105,6 +105,25 @@ describe("Main: one conversation, every surface's default", () => {
     expect((await rig.readConv("sep-ctrlk-1")).title).toBe("what should I do first?");
   });
 
+  it("Continue in chat: the agent is told all of it with its next turn, the lines he does not see too, once", async () => {
+    const t = await turn("Hello.", "sep-moved");
+    rig.backend.end(t.tid);
+    await until(async () => (await rig.readConv("sep-moved"))?.state !== "running");
+    await rig.engine.intent({ type: "lines", convId: "sep-moved", lines: [{ role: "user", text: "Draft open in Note.md", hidden: true }, { role: "user", text: "draw a cat" }, { role: "assistant", text: "Done." }] });
+    const next = async (text: string) => {
+      const n = turnsOf(t.tid).length;
+      await rig.engine.message({ text, convId: "sep-moved" });
+      await until(() => turnsOf(t.tid).length > n);
+      const sent = JSON.stringify(turnsOf(t.tid).at(-1));
+      rig.backend.end(t.tid);
+      await until(async () => (await rig.readConv("sep-moved"))?.state !== "running");
+      return sent;
+    };
+    const first = await next("make it shorter");
+    for (const x of ["Draft open in Note.md", "user: draw a cat", "assistant: Done.", "do none of it again"]) expect(first).toContain(x);
+    expect(await next("and now?")).not.toContain("draw a cat");
+  });
+
   it("a separate chat only when a client asks with its own id; it is kind separate", async () => {
     const s = await turn("A one-off question.", "sep-abc123");
     expect(s.convId).toBe("sep-abc123");

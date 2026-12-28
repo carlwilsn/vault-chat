@@ -907,7 +907,7 @@ input[type="number"]::-webkit-outer-spin-button {
 /* Ctrl+K (src/plugins/ask): an edit shown in the text before he takes it (src/noteReview.ts, src/codeReview.ts), and the box. */
 .live-editor { position: relative; }
 .vc-review { position: absolute; inset: 0; z-index: 2; background: hsl(var(--background)); }
-.vc-review .cm-content { padding-bottom: 220px; }
+.vc-review .cm-content { padding-bottom: 340px !important; } /* the box fits under the last line */
 .vc-cursors { pointer-events: none; }
 .vc-cursor { border-left: 1px solid hsl(var(--foreground)); animation: vc-cursor 1.06s steps(1) infinite; }
 @keyframes vc-cursor { 50% { opacity: 0; } }
@@ -955,10 +955,6 @@ input[type="number"]::-webkit-outer-spin-button {
 .vc-ask[data-gone] { transition: transform 0.28s cubic-bezier(0.5, 0, 0.8, 0.4), opacity 0.28s; transform: translateX(60px); opacity: 0; }
 /* Something he must know about an edit. */
 .vc-tell { background: var(--edit); color: var(--edit-ink); box-shadow: 0 0 0 1px var(--edit-edge); }
-.vc-think i { width: 5px; height: 5px; border-radius: 50%; background: hsl(var(--muted-foreground) / 0.7); animation: vc-think 1s infinite alternate; }
-.vc-think i + i { animation-delay: 0.2s; }
-.vc-think i + i + i { animation-delay: 0.4s; }
-@keyframes vc-think { to { opacity: 0.2; } }
 .vc-answer { scrollbar-width: none; }
 .vc-answer::-webkit-scrollbar { display: none; }
 .vc-answer[data-more] { -webkit-mask: linear-gradient(#000 calc(100% - 28px), transparent); mask: linear-gradient(#000 calc(100% - 28px), transparent); }
@@ -966,4 +962,4 @@ input[type="number"]::-webkit-outer-spin-button {
 .vc-grip { display: grid; flex: none; place-items: center; height: 12px; margin-top: -8px; cursor: ns-resize; touch-action: none; }
 .vc-grip::before { content: ""; width: 34px; height: 3px; border-radius: 2px; background: hsl(var(--muted-foreground) / 0.35); }
 .vc-grip:hover::before { background: hsl(var(--muted-foreground)); }
-@media (prefers-reduced-motion: reduce) { .vc-in, .vc-settle, .vc-ask, .vc-think i { animation: none !important; transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { .vc-in, .vc-settle, .vc-ask { animation: none !important; transition: none !important; } }

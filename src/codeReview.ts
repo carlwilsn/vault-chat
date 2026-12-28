@@ -176,7 +176,7 @@ export class CodeSurface implements AskSurface {
     return { top, bottom: shownText(o.changes[i]!).trim() ? o.view.getBottomForLineNumber(at(Math.max(r.from, r.to - 1)).lineNumber) : top };
   }
 
-  reveal(i: number, end: number, smooth: boolean): void {
+  reveal(i: number, end: number, smooth: boolean, room: number, tail: boolean): void {
     const first = this.lines(i);
     const last = this.lines(end);
     if (!first || !last) return;
@@ -184,9 +184,10 @@ export class CodeSurface implements AskSurface {
     const v = this.over!.view;
     const h = v.getLayoutInfo().height;
     const s = v.getScrollTop();
-    const tall = l.bottom - l.top + 130 > h;
-    if (l.top >= s + 16 && (tall ? l.top < s + h / 2 : l.bottom + 120 <= s + h)) return;
-    v.setScrollTop(Math.max(0, l.top - (tall ? 24 : h / 3)), smooth ? this.monaco.editor.ScrollType.Smooth : this.monaco.editor.ScrollType.Immediate);
+    const tall = l.bottom - l.top + room + 10 > h;
+    const least = l.bottom + room - h;
+    if (tall && tail ? least <= s && l.bottom > s + 40 : l.top >= s + 16 && (tall ? l.top < s + h / 2 : least <= s)) return;
+    v.setScrollTop(Math.max(0, tall ? (tail ? least : l.top - 24) : Math.max(least, l.top - h / 3)), smooth ? this.monaco.editor.ScrollType.Smooth : this.monaco.editor.ScrollType.Immediate);
   }
 
   at(i: number) {

@@ -30,6 +30,8 @@ G.requestAnimationFrame ??= (f: () => void) => setTimeout(f, 0);
 
 /** What the box was sent on /api/v1/side, and what it answers next. */
 const asked: any[] = [];
+/** What was moved to the chat. */
+const lines: any[] = [];
 let answers: { text?: string; proposals?: any[]; error?: string; done?: boolean }[] = [];
 const threads = new Map<string, any>();
 let made = 0;
@@ -39,6 +41,7 @@ const box = http.createServer((req, res) => {
   req.on("end", () => {
     const send = (o: unknown, status = 200) => (res.writeHead(status, { "content-type": "application/json" }), res.end(JSON.stringify(o)));
     const url = req.url ?? "";
+    if (url.startsWith("/api/v2/intent")) return lines.push(JSON.parse(raw)), send({ ok: true, convId: "main" });
     const id = /\/side\/([^/?]+)/.exec(url)?.[1];
     if (id && url.includes("/stop")) return threads.set(id, { text: "" }), send({ ok: true });
     if (req.method === "POST" && url.startsWith("/api/v1/side")) {
@@ -132,6 +135,8 @@ function editor(text: string, file = `${vault}/n${Math.random()}.md`) {
   };
   return { e, open };
 }
+/** The text as the editor draws it. */
+const shownDraft = (e: { text: string; drawn: any[] }) => [...e.drawn].reverse().reduce((t, c) => t.slice(0, c.from) + shownText(c) + t.slice(c.to), e.text);
 const TEXT = "# T\n\nThe cat sat on the the mat.\n\nAnother line.\n";
 const AT = TEXT.indexOf("The cat");
 const END = TEXT.indexOf(".\n") + 1;
@@ -142,24 +147,79 @@ test("a question about an edit that shows is answered over it, and the edit is s
   const b = await open(AT, END);
   await b.ask("fix this", { proposals: [edit(TEXT, "the the", "the")] });
   assert.equal(b.read().changes.length, 1);
-  await b.ask("why?", { text: "It was said twice." });
+  const why = await b.ask("why?", { text: "It was said twice." });
+  assert.match(why.text, /^FILE as it is now, your edits so far in it[\s\S]*\| The cat sat on the mat\.\n/);
   assert.equal(b.read().answer, "It was said twice.");
   assert.equal(b.read().changes.length, 1);
   assert.equal(e.drawn.length, 1);
-  // Another edit takes its place.
-  await b.ask("dog, not cat", { proposals: [edit(TEXT, "The cat sat on the the mat.", "The dog sat on the mat.")] });
-  assert.match(b.read().changes[0].after, /dog/);
+  // The next edit is made to the draft.
+  const D = TEXT.replace("the the", "the");
+  const q = await b.ask("dog, not cat", { proposals: [edit(D, "cat", "dog")] });
+  assert.equal(q.doc.text, D);
+  assert.equal(b.read().changes.length, 1);
+  assert.match(b.read().changes[0].after, /dog sat on the mat/);
   await b.accept();
   assert.equal(e.text, TEXT.replace("The cat sat on the the mat.", "The dog sat on the mat."));
 });
 
-test("a change he put back to Before is said with the follow-up", async () => {
-  const { open } = editor(TEXT);
+test("one draft: asks add to it, rework it and take parts out; a question leaves it alone; Accept takes it all, one step", async () => {
+  const { e, open } = editor("Mine.\n\n");
+  const b = await open(7);
+  const doc = () => asked[asked.length - 1].doc;
+  await b.ask("draw obama", { proposals: [{ from: 7, to: 7, newText: "![Obama](o.svg)\n", removed: "" }] });
+  let D = "Mine.\n\n![Obama](o.svg)\n";
+  await b.ask("make the smile bigger", { proposals: [edit(D, "![Obama](o.svg)\n", "![Obama](o-2.svg)\n")] });
+  assert.equal(doc().text, D);
+  assert.deepEqual(doc().mine, [{ from: 7, to: D.length }]);
+  D = D.replace("o.svg", "o-2.svg");
+  // (Right under the draft, with none of his words given: it is the draft's.)
+  await b.ask("write a poem under it", { proposals: [{ from: D.length, to: D.length, newText: "\nA poem.\n", removed: "" }] });
+  assert.equal(doc().text, D);
+  const both = D + "\nA poem.\n";
+  assert.equal(shownDraft(e), both);
+  await b.ask("why that style?", { text: "It is simple." });
+  assert.equal(doc().text, both);
+  assert.equal(b.read().answer, "It is simple.");
+  assert.equal(shownDraft(e), both);
+  await b.ask("take the poem out", { proposals: [edit(both, "\nA poem.\n", "")] });
+  assert.equal(shownDraft(e), D);
+  assert.equal(e.text, "Mine.\n\n");
+  await b.accept();
+  assert.equal(e.text, D);
+});
+
+test("the draft emptied by asking: nothing left to accept; X drops it; a failed ask leaves it as it was", async () => {
+  const { e, open } = editor(TEXT);
+  let b = await open(AT, END);
+  await b.ask("fix this", { proposals: [edit(TEXT, "the the", "the")] });
+  const D = TEXT.replace("the the", "the");
+  await b.send("and shorter", { done: false });
+  threads.set(`s${made}`, { done: false, proposals: [edit(D, "The cat sat on the mat.", "The cat sat.")] });
+  await until("shown", () => /sat\.$/.test(b.read().changes[0].after));
+  threads.set(`s${made}`, { error: "no connection" });
+  await until("failed", () => !b.read().streaming);
+  assert.match(b.read().changes[0].after, /cat sat on the mat/);
+  assert.equal(b.read().prompt, "and shorter");
+  b.type("");
+  await b.ask("no, as it was", { proposals: [edit(D, "on the mat", "on the the mat")] });
+  assert.equal(b.read().changes.length, 0);
+  await b.ask("fix it", { proposals: [edit(TEXT, "the the", "the")] });
+  assert.equal(b.read().changes.length, 1);
+  await b.close();
+  assert.equal(e.text, TEXT);
+});
+
+test("he writes elsewhere in the note with a draft up: both stay, and the next ask gets both", async () => {
+  const { e, open } = editor(TEXT);
   const b = await open(AT, END);
   await b.ask("fix this", { proposals: [edit(TEXT, "the the", "the")] });
-  (askBoxes()[0]![1] as any).flip();
-  assert.match((await b.ask("now shorter")).text, /he has put this change back to how it was: .*\n\nnow shorter$/);
-  await b.close();
+  e.text = `Added above.\n\n${TEXT}`;
+  e.on.changed();
+  const D = e.text.replace("the the", "the");
+  const q = await b.ask("dog, not cat", { proposals: [edit(D, "cat", "dog")] });
+  assert.equal(q.doc.text, D);
+  await b.accept();
+  assert.equal(e.text, D.replace("cat", "dog"));
 });
 
 test("right after Accept a new box goes on: the same thread, about the text he just took; anywhere else it starts afresh", async () => {
@@ -173,7 +233,7 @@ test("right after Accept a new box goes on: the same thread, about the text he j
   assert.equal(b.read().selection, "The cat sat.");
   const q = await b.ask("even shorter", { proposals: [edit(e.text, "The cat sat.", "Cat sat.")] });
   assert.equal(q.side, side);
-  assert.match(q.text, /^He accepted your edit; it is in the file\.\n\nThe file has changed/);
+  assert.match(q.text, /^He accepted your draft; it is in the file\.\n\nFILE as it is now/);
   assert.match(q.text, /\| The cat sat\.\n/);
   assert.equal(q.doc.ask, "shorten this\neven shorter");
   assert.equal(b.read().changes.length, 1);
@@ -210,7 +270,7 @@ test("the file changes under an open box: the thread goes on and gets the file a
   e.text = `Added above.\n\n${TEXT}`;
   const q = await b.ask("fix it");
   assert.equal(q.side, `s${made}`);
-  assert.match(q.text, /The file has changed.*\n\n[\s\S]*1\| Added above\.[\s\S]*INSTRUCTION:\nfix it$/);
+  assert.match(q.text, /FILE as it is now.*\n\n[\s\S]*1\| Added above\.[\s\S]*INSTRUCTION:\nfix it$/);
   assert.equal(e.text.slice(q.doc.from, q.doc.to), "The cat sat on the the mat.");
   assert.equal((await b.ask("thanks")).text, "thanks");
   await b.close();
@@ -241,7 +301,7 @@ test("sending clears the field: with the edit there it is empty for the next one
   await until("answered", () => !b.read().streaming);
   assert.equal(b.read().prompt, "now sho");
   assert.equal(b.read().changes.length, 1);
-  const q = await b.ask("now shorter", { proposals: [edit(TEXT, "The cat sat on the the mat.", "The cat sat.")] });
+  const q = await b.ask("now shorter", { proposals: [edit(TEXT.replace("the the", "the"), "The cat sat on the mat.", "The cat sat.")] });
   assert.equal(q.side, `s${made}`);
   assert.equal(b.read().prompt, "");
   await b.accept();
@@ -347,20 +407,38 @@ test("closed with words waiting: the next box in the file has them all, wherever
   await b.close();
 });
 
-test("Accept with Before showing: a single change goes in; of several, those that show", async () => {
-  let { e, open } = editor(TEXT);
-  let b = await open(AT, END);
-  await b.ask("fix this", { proposals: [edit(TEXT, "the the", "the")] });
-  (askBoxes()[0]![1] as any).flip();
-  assert.equal(b.read().changes[0].showing, "before");
-  await b.accept();
-  assert.equal(e.text, TEXT.replace("the the", "the"));
-  ({ e, open } = editor(TEXT));
-  b = await open(0, TEXT.length);
+test("Before is only a look: it turns the whole draft, and Accept takes all of it either way", async () => {
+  const { e, open } = editor(TEXT);
+  const b = await open(0, TEXT.length);
   await b.ask("fix both", { proposals: [edit(TEXT, "The cat sat on the the mat.", "The cat sat."), edit(TEXT, "Another line.", "One more line.")] });
   assert.equal(b.read().changes.length, 2);
   (askBoxes()[0]![1] as any).flip();
-  const off = b.read().changes.findIndex((c: any) => c.showing === "before");
+  assert.deepEqual(b.read().changes.map((c: any) => c.showing), ["before", "before"]);
+  assert.equal(shownDraft(e), TEXT);
   await b.accept();
-  assert.equal(e.text, off === 0 ? TEXT.replace("Another line.", "One more line.") : TEXT.replace("The cat sat on the the mat.", "The cat sat."));
+  assert.equal(e.text, TEXT.replace("The cat sat on the the mat.", "The cat sat.").replace("Another line.", "One more line."));
+});
+
+test("Continue in chat with a draft open: the thread, the selection and the draft go, the draft stays; again, only what is new", async () => {
+  const { e, open } = editor(TEXT);
+  void (await import("../../src/boxChat.ts")).startBoxChat(vault);
+  await until("the chat", () => useStore.getState().boxChat?.on);
+  const b = await open(AT, END);
+  await b.ask("fix this", { text: "Done.", proposals: [edit(TEXT, "the the mat", "the mat")] });
+  await b.ask("why?", { text: "It said the twice." });
+  const box1 = askBoxes()[0]![1] as any;
+  await box1.sendToChat();
+  assert.equal(lines.length, 1);
+  assert.deepEqual(lines[0].lines.filter((l: any) => !l.hidden).map((l: any) => l.text.split("\n").at(-1)), ["fix this", "Done.", "why?", "It said the twice."]);
+  const hidden = lines[0].lines.find((l: any) => l.hidden).text;
+  for (const x of ["Selection at that location", "still open", "do not write it", "the mat"]) assert.ok(hidden.includes(x), x);
+  await until("moved", () => b.read().moved === 2);
+  assert.equal(b.read().changes.length, 1);
+  assert.throws(() => box1.sendToChat(), /nothing new/);
+  await b.ask("shorter", { text: "Done." });
+  await box1.sendToChat();
+  assert.deepEqual(lines[1].lines.filter((l: any) => !l.hidden).map((l: any) => l.text.split("\n").at(-1)), ["shorter", "Done."]);
+  await b.accept();
+  assert.equal(e.text, TEXT.replace("the the mat", "the mat"));
+  (await import("../../src/boxChat.ts"))._boxChatSession()?.stop();
 });

@@ -1,7 +1,8 @@
 // The Ctrl+K box (part `prompt` of app/ask, src/plugins/ask): one input to the agent with Carl's selection, the
-// open file and his cursor as context. A question is answered in the box and changes nothing. An edit (ProposeEdit) shows
-// in the text itself, in place (./surface.ts, drawn by the editor that opened the box); the box, under it, steps through
-// the changes, turns each between Before and After, and accepts what shows. src/InlineEditPrompt.tsx mounts it through
+// open file and his cursor as context. A question is answered in the box and changes nothing. The box holds one draft of
+// the file: each edit (ProposeEdit) changes it, and it shows in the text itself, in place (./surface.ts, drawn by the editor
+// that opened the box). The box, under it, steps through its changes and turns it to Before for a look; Accept writes the
+// whole draft, X drops it. src/InlineEditPrompt.tsx mounts it through
 // the plugin host (its props: the request, the editor's surface, onCancel), and draws this same component in the app's
 // tree while the records are unknown or the plugin is off. While it is open it registers with ./view.ts for the offers.
 // Speed: its text is its own state, so a keystroke redraws only this box (Ctrl+K keystroke-to-paint is timed).
@@ -20,7 +21,12 @@ import type { EditProposal } from "../../complete";
 import { loadVaultNorthStar } from "../../meta";
 import { contextImageFor, fitCapture, flushActivity, recordActivity } from "../../activity";
 import { editSummary } from "../../activityCore";
-import { changesOf, docNow, fitScope, rebase, runEnd, SELECT_FIRST, shownAt, type Change, type Doc } from "./review";
+import { applied, docNow, fitScope, rebase, redraft, runEnd, SELECT_FIRST, shownAt, type Change, type Doc } from "./review";
+import { RowChat } from "../../rowOpen";
+import { toolPhrase, workingWords } from "../chat-rows/phrase";
+import { LINE, Words } from "../chat-rows/words";
+import { endDrawing, setDrawing } from "../../drawings";
+import { resolveImageSrc } from "../../livePreview";
 import { carried, carryOn, keepWords, keptWords, type Said } from "./carry";
 import type { AskSurface } from "./surface";
 import { askChanged, emitAskEvent, nextAskId, registerAskBox, type InlineEditAnchor, type InlineEditRequest } from "./view";
@@ -45,12 +51,13 @@ export type AskPromptProps = {
   onCancel: () => void;
 };
 
-/** What the arrows, Before and Accept act on: the changes in the text, and the one he is on. */
-type Review = { changes: Change[]; i: number; /** The question that proposed it (its place in the box). */ turn: number; /** Not drawn now: he is typing in the text, or it is not on screen. */ held?: boolean };
+/** The draft: the changes in the text, the one he is on, and whether he is looking at the text as it was. */
+type Review = { changes: Change[]; i: number; before?: boolean; /** The question that last changed it (its place in the box). */ turn: number; /** Not drawn now: he is typing in the text, or it is not on screen. */ held?: boolean };
 /** He types in the text: no edit is drawn over it until he has paused this long (ms). */
 const PAUSE = 900;
+const THINKING = workingWords([]);
 /** Where the box is during a review: under change `end`, off by `by` after a Before / After that changed its height. */
-type Spot = { dock: boolean; end: number; by: number };
+type Spot = { dock: boolean; end: number; by: number; tail: boolean };
 
 export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   // The popover belongs to the file and conversation that opened it, not a
@@ -96,6 +103,10 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   // The last answer, showing until the next begins.
   const [was, setWas] = useState("");
   const [streaming, setStreaming] = useState(false);
+  /** What it is doing while he waits, in the chat's words. */
+  const [doing, setDoing] = useState(THINKING);
+  /** How many of its exchanges are in the chat. */
+  const [moved, setMoved] = useState(on?.moved ?? 0);
   const [result, setResult] = useState("");
   // Something he must know and cannot see in the edit, said over its buttons.
   const [tell, setTell] = useState("");
@@ -360,6 +371,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     setWas(speaks ? result : "");
     setResult("");
     setStreaming(true);
+    setDoing(THINKING);
     turnRef.current++;
     // The field is free for the next one; this one stays in the thread.
     if (waiting) setNext("");
@@ -375,30 +387,49 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     const convId = origin.convId;
     // What Carl just did (a capture, a focus) reaches the box before it reads the stream.
     await flushActivity().catch(() => undefined);
-    // The file changed since he opened the box: the thread gets it as it is (its line numbers are the old ones).
-    const text = surf.current?.text();
+    // The draft goes with it when it is not as the thread was given it: the file changed, or its own edits are in it since.
+    const had = live.current.review && { ...live.current.review, base: baseRef.current };
+    const note = surf.current?.text() ?? had?.base;
+    const mine = (had && note != null && rebase(had.changes, had.base, note)) || [];
+    const text = note == null ? note : applied(note, mine);
     if (docRef.current && text != null && text !== docRef.current.text) {
       docRef.current = docNow(docRef.current, text);
       staleRef.current = true;
     }
+    if (docRef.current) docRef.current = { ...docRef.current, mine: mine.length ? shownAt(mine) : undefined };
+    noteRef.current = note ?? docRef.current?.text ?? "";
     const doc = docRef.current;
     const selection = picked();
     const asks = [...saidRef.current.map((s) => s.ask), currentPrompt].join("\n");
-    const back = live.current.review?.changes.filter((c) => c.off) ?? [];
-    const since = [sinceRef.current, back.length ? `Of the edit showing, he has put ${back.length === 1 ? "this change" : "these changes"} back to how it was: ${back.map((c) => editSummary(c.old, c.neu)).join("; ")}` : ""].filter(Boolean).join("\n");
+    const since = sinceRef.current;
     // The answer streams in; an edit shows in the text as soon as it is proposed.
-    let shown = 0;
+    let shown = "";
+    let picture: string | null = null;
     let landed = false;
     let began = false;
-    const onText = (t: string, proposals?: EditProposal[]) => {
+    const onText = (t: string, proposals?: EditProposal[], drawing?: { link: string; svg: string }, now?: { name: string; input?: unknown }) => {
       if (ac.signal.aborted) return;
       if (t && !began) setAnswerHeight(null);
       began ||= !!t;
       setResult(t);
-      if (proposals && proposals.length !== shown) {
-        shown = proposals.length;
-        land(proposals, asks);
+      setDoing(now ? toolPhrase(now.name, now.input) : THINKING);
+      if (drawing && currentFile) {
+        const at = resolveImageSrc(currentFile, drawing.link);
+        if (picture && picture !== at) endDrawing(picture);
+        setDrawing((picture = at), drawing.svg);
       }
+      const edits = proposals?.length ? JSON.stringify(proposals) : "";
+      if (edits === shown) return;
+      shown = edits;
+      if (edits) land(proposals!, asks);
+      // A picture that was being drawn was not taken: the draft as it was, until it is drawn again.
+      else back();
+    };
+    const back = () => {
+      const now = surf.current?.text() ?? had?.base ?? null;
+      const before = had && now !== null ? rebase(had.changes, had.base, now) : null;
+      if (before?.length) hold({ ...had!, changes: before }, now!);
+      else undo();
     };
     // "This figure", "what I circled": the latest capture itself, when the
     // request is about it and carries no image of its own (one, capped, once
@@ -467,7 +498,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       setResult(fits ? out.text : SELECT_FIRST);
       const prop = fits ? edits : [];
       const did = prop.map((e) => `proposed edit: ${editSummary(e.removed ?? selection, e.newText)}`);
-      saidRef.current = [...saidRef.current, { ask: currentPrompt, reply: [out.text, ...did].filter(Boolean).join("\n") }];
+      saidRef.current = [...saidRef.current, { ask: currentPrompt, reply: [out.text, ...did].filter(Boolean).join("\n"), text: fits ? out.text : SELECT_FIRST }];
       landed = true;
       if (prop.length) setTell(prop.find((p) => p.tell)?.tell ?? "");
       emitAskEvent("answered", { id: boxId, proposal: !!prop.length });
@@ -481,12 +512,16 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
         });
       }
     } catch (e: any) {
-      if (!ac.signal.aborted)
+      if (!ac.signal.aborted) {
+        // The draft as it was before the words that come back.
+        if (shown) back();
         flushSync(() => {
           setError(e?.message ?? String(e));
           giveBack(currentPrompt);
         });
+      }
     } finally {
+      if (picture) endDrawing(picture);
       if (abortRef.current === ac) {
         flushSync(() => setStreaming(false));
         abortRef.current = null;
@@ -517,35 +552,41 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     });
     // Another file is on screen: kept as proposed, drawn when this one is back.
     const now = surf.current?.text() ?? null;
-    const proposed = changesOf(doc.text, edits, prose);
-    const changes = now === null ? proposed : rebase(proposed, doc.text, now);
+    if (!edits.length) return false;
+    const drafted = redraft(noteRef.current, doc.text, edits, prose);
+    const changes = now === null ? drafted : rebase(drafted, noteRef.current, now);
+    const was = live.current.review;
+    const next = was?.turn !== turnRef.current;
+    if (next) {
+      if (!was) draftAsks.current = [];
+      draftAsks.current.push(live.current.lastPrompt ?? "");
+      setTell("");
+    }
     if (!changes) {
       undo();
       setError(MOVED);
       sinceRef.current = LOST;
-      giveBack(live.current.lastPrompt ?? "");
+      giveBack(draftAsks.current.join("\n"));
       return true;
     }
-    if (!proposed.length) return false;
-    // The note has it already.
+    // Nothing of it left, or the note has it already.
     if (!changes.length) return undo(), true;
-    const was = live.current.review;
-    const kept = changes.map((c) => (was?.changes.some((o) => o.off && o.from === c.from && o.neu === c.neu) ? { ...c, off: true } : c));
-    const fresh = kept.flatMap((c, k) => (was?.changes.some((o) => o.from === c.from && o.neu === c.neu) ? [] : [k]));
-    // The first of a new question's: it takes the last edit's place.
-    const next = was?.turn !== turnRef.current;
-    if (next) {
-      editAsk.current = live.current.lastPrompt ?? "";
-      setTell("");
+    const fresh = changes.flatMap((c, k) => (was?.changes.some((o) => o.old === c.old && o.neu === c.neu) ? [] : [k]));
+    const r = { changes, i: next ? (fresh[0] ?? 0) : Math.min(was!.i, changes.length - 1), turn: turnRef.current };
+    if (now === null || typing()) hold(r, now ?? noteRef.current);
+    else {
+      // More at the end of what the draft had there: that is what he looks for, however tall the rest.
+      const c = changes[r.i]!;
+      const had = was?.changes.find((o) => o.old === c.old && c.neu.startsWith(o.neu.trimEnd()));
+      const tail = !!had && (had.neu !== c.neu || spot.current.tail);
+      draw(r, { fresh: drawn.current ? fresh : changes.map((_, k) => k), reveal: next, tail });
     }
-    const r = { changes: kept, i: next ? Math.max(0, fresh[0] ?? 0) : was!.i, turn: turnRef.current };
-    if (now === null || typing()) hold(r, now ?? doc.text);
-    else draw(r, { fresh: drawn.current ? fresh : kept.map((_, k) => k), reveal: next });
     return true;
   };
 
-  // The question the edit showing answers.
-  const editAsk = useRef("");
+  // What he asked that made the draft, and the note it was made from.
+  const draftAsks = useRef<string[]>([]);
+  const noteRef = useRef("");
   const typing = () => (surf.current?.idle() ?? PAUSE) < PAUSE;
   // Has he seen the changes?
   const drawn = useRef(false);
@@ -571,7 +612,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       setResult("");
       if (!streaming) {
         setError(MOVED);
-        giveBack(editAsk.current);
+        giveBack(draftAsks.current.join("\n"));
       }
       return;
     }
@@ -582,12 +623,13 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   };
 
   /** Show the review as it now is: in the text, then the box under the change he is on (`stay`: it does not move). */
-  const draw = (r: Review, o: { fresh?: number[]; reveal?: boolean; smooth?: boolean; stay?: boolean } = {}) => {
+  const draw = (r: Review, o: { fresh?: number[]; reveal?: boolean; smooth?: boolean; stay?: boolean; tail?: boolean } = {}) => {
+    const tail = o.tail ?? (r.i === live.current.review?.i && spot.current.tail);
     const surface = surf.current!;
     drawn.current = true;
     baseRef.current = surface.text() ?? "";
     const was = o.stay ? surface.at(spot.current.end) : null;
-    surface.show(r.changes, r.i, o.fresh ?? []);
+    surface.show(r.before ? r.changes.map((c) => ({ ...c, off: true })) : r.changes, r.i, o.fresh ?? []);
     flushSync(() => setReview({ ...r, held: false }));
     if (o.stay) {
       const now = surface.at(spot.current.end);
@@ -597,12 +639,12 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     // Under a run of touching changes, as far as they are on screen together, so stepping through them it stays.
     const h = surface.bounds();
     const at = r.changes.length > DOCK_OVER ? [] : r.changes.map((_, k) => surface.at(k));
-    const dock = !at.length || at.some((a) => !!a && a.bottom - a.top > h.bottom - h.top - 140);
+    const dock = !at.length || (!tail && at.some((a) => !!a && a.bottom - a.top > h.bottom - h.top - 140));
     let end = r.i;
-    for (const last = dock ? r.i : runEnd(r.changes, baseRef.current, r.i); end < last && at[end + 1]!.bottom - at[r.i]!.top < 200; ) end++;
+    for (const last = dock ? r.i : runEnd(r.changes, baseRef.current, r.i); end < last && (at[end + 1]?.bottom ?? Infinity) - (at[r.i]?.top ?? 0) < 200; ) end++;
     const same = o.smooth && !dock && !spot.current.dock && end === spot.current.end;
-    if (!same) spot.current = { dock, end, by: 0 };
-    if (o.reveal && !same) surface.reveal(r.i, end, !!o.smooth);
+    if (!same) spot.current = { dock, end, by: 0, tail };
+    if (o.reveal && !same) reveal(r.i, !!o.smooth);
     place({ slide: o.smooth, hold: same });
   };
   const goTo = (i: number) => {
@@ -611,9 +653,11 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   };
   const flip = () => {
     const r = live.current.review;
-    if (r) draw({ ...r, changes: r.changes.map((c, k) => (k === r.i ? { ...c, off: !c.off } : c)) }, { fresh: [r.i], stay: true });
+    if (r) draw({ ...r, before: !r.before }, { fresh: r.changes.map((_, k) => k), stay: true });
   };
-  const spot = useRef<Spot>({ dock: false, end: 0, by: 0 });
+  const spot = useRef<Spot>({ dock: false, end: 0, by: 0, tail: false });
+  /** The change on screen, with room for the box as tall as it is. */
+  const reveal = (i: number, smooth: boolean) => surf.current?.reveal(i, spot.current.end, smooth, Math.max(120, (popupRef.current?.offsetHeight ?? 0) + 16), spot.current.tail);
   /** Take the edit off the text. */
   const undo = () => {
     if (!live.current.review) return;
@@ -630,42 +674,38 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     recordActivity(vaultPath, {
       kind: "edit",
       modality: "ctrl-k",
-      text: `"${editAsk.current}"`,
+      text: draftAsks.current.map((a) => `"${a}"`).join(", "),
       detail: changes.map((c) => editSummary(c.old, c.neu)).join("\n"),
       outcome,
       ...activityWhere(),
     });
   };
 
-  const bag = (now: string) => ({ at: docNow(request.doc!, now), side: sideRef.current!, said: saidRef.current, given: { images: imagesGivenRef.current, pictures: picturesGivenRef.current } });
+  const bag = (now: string) => ({ at: docNow(request.doc!, now), side: sideRef.current!, said: saidRef.current, moved: live.current.moved, given: { images: imagesGivenRef.current, pictures: picturesGivenRef.current } });
   const accept = () => {
     if (!review || review.held || streaming) return;
-    // One change: Accept takes it, whichever side he was looking at. Of several, those that show.
-    if (review.changes.length === 1 && review.changes[0]!.off) flip();
-    const { changes } = live.current.review!;
-    const kept = changes.filter((c) => !c.off);
-    recordEdit(kept.length ? "accepted" : "rejected", kept.length ? kept : changes);
+    // The whole draft, also while he looks at Before.
+    if (review.before) flip();
+    const { changes } = review;
+    recordEdit("accepted", changes);
     emitAskEvent("accepted", { id: boxId });
     const asked = docRef.current;
     surface?.accept();
     const now = surface?.text() ?? null;
-    if (asked && now !== null && kept.length && sideRef.current) {
+    if (asked && now !== null && sideRef.current) {
       // What he asked about, as it now reads; with nothing selected, what changed.
-      const at = shownAt(changes).filter((_, k) => !changes[k]!.off);
+      const at = shownAt(changes);
       const doc = asked.from !== asked.to ? docNow(asked, now) : { ...asked, text: now, from: at[0]!.from, to: at[at.length - 1]!.to };
-      const left = changes.length - kept.length;
-      carryOn(origin, { ...bag(now), doc, ends: at.map((r) => r.to), stale: true, since: `He accepted ${left ? `${kept.length} of the ${changes.length} changes in ` : ""}your edit; it is in the file.` });
+      carryOn(origin, { ...bag(now), doc, ends: at.map((r) => r.to), stale: true, since: "He accepted your draft; it is in the file." });
     }
     onCancel();
   };
 
   const sendToChat = async () => {
-    if (!result || streaming || review) return;
+    if (streaming) return;
     const store = useStore.getState();
-    const turns: { prompt: string; result: string }[] = [
-      ...priorTurns,
-      ...(lastPrompt !== null ? [{ prompt: lastPrompt, result }] : []),
-    ];
+    // The whole thread; what a chat has of it already is not said twice.
+    const turns = saidRef.current.slice(moved).map((s) => ({ prompt: s.ask, result: s.text }));
     if (turns.length === 0) return;
 
     // Marquee asks carry imageDataUrl — show only the image in the
@@ -694,14 +734,14 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       sourcePath?: string;
       sourceAnchor?: string | null;
     }> = [];
-    if (request.imageDataUrl) {
+    if (request.imageDataUrl && !moved) {
       attachments.push({
         imageDataUrl: request.imageDataUrl,
         sourcePath: currentFile ?? undefined,
         sourceAnchor: request.sourceAnchor ?? null,
       });
     }
-    for (const img of [...sentRef.current, ...extraImages]) {
+    for (const img of [...(moved ? [] : sentRef.current), ...extraImages]) {
       attachments.push({
         imageDataUrl: img.imageDataUrl,
         sourcePath: img.sourcePath,
@@ -716,7 +756,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     // Show a quoted selection in text (still useful for text-ask).
     // Images come through the attachments list now, so we no longer
     // embed a data URL in the content markdown.
-    if (!request.imageDataUrl && request.selection) {
+    if (!moved && !request.imageDataUrl && request.selection) {
       const quoted = request.selection
         .split("\n")
         .map((line) => `> ${line}`)
@@ -727,7 +767,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       ? visiblePrefixParts.join("\n\n") + "\n\n"
       : "";
 
-    const hiddenPreamble = buildHiddenFilePreamble(request, currentFile);
+    const hiddenPreamble = [moved ? "" : buildHiddenFilePreamble(request, currentFile), review ? pendingDraft(currentFile, review.changes) : ""].filter(Boolean).join("\n\n");
     // The box writes the chat; these lines go to it as they are.
     const { boxLines } = await import("../../boxChat");
     const [first, ...rest] = turns;
@@ -743,6 +783,9 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     }
     if (store.rightCollapsed) store.toggleRight();
     emitAskEvent("sentToChat", { id: boxId });
+    setMoved(saidRef.current.length);
+    // His draft stays in the note, with its Accept and X.
+    if (review) return;
     // Off towards the chat.
     popupRef.current?.setAttribute("data-gone", "");
     setTimeout(onCancel, 280);
@@ -767,7 +810,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
         ...bag(now),
         doc: docNow(docRef.current, now),
         stale: staleRef.current || now !== docRef.current.text,
-        since: review ? "He closed your last edit without taking it." : sinceRef.current,
+        since: review ? "He closed the box without taking your draft: none of it is in the file." : sinceRef.current,
         // Stopped: its thread may still be busy, so the next is a new one, told what was said.
         ...(streaming ? { side: null, given: { images: [], pictures: new Set<string>() } } : {}),
       });
@@ -831,6 +874,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     s.bottom = p.bottom === undefined ? "auto" : `${p.bottom}px`;
     s.maxHeight = p.maxHeight === undefined ? "none" : `${p.maxHeight}px`;
   };
+  const width = useRef(0);
   const place = (o: { slide?: boolean; hold?: boolean } = {}) => {
     const el = popupRef.current;
     const surface = surf.current;
@@ -847,9 +891,13 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     if (spot.current.dock) return put({ left: (b.left + b.right - el.offsetWidth) / 2, bottom: window.innerHeight - b.bottom + 16 });
     const at = surface.at(spot.current.end);
     if (!at) return;
+    // The note is wider or narrower (the chat opened beside it): its text moved, so the box does.
+    const wide = b.left + b.right;
+    const shifted = !!width.current && width.current !== wide;
+    width.current = wide;
     // Scrolled away: it waits at the note's edge.
     put({
-      left: o.hold ? placed.current.left : Math.max(b.left + 10, Math.min(at.left - 14, b.right - el.offsetWidth - 10)),
+      left: o.hold && !shifted ? placed.current.left : Math.max(b.left + 10, Math.min(at.left - 14, b.right - el.offsetWidth - 10)),
       top: Math.max(b.top + 8, Math.min(at.bottom + spot.current.by + 8, b.bottom - el.offsetHeight - 8)),
     });
   };
@@ -875,7 +923,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       moved: () => place({ hold: true }),
       grew: () => {
         const r = live.current.review;
-        if (r && !r.held) surf.current?.reveal(r.i, spot.current.end, false);
+        if (r && !r.held) reveal(r.i, false);
         place({ hold: true });
       },
       pick: (i) => goTo(i),
@@ -901,7 +949,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   // Its last row came in (the changes' controls after the dots): room for it.
   useLayoutEffect(() => {
     if (!review || review.held || streaming) return;
-    if (surface?.idle() === null) surface.reveal(review.i, spot.current.end, true);
+    if (surface?.idle() === null) reveal(review.i, true);
     place({ hold: true });
   }, [streaming, review?.held]);
 
@@ -950,8 +998,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
 
   // The box on screen, for app/ask's offers (./view.ts): what it shows and its controls, the newest of each.
   const [boxId] = useState(nextAskId);
-  const live = useRef({ prompt, next, streaming, result, tell, error, review, priorTurns, lastPrompt, extraImages, submit, accept, cancel, sendToChat, setPrompt, attachedMentions, capturing, answerHeight, captureRegion, removeExtraImage });
-  live.current = { prompt, next, streaming, result, tell, error, review, priorTurns, lastPrompt, extraImages, submit, accept, cancel, sendToChat, setPrompt, attachedMentions, capturing, answerHeight, captureRegion, removeExtraImage };
+  const live = useRef({ prompt, moved, next, streaming, doing, result, tell, error, review, priorTurns, lastPrompt, extraImages, submit, accept, cancel, sendToChat, setPrompt, attachedMentions, capturing, answerHeight, captureRegion, removeExtraImage });
+  live.current = { prompt, moved, next, streaming, doing, result, tell, error, review, priorTurns, lastPrompt, extraImages, submit, accept, cancel, sendToChat, setPrompt, attachedMentions, capturing, answerHeight, captureRegion, removeExtraImage };
   keepRef.current = keep;
   const cancelRef = useRef(cancel);
   cancelRef.current = cancel;
@@ -974,9 +1022,11 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
             asked: l.lastPrompt,
             answer: l.result,
             streaming: l.streaming,
+            ...(l.streaming ? { doing: l.doing } : {}),
+            ...(l.moved ? { moved: l.moved } : {}),
             tell: l.review ? l.tell : "",
             error: l.error,
-            changes: (l.review?.changes ?? []).map((c) => ({ before: c.old, after: c.neu, showing: c.off ? ("before" as const) : ("after" as const) })),
+            changes: (l.review?.changes ?? []).map((c) => ({ before: c.old, after: c.neu, showing: l.review!.before ? ("before" as const) : ("after" as const) })),
             change: l.review?.i ?? null,
             turns: l.priorTurns.length + (l.lastPrompt !== null ? 1 : 0),
             images: l.extraImages.length + (request.imageDataUrl ? 1 : 0),
@@ -1037,7 +1087,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
         },
         close: () => live.current.cancel(),
         sendToChat: () => {
-          if (!live.current.result || live.current.streaming || live.current.review) throw new Error("no finished answer to send to the chat");
+          if (live.current.streaming || saidRef.current.length <= live.current.moved) throw new Error("nothing new to send to the chat");
           return live.current.sendToChat();
         },
         focus: () => inputRef.current?.focus(),
@@ -1045,7 +1095,6 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     [boxId, away],
   );
 
-  const answered = !!result && !streaming && !review && !error && result !== SELECT_FIRST;
   const first = placed.current;
   return createPortal(
     <div
@@ -1111,7 +1160,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
             <Camera className="h-3 w-3" />
           </button>
         )}
-        {answered && !prompt.trim() && (
+        {!streaming && !prompt.trim() && saidRef.current.length > moved && (
           <button data-offer="app/ask.sendToChat" onClick={() => void sendToChat()} className="vc-ask-btn vc-ask-word mt-[3px] h-6 shrink-0 px-2 text-[11px] text-muted-foreground hover:text-foreground">
             Continue in chat
           </button>
@@ -1154,7 +1203,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       {error && <div data-el="ask-answer" data-state="error" className="px-3 pb-2 text-destructive">{error}</div>}
       {!error && !!(speaks ? result : streaming && was) && <Answer text={speaks ? result : was} streaming={streaming && speaks} height={answerHeight} boxRef={resultRef} />}
       {(streaming && !speaks) || review?.held ? (
-        <div className="vc-think flex shrink-0 gap-1 px-3 pb-3" data-el="ask-thinking"><i /><i /><i /></div>
+        // (Not working: its edit waits until he pauses in the text.)
+        <div className="flex shrink-0 overflow-hidden px-3 pb-2.5" data-el="ask-thinking"><RowChat.Provider value={boxId}><Words text={streaming ? doing : "Edit ready"} live={streaming} className={LINE} /></RowChat.Provider></div>
       ) : review && !streaming ? (
         <>
           {tell && <div data-el="ask-tell" className="vc-tell mx-3 mb-1.5 shrink-0 rounded px-1.5 py-0.5 text-[11px]">{tell}</div>}
@@ -1171,7 +1221,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
               </div>
             )}
             <button data-offer="app/ask.flip" onClick={flip} className="vc-ask-btn vc-ask-word ml-auto h-6 w-[48px] hover:text-foreground">
-              {review.changes[review.i]!.off ? "After" : "Before"}
+              {review.before ? "After" : "Before"}
             </button>
             <button data-offer="app/ask.accept" onClick={accept} className="vc-ask-word vc-ask-accept h-6 px-2">
               Accept
@@ -1222,8 +1272,17 @@ function buildHiddenFilePreamble(
   return parts.join("\n\n");
 }
 
+/** The draft still open in the note, said to the chat its thread moves to. */
+function pendingDraft(file: string | null, changes: Change[]): string {
+  const quote = (t: string) => `\`\`\`\n${t.length > 12_000 ? `${t.slice(0, 12_000)}…` : t}\n\`\`\``;
+  return [
+    `[His draft from this thread is still open in ${file ?? "the note"}: it shows there with Accept and X, and is NOT in the file. Whether it goes in is his to decide there: do not write it, or anything that touches the same text, into the file.]`,
+    ...changes.map((c, i) => `Draft change ${i + 1} of ${changes.length}:\n\n${c.old ? `Now in the file:\n\n${quote(c.old)}\n\nIn the draft:` : "New in the draft:"}\n\n${c.neu ? quote(c.neu) : "(taken out)"}`),
+  ].join("\n\n");
+}
+
 /** What the thread is told of an edit that MOVED took. */
-const LOST = "Your last edit is not in the note and no longer shows: he changed the text it was on.";
+const LOST = "Your draft is not in the note and no longer shows: he changed the text it was on.";
 const MOVED = "The text changed while this was open. Ask again.";
 
 /** The answer: it scrolls past ANSWER_HEIGHT, with a thin bar while it does and a fade where there is more below; its

@@ -71,10 +71,14 @@ export type AskBoxState = {
   asked: string | null;
   answer: string;
   streaming: boolean;
+  /** While it works: what it is doing, in the words he sees. */
+  doing?: string;
+  /** How many of its exchanges he moved to the chat. */
+  moved?: number;
   error: string | null;
   /** What the agent says he must know about the edit and cannot see in it, or "". */
   tell: string;
-  /** The edit showing in the text, change by change: what was there, what it becomes, and which of the two shows (and Accept keeps). */
+  /** The draft showing in the text, change by change: what was there, what it becomes, and which of the two shows (all alike). */
   changes: { before: string; after: string; showing: "before" | "after" }[];
   /** The change he is on (an index in changes), or null: no edit. */
   change: number | null;
@@ -98,7 +102,7 @@ export type AskBox = {
   sendToChat(): Promise<void> | void;
   /** To change `i` (its arrows, a click on it in the text). */
   goTo(i: number): void;
-  /** Before / After for the change he is on. */
+  /** Before / After: the text as it was, or the draft. */
   flip(): void;
   focus(): void;
   /** Its other controls (the @ menu's pick, Capture, a picture's ×, moving and resizing it): by name. */

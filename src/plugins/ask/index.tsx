@@ -60,7 +60,7 @@ export function askOffers(): Offers {
     state: {
       open: {
         description:
-          "The Ctrl+K boxes open now (usually one): id, file (vault-relative), editable (Ctrl+K in an editor: it may propose an edit), selection, where (a page or line), prompt (typed, not sent), waiting (sent while it was answering: goes next), asked (the question it last sent), answer (so far; a follow-up answered in words leaves the edit it was about showing), streaming, error, tell (what the agent says he must know about the edit, or empty), changes (the edit as it shows in the text, change by change: before, after, showing: which of the two shows and Accept keeps), change (the index of the one he is on, or null), turns, images, references (@-mentioned files), captured (pictures captured in it), capturing, position (moved, left, top, answerHeight).",
+          "The Ctrl+K boxes open now (usually one): id, file (vault-relative), editable (Ctrl+K in an editor: it may propose an edit), selection, where (a page or line), prompt (typed, not sent), waiting (sent while it was answering: goes next), asked (the question it last sent), answer (so far; a follow-up answered in words leaves the draft as it is), streaming, doing (while it works: what, in the words he sees), moved (how many exchanges are in the chat), error, tell (what the agent says he must know about the edit, or empty), changes (the draft as it shows in the text, change by change: before, after, showing: which of the two shows, the same for all; Accept takes them all), change (the index of the one he is on, or null), turns, images, references (@-mentioned files), captured (pictures captured in it), capturing, position (moved, left, top, answerHeight).",
         read: () => askBoxes().map(([, b]) => b.read()),
       },
     },
@@ -135,7 +135,7 @@ export function askOffers(): Offers {
         },
       },
       flip: {
-        description: "Show the change he is on as it was, or as it becomes (as its Before / After button). Accept keeps what shows, of several changes; a single one it always takes.",
+        description: "Show the text as it was, or the draft again (as its Before / After button): only a look, Accept takes the draft either way.",
         args: ONLY_BOX,
         run: (a) => {
           const [, b] = askBox(a.id);
@@ -144,7 +144,7 @@ export function askOffers(): Offers {
         },
       },
       accept: {
-        description: "Accept the edit showing in the text (as its Accept): the file takes what shows for each change (a single change: always the change), as one undo step, and the box closes. Only when Carl asks.",
+        description: "Accept the draft showing in the text (as its Accept): the file takes all of it, as one undo step, and the box closes. Only when Carl asks.",
         args: ONLY_BOX,
         run: (a) => {
           const [id, b] = askBox(a.id);
@@ -153,7 +153,7 @@ export function askOffers(): Offers {
         },
       },
       close: {
-        description: "Close a box (as Esc): a running answer stops, an edit showing in the text is taken off it.",
+        description: "Close a box (as Esc): a running answer stops, the draft is dropped and the file stays as it is.",
         args: ONLY_BOX,
         run: (a) => {
           const [id, b] = askBox(a.id);
@@ -162,7 +162,7 @@ export function askOffers(): Offers {
         },
       },
       sendToChat: {
-        description: "Send a box's answer to the chat (as Continue in chat; not an edit): its turns become the open chat's, and the box closes.",
+        description: "Move a box's thread to the chat (as Continue in chat): its turns, the selection and the draft become the open chat's. With no draft the box closes; a draft stays in the text with its Accept and X.",
         args: ONLY_BOX,
         run: async (a) => {
           const [id, b] = askBox(a.id);

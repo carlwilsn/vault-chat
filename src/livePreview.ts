@@ -29,6 +29,7 @@ import { tintBlock, tintTex, type BlockTint } from "./plugins/ask/tint";
 import { drawFence, fenceOf, languageOf, wrapFence, type Fence } from "./codeBlocks";
 import { insetOf, listLine } from "./liveLists";
 import { changedRev, onFileChanged, useChangedFiles } from "./changedFiles";
+import { drawingOf } from "./drawings";
 
 const hideDeco = Decoration.replace({});
 
@@ -210,7 +211,16 @@ export function imageBlobUrl(resolved: string): Promise<string> {
   const hit = imageBlobCache.get(resolved);
   if (hit && hit.rev === rev) return hit.url;
   const url = (async () => {
-    const bytes = await invoke<number[]>("read_binary_file", { path: resolved });
+    const drawing = drawingOf(resolved);
+    const drawn = () => URL.createObjectURL(new Blob([drawing!.svg], { type: "image/svg+xml" }));
+    if (drawing && !drawing.done) return drawn();
+    let bytes: number[];
+    try {
+      bytes = await invoke<number[]>("read_binary_file", { path: resolved });
+    } catch (e) {
+      if (drawing) return drawn();
+      throw e;
+    }
     const dot = resolved.lastIndexOf(".");
     const ext = dot > 0 ? resolved.slice(dot + 1).toLowerCase() : "";
     const mime = IMAGE_EXT_MIME[ext] ?? `image/${ext || "png"}`;

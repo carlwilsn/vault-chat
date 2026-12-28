@@ -97,8 +97,8 @@ export type ToolCallHandler = (threadId: string, name: string, args: any, signal
  * conversation's thread names itself by `threadId`; a Ctrl+K side thread by the
  * conversation it was forked from (`convId`, or none). */
 export type YouHandler = (q: { threadId?: string; convId?: string | null; since: number | null }) => Promise<{ text: string; until: number }>;
-/** A read-only vault-chat tool called from a Ctrl+K side thread, as of the conversation it was opened from (or none); `note`: the file it may edit. */
-export type SideToolHandler = (convId: string | null, name: string, args: any, signal?: AbortSignal, note?: string) => Promise<ToolAnswer>;
+/** A read-only vault-chat tool called from a Ctrl+K side thread, as of the conversation it was opened from (or none). */
+export type SideToolHandler = (convId: string | null, name: string, args: any, signal?: AbortSignal) => Promise<ToolAnswer>;
 /** Host policy identifiers, not persisted schema snapshots. */
 export type HostLoadout = "conversation" | "readOnly" | "voiceRead" | "voiceAct";
 export type Handlers = {
@@ -113,6 +113,8 @@ export type Handlers = {
   /** A bounded continuation is waiting on this completion: true if it is the one it was waiting for. */
   continuationWait?: (threadId: string, event: NativeCompletion) => Promise<boolean>;
   sideTool?: SideToolHandler;
+  /** Ctrl+K drew a picture (server/engine/noteImage.ts): the screens showing the vault get it at once. */
+  wrote?: (paths: string[]) => void;
   /** Enforced private service, never an agent-callable MCP tool. */
   fileWrite?: (threadId: string) => Promise<boolean>;
   /** A worker (a parent thread's child) wrote a file: its write/edit input (the screens showing it refresh). */
@@ -146,6 +148,8 @@ export type SideStart = {
   system?: string;
   cwd: string;
   model: string;
+  /** How hard it thinks (left out: the model's own default). */
+  effort?: Effort;
   /** The backend's own built-in tools allowed; [] (and no hostTools) = no tools at all. */
   tools: string[];
   /** vault-chat tools the backend offers it: Ctrl+K get the read-only ones. */
@@ -163,7 +167,7 @@ export type SideStart = {
   context?: string;
   text: string;
   /** Ctrl+K: the open file and Carl's selection in it (offsets), for ProposeEdit to resolve against. */
-  doc?: { text: string; from: number; to: number; ask?: string };
+  doc?: { text: string; from: number; to: number; ask?: string; mine?: { from: number; to: number }[]; root?: string; path?: string };
   /** data: URLs. */
   images?: string[];
   /** The box's turn log (turnLog.ts): one line per request of this side thread, mode "side". Kept for its next requests. */
@@ -188,7 +192,7 @@ export type EditProposal = {
   removed?: string;
 };
 
-export type SideState = { id: string; text: string; v: number; done: boolean; error: string | null; file: string | null; proposals?: EditProposal[] };
+export type SideState = { id: string; text: string; v: number; done: boolean; error: string | null; file: string | null; proposals?: EditProposal[]; /** The last picture of the proposals, as far as it is drawn: what `link` in them shows until its file is there. */ drawing?: { link: string; svg: string }; /** The tool call it is on now (none: it thinks or writes). */ doing?: { name: string; input?: unknown } };
 
 /** The side-thread runs of one backend, as /api/v1/side drives them. */
 export type SideRunner = {

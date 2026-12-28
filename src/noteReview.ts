@@ -328,7 +328,7 @@ export class NoteSurface implements AskSurface {
     this.cursor();
   }
 
-  reveal(i: number, end: number, smooth: boolean): void {
+  reveal(i: number, end: number, smooth: boolean, room: number, tail: boolean): void {
     const o = this.over;
     const spots = o ? shownAt(o.changes) : [];
     const r = spots[i];
@@ -340,9 +340,21 @@ export class NoteSurface implements AskSurface {
       const pad = o.view.documentTop - s.getBoundingClientRect().top + s.scrollTop;
       const top = pad + o.view.lineBlockAt(r.from).top;
       const bottom = pad + o.view.lineBlockAt(Math.max(last.from, last.to - 1)).bottom;
-      const tall = bottom - top + 130 > s.clientHeight;
-      if (top >= s.scrollTop + 16 && (tall ? top < s.scrollTop + s.clientHeight / 2 : bottom + 120 <= s.scrollTop + s.clientHeight)) return false;
-      s.scrollTo({ top: Math.max(0, top - (tall ? 24 : s.clientHeight / 3)), behavior });
+      const tall = bottom - top + room + 10 > s.clientHeight;
+      const least = bottom + room - s.clientHeight;
+      // It all fits from the top of the note: from there.
+      if (!tall && bottom + room <= s.clientHeight) {
+        if (s.scrollTop < 1) return false;
+        s.scrollTo({ top: 0, behavior });
+        return true;
+      }
+      if (tall && tail) {
+        if (least <= s.scrollTop && bottom > s.scrollTop + 40) return false;
+        s.scrollTo({ top: Math.max(0, least), behavior });
+        return true;
+      }
+      if (top >= s.scrollTop + 16 && (tall ? top < s.scrollTop + s.clientHeight / 2 : least <= s.scrollTop)) return false;
+      s.scrollTo({ top: Math.max(0, tall ? top - 24 : Math.max(least, top - s.clientHeight / 3)), behavior });
       return true;
     };
     if (go(smooth && !calm() ? "smooth" : "auto")) {

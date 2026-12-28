@@ -34,6 +34,8 @@ export type FixtureMessage = {
 type Block = { ts: number; ci: number; kind: "assistant" | "thinking"; text: string };
 
 export class MemoryBox {
+  /** Lines brought into each chat its agent has not been told (Engine.handover). */
+  readonly brought = new Map<string, { role?: string; text?: string; hidden?: boolean }[]>();
   epoch = "mem-" + Math.random().toString(36).slice(2, 8);
   recs: LogRecord[] = [];
   private pics = new Map<string, Picture>();
@@ -455,7 +457,8 @@ export class MemoryBox {
         }
         return { ok: true, convId: conv, started: true };
       case "lines":
-        if (!p) this.create(conv, { source: "manual" });
+        if (!p) this.create(conv, { source: "manual", ...(b.title ? { title: String(b.title) } : {}) });
+        this.brought.set(conv, [...(this.brought.get(conv) ?? []), ...(b.lines ?? [])]);
         (b.lines ?? []).forEach((l: any, i: number) => {
           if (!l.hidden) this.note(conv, `${b.clientId}:${i}`, { kind: "line", role: l.role === "assistant" ? "assistant" : "user", text: l.text });
         });

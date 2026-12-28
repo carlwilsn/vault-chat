@@ -27,7 +27,7 @@ export type SideRequest = {
   /** Whether the open file can take an edit (the agent gets ProposeEdit). */
   editable?: boolean;
   /** The open file and Carl's selection in it (offsets): what ProposeEdit's lines and text are resolved against. */
-  doc?: { text: string; from: number; to: number; ask?: string; path?: string };
+  doc?: { text: string; from: number; to: number; ask?: string; path?: string; mine?: { from: number; to: number }[] };
   text: string;
   /** data: URLs. */
   images?: string[];
@@ -52,7 +52,7 @@ export type EditProposal = {
   removed?: string;
 };
 export type SideResult = { text: string; side: string; proposals?: EditProposal[] };
-export type SideOpts = { onText?: (text: string, proposals?: EditProposal[]) => void; signal?: AbortSignal; /** Captured file workspace, independent of conversation owner. */ vaultPath?: string | null };
+export type SideOpts = { onText?: (text: string, proposals?: EditProposal[], drawing?: { link: string; svg: string }, doing?: { name: string; input?: unknown }) => void; signal?: AbortSignal; /** Captured file workspace, independent of conversation owner. */ vaultPath?: string | null };
 
 let impl: Complete | null = null;
 

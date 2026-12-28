@@ -4,13 +4,15 @@
 // starts afresh.
 import type { Doc } from "./review";
 
-/** One question and its answer (an edit: what it changed). */
-export type Said = { ask: string; reply: string };
+/** One question and its answer as the thread is told it (an edit: what it changed), and the words of it alone. */
+export type Said = { ask: string; reply: string; text: string };
 type Place = { vaultPath: string | null; currentFile: string | null; convId: string | null };
 export type Carry = {
   /** None: he stopped it mid-answer; the new box starts a thread that is told what was said. */
   side: string | null;
   said: Said[];
+  /** How many of them the chat has (Continue in chat). */
+  moved?: number;
   /** The file as the box left it, and what it was about in it. */
   doc: Doc;
   /** His selection (or cursor) where that box was opened. */
