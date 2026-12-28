@@ -9,6 +9,7 @@ import { dictationState, watchDictation } from "./dictation/session";
 import { chatOnScreen, whenClosed } from "./chatOnScreen";
 import { vlog } from "./debugLog";
 import { checkVoice, reached, readAlong, saying, showAll, watchAlong, type Along } from "./readAlong";
+import { readingAt, readingNow, readingOff, readsThrough, watchReading, type Reading } from "./readPage";
 import { useStore } from "./store";
 import { isPopout, windowNo } from "./windowKind";
 
@@ -68,7 +69,7 @@ async function follow(id: string, chat: string, vault: string): Promise<void> {
     const link = await boxLinkFor(vault);
     const r = link && following === mine ? await boxGet(link, `/api/v1/brain/aloud/${id}/at?after=${v}`, 30_000).catch(() => null) : null;
     if (following !== mine) return;
-    const d = r as { v?: number; replies?: Along[] } | null;
+    const d = r as { v?: number; replies?: Along[]; reading?: Reading | null } | null;
     if (typeof d?.v !== "number") {
       // How far it is is not known: nothing is held back for it.
       showAll();
@@ -80,11 +81,13 @@ async function follow(id: string, chat: string, vault: string): Promise<void> {
       if (following !== mine || at < drawn) return;
       drawn = at;
       reached(d.replies ?? []);
+      readingAt(d.reading ?? null);
     }, later);
   }
 }
 function unfollow(): void {
   following = null;
+  readingOff();
   readAlong(null);
 }
 
@@ -264,10 +267,10 @@ export function cutIn(chat: string | null, by: string): boolean {
   return true;
 }
 /** This chat's voice is saying a reply, or has one to say: Stop shows and Esc works. */
-const sayingNow = (chat: string | null): boolean => !!chat && state.chat === chat && (state.speaking || saying(chat));
+const sayingNow = (chat: string | null): boolean => !!chat && state.chat === chat && (state.speaking || saying(chat) || readingNow());
 export const useSaying = (chat: string | null): boolean =>
   useSyncExternalStore((f) => {
-    const offs = [watchAloud(f), watchAlong(f)];
+    const offs = [watchAloud(f), watchAlong(f), watchReading(f)];
     return () => offs.forEach((o) => o());
   }, () => sayingNow(chat), () => false);
 export const isSaying = sayingNow;
@@ -303,6 +306,7 @@ function dictates(): void {
   }, Math.max(0, p.since + HUSH_MS - Date.now()));
 }
 let hears = false;
+readsThrough(async (b) => (kept?.id ? post(`${kept.id}/read`, b) : { ok: false, error: "Speak out loud is off: he turns it on" }));
 
 /** The voice's word times are this inexact: a word is drawn as it is heard, or just after, never before. */
 const MARGIN_MS = 130;

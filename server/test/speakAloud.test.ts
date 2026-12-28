@@ -12,14 +12,14 @@ let taps: Map<string, (ev: any) => void>;
 let running: Set<string>;
 let touched: string[];
 let aloud: Map<string, (by: string) => void>;
-let heard: { cuts: any[]; missed: string | null }[];
+let heard: { cuts: any[]; missed: string | null; read?: any }[];
 let offers: any[];
 // Anything but listening to the chat is recorded.
 const own: Record<string, unknown> = {
   setAloud: (c: string, cut: ((by: string) => void) | null) => void (cut ? aloud.set(c, cut) : aloud.delete(c)),
   // As the engine does: the voice first, then the turn ends.
   cutIn: async (c: string, by: string) => (aloud.get(c)?.(by), running.delete(c) && ev(c, { type: "vc_turn_end", status: "interrupted" })),
-  heardTo: async (_c: string, cuts: any[], missed: string | null) => void heard.push({ cuts, missed }),
+  heardTo: async (_c: string, cuts: any[], missed: string | null, read?: any) => void heard.push({ cuts, missed, ...(read ? { read } : {}) }),
   isRunning: (c: string) => running.has(c),
   tap: (c: string, fn: (ev: any) => void) => (taps.set(c, fn), () => void taps.delete(c)),
 };
@@ -345,4 +345,31 @@ it("the page is told as soon as a word is said; off: nothing is held", async () 
   expect((await next).replies[0].shown).toBe(3);
   await post(`/aloud/${id}/end`);
   expect((await fetch(`${base}/aloud/${id}/at?after=0`)).status).toBe(404);
+});
+
+it("a page is read after what is written, sentence by sentence; cut in on, he is told where; then on from there", async () => {
+  const id = await on();
+  const p = await pipeline(id);
+  const lines = ["Tides", "The sea rises twice a day.", "Then it falls.", "***", "The end."];
+  const at = async () => ((await (await fetch(`${base}/aloud/${id}/at?after=-1`)).json()) as any).reading;
+  reply("main", "m1", "Here it is.");
+  expect(await post(`/aloud/${id}/read`, { path: "Book/tides.html", lines, from: 1 })).toMatchObject({ status: 200 });
+  await until(() => p.text() === "Here it is. The sea rises twice a day. Then it falls. The end.");
+  expect(await at()).toMatchObject({ i: -1, n: 5 });
+  await p.words(3);
+  expect(await at()).toMatchObject({ i: 1, text: lines[1] });
+  await p.words(9);
+  expect(await at()).toMatchObject({ i: 2 });
+  await p.words(10);
+  await post(`/aloud/${id}/cut`);
+  expect(heard.at(-1)!.read).toEqual({ path: "Book/tides.html", sentence: "Then it falls.", begun: true });
+  expect(await at()).toBe(null);
+  expect((await post(`/aloud/${id}/read`, { path: "Book/tides.html", lines, from: 2 })).status).toBe(409);
+  await p.cut();
+  const n = p.got.length;
+  reply("main", "m2", "Because of the moon.");
+  await post(`/aloud/${id}/read`, { path: "Book/tides.html", lines, from: 2 });
+  await until(() => p.text(n) === "Because of the moon. Then it falls. The end.");
+  await p.words(99);
+  expect(await at()).toMatchObject({ i: 5, n: 5 });
 });

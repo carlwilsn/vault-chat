@@ -14,9 +14,9 @@
 // is still ending changes nothing. While his page reloads what is left waits, and goes on when it is back.
 //
 //   POST /api/v1/brain/aloud/start {convId, device, resume?}  -> {callId, convId}   (409 taken: another window has it now)
-//   POST /api/v1/brain/aloud/<id>/move {convId} | /offer {sdp, type} | /cut | /dictating {on} | /away | /end
+//   POST /api/v1/brain/aloud/<id>/move {convId} | /offer {sdp, type} | /cut | /read {path, title, lines, from} | /dictating {on} | /away | /end
 //   GET  /api/v1/brain/aloud
-//   GET  /api/v1/brain/aloud/<id>/at?after=<v>  -> {v, replies}   (waits for something newer than v)
+//   GET  /api/v1/brain/aloud/<id>/at?after=<v>  -> {v, replies, reading}   (waits for something newer than v)
 //
 // The chat shows a reply's text as it is said (src/readAlong.ts): `at` gives each reply that is not said to its end yet and
 // how much of its text the voice has reached. A reply that is not there is shown whole: said, cut, or never to be said.
@@ -27,7 +27,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Speakable, isCuePiece } from "./speakable";
 import { cutText } from "../src/convlog/cutText";
 import { inked, places } from "./readAlong";
-import { speechReady } from "./speakMath";
+import { speakMath, speechReady } from "./speakMath";
 import { connectPipeline, spokenWords, type BrainDeps, type BrainEngine } from "./voiceBrain";
 
 /** His page gone this long: what was left is not said any more. */
@@ -38,7 +38,9 @@ const STALL_MS = 25_000;
 export const DICTATING_MS = 5_000;
 
 /** One sentence of reply number `reply`, at its place in all that was given to say: words `from` up to `to`. */
-type Piece = { text: string; reply: number; from: number; to: number };
+type Piece = { text: string; reply: number; from: number; to: number; /** of the page being read: this sentence of it */ line?: number };
+/** A page read aloud (src/readPage.ts): its sentences, and the one the voice is at (-1: not begun; their number: its end). */
+type Reading = { path: string; title: string; lines: string[]; i: number };
 /** A reply whose text is shown as it is said. */
 type Along = {
   n: number;
@@ -95,6 +97,7 @@ type Aloud = {
   /** The written text of the message that is not given to say yet. */
   raw: string;
   along: Along[];
+  reading: Reading | null;
   /** One more at every change of `along`; who waits for the next. */
   v: number;
   waits: Set<() => void>;
@@ -136,6 +139,7 @@ function detach(a: Aloud, why: string): void {
   a.raw = "";
   a.pieces = [];
   a.along = [];
+  a.reading = null;
   changed(a);
   a.played = a.base = a.total;
   hush(a);
@@ -151,6 +155,13 @@ function changed(a: Aloud): void {
 }
 function reached(a: Aloud): void {
   let moved = false;
+  const r = a.reading;
+  if (r) {
+    const p = a.pieces.find((x) => x.line !== undefined && x.to > a.played);
+    const i = !p ? r.lines.length : p.from <= a.played ? p.line! : r.i;
+    moved = i !== r.i;
+    r.i = i;
+  }
   for (const r of a.along) {
     let k = 0;
     while (k < r.marks.length && r.marks[k]!.word <= a.played) r.shown = Math.max(r.shown, r.marks[k++]!.ink);
@@ -184,7 +195,7 @@ async function at(a: Aloud, after: number, res: ServerResponse): Promise<true> {
       a.waits.add(go);
       res.once("close", go);
     });
-  return json(res, 200, { v: a.v, replies: a.along.map((r) => ({ n: r.n, line: r.line, head: r.head, shown: r.shown, ...(r.cut ? { cut: true } : {}) })) });
+  return json(res, 200, { v: a.v, replies: a.along.map((r) => ({ n: r.n, line: r.line, head: r.head, shown: r.shown, ...(r.cut ? { cut: true } : {}) })), reading: a.reading && { path: a.reading.path, i: a.reading.i, n: a.reading.lines.length, text: a.reading.lines[a.reading.i] } });
 }
 
 /** Silence now. */
@@ -220,6 +231,8 @@ function cut(a: Aloud, by: "stop" | "dictation" | "send"): void {
   log(a.deps, { ev: "aloud.cut", call: a.id, by, replies: cuts.length, left: a.total - a.played, running, dead });
   for (const r of cuts) Object.assign(r, { cut: true, done: true, marks: [] });
   a.along = a.along.filter((r) => r.cut);
+  const read = a.reading && a.reading.i < a.reading.lines.length ? { path: a.reading.path, sentence: a.reading.lines[Math.max(0, a.reading.i)]!, begun: a.reading.i >= 0 } : null;
+  a.reading = null;
   changed(a);
   a.silent = running;
   a.speakable.flush();
@@ -227,11 +240,11 @@ function cut(a: Aloud, by: "stop" | "dictation" | "send"): void {
   a.pieces = [];
   a.played = a.base = a.total;
   hush(a);
-  a.quiet = { cut: cuts.length > 0 || running || !!a.quiet?.cut };
+  a.quiet = { cut: cuts.length > 0 || running || !!read || !!a.quiet?.cut };
   const missed = by === "send" ? a.missed : null;
   if (by === "send") a.missed = null;
-  if (!cuts.length && missed === null) return;
-  const told = a.engine.heardTo?.(a.convId, cuts.map((r) => ({ after: r.line, head: r.head, ink: r.shown, text: cutText(r.text, r.shown), whole: r.text })), missed);
+  if (!cuts.length && missed === null && !read) return;
+  const told = a.engine.heardTo?.(a.convId, cuts.map((r) => ({ after: r.line, head: r.head, ink: r.shown, text: cutText(r.text, r.shown), whole: r.text })), missed, read);
   void Promise.resolve(told).then(() => setTimeout(() => free(a, (r) => cuts.includes(r)), KEPT_MS).unref?.());
 }
 
@@ -265,7 +278,7 @@ export async function startAloud(d: BrainDeps, b: { convId?: unknown; resume?: u
   const a: Aloud = {
     id: `aloud-${randomBytes(9).toString("hex")}`, deps: d, engine, convId, token: null, channel: null, untap: null,
     utt: 0, speakable: new Speakable(false), wrote: false, reply: 0, line: null, silent: false, pieces: [], total: 0, played: 0, base: 0,
-    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], v: 0, waits: new Set(),
+    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], reading: null, v: 0, waits: new Set(),
   };
   now = a;
   attach(a);
@@ -380,6 +393,31 @@ function say(a: Aloud, delta: string | null): void {
   reached(a);
 }
 
+/** A page to read, after what is written: every sentence from `from` on. */
+function read(a: Aloud, b: any): { status: number; body: Record<string, unknown> } {
+  const lines = Array.isArray(b?.lines) ? b.lines.slice(0, 20_000).map((x: unknown) => String(x).slice(0, 4_000)) : [];
+  const from = Math.max(0, Math.floor(Number(b?.from) || 0));
+  if (typeof b?.path !== "string" || !lines[from]) return { status: 400, body: { error: "path, lines, from" } };
+  if (a.quiet) return { status: 409, body: { error: "he has cut in: nothing is read until he has been answered" } };
+  a.pieces = a.pieces.filter((p) => p.line === undefined || p.to <= a.played);
+  a.reading = null;
+  // What is written so far comes first.
+  say(a, null);
+  if (a.played >= a.total) a.movedAt = Date.now();
+  for (let i = from; i < lines.length; i++) {
+    const text = speakMath(lines[i]!);
+    const n = spokenWords(text).length;
+    if (!n) continue;
+    a.pieces.push({ text, reply: a.reply, from: a.total, to: (a.total += n), line: i });
+    if (!a.dictating) tell(a, { text, utt: a.utt, at: Date.now() });
+  }
+  a.reading = { path: b.path, title: String(b.title ?? "").slice(0, 200), lines, i: -1 };
+  log(a.deps, { ev: "aloud.read", call: a.id, path: b.path, from, lines: lines.length });
+  reached(a);
+  changed(a);
+  return { status: 200, body: { ok: true } };
+}
+
 // ---------------------------------------------------------------- the pipeline and his device
 
 function openChannel(a: Aloud, res: ServerResponse): void {
@@ -443,11 +481,15 @@ export async function aloudRoute(d: BrainDeps, req: IncomingMessage, res: Server
   }
   const seen = /^\/api\/v1\/brain\/aloud\/(aloud-[0-9a-f]+)\/at$/.exec(path);
   if (seen && method === "GET") return now?.id === seen[1] ? at(now!, Number(new URL(req.url ?? "/", "http://x").searchParams.get("after") ?? -1), res) : json(res, 404, { error: "no such call" });
-  const m = /^\/api\/v1\/brain\/aloud\/(aloud-[0-9a-f]+)\/(move|offer|cut|dictating|away|end)$/.exec(path);
+  const m = /^\/api\/v1\/brain\/aloud\/(aloud-[0-9a-f]+)\/(move|offer|cut|read|dictating|away|end)$/.exec(path);
   if (!m || method !== "POST") return false;
   const a = now?.id === m[1] ? now : null;
   if (!a) return json(res, 404, { error: "no such call", ...(now ? { taken: true } : {}) });
   const b = await readJson().catch(() => ({}));
+  if (m[2] === "read") {
+    const r = read(a, b);
+    return json(res, r.status, r.body);
+  }
   if (m[2] === "end") endAloud("off", a.id);
   else if (m[2] === "away") away(a);
   else if (m[2] === "cut") await cutIn(a, "stop");

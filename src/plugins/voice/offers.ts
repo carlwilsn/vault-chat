@@ -1,6 +1,7 @@
 // What the agent can read, change and watch of Speak out loud (src/speakAloud.ts): the button's own action.
 import { aloud, pressAloud, speakAloud, watchAloud } from "../../speakAloud";
 import { chatOnScreen } from "../../chatOnScreen";
+import { markInPage, readPage } from "../../readPage";
 import { useStore } from "../../store";
 
 export function speakOffers() {
@@ -25,6 +26,16 @@ export function speakOffers() {
           else pressAloud(chat, "agent");
           return aloud();
         },
+      },
+      read: {
+        description: "Read a page that is open in the viewer (a vault .html file: a book, notes) aloud to him, in the chat whose voice is on: every sentence in order, the page following and turning by itself, on to the book's next file, to the end. from: the sentence to begin with (its words); left out, the start. Read a page this way, never by writing its text yourself. It begins once what you have written is said; write nothing after it.",
+        args: { type: "object", properties: { path: { type: "string", description: "Its vault path; left out: the page he has open." }, from: { type: "string" } }, additionalProperties: false },
+        run: (a: Record<string, unknown>) => readPage(a as never),
+      },
+      mark: {
+        description: "Highlight a sentence in a page that is open in the viewer, on his screen, at once (pointing: the file is not changed; a worker keeps it there by wrapping the sentence in <mark>). text: its words; left out: the sentence the voice is at, or was when he cut in.",
+        args: { type: "object", properties: { path: { type: "string" }, text: { type: "string" } }, additionalProperties: false },
+        run: (a: Record<string, unknown>) => markInPage(a as never),
       },
     },
     events: {

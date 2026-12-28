@@ -57,7 +57,7 @@ export type BrainEngine = {
   /** He cuts in: silent at once, the turn ends (it calls the `cut` above). */
   cutIn?(convId: string, by: "stop" | "dictation" | "send"): Promise<void>;
   /** How far he heard the replies he cut; what he was not told of. */
-  heardTo?(convId: string, cuts: { after: string | null; head: string; ink: number; text: string; whole: string }[], missed: string | null): Promise<void>;
+  heardTo?(convId: string, cuts: { after: string | null; head: string; ink: number; text: string; whole: string }[], missed: string | null, read?: { path: string; sentence: string; begun: boolean } | null): Promise<void>;
   /** He heard no word of the reply to this line of his: the chat drops it, the agent is told. */
   unheard?(convId: string, after: string): void;
   /** The reply points at a vault file (a link to it) and the voice has reached it: open it on his screen. */
