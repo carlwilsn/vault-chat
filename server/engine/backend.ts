@@ -121,6 +121,8 @@ export type Handlers = {
   fileWrite?: (threadId: string) => Promise<boolean>;
   /** The thread's chat is on a voice call, or read aloud; null: no telling. */
   speaking?: (threadId: string) => boolean | null;
+  /** This thread's chat is read aloud now (server/speakAloud.ts): its agent talks, workers do the work. */
+  readAloud?: (threadId: string) => boolean;
   /** A worker (a parent thread's child) wrote a file: its write/edit input (the screens showing it refresh). */
   childWrote?: (parentThreadId: string, input: Record<string, unknown>) => void;
   /**

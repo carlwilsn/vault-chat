@@ -183,6 +183,39 @@ export function laptopByVoice(tool: string, input: Record<string, unknown>, agen
   return "Not while you are speaking to Carl: programs on his laptop are run by a chat he reads, or by a background worker. Nothing was run.";
 }
 
+/** What the agent hears when it tries to do a worker's work in a chat that is read aloud. */
+export const TALK_ONLY = "Speak out loud is on in this chat: here you talk, read, look up and show things, and a background worker does the work (his switch, not a fault). Start one now with the Agent tool: give it his words, the files and what you already know, in a few lines; it looks up the rest itself. Tell him so in one short line, and go on talking. A worker that is already on this takes the change (SendMessage) instead of a second one.";
+/** Tools of vault-chat's that build or run something long. */
+const WORKS = /^(StartJob|RecordUI|LaptopBuild)$/;
+/** An action that changes something of his: a file, a note, an app's data. */
+const CHANGES = /write|copy|upload|create|new|delete|remove|rename|move|paste|duplicate|edit|insert|replace|save|accept|append|apply|resolve|add|update|import|restore|^do$|^set(?!tings)/i;
+/** Parts whose actions only show, move or ask. */
+const SHOWS = /^box:(workspace|chats|jobs|history|settings|pages|alerts|logs|perf|links|queue)$/;
+
+/**
+ * A chat that is read aloud only talks (engine.ts ALOUD_NOTE): it reads, searches, navigates and shows; what changes his
+ * notes or files, builds, or runs long is a background worker's. Why this call is refused, the input it runs with
+ * instead (a worker is always a background one), or null. A worker's own call (`agentId`) is never held.
+ */
+export function talkOnly(tool: string, input: Record<string, unknown>, agentId?: string): string | { input: Record<string, unknown> } | null {
+  if (agentId) return null;
+  if (/^(Agent|Task)$/.test(tool)) return input?.run_in_background === true ? null : { input: { ...input, run_in_background: true } };
+  // A picture or a slide made to explain something is shown, not kept.
+  if (/^(Write|Edit|MultiEdit)$/.test(tool)) return /(^|\/)\.vault-chat\/(visuals|local\/pages)\/[^/]+$/.test(String(input?.file_path ?? "")) && !String(input.file_path).includes("..") ? null : TALK_ONLY;
+  if (tool === "NotebookEdit") return TALK_ONLY;
+  if (tool === "Bash") return readOnlyShell(String(input?.command ?? "")) ? null : TALK_ONLY;
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
+  if (!mcp) return null;
+  if (mcp[1] !== "vault_chat") return /(^|_)(create|update|delete|send|write|edit|add|remove|move|upload|submit|post|reply|insert|set)(_|$)/i.test(mcp[2]!.replace(/([a-z])([A-Z])/g, "$1_$2")) ? TALK_ONLY : null;
+  if (WORKS.test(mcp[2]!)) return TALK_ONLY;
+  if (mcp[2] !== "PluginAct") return null;
+  const [plugin, action] = [String(input?.plugin ?? ""), String(input?.action ?? "")];
+  const a = (input?.args ?? {}) as Record<string, unknown>;
+  // Typing into the app's own window is writing in his editor.
+  if (plugin === "box:workspace" && action === "webPage" && a.pane === "app" && /"(type|write|press|hold)"/.test(JSON.stringify(a))) return TALK_ONLY;
+  return SHOWS.test(plugin) || !CHANGES.test(action) ? null : TALK_ONLY;
+}
+
 /** What a tool call wants to do to a path. */
 export type Touch = { path: string; write: boolean };
 

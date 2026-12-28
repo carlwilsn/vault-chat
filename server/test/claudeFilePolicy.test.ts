@@ -6,7 +6,7 @@
 import { describe, it, expect, afterAll } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CALL_STEP_MS, onCallStep, readOnlyShell, ruleOnToolUse, touchesOf, wallsOf, waitLoopReason } from "../engine/claude/filePolicy";
+import { CALL_STEP_MS, onCallStep, talkOnly, TALK_ONLY, readOnlyShell, ruleOnToolUse, touchesOf, wallsOf, waitLoopReason } from "../engine/claude/filePolicy";
 import { tmp, cleanup } from "./helpers";
 
 const root = tmp("filepolicy");
@@ -184,5 +184,25 @@ describe("the shell on a live call: reading runs, writing is held", () => {
     ];
     expect(others.filter((c) => refused(c))).toEqual([]);
     expect(refused(waits[0]!, { run_in_background: true })).toBe(false);
+  });
+});
+
+describe("a chat read aloud only talks: a worker does the work", () => {
+  const act = (plugin: string, action: string, args = {}) => talkOnly("mcp__vault_chat__PluginAct", { plugin, action, args });
+  it("reads, searches, navigates and shows", () => {
+    for (const [tool, input] of [["Read", { file_path: "/v/a.md" }], ["Grep", { pattern: "x" }], ["WebSearch", { query: "x" }], ["Bash", { command: "ls Lectures | head -5; cat a.md" }], ["mcp__vault_chat__Show", { path: "a.md" }], ["mcp__vault_chat__PdfRead", { path: "a.pdf" }], ["SendMessage", { to: "w", message: "slower" }], ["mcp__canvas__list_courses", {}], ["Write", { file_path: "/v/.vault-chat/visuals/limit.html", content: "" }]] as const)
+      expect([tool, talkOnly(tool, input)]).toEqual([tool, null]);
+    for (const [p, a] of [["box:workspace", "openInPane"], ["box:chats", "read"], ["box:settings", "set"], ["app/filetree", "laptopRead"], ["app/notes", "view"]]) expect([p, a, act(p!, a!)]).toEqual([p, a, null]);
+  });
+  it("changes, builds and runs nothing itself", () => {
+    for (const [tool, input] of [["Edit", { file_path: "/v/a.md" }], ["Write", { file_path: "/v/.vault-chat/visuals/../../a.md" }], ["NotebookEdit", {}], ["Bash", { command: "sed -i s/teh/the/ a.md" }], ["Bash", { command: "npm test", run_in_background: true }], ["mcp__vault_chat__StartJob", { command: "x" }], ["mcp__gmail__send_message", {}], ["mcp__canvas__submitAssignment", {}]] as const)
+      expect([tool, talkOnly(tool, input)]).toEqual([tool, TALK_ONLY]);
+    for (const [p, a] of [["app/filetree", "laptopWrite"], ["app/editor", "insertText"], ["box:apps", "do"], ["box:notes", "add"]]) expect([p, a, act(p!, a!)]).toEqual([p, a, TALK_ONLY]);
+    expect(act("box:workspace", "webPage", { pane: "app", do: "type", text: "x" })).toBe(TALK_ONLY);
+  });
+  it("a worker is always a background one, and is held to nothing", () => {
+    expect(talkOnly("Agent", { prompt: "p" })).toEqual({ input: { prompt: "p", run_in_background: true } });
+    expect(talkOnly("Agent", { prompt: "p", run_in_background: true })).toBe(null);
+    expect(talkOnly("Edit", { file_path: "/v/a.md" }, "agent-1")).toBe(null);
   });
 });

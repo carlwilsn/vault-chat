@@ -50,7 +50,7 @@ import { appendEntries, newSessionFile, readEntries } from "../../convlog/piSess
 import { McpRuntime, type ProcessBootstrap, type ProcessServices } from "../../mcp/runtime";
 import { CLAUDE_BUILTINS_OFF, askModels, ClaudeSession, type SessionSend } from "./session";
 import { authRefused, loginChangedAt, loginLost, SIGN_IN_AGAIN } from "./auth";
-import { ruleOnToolUse, onCallStep, laptopByVoice, externalPath as rulePath } from "./filePolicy";
+import { ruleOnToolUse, onCallStep, laptopByVoice, talkOnly, externalPath as rulePath } from "./filePolicy";
 import { ClaudeSideRuns } from "./side";
 import { sessionFile, sessionTokens } from "../sidePast";
 import { memoryUpdate, writeClaudeMd, type MemoryMark } from "./memory";
@@ -1320,6 +1320,9 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
                 if (from.agentId) this.refused.set(from.agentId, { at: Date.now(), why });
                 return why;
               }
+              // Read aloud: it talks, a worker does the work. Asked at every call, so the switch counts from the next one.
+              const held = this.h?.readAloud?.(threadId) ? talkOnly(tool, input, from.agentId) : null;
+              if (held) return held;
               // A live call: the talker's own foreground shell step is held to a few seconds (the voice never goes
               // quiet behind it); writing and background work run as always (filePolicy.ts onCallStep).
               const spoken = laptopByVoice(tool, input, from.agentId, this.h?.speaking?.(threadId));
