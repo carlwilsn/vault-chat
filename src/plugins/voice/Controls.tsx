@@ -566,19 +566,20 @@ export function ChatVoice({ convId }: { convId: string | null }) {
  *  when it is off, bright when it is on, moving only while its sound plays. */
 export function SpeakSwitch({ convId }: { convId: string | null }) {
   const s = useSyncExternalStore(watchAloud, aloud, aloud);
-  // Dictation's failure shows here too.
-  const failed = useStore((x) => x.voiceError) ?? s.error;
+  // Dictation's failure shows here too, also while this chat speaks: his words were not heard.
+  const unheard = useStore((x) => x.voiceError);
   const vaultPath = useStore((x) => x.vaultPath);
   if (isPopout || !convId) return null;
   const on = s.chat === convId;
-  const tip = failed && !on ? `Voice failed: ${failed}` : on ? "Speaking out loud: press to turn off" : "Speak out loud";
+  const failed = unheard ?? (on ? null : s.error);
+  const tip = failed ? `Voice failed: ${failed}` : on ? "Speaking out loud: press to turn off" : "Speak out loud";
   return (
     <button
       data-offer="app/voice.speak"
       data-el="chat-voice"
       data-here={on ? "1" : undefined}
       data-live={on && s.speaking ? "1" : undefined}
-      data-error={failed && !on ? "1" : undefined}
+      data-error={failed ? "1" : undefined}
       type="button"
       disabled={!vaultPath}
       onClick={() => pressAloud(convId, "button")}
@@ -588,7 +589,7 @@ export function SpeakSwitch({ convId }: { convId: string | null }) {
       aria-busy={(on && s.connecting) || undefined}
       className="group flex items-center h-5 px-1.5 rounded-md hover:bg-accent/60 transition-colors duration-150 disabled:opacity-40"
     >
-      {failed && !on ? (
+      {failed ? (
         <FlatBars colorClass="bg-destructive" />
       ) : (
         <VoiceBars colorClass={on ? "bg-foreground" : "bg-muted-foreground/45 group-hover:bg-foreground"} state={on && s.speaking ? "live" : "still"} />

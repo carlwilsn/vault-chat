@@ -53,6 +53,9 @@ const SECOND_MS = 800;
 const DEAF = 4;
 /** This long after, an answer with no words may still be to such an end. */
 const STALE_MS = 3000;
+const LOADS = 3;
+/** A microphone open this long that gave no sound at all, not even silence, was not working. */
+const MUTE_MS = 1000;
 
 const WORKLET = `registerProcessor("vc-dictation", class extends AudioWorkletProcessor {
   constructor() { super(); this.b = new Int16Array(${RATE / 20}); this.n = 0; }
@@ -170,19 +173,33 @@ export class Hearing {
     if (!given) await null;
     // What hears the sound is made ready while the microphone opens: what an open microphone gives before it is lost.
     const audio = (this.audio = new AudioContext({ sampleRate: RATE }));
-    const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
-    const ready = audio.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
+    const ready = this.listener(audio);
     ready.catch(() => {});
     const stream = given ?? (await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }));
     if (this.dead) return given ? undefined : stream.getTracks().forEach((t) => t.stop());
     this.stream = stream;
     this.took.micMs ??= Math.round(performance.now() - this.began);
     if (!given) stream.getAudioTracks()[0]!.onended = () => this.fail(new Error("the microphone went away"), true);
-    await ready;
+    await ready.catch((e) => this.audio === audio && this.fail(e));
     if (this.dead || this.audio !== audio) return;
     const node = (this.node = new AudioWorkletNode(audio, "vc-dictation", { numberOfOutputs: 0 }));
     node.port.onmessage = (e: MessageEvent<ArrayBuffer>) => this.sound(e.data);
     this.listenTo(this.stream);
+  }
+
+  /** What hears the sound, loaded into `audio`. The browser fails to load it now and then ("Unable to load a worklet's
+   *  module", twice on a busy box on 2026-12-28): asked again, up to LOADS times. */
+  private async listener(audio: AudioContext): Promise<void> {
+    for (let n = 1; ; n++) {
+      const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+      try {
+        return await audio.audioWorklet.addModule(url);
+      } catch (e) {
+        if (n === LOADS || this.dead || this.audio !== audio) throw e;
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
   }
 
   /** The call took another microphone. */
@@ -386,6 +403,8 @@ export class Hearing {
     await new Promise((r) => setTimeout(r, TAIL_MS));
     this.micOff();
     if (this.dead) return;
+    const { micMs, soundMs } = this.took;
+    if (micMs !== null && soundMs === null && performance.now() - this.began - micMs > MUTE_MS) return this.fail(new Error("no sound came from it"), true);
     await this.opened.catch(() => {});
     if (this.dead) return;
     // Two ends are asked for: the second one's answer has no words, and with it all are in. Sentences that pauses ended

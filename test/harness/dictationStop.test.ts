@@ -131,3 +131,47 @@ test("what hears the sound is made ready while the microphone opens, not after i
     g.WebSocket = was;
   }
 });
+
+/** A dictation on a microphone that opens at once; `load`: how each load of what hears the sound goes. */
+async function dictates(load: (n: number) => Promise<void>, ms: number): Promise<{ failed: string[]; loads: number; listens: boolean }> {
+  const g = globalThis as Record<string, unknown>;
+  const was = g.WebSocket;
+  g.WebSocket = stream((_n, say) => say(said("")));
+  audio();
+  let loads = 0;
+  const A = g.AudioContext as new () => object;
+  g.AudioContext = class extends A {
+    audioWorklet = { addModule: () => load(++loads) };
+  };
+  mic.piece = undefined;
+  const track = { stop() {}, onended: null };
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [track], getAudioTracks: () => [track] }) } });
+  try {
+    const failed: string[] = [];
+    const h = new Hearing(async () => "ws://x", { partial: () => {}, sentence: () => {}, failed: (w) => failed.push(w) });
+    await h.hears;
+    const listens = !!mic.piece;
+    await new Promise((r) => setTimeout(r, ms));
+    await h.finish();
+    return { failed, loads, listens };
+  } finally {
+    g.WebSocket = was;
+  }
+}
+const broken = () => Promise.reject(new Error("Unable to load a worklet's module."));
+
+test("what hears the sound does not load the first time: it is loaded again, and he is heard", async () => {
+  const r = await dictates((n) => (n < 3 ? broken() : Promise.resolve()), 0);
+  assert.deepEqual(r, { failed: [], loads: 3, listens: true });
+});
+
+test("it never loads: said once, and not as a microphone he has to allow", async () => {
+  const r = await dictates(broken, 0);
+  assert.equal(r.loads, 3);
+  assert.deepEqual(r.failed, ["Dictation stopped: Unable to load a worklet's module.."]);
+});
+
+test("a microphone that opened and gave no sound at all is a failure he sees; a quick on and off is not", async () => {
+  assert.match((await dictates(async () => {}, 1000)).failed.join(), /no sound came from it/);
+  assert.deepEqual((await dictates(async () => {}, 100)).failed, []);
+});

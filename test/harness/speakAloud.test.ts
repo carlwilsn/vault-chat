@@ -112,6 +112,26 @@ test("the switch: on, moving only while heard; Stop cuts in and it stays on; a p
   assert.equal(mics, 0);
 });
 
+test("a dictation that failed shows on the switch while it is on too: his words were not heard", async () => {
+  const { flushSync } = await import("react-dom");
+  const el = document.createElement("div");
+  document.body.appendChild(el);
+  const root = createRoot(el as any);
+  flushSync(() => root.render(createElement(SpeakSwitch, { convId: "c1" })));
+  try {
+    S.pressAloud("c1", "button");
+    await until("on", () => el.querySelector("button")!.getAttribute("aria-pressed") === "true");
+    assert.equal(el.querySelector("button")!.getAttribute("data-error"), null);
+    useStore.setState({ voiceError: "Dictation stopped: no" });
+    await until("shown", () => el.querySelector("button")!.getAttribute("data-error") === "1");
+    assert.match(el.querySelector("button")!.getAttribute("title")!, /Dictation stopped: no/);
+  } finally {
+    useStore.setState({ voiceError: null });
+    S.speakAloud("c1", false, "test");
+    root.unmount();
+  }
+});
+
 test("on again after a load, where it was", async () => {
   const mem = new Map<string, string>();
   const was = G.localStorage;
