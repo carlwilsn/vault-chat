@@ -15,7 +15,7 @@ export type VoiceCtx = {
 
 const DO = {
   type: "array",
-  description: "what to do when the voice gets to words: each {at: those words as they are said (a few in a row, enough to be found once), tool: one of your vault_chat tools (Show, PluginAct), input: that tool's input}",
+  description: "what to do when the voice gets to words: each {at: those words as they are said (a few in a row, enough to be found once), tool: one of your vault_chat tools (Show, PluginAct), input: that tool's input}. A Show here also marks its place while you speak of it (words, lines, an area of a PDF's page), until the next one",
   items: { type: "object", properties: { at: { type: "string" }, tool: { type: "string" }, input: { type: "object" } }, required: ["at", "tool", "input"], additionalProperties: false },
 };
 
@@ -38,7 +38,7 @@ export function voiceNoun(ctx: VoiceCtx): Noun {
     actions: {
       say: {
         readOnly: true,
-        description: "Say a file aloud in its own words, in this chat (Speak out loud is on): any page, PDF, note or text, open or not, every sentence in order; a table, a figure or code in it is only named ('There is a table here.'): to tell him what it shows, say up to it, tell it (then: true), and say the rest. from, to: words of it, or a PDF's page number (left out: its start, its end). It begins once what you wrote before it is said; several are said one after the other. Open in the viewer, the file follows along; a page of a book that is hidden until it is turned to does not turn by itself: attach that. What you write after it in the same turn is not said, unless then is true: that is said after it.",
+        description: "Say a file aloud in its own words, in this chat (Speak out loud is on): any page, PDF, note or text, open or not, every sentence in order; a table, a figure or code in it is only named ('There is a table here.'): to tell him what it shows, say up to it, tell it (then: true), and say the rest. from, to: words of it, or a PDF's page number (left out: its start, its end). It begins once what you wrote before it is said; several are said one after the other. Open in the viewer, the file follows along, underlined; a page of a book that is hidden until it is turned to does not turn by itself: attach that. What you write after it in the same turn is not said, unless then is true: that is said after it.",
         args: { type: "object", properties: { path: { type: "string" }, from: { type: ["string", "number"] }, to: { type: ["string", "number"] }, do: DO, then: { type: "boolean" } }, required: ["path"], additionalProperties: false },
         run: async (a) => {
           const path = resolve(ctx.vault, String(a.path));

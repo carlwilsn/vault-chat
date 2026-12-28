@@ -11,6 +11,7 @@ import { PluginMount } from "./PluginMount";
 import { PluginOff } from "./PluginOff";
 import { usePluginDesired } from "./pluginSupervisorApp";
 import { reportScroll, scrollHtmlWith } from "./scrollTarget";
+import { marksIn } from "./voiceMark";
 import { decodeTarget } from "./viewTarget";
 import { appPageTheme, PAGE_FRAME_ATTR, PAGE_FRAME_ALLOW } from "./pageTheme";
 import { injectHeadScripts } from "./pageHead";
@@ -268,6 +269,13 @@ export function HtmlView({ content, path }: { content: string; path?: string | n
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, []);
+
+  // Where a voice is in it (src/voiceMark.ts), marked by the page's own bridge.
+  useEffect(() => (path ? marksIn(path, async (t) => {
+    const req = ++scrollReq;
+    const r = await askFrame(() => iframeRef.current, { __vc_voice: { req, t } }, (d) => (d?.__vc_voice_done?.req === req ? { why: d.__vc_voice_done.why as string | null } : undefined), 3000);
+    return r ? r.why : "the page did not answer";
+  }) : undefined), [path]);
 
   // ScrollTo (voice): match the request against the page's sections, move, answer the tool.
   const pendingScrollAnchor = useStore((s) => s.pendingScrollAnchor);

@@ -480,9 +480,9 @@ export function sayFile(convId: string, path: string, lines: Sentence[], list: A
   const pieces: Piece[] = [];
   let to = from;
   for (const l of lines) {
-    const text = speakMath(l.text);
+    const text = l.say ?? speakMath(l.text);
     const n = spokenWords(text).length;
-    if (n) pieces.push({ text, reply: a.reply, from: to, to: (to += n), src: { ...l, path } });
+    if (n) pieces.push({ text, reply: a.reply, from: to, to: (to += n), src: { text: l.text, path, ...(l.page ? { page: l.page } : {}) } });
   }
   const put = list.map((x) => ({ ...x, word: null as number | null }));
   place({ ...a, pieces }, put, from);

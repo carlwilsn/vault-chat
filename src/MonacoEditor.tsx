@@ -6,6 +6,7 @@ import { useStore } from "./store";
 import { reportScroll } from "./scrollTarget";
 import { monacoKeys } from "./shortcuts";
 import { decodeTarget, landLines } from "./viewTarget";
+import { lettersIn, marksIn } from "./voiceMark";
 import { extToMonacoLang } from "./monaco-setup";
 import { openAsks } from "./openAsks";
 import { focusAskBox } from "./plugins/ask/view";
@@ -33,6 +34,22 @@ export function MonacoEditor({
   const surfaceRef = useRef<CodeSurface | null>(null);
   const sitRef = useRef<() => void>(() => {});
   const sitOffRef = useRef(() => {});
+
+  // Where a voice is in it (src/voiceMark.ts): its lines or words underlined, brought into view when they are not.
+  useEffect(() => {
+    let marks: string[] = [];
+    return path ? marksIn(path, (t) => {
+      const ed = editorRef.current;
+      const model = ed?.getModel();
+      if (!ed || !model) return "it is not on screen";
+      const lines = t?.line !== undefined ? landLines(t, model.getLineCount(), path) : null;
+      const words = t?.text ? lettersIn(model.getValue(), t.text) : null;
+      const [a, b] = lines && !("error" in lines) ? [{ lineNumber: lines.line, column: 1 }, { lineNumber: lines.endLine, column: model.getLineMaxColumn(lines.endLine) }] : words ? words.map((x) => model.getPositionAt(x)) : [];
+      marks = ed.deltaDecorations(marks, a && b ? [{ range: { startLineNumber: a.lineNumber, startColumn: a.column, endLineNumber: b.lineNumber, endColumn: b.column }, options: { inlineClassName: "vc-voice-words" } }] : []);
+      if (a && b) ed.revealLinesInCenterIfOutsideViewport(a.lineNumber, b.lineNumber, 0);
+      return !t || a ? null : lines && "error" in lines ? lines.error : "those words are not in it";
+    }) : undefined;
+  }, [path]);
 
   // Scroll-to-anchor on "Open anchor" from the Notes panel. Matches
   // "L42" or "L42-L58"; scrolls to the first line and reveals it in

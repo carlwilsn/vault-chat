@@ -601,6 +601,7 @@
 
   /* A streaming reply's words fading in (src/wordFade.ts): twelve shades of its colour
      (currentColor is black in a highlight, so it is named). */
+  .vc-voice-words { text-decoration: underline 2px #5b8def; text-underline-offset: 3px; }
   ::highlight(vc-f0) { color: hsl(var(--foreground) / 0.00); }
   ::highlight(vc-f1) { color: hsl(var(--foreground) / 0.08); }
   ::highlight(vc-f2) { color: hsl(var(--foreground) / 0.16); }

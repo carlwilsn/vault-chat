@@ -14,7 +14,7 @@ vi.mock("pdfjs-dist", () => import("pdfjs-dist/legacy/build/pdf.mjs"));
 
 let dir = "";
 const put = (name: string, body: string | Uint8Array) => (writeFileSync(join(dir, name), body), join(dir, name));
-const said = async (p: string) => (await sourceText(p)).map((s) => s.text);
+const said = async (p: string) => (await sourceText(p)).map((s) => s.say ?? s.text);
 beforeAll(() => void (dir = mkdtempSync(join(tmpdir(), "vc-source-"))));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -26,7 +26,7 @@ it("a page: every sentence once, hidden pages too, none of its controls; one dra
 });
 
 it("a note: as it is said, code and a table named, an equation in words, no front matter", async () => {
-  expect(await said(put("n.md", "---\na: b\n---\n# Limits\nA **limit** is near. It holds.\n\n```js\nx\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n$$\nx = 2\n$$\n\n- one\n- two\n"))).toEqual(["Limits.", "A limit is near.", "It holds.", "There is a piece of code here.", "There is a table here.", "x equals 2.", "one.", "two."]);
+  expect(await said(put("n.md", "---\na: b\n---\n# Limits\nA **limit** is near. It holds.\n\n```js\nx\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n$$\nx = 2\n$$\n\n- one\n- two\n"))).toEqual(["Limits.", "A limit is near.", "It holds.", "There is a piece of code here.", "There is a table here.", "x equals 2", "one.", "two."]);
 });
 
 it("a PDF: sentences over line and page ends, their page, no page numbers; places by page and by words", async () => {

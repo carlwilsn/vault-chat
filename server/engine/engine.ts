@@ -3501,7 +3501,7 @@ export class Engine {
         return typeof no === "string" ? no : null;
       },
       run: async (tool, input) => {
-        const r = (await this.onToolCall({ ...p, tool, arguments: input, signal: undefined, interaction })) as { success?: boolean; contentItems?: { text?: string }[] };
+        const r = (await this.onToolCall({ ...p, tool, arguments: input, signal: undefined, interaction, voice: true })) as { success?: boolean; contentItems?: { text?: string }[] };
         return { ok: r?.success === true, text: r?.contentItems?.map((x) => x.text ?? "").join(" ") ?? "" };
       },
     };
@@ -3568,7 +3568,7 @@ export class Engine {
             return { success: false, contentItems: [{ type: "inputText", text: "Nothing opened: Carl said he is away from his laptop. Keep it in the reply, or Notify him if he should see it on his phone (it lands in its alerts)." }] };
           }
           // (Ctrl+K is on his laptop, and opens a file beside what he has.)
-          const r = await show({ vault, device: side?.from ? "laptop" : interaction.device, beside: !!side?.from, emit: (ev) => this.d.broadcast?.(ev), dev: (port) => this.devUrl(port), vaults: this.d.vaultList }, a);
+          const r = await show({ vault, device: side?.from ? "laptop" : interaction.device, beside: !!side?.from || !!p.voice, voice: !!p.voice, emit: (ev) => this.d.broadcast?.(ev), dev: (port) => this.devUrl(port), vaults: this.d.vaultList }, a);
           return { success: r.ok, contentItems: [{ type: "inputText", text: r.text }] };
         }
         case "PluginRead":

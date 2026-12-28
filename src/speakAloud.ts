@@ -11,7 +11,7 @@ import { vlog } from "./debugLog";
 import { checkVoice, reached, readAlong, saying, showAll, watchAlong, type Along } from "./readAlong";
 import { relToVault } from "./paneLayout";
 import { useStore } from "./store";
-import { encodeTarget } from "./viewTarget";
+import { voiceAt } from "./voiceMark";
 import { isPopout, windowNo } from "./windowKind";
 
 export type AloudState = {
@@ -57,7 +57,7 @@ function watchChat(chat: string | null, loading = false): void {
   if (chat) watched = { chat, off: whenClosed(chat, () => state.chat === chat && speakAloud(chat, false, "closed"), loading) };
 }
 
-/** The sentence of a file the voice is at (box:voice say): open in the viewer, the file follows; a PDF by its pages. */
+/** The sentence of a file the voice is at (box:voice say): open in the viewer, it is marked there and the view follows. */
 type Said = { path: string; text: string; page?: number };
 let more = false;
 let spot = "";
@@ -66,11 +66,10 @@ function fileAt(f: Said | null, left: boolean): void {
     more = left;
     for (const w of [...watchers]) w();
   }
-  const to = f && encodeTarget(f.page ? { page: f.page } : { text: f.text, near: true });
-  if (!f || !to || `${f.path} ${to}` === spot) return void (f || (spot = ""));
-  spot = `${f.path} ${to}`;
-  const path = openFile(f.path);
-  if (path) useStore.getState().requestScrollAnchor(path, to);
+  const now = f ? `${f.path} ${f.page} ${f.text}` : "";
+  if (now === spot) return;
+  spot = now;
+  void voiceAt(f && openFile(f.path), f && { text: f.text, ...(f.page ? { page: f.page } : {}) });
 }
 /** The file's own path in the viewer; null: it is not open there. */
 function openFile(rel: string): string | null {
@@ -105,12 +104,14 @@ async function follow(id: string, chat: string, vault: string): Promise<void> {
       drawn = at;
       reached(d.replies ?? []);
       fileAt(d.file ?? null, !!d.more);
+      if (!d.file && !d.more && !d.replies?.length) void voiceAt(null);
     }, later);
   }
 }
 function unfollow(): void {
   following = null;
   fileAt(null, false);
+  void voiceAt(null);
   readAlong(null);
 }
 
@@ -302,6 +303,7 @@ export const isSaying = sayingNow;
 function hush(): void {
   if (sound) sound.el.volume = 0;
   set({ speaking: false });
+  void voiceAt(null);
 }
 const loud = (): void => void (sound && (sound.el.volume = 1));
 

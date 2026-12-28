@@ -140,11 +140,13 @@ export type ShowDeps = {
   vaults?: () => NamedVault[];
   /** The laptop opens it beside what he has, closing nothing (Ctrl+K). */
   beside?: boolean;
+  /** Attached to a word the voice says: the place is marked, as it is said. */
+  voice?: boolean;
 };
 
 export type ShowResult = { ok: boolean; text: string; where?: Device };
 
-const SHOW_KEYS = ["path", "vault", "url", "port", "where", "pane", "page", "line", "endLine", "heading", "text", "anchor", "cell"];
+const SHOW_KEYS = ["path", "vault", "url", "port", "where", "pane", "page", "line", "endLine", "heading", "text", "anchor", "cell", "area"];
 
 export const SHOW_DESCRIPTION =
   "Put something in front of Carl: open a vault file (or a web address) on his laptop, at a place in it. " +
@@ -154,7 +156,7 @@ export const SHOW_DESCRIPTION =
   'A file in another of Carl\'s registered vaults: path (vault-relative) plus vault (its name), or an absolute path inside it; the laptop opens that vault as its workspace first (laptop only). Left out: the vault of this conversation. ' +
   'pane: "left" or "right" (laptop only) puts the file in that pane, turning split on when another file is open; without pane it replaces the file in the active pane. ' +
   'To set up or rebuild a layout (two files side by side), call Show twice: one file with pane "left", the other with pane "right". The result says which pane holds what. Only show what he asked to see, or work you made for him: never to do a task in a web page for him (reading a list, clicking through a site): that runs out of sight, box:workspace background {do: "open", url, play: false} then webPage {id}. ' +
-  "The place, by file type (one of them): PDF: page (1-based, as PdfRead/PdfPages count) or text (the first page with that phrase). " +
+  "The place, by file type (one of them): PDF: page (1-based, as PdfRead/PdfPages count) or text (the first page with that phrase); area with page: a part of it, [left, top, width, height] in fractions of the page. " +
   "Markdown: line (a source line, as read numbers them), heading (its text or slug) or text. Code/plain text: line, or line + endLine (the range is highlighted). " +
   "HTML: anchor (an element id), heading or text. Notebook (.ipynb): cell (1-based) or text. Image: none. " +
   'A web page opens in his laptop\'s viewer (in a pane with pane; its title row has Back, Forward, Reload, Open in browser): url "https://…" a public site, or url "http://localhost:5173" (or port: 5173) a dev server you started with StartJob, through the box (only ports a StartJob job listens on; hot reload works). ' +
@@ -176,6 +178,7 @@ export const SHOW_SCHEMA = {
     text: { type: "string" },
     anchor: { type: "string" },
     cell: { type: "number" },
+    area: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 },
   },
   additionalProperties: false,
 } as const;
@@ -294,7 +297,7 @@ async function toClient(d: ShowDeps, where: Device, payload: Record<string, unkn
   const ms = d.ackMs?.[where] ?? (where === "laptop" ? 20_000 : 10_000);
   const t0 = Date.now();
   const got = waitAck(id, ms);
-  d.emit({ type: "show", id, to: where, ...payload, ...(d.beside && !payload.pane ? { beside: true } : {}) });
+  d.emit({ type: "show", id, to: where, ...payload, ...(d.beside && !payload.pane ? { beside: true } : {}), ...(d.voice ? { voice: true } : {}) });
   const ack = await got;
   console.log(`[show] to=${where} ${ack ? (ack.ok ? "ok" : "refused") : "no-ack"} ${Date.now() - t0}ms`);
   if (!ack) return fail(`Sent ${what} to the ${dev}${because}, but it did not confirm within ${Math.round(ms / 1000)} s — it may not have opened. Don't tell Carl it's open; ask him to check (the image in your reply still shows in the chat).`, where);

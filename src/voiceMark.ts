@@ -1,0 +1,163 @@
+// Where a voice is in a file: a thin underline that moves with it (an outline round an area of a PDF's page), the view
+// following. Set by the voice itself as it says a file (./speakAloud.ts), or by the agent at a word it says (a Show attached
+// to the voice, ./showOnLaptop.ts). Drawn over the text, never in it: the file, the selection and the caret stay as they are.
+import type { ViewTarget } from "./viewTarget";
+
+/** The place of `text` in `hay`, letters and digits only (markup, hyphens and white space differ): [start, end) or null.
+ *  From `from` on first: a voice moves forwards. */
+export function lettersIn(hay: string, text: string, from = 0): [number, number] | null {
+  const at: number[] = [];
+  const flat = (s: string, keep: boolean) => {
+    let out = "";
+    for (let i = 0; i < s.length; i++) for (const c of s[i]!.normalize("NFKD").toLowerCase()) if (/[\p{L}\p{N}]/u.test(c)) (out += c), keep && at.push(i);
+    return out;
+  };
+  const h = flat(hay, true);
+  const q = flat(text, false);
+  if (q.length < 2) return null;
+  const start = at.findIndex((x) => x >= from);
+  let i = start < 0 ? -1 : h.indexOf(q, start);
+  if (i < 0) i = h.indexOf(q);
+  return i < 0 ? null : [at[i]!, at[i + q.length - 1]! + 1];
+}
+
+/**
+ * Mark `t` in the document `root` is in; null: nothing is marked any more. Answers why it could not, or null. It runs in the
+ * app and, as its own source text (voiceMarkJs), in the pages the viewer shows: it uses nothing from outside but `find`.
+ */
+export async function markPlace(root: Element, t: ViewTarget | null, find: typeof lettersIn): Promise<string | null> {
+  const d = root.ownerDocument;
+  const w = d.defaultView as any;
+  const st = (w.__vcVoice ??= { n: 0, last: 0, section: null, away: false, box: null, root: null });
+  const mine = ++st.n;
+  if (st.root !== root) {
+    st.root = root;
+    st.last = 0;
+    st.section = null;
+    // He looks elsewhere himself: the view is his until the voice comes to another page or section.
+    for (const e of ["wheel", "touchmove"]) root.addEventListener(e, () => (st.away = true), { passive: true });
+  }
+  const none = () => {
+    w.CSS?.highlights?.delete("vc-voice");
+    st.box?.remove();
+    st.box = null;
+  };
+  if (!t) return none(), (st.last = 0), (st.section = null), (st.away = false), null;
+  if (!d.getElementById("vc-voice-look")) {
+    const s = d.createElement("style");
+    s.id = "vc-voice-look";
+    s.textContent = "::highlight(vc-voice){text-decoration:underline 2px #5b8def;text-underline-offset:3px}.vc-voice-area{position:absolute;pointer-events:none;border:2px solid #5b8def;border-radius:4px;box-sizing:border-box;z-index:5}";
+    d.head.appendChild(s);
+  }
+  const page = (): Element | null => (t.page ? root.querySelector(`.pdf-page-wrap[data-page="${t.page}"]`) : null);
+  const shown = (e: Element) => e.getClientRects().length > 0;
+  /** Its words, as a range over the text that is drawn (a formula is one piece: its source). */
+  const range = (): Range | null => {
+    const nodes: { n: Node; from: number }[] = [];
+    let hay = "";
+    const visit = (n: Node): void => {
+      const e = n as Element;
+      if (n.nodeType === 1 && /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/i.test(e.tagName)) return;
+      const math = n.nodeType === 1 && e.classList.contains("katex");
+      if (n.nodeType !== 3 && !math) return n.childNodes.forEach(visit);
+      nodes.push({ n, from: hay.length });
+      hay += math ? (e.querySelector("annotation")?.textContent ?? "") : (n as Text).data;
+    };
+    visit(root);
+    let got = find(hay, t.text!, st.last);
+    // A sentence that runs over onto the next page: the part on this one.
+    const pg = got ? null : page();
+    if (pg) {
+      const inPage = nodes.filter((x) => pg.contains(x.n));
+      const end = inPage.length ? inPage[inPage.length - 1]!.from + inPage[inPage.length - 1]!.n.textContent!.length : 0;
+      for (let k = t.text!.lastIndexOf(" "); k > 24 && !got; k = t.text!.lastIndexOf(" ", k - 1)) {
+        const part = find(hay.slice(inPage[0]?.from ?? 0, end), t.text!.slice(0, k));
+        if (part && end - (inPage[0]!.from + part[1]) < 60) got = [part[0] + inPage[0]!.from, part[1] + inPage[0]!.from];
+      }
+    }
+    if (!got) return null;
+    const r = d.createRange();
+    const node = (x: number) => nodes.filter((y) => y.from <= x).pop()!;
+    const a = node(got[0]);
+    const b = node(got[1] - 1);
+    if (a.n.nodeType === 3) r.setStart(a.n, got[0] - a.from);
+    else r.setStartBefore(a.n);
+    if (b.n.nodeType === 3) r.setEnd(b.n, got[1] - b.from);
+    else r.setEndAfter(b.n);
+    st.next = got[0];
+    return r;
+  };
+  let at: { getBoundingClientRect(): DOMRect; el: Element } | null = null;
+  let why = "";
+  // A page being drawn, or turned to at this very word: a moment for it.
+  for (let i = 0; i < 20 && !at; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 80));
+    if (st.n !== mine) return null;
+    if (t.text) {
+      const r = range();
+      const el = r && (r.startContainer.nodeType === 3 ? r.startContainer.parentElement! : (r.startContainer as Element));
+      if (r && el && shown(el)) at = { getBoundingClientRect: () => r.getBoundingClientRect(), el };
+      else why = r ? "those words are on a part of the page that is not shown" : "those words are not in it";
+      if (at && w.CSS?.highlights && w.Highlight) {
+        none();
+        st.last = st.next;
+        w.CSS.highlights.set("vc-voice", new w.Highlight(r));
+      }
+    } else {
+      const el = page();
+      why = "it has no such page";
+      if (el) {
+        none();
+        if (t.area) {
+          st.box = d.createElement("div");
+          st.box.className = "vc-voice-area";
+          Object.assign(st.box.style, { left: `${t.area[0]! * 100}%`, top: `${t.area[1]! * 100}%`, width: `${t.area[2]! * 100}%`, height: `${t.area[3]! * 100}%` });
+          el.appendChild(st.box);
+        }
+        const it: Element = st.box ?? el;
+        at = { getBoundingClientRect: () => it.getBoundingClientRect(), el: it };
+      }
+    }
+  }
+  if (!at) return none(), why;
+  const el = at.el;
+  const heads = [...root.querySelectorAll("h1,h2,h3,h4,h5,h6")];
+  const section = el.closest(".pdf-page-wrap")?.getAttribute("data-page") ?? heads.filter((h) => h.contains(el) || h.compareDocumentPosition(el) & 4).length;
+  if (section !== st.section) st.away = false;
+  st.section = section;
+  if (st.away) return null;
+  let sc: Element | null = root;
+  while (sc && !(sc.scrollHeight > sc.clientHeight + 1 && /auto|scroll/.test(w.getComputedStyle(sc).overflowY))) sc = sc.parentElement;
+  const view = sc && sc !== d.documentElement && sc !== d.body ? sc.getBoundingClientRect() : { top: 0, height: w.innerHeight };
+  const b = at.getBoundingClientRect();
+  const whole = !t.text && !t.area;
+  const top = b.top - view.top;
+  if (whole ? Math.abs(top) < view.height * 0.4 : top >= view.height * 0.06 && top + Math.min(b.height, view.height * 0.6) <= view.height * 0.92) return null;
+  (sc && sc !== d.documentElement && sc !== d.body ? sc : w).scrollBy({ top: whole ? top - 8 : top - view.height * 0.3, behavior: "smooth" });
+  return null;
+}
+
+/** markPlace as text, for a page: `(target) => Promise<why | null>`. */
+export const voiceMarkJs = (): string => `(function(t){return (${markPlace.toString()})(document.documentElement,t,${lettersIn.toString()})})`;
+
+// ---------------------------------------------------------------- the open viewers
+
+type Marker = (t: ViewTarget | null) => Promise<string | null> | string | null;
+const viewers = new Map<string, Set<Marker>>();
+const key = (p: string) => p.replace(/\\/g, "/").toLowerCase();
+/** A viewer of `path` marks through `m`; returns the undo. */
+export function marksIn(path: string, m: Marker): () => void {
+  const set = viewers.get(key(path)) ?? new Set();
+  viewers.set(key(path), set.add(m));
+  return () => void (set.delete(m), !set.size && viewers.get(key(path)) === set && viewers.delete(key(path)));
+}
+let marked: string | null = null;
+/** The voice is at `t` in the file (null: nowhere). Why nothing is marked, or null. `opening`: its viewer is still to come. */
+export async function voiceAt(path: string | null, t: ViewTarget | null = null, opening = false): Promise<string | null> {
+  const all = (p: string | null) => [...((p && viewers.get(key(p))) || [])];
+  for (let i = 0; opening && i < 50 && !all(path).length; i++) await new Promise((r) => setTimeout(r, 100));
+  if (marked && marked !== path) for (const m of all(marked)) void m(null);
+  marked = t ? path : null;
+  const got = await Promise.all(all(path).map((m) => m(t)));
+  return got.length ? (got.includes(null) ? null : got[0]!) : t ? "it is not open in the viewer" : null;
+}

@@ -23,6 +23,8 @@ import { openAsks } from "../../openAsks";
 import { fileKind } from "../../fileKind";
 import { placeInView, showInView } from "../../modePlace";
 import type { EditorPlace } from "../../LiveEditor";
+import { mdLineQuery } from "../../viewTarget";
+import { lettersIn, markPlace, marksIn } from "../../voiceMark";
 import { landMarkdown, reportScroll, whenSettled } from "../../scrollTarget";
 import { findVaultFileByTail, tryOpenLink } from "../../linkNav";
 import { noteEditedFile } from "../../commit-controller";
@@ -682,6 +684,15 @@ function FilePane({ paneId }: Props) {
       () => !!viewScrollRef.current,
     );
   }, [pendingScrollAnchor, file, editing, top, paneId, isActive, panes, activePaneId, content]);
+
+  // Where a voice is in a rendered note (a page, a PDF and an editor mark for themselves).
+  useEffect(() => {
+    if (!file || editing || fileKind(file).kind !== "markdown") return;
+    return marksIn(file, (t) => {
+      const text = t?.line ? ((q) => q?.text ?? q?.heading)(mdLineQuery(content, t.line)) : t?.text;
+      return viewScrollRef.current ? markPlace(viewScrollRef.current, t && { text: text ?? "" }, lettersIn) : "it is not on screen";
+    });
+  }, [file, editing, content]);
 
   if (!file) {
     return <div className="h-full bg-background" />;

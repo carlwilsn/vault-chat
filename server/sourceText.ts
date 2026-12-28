@@ -5,7 +5,7 @@ import { norm, likeness } from "../src/scrollTarget";
 import { pdfToText } from "./engine/lookup";
 import { toSpeech } from "./speakable";
 
-export type Sentence = { text: string; page?: number };
+export type Sentence = { text: string; page?: number; /** as it is said, when that is not its text */ say?: string };
 
 /** Said where something stands that is seen, not read. */
 const shown = (what: string): string => `There is ${what} here.`;
@@ -64,12 +64,14 @@ function ofPdf(text: string): Sentence[] {
 
 const SKIP = "title,script,style,noscript,template,nav,button,select,textarea,input,[hidden],[role=navigation],[role=menu],[role=dialog],[role=toolbar],a[rel~=next],a[rel~=prev]";
 const BLOCK = "p,li,h1,h2,h3,h4,h5,h6,blockquote,dt,dd,figcaption,div,section,article,main,header,footer,summary,br";
+/** Hidden until it is turned to: a page of a book, beside others like it. */
+const turned = (e: Element): boolean => e.matches("section[hidden],article[hidden],div[hidden]") && [...(e.parentElement?.children ?? [])].some((x) => x !== e && x.tagName === e.tagName && x.className === e.className);
 async function ofHtml(html: string): Promise<Sentence[]> {
   const { parseHTML } = await import("linkedom");
   const { document } = parseHTML(/<body[\s>]/i.test(html) ? html : `<html><body>${html}</body></html>`);
   const drawn = [...document.querySelectorAll("script")].some((s) => !!s.textContent?.trim() || s.getAttribute("src"));
   for (const k of document.querySelectorAll(".katex")) k.replaceWith(`$${k.querySelector("annotation")?.textContent?.trim() ?? ""}$`);
-  for (const e of document.querySelectorAll(SKIP)) e.remove();
+  for (const e of document.querySelectorAll(SKIP)) if (!turned(e)) e.remove();
   for (const [sel, what] of [["table", "a table"], ["pre", "a piece of code"], ["img,svg,canvas,video,iframe,object", "a figure"]] as const)
     for (const e of document.querySelectorAll(sel)) e.replaceWith(`\u0001${shown(what)}\u0001`);
   for (const e of document.querySelectorAll(BLOCK)) (e.before("\u0001"), e.after("\u0001"));
@@ -93,7 +95,7 @@ export async function sourceText(path: string): Promise<Sentence[]> {
         .replace(/^\s*\|.*(\n\s*\|.*)+/gm, `\n\n${shown("a table")}\n\n`)
         .replace(/!\[[^\]]*\]\([^)]*\)/g, `\n\n${shown("a figure")}\n\n`)
         .replace(/\$\$([\s\S]*?)\$\$/g, (_, m: string) => `$${m.replace(/\s+/g, " ").trim()}$`)
-        .split(/\n\s*\n|\n(?=\s*(?:[-*+]|\d+\.|#+)\s)|(?<=^#+ .*)\n/m).flatMap((b) => sentencesOf(toSpeech(b))).map((t) => ({ text: t }));
+        .split(/\n\s*\n|\n(?=\s*(?:[-*+]|\d+\.|#+)\s)|(?<=^#+ .*)\n/m).flatMap(sentencesOf).map((t) => ({ text: t, say: toSpeech(t) })).filter((x) => x.say);
     else out = text.split(/\n\s*\n/).flatMap(sentencesOf).map((t) => ({ text: t }));
   }
   if (!out.length) throw new Error(/\.pdf$/i.test(path) ? "it has no text layer (a scan): look at its pages and say it yourself" : "there is no text in it");

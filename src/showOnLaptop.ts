@@ -25,6 +25,7 @@
 //
 // A `url` (a public page, or the agent's dev server through the box) opens in the viewer as a web page (src/webPane.ts),
 // in the named pane or in place of the active pane's; its title row has Open in browser.
+import { voiceAt } from "./voiceMark";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "./store";
 import { fileKind, isUnreadableAsText } from "./fileKind";
@@ -37,7 +38,7 @@ import { findSlot, openFree, placeKeeping, useTiles } from "./tiles";
 import { noRoom, VIEWER_FULL, type NoRoom } from "./plugins/ask/room";
 
 /** `sha`: the sha256 (hex) of the box's copy of `path`. */
-export type ShowSignal = { type: "show"; id: string; to?: string; path?: string; vault?: string; url?: string; target?: ViewTarget; pane?: string; sha?: string; /** Beside what he has, which stays (Ctrl+K). */ beside?: boolean };
+export type ShowSignal = { type: "show"; id: string; to?: string; path?: string; vault?: string; url?: string; target?: ViewTarget; pane?: string; sha?: string; /** Beside what he has, which stays (Ctrl+K). */ beside?: boolean; /** At a word the voice says: marked there (./voiceMark.ts), the view moved only when it must. */ voice?: boolean };
 /** `pane`: the pane it was put in (only when one was asked for — an older app has none). `layout`: the split afterwards. */
 export type ShowAck = { ok: boolean; landed?: string; error?: string; pane?: PaneSide; layout?: string; vault?: string };
 
@@ -196,6 +197,10 @@ export async function showOnLaptop(sig: ShowSignal, deps: ShowDeps = {}): Promis
     if (st.chatFullscreen) st.toggleChatFullscreen();
     const t = sig.target ?? {};
     if (!hasTarget(t)) return { ok: true, landed: tail(opened ? `opened ${name}${where}` : `${name} is open${where} (it already was)`), ...extra };
+    if (sig.voice && (t.text || t.page || t.line)) {
+      const why = await voiceAt(path, t, true);
+      return why ? { ok: false, error: `${name} is open, but nothing is marked: ${why}` } : { ok: true, landed: tail(`marked in ${name}`), ...extra };
+    }
     const answer = awaitScroll(path, encodeTarget(t), deps.answerMs ?? 9000);
     useStore.getState().requestScrollAnchor(path, encodeTarget(t));
     const outcome = await answer;

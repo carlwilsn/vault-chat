@@ -25,17 +25,17 @@ export type ViewTarget = {
   text?: string;
   anchor?: string;
   cell?: number;
-  /** Following a voice (src/speakAloud.ts): what is well in view already does not move. */
-  near?: boolean;
+  /** With page: a part of it, [left, top, width, height] in fractions of the page (0 to 1). */
+  area?: number[];
   /** A free string from an older caller (voice ScrollTo, a note's anchor): id, heading, page or phrase. */
   query?: string;
 };
 
-export type TargetKey = Exclude<keyof ViewTarget, "query" | "near">;
+export type TargetKey = Exclude<keyof ViewTarget, "query">;
 
 /** Which keys each kind of file takes (nothing listed: it only opens). */
 export const TARGET_KEYS: Record<FileKind, TargetKey[]> = {
-  pdf: ["page", "text"],
+  pdf: ["page", "text", "area"],
   markdown: ["line", "heading", "text"],
   code: ["line", "endLine"],
   html: ["anchor", "heading", "text"],
@@ -76,6 +76,7 @@ export function targetOf(a: Record<string, unknown> | null | undefined): ViewTar
   if (line !== undefined) t.line = line;
   if (endLine !== undefined) t.endLine = endLine;
   if (cell !== undefined) t.cell = cell;
+  if (Array.isArray(a.area) && a.area.length === 4 && a.area.every((x) => typeof x === "number" && x >= 0 && x <= 1)) t.area = a.area as number[];
   for (const k of ["heading", "text", "anchor"] as const) {
     const v = str(a[k]);
     if (v !== undefined) t[k] = k === "anchor" ? v.replace(/^#/, "") : v;
@@ -96,8 +97,9 @@ export function targetError(kind: FileKind, t: ViewTarget, name = "it"): string 
     return `Error: ${name} is ${KIND_NAME[kind]}, which ${takes} — not ${bad.join(", ")}.`;
   }
   // One place at a time (endLine only with line).
-  const main = keys.filter((k) => k !== "endLine");
+  const main = keys.filter((k) => k !== "endLine" && k !== "area");
   if (main.length > 1) return `Error: give one place in ${name}: ${main.join(" or ")}, not both.`;
+  if (t.area && t.page === undefined) return "Error: area needs page (the page it is on).";
   if (t.endLine !== undefined && t.line === undefined) return `Error: endLine needs line (the first line of the range).`;
   for (const k of ["page", "line", "cell"] as const) if (t[k] !== undefined && t[k]! < 1) return `Error: ${k} counts from 1.`;
   if (t.endLine !== undefined && t.line !== undefined && t.endLine < t.line) return `Error: endLine (${t.endLine}) is before line (${t.line}).`;
@@ -118,7 +120,7 @@ export function decodeTarget(anchor: string): ViewTarget {
   if (anchor.startsWith(PREFIX)) {
     try {
       const t = JSON.parse(anchor.slice(PREFIX.length));
-      if (t && typeof t === "object") return { ...targetOf(t), ...(t.near === true ? { near: true } : {}) };
+      if (t && typeof t === "object") return targetOf(t) as ViewTarget;
     } catch {
       /* fall through: treat it as text */
     }

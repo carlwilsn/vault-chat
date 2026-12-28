@@ -2,6 +2,7 @@
 // (src/liveBridge.ts), the sandbox shims (src/pageCompat.ts) and the viewer's bridges (links, marquee, scroll, snap).
 // One builder, no React and no Tauri: the app's viewer (src/HtmlView.tsx) and the box's headless check of a vault page
 // (server/recordUI.ts) both call it, so a page is checked in the frame it is shown in.
+import { voiceMarkJs } from "./voiceMark";
 import { PAGE_SNAP_BRIDGE } from "./pageSnap";
 import { PAGE_DRIVE_BRIDGE } from "./webDrive";
 import { liveScript } from "./liveBridge";
@@ -189,10 +190,15 @@ const SCROLL_BRIDGE = `<script>(function(){
     return null;
   }
   function visible(el){ var b = el.getBoundingClientRect(); return b.width > 0 || b.height > 0; }
-  function go(el, near){ var b = near && el.getBoundingClientRect(); if (b && b.top >= innerHeight * 0.1 && b.bottom <= innerHeight * 0.85) return; el.scrollIntoView({ block: b && b.height < innerHeight * 0.6 ? 'center' : 'start', behavior: 'smooth' }); }
+  function go(el){ el.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+  var voice = ${voiceMarkJs()}, heard = 0;
   window.addEventListener('message', function(e){
     var d = e.data;
     if (!d) return;
+    if (d.__vc_voice && d.__vc_voice.req !== heard) {
+      var v = d.__vc_voice; heard = v.req;
+      voice(v.t).then(function(why){ parent.postMessage({ __vc_voice_done: { req: v.req, why: why } }, '*'); });
+    }
     if (d.__vc_scroll_list) {
       var q = String(d.__vc_scroll_list.q || '').replace(/^#/, '');
       var byId = q ? (document.getElementById(q) || document.getElementById(decodeURIComponent(q))) : null;
@@ -210,7 +216,7 @@ const SCROLL_BRIDGE = `<script>(function(){
           else { go(el); r.ok = true; r.where = '"' + clean(el.textContent).slice(0, 80) + '"'; }
         } else if (g.text) {
           var at = byText(g.text);
-          if (at) { go(at, g.near); r.ok = true; r.where = 'the text "' + clean(g.text).slice(0, 80) + '"'; }
+          if (at) { go(at); r.ok = true; r.where = 'the text "' + clean(g.text).slice(0, 80) + '"'; }
         }
       } catch (err) { r.error = String(err && err.message || err); }
       parent.postMessage({ __vc_scroll_done: r }, '*');

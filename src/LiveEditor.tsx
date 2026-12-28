@@ -23,6 +23,7 @@ import { NoteSurface, reviewMarks } from "./noteReview";
 import { landSource, reportScroll, whenSettled } from "./scrollTarget";
 import { cmKey } from "./shortcuts";
 import { decodeTarget, landLines } from "./viewTarget";
+import { lettersIn, markPlace, marksIn } from "./voiceMark";
 // The in-place preview (math, tables, images, rules, …) lives in livePreview.ts.
 import { placeInEditor, showInEditor, type ModePlace } from "./modePlace";
 import { liveLists } from "./liveLists";
@@ -498,6 +499,17 @@ export function LiveEditor({
       });
     }
   }, [value]);
+
+  // Where a voice is in it: only what is near the view is drawn, so it goes there first.
+  useEffect(() => (file ? marksIn(file, (t) => {
+    const view = viewRef.current;
+    if (!view) return "it is not on screen";
+    const text = t?.line ? view.state.doc.line(Math.min(t.line, view.state.doc.lines)).text : t?.text;
+    const at = text && lettersIn(view.state.doc.toString(), text);
+    if (t && !at) return "those words are not in it";
+    if (at && !view.visibleRanges.some((r) => r.from <= at[0] && at[1] <= r.to)) view.dispatch({ effects: EditorView.scrollIntoView(at[0], { y: "center" }) });
+    return markPlace(view.contentDOM, t && { text }, lettersIn);
+  }) : undefined), [file]);
 
   // Show / ScrollTo while the markdown is being edited: the editor goes to the heading or phrase, or to the lines, which it selects.
   // (After the text above: a file that takes another's place is in the editor by now.)
