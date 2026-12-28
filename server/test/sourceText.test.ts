@@ -1,0 +1,39 @@
+// The words of a file as they are said (server/sourceText.ts), and the place an agent names in them.
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import "../shims/domStubs";
+import { makePdf } from "./pdfgen";
+import { placeIn, sourceText } from "../sourceText";
+
+const page = (lines: string[]) => `BT /F1 12 Tf 20 700 Td ${lines.map((l) => `(${l}) Tj 0 -20 Td`).join(" ")} ET`;
+
+// As the server is built (server/build.mjs).
+vi.mock("pdfjs-dist", () => import("pdfjs-dist/legacy/build/pdf.mjs"));
+
+let dir = "";
+const put = (name: string, body: string | Uint8Array) => (writeFileSync(join(dir, name), body), join(dir, name));
+const said = async (p: string) => (await sourceText(p)).map((s) => s.text);
+beforeAll(() => void (dir = mkdtempSync(join(tmpdir(), "vc-source-"))));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+it("a page: every sentence once, hidden pages too, none of its controls; one drawn by its script says so", async () => {
+  const p = put("b.html", '<title>x</title><nav>Contents</nav><section><h1>Tides</h1><p>The sea <b>rises</b> twice a day. Dr. Moon asked why, e.g. at noon.</p></section><section style="display:none"><p>Page two. It says "so." Then it ends</p><ul><li>One</li><li>Two items</li></ul></section><button>Next</button><a rel="next" href="c.html">Next chapter</a><script>1</script>');
+  expect(await said(p)).toEqual(["Tides", "The sea rises twice a day.", "Dr. Moon asked why, e.g. at noon.", "Page two.", 'It says "so."', "Then it ends", "One", "Two items"]);
+  await expect(sourceText(put("e.html", "<div id=a></div><script>a.textContent='hi'</script>"))).rejects.toThrow(/drawn by its own script/);
+});
+
+it("a note: as it is said, no code, table or front matter", async () => {
+  expect(await said(put("n.md", "---\na: b\n---\n# Limits\nA **limit** is near. It holds.\n\n```js\nx\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- one\n- two\n"))).toEqual(["Limits.", "A limit is near.", "It holds.", "one.", "two."]);
+});
+
+it("a PDF: sentences over line and page ends, their page, no page numbers; places by page and by words", async () => {
+  const pages = [["Tides", "The sea rises twice a day because the moon pulls on it and the", "earth turns under the bulge of water, which is very won-", "derful. It then falls. The second half of this long sentence", "1"], ["is on the next page of the book, where the text runs on and on.", "The end.", "2"]];
+  const all = await sourceText(put("t.pdf", makePdf(pages.map(page))));
+  expect(all.map((s) => [s.page, s.text.slice(0, 24)])).toEqual([[1, "Tides"], [1, "The sea rises twice a da"], [1, "It then falls."], [1, "The second half of this "], [2, "The end."]]);
+  expect(all[1]!.text).toMatch(/very wonderful\.$/);
+  expect([placeIn(all, 2), placeIn(all, 1, true), placeIn(all, "it then falls"), placeIn(all, "the moon pulls on it")]).toEqual([4, 3, 2, 1]);
+  expect(() => placeIn(all, 9)).toThrow(/pages 1 to 2/);
+  expect(() => placeIn(all, "nothing like this at all")).toThrow(/no sentence/);
+});

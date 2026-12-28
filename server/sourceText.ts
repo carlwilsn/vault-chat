@@ -1,0 +1,110 @@
+// The words of a file, to be said aloud (server/speakAloud.ts sayFile): its sentences in order, a PDF's with their page.
+// What a reader would not say is left out: code, tables, controls, page numbers and the line repeated on every page.
+import { existsSync, readFileSync } from "node:fs";
+import { norm, likeness } from "../src/scrollTarget";
+import { pdfToText } from "./engine/lookup";
+import { toSpeech } from "./speakable";
+
+export type Sentence = { text: string; page?: number };
+
+/** Between sentences: a stop, white space, a new one's first letter; not after a short form or an initial. */
+const END = /[.!?]["'\u2019\u201d)\]]*\s+(?=[A-Z0-9"'\u2018\u201c($\\])/g;
+const SHORT = /(?:^|[\s(])(?:[A-Z]|Dr|Mr|Mrs|Ms|Prof|St|vs|etc|e\.g|i\.e|cf|Fig|Eq|No|Ch|pp?)\.$/;
+export function sentencesOf(paragraph: string): string[] {
+  const t = paragraph.replace(/\s+/g, " ").trim();
+  const out: string[] = [];
+  let from = 0;
+  for (const m of t.matchAll(END)) {
+    if (SHORT.test(t.slice(from, m.index + 1))) continue;
+    out.push(t.slice(from, m.index + m[0].length).trim());
+    from = m.index + m[0].length;
+  }
+  return [...out, t.slice(from)].filter((s) => /[\p{L}\p{N}]/u.test(s));
+}
+
+function ofPdf(text: string): Sentence[] {
+  const pages = text.split(/^\[page \d+\]$/m).slice(1).map((p) => p.split("\n").map((l) => l.trim()).filter(Boolean));
+  const same = new Map<string, number>();
+  const key = (l: string) => l.replace(/\d+/g, "").trim();
+  for (const p of pages) for (const k of new Set([p[0], p.at(-1)].filter(Boolean).map((l) => key(l!)))) same.set(k, (same.get(k) ?? 0) + 1);
+  const frame = (l: string) => !key(l) || same.get(key(l))! > 2;
+  // One run of text over all pages, each paragraph's words with their page.
+  const full = pages.flat().map((l) => l.length).sort((a, b) => b - a)[Math.floor(pages.flat().length / 4)] ?? 0;
+  const out: Sentence[] = [];
+  let cur = "";
+  let starts: { at: number; page: number }[] = [];
+  const done = () => {
+    let at = 0;
+    for (const s of sentencesOf(cur)) {
+      at = cur.indexOf(s, at);
+      out.push({ text: s, page: starts.filter((x) => x.at <= at).at(-1)!.page });
+      at += s.length;
+    }
+    cur = "";
+    starts = [];
+  };
+  pages.forEach((lines, n) => {
+    const body = lines.filter((l, i) => !((i === 0 || i === lines.length - 1) && frame(l)));
+    body.forEach((l, i) => {
+      const cut = /\p{Ll}-$/u.test(cur) && /^\p{Ll}/u.test(l);
+      cur = cut ? cur.slice(0, -1) : cur && `${cur} `;
+      if (!starts.length || starts.at(-1)!.page !== n + 1) starts.push({ at: cur.length, page: n + 1 });
+      cur += l.replace(/\s+/g, " ");
+      // A line that stops short, and a new beginning after it: a heading, or a paragraph's last line.
+      if (l.length < full * 0.75 && /^[^\p{Ll}]/u.test(body[i + 1] ?? (/[.!?]$/.test(l) ? "A" : "a"))) done();
+    });
+  });
+  if (cur) done();
+  return out;
+}
+
+const SKIP = "title,script,style,noscript,template,nav,button,select,textarea,input,svg,canvas,video,audio,iframe,object,pre,table,[hidden],[role=navigation],[role=menu],[role=dialog],[role=toolbar],a[rel~=next],a[rel~=prev]";
+const BLOCK = "p,li,h1,h2,h3,h4,h5,h6,blockquote,dt,dd,figcaption,div,section,article,main,header,footer,summary,br";
+async function ofHtml(html: string): Promise<Sentence[]> {
+  const { parseHTML } = await import("linkedom");
+  const { document } = parseHTML(/<body[\s>]/i.test(html) ? html : `<html><body>${html}</body></html>`);
+  const drawn = [...document.querySelectorAll("script")].some((s) => !!s.textContent?.trim() || s.getAttribute("src"));
+  for (const k of document.querySelectorAll(".katex")) k.replaceWith(`$${k.querySelector("annotation")?.textContent?.trim() ?? ""}$`);
+  for (const e of document.querySelectorAll(SKIP)) e.remove();
+  for (const e of document.querySelectorAll(BLOCK)) (e.before("\u0001"), e.after("\u0001"));
+  const lines = (document.body?.textContent ?? "").split("\u0001").flatMap(sentencesOf);
+  if (!lines.length) throw new Error(drawn ? "its text is drawn by its own script, so the file has none to say: read the page (box:workspace webPage {do: \"read\"}) and say it yourself" : "there is no text in it");
+  return lines.map((text) => ({ text }));
+}
+
+/** Every sentence of the file at `path`. */
+export async function sourceText(path: string): Promise<Sentence[]> {
+  if (!existsSync(path)) throw new Error("there is no such file");
+  let out: Sentence[];
+  if (/\.pdf$/i.test(path)) out = ofPdf(await pdfToText(path));
+  else {
+    const text = readFileSync(path, "utf8");
+    if (text.includes("\0")) throw new Error("it is not a text, a page or a PDF");
+    if (/\.html?$/i.test(path)) out = await ofHtml(text);
+    else if (/\.(md|markdown)$/i.test(path)) out = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").replace(/^\s*(```|~~~)[\s\S]*?^\s*\1.*$/gm, "").replace(/\$\$[\s\S]*?\$\$/g, "").split(/\n\s*\n|\n(?=\s*(?:[-*+]|\d+\.|#+)\s)|(?<=^#+ .*)\n/m).flatMap((b) => sentencesOf(toSpeech(b))).map((t) => ({ text: t }));
+    else out = text.split(/\n\s*\n/).flatMap(sentencesOf).map((t) => ({ text: t }));
+  }
+  if (!out.length) throw new Error(/\.pdf$/i.test(path) ? "it has no text layer (a scan): look at its pages and say it yourself" : "there is no text in it");
+  return out;
+}
+
+/** The sentence a place names: its page (a PDF), or its words: exactly, within, else the likest. `last`: the last one there. */
+export function placeIn(all: Sentence[], place: unknown, last = false): number {
+  const at = (ok: (s: Sentence) => boolean) => (last ? all.map(ok).lastIndexOf(true) : all.findIndex(ok));
+  if (typeof place === "number" || /^\s*\d+\s*$/.test(String(place))) {
+    const i = at((s) => s.page === Number(place));
+    if (i >= 0) return i;
+    throw new Error(all[0]?.page ? `page ${place} has no text; it has pages ${all[0].page} to ${all.at(-1)!.page}` : "only a PDF has pages: give the words instead");
+  }
+  const q = norm(String(place));
+  const t = all.map((s) => norm(s.text));
+  const same = t.indexOf(q);
+  if (same >= 0) return same;
+  const within = at((s) => norm(s.text).includes(q));
+  if (within >= 0) return within;
+  const part = at((s) => norm(s.text).length > 12 && q.includes(norm(s.text)));
+  if (part >= 0) return part;
+  const best = t.map((l, i) => ({ i, s: likeness(l, q) })).sort((a, b) => b.s - a.s)[0];
+  if (best && best.s > 0.5) return best.i;
+  throw new Error(`no sentence in it reads "${String(place).slice(0, 120)}"`);
+}

@@ -189,7 +189,7 @@ const SCROLL_BRIDGE = `<script>(function(){
     return null;
   }
   function visible(el){ var b = el.getBoundingClientRect(); return b.width > 0 || b.height > 0; }
-  function go(el){ el.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+  function go(el, near){ var b = near && el.getBoundingClientRect(); if (b && b.top >= innerHeight * 0.1 && b.bottom <= innerHeight * 0.85) return; el.scrollIntoView({ block: b && b.height < innerHeight * 0.6 ? 'center' : 'start', behavior: 'smooth' }); }
   window.addEventListener('message', function(e){
     var d = e.data;
     if (!d) return;
@@ -210,7 +210,7 @@ const SCROLL_BRIDGE = `<script>(function(){
           else { go(el); r.ok = true; r.where = '"' + clean(el.textContent).slice(0, 80) + '"'; }
         } else if (g.text) {
           var at = byText(g.text);
-          if (at) { go(at); r.ok = true; r.where = 'the text "' + clean(g.text).slice(0, 80) + '"'; }
+          if (at) { go(at, g.near); r.ok = true; r.where = 'the text "' + clean(g.text).slice(0, 80) + '"'; }
         }
       } catch (err) { r.error = String(err && err.message || err); }
       parent.postMessage({ __vc_scroll_done: r }, '*');

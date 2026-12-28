@@ -14,6 +14,7 @@ import { jobsNoun, type JobsCtl } from "./jobs";
 import { notesNoun } from "./notes";
 import { pagesNoun } from "./pages";
 import { settingsNoun } from "./settings";
+import { voiceNoun, type VoiceCtx } from "./voice";
 import { workspaceNoun } from "./workspace";
 
 export type ActResult = { ok: boolean; text: string; images?: { data: string; mimeType: string }[] };
@@ -43,12 +44,14 @@ export type NounCtx = {
   jobs?: JobsCtl;
   /** Carl's chats and projects as the engine holds them: no chats noun without it. */
   chats?: ChatsCtl;
+  /** The agent's tools, for what it attaches to the voice's words. */
+  act?: VoiceCtx["act"];
   /** A dev server on the box → the origin the laptop reaches it on (Show's, server/devProxy.ts): workspace openInPane {url}. */
   dev?: (port: number) => Promise<{ origin: string } | { error: string }>;
 };
 
 /** Every moved noun. */
-export const nouns = (ctx: NounCtx): Noun[] => [settingsNoun, notesNoun(ctx.vault), alertsNoun(ctx.vault), pagesNoun(ctx.vault), workspaceNoun(ctx), historyNoun(ctx), ...(ctx.apps ? [appsNoun(ctx.apps, ctx)] : []), ...(ctx.jobs ? [jobsNoun(ctx.jobs)] : []), ...(ctx.chats ? [chatsNoun(ctx.chats)] : [])];
+export const nouns = (ctx: NounCtx): Noun[] => [settingsNoun, notesNoun(ctx.vault), alertsNoun(ctx.vault), pagesNoun(ctx.vault), workspaceNoun(ctx), historyNoun(ctx), voiceNoun(ctx), ...(ctx.apps ? [appsNoun(ctx.apps, ctx)] : []), ...(ctx.jobs ? [jobsNoun(ctx.jobs)] : []), ...(ctx.chats ? [chatsNoun(ctx.chats)] : [])];
 
 export const noun = (id: string, ctx: NounCtx): Noun | null => nouns(ctx).find((n) => n.id === id) ?? null;
 

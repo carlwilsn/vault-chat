@@ -61,7 +61,7 @@ const PDF_BUDGET_MS = 4_000;
 const pdfText = new Map<string, { key: string; text: string }>();
 let indexing: Promise<void> | null = null;
 
-async function pdfToText(path: string): Promise<string> {
+export async function pdfToText(path: string): Promise<string> {
   const pdfjs: any = await import("pdfjs-dist");
   const doc = await pdfjs.getDocument({ data: new Uint8Array(readFileSync(path)), verbosity: 0 }).promise;
   try {

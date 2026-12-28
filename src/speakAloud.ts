@@ -9,8 +9,9 @@ import { dictationState, watchDictation } from "./dictation/session";
 import { chatOnScreen, whenClosed } from "./chatOnScreen";
 import { vlog } from "./debugLog";
 import { checkVoice, reached, readAlong, saying, showAll, watchAlong, type Along } from "./readAlong";
-import { pointedAt, type Pointed, readingAt, readingNow, readingOff, readsThrough, watchReading, type Reading } from "./readPage";
+import { relToVault } from "./paneLayout";
 import { useStore } from "./store";
+import { encodeTarget } from "./viewTarget";
 import { isPopout, windowNo } from "./windowKind";
 
 export type AloudState = {
@@ -56,6 +57,28 @@ function watchChat(chat: string | null, loading = false): void {
   if (chat) watched = { chat, off: whenClosed(chat, () => state.chat === chat && speakAloud(chat, false, "closed"), loading) };
 }
 
+/** The sentence of a file the voice is at (box:voice say): open in the viewer, the file follows; a PDF by its pages. */
+type Said = { path: string; text: string; page?: number };
+let more = false;
+let spot = "";
+function fileAt(f: Said | null, left: boolean): void {
+  if (left !== more) {
+    more = left;
+    for (const w of [...watchers]) w();
+  }
+  const to = f && encodeTarget(f.page ? { page: f.page } : { text: f.text, near: true });
+  if (!f || !to || `${f.path} ${to}` === spot) return void (f || (spot = ""));
+  spot = `${f.path} ${to}`;
+  const path = openFile(f.path);
+  if (path) useStore.getState().requestScrollAnchor(path, to);
+}
+/** The file's own path in the viewer; null: it is not open there. */
+function openFile(rel: string): string | null {
+  const s = useStore.getState();
+  const files = s.panes.length >= 2 ? s.panes.map((p) => p.file) : [s.currentFile];
+  return files.find((p) => !!p && (p === rel || relToVault(s.vaultPath, p) === rel)) ?? null;
+}
+
 /** The box's word on how far each reply is said, as it changes; `later`: how long after the box the sound is heard here. */
 let later = 250;
 let following: string | null = null;
@@ -69,7 +92,7 @@ async function follow(id: string, chat: string, vault: string): Promise<void> {
     const link = await boxLinkFor(vault);
     const r = link && following === mine ? await boxGet(link, `/api/v1/brain/aloud/${id}/at?after=${v}`, 30_000).catch(() => null) : null;
     if (following !== mine) return;
-    const d = r as { v?: number; replies?: Along[]; reading?: Reading | null; that?: Pointed | null; mark?: (Pointed & { n: number }) | null } | null;
+    const d = r as { v?: number; replies?: Along[]; file?: Said | null; more?: boolean } | null;
     if (typeof d?.v !== "number") {
       // How far it is is not known: nothing is held back for it.
       showAll();
@@ -77,18 +100,17 @@ async function follow(id: string, chat: string, vault: string): Promise<void> {
       continue;
     }
     const at = (v = d.v);
-    pointedAt(id, d.that ?? null, d.mark ?? null);
     setTimeout(() => {
       if (following !== mine || at < drawn) return;
       drawn = at;
       reached(d.replies ?? []);
-      readingAt(d.reading ?? null);
+      fileAt(d.file ?? null, !!d.more);
     }, later);
   }
 }
 function unfollow(): void {
   following = null;
-  readingOff();
+  fileAt(null, false);
   readAlong(null);
 }
 
@@ -268,10 +290,10 @@ export function cutIn(chat: string | null, by: string): boolean {
   return true;
 }
 /** This chat's voice is saying a reply, or has one to say: Stop shows and Esc works. */
-const sayingNow = (chat: string | null): boolean => !!chat && state.chat === chat && (state.speaking || saying(chat) || readingNow());
+const sayingNow = (chat: string | null): boolean => !!chat && state.chat === chat && (state.speaking || saying(chat) || more);
 export const useSaying = (chat: string | null): boolean =>
   useSyncExternalStore((f) => {
-    const offs = [watchAloud(f), watchAlong(f), watchReading(f)];
+    const offs = [watchAloud(f), watchAlong(f)];
     return () => offs.forEach((o) => o());
   }, () => sayingNow(chat), () => false);
 export const isSaying = sayingNow;
@@ -307,7 +329,6 @@ function dictates(): void {
   }, Math.max(0, p.since + HUSH_MS - Date.now()));
 }
 let hears = false;
-readsThrough(async (b) => (kept?.id ? post(`${kept.id}/read`, b) : { ok: false, error: "Speak out loud is off: he turns it on" }));
 
 /** The voice's word times are this inexact: a word is drawn as it is heard, or just after, never before. */
 const MARGIN_MS = 130;

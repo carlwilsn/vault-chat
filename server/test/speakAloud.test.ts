@@ -5,8 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { activeVoiceSessions, brainRoute, resetBrainForTests, type BrainDeps } from "../voiceBrain";
-import { AWAY_MS, DICTATING_MS, aloudNow } from "../speakAloud";
-import { pointsAt } from "../speakAloud";
+import { AWAY_MS, DICTATING_MS, aloudNow, attachAt, sayFile } from "../speakAloud";
 import { heardText } from "../engine/engine";
 import { speechReady } from "../speakMath";
 
@@ -17,12 +16,14 @@ let aloud: Map<string, (by: string) => void>;
 let heard: { cuts: any[]; missed: string | null; read?: any }[];
 let offers: any[];
 let left: any[];
+let told: string[];
 // Anything but listening to the chat is recorded.
 const own: Record<string, unknown> = {
   setAloud: (c: string, cut: ((by: string) => void) | null) => void (cut ? aloud.set(c, cut) : aloud.delete(c)),
   // As the engine does: the voice first, then the turn ends.
   cutIn: async (c: string, by: string) => (aloud.get(c)?.(by), running.delete(c) && ev(c, { type: "vc_turn_end", status: "interrupted" })),
   heardTo: async (_c: string, cuts: any[], missed: string | null, read?: any) => void heard.push({ cuts, missed, ...(read ? { read } : {}) }),
+  tellNext: (_c: string, t: string) => void told.push(t),
   voiceLeft: (...a: any[]) => void left.push(a),
   isRunning: (c: string) => running.has(c),
   tap: (c: string, fn: (ev: any) => void) => (taps.set(c, fn), () => void taps.delete(c)),
@@ -45,7 +46,7 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${await listen(server)}/api/v1/brain`;
 });
 afterAll(() => (server.closeAllConnections(), server.close(), bot.close()));
-beforeEach(() => void ((taps = new Map()), (running = new Set()), (touched = []), (aloud = new Map()), (heard = []), (offers = []), (left = [])));
+beforeEach(() => void ((taps = new Map()), (running = new Set()), (touched = []), (aloud = new Map()), (heard = []), (offers = []), (left = []), (told = [])));
 afterEach(() => (expect(touched).toEqual([]), vi.useRealTimers(), resetBrainForTests()));
 
 const post = async (path: string, b: unknown = {}, token?: string) => {
@@ -367,42 +368,66 @@ it("the page is told as soon as a word is said; off: nothing is held", async () 
   expect((await fetch(`${base}/aloud/${id}/at?after=0`)).status).toBe(404);
 });
 
-it("a page is read after what is written, sentence by sentence; cut in on, he is told where; then on from there", async () => {
+it("a file is said after what is written, in its own words; cut in on, he is told where; then on from there", async () => {
   const id = await on();
   const p = await pipeline(id);
-  const lines = ["Tides", "The sea rises twice a day.", "Then it falls.", "***", "The end."];
-  const at = async () => ((await (await fetch(`${base}/aloud/${id}/at?after=-1`)).json()) as any).reading;
+  const lines = ["The sea rises twice a day.", "Then it falls.", "***", "The end."].map((text, i) => ({ text, page: i + 1 }));
+  const at = async () => (await (await fetch(`${base}/aloud/${id}/at?after=-1`)).json()) as any;
   reply("main", "m1", "Here it is.");
-  expect(await post(`/aloud/${id}/read`, { path: "Book/tides.html", lines, from: 1 })).toMatchObject({ status: 200 });
+  sayFile("main", "Book/tides.pdf", lines, [], false);
   await until(() => p.text() === "Here it is. The sea rises twice a day. Then it falls. The end.");
-  expect(await at()).toMatchObject({ i: -1, n: 5 });
   await p.words(3);
-  expect(await at()).toMatchObject({ i: -1 });
+  expect(await at()).toMatchObject({ file: null, more: true });
   await p.words(4);
-  expect(await at()).toMatchObject({ i: 1, text: lines[1] });
-  await p.words(10);
-  expect(await at()).toMatchObject({ i: 2 });
+  expect((await at()).file).toMatchObject({ path: "Book/tides.pdf", page: 1, text: lines[0]!.text });
   await p.words(11);
+  expect((await at()).file).toMatchObject({ page: 2 });
   await post(`/aloud/${id}/cut`);
-  // Two words into a sentence, "that sentence" is still the one before.
-  expect(heard.at(-1)!.read).toEqual({ path: "Book/tides.html", sentence: lines[1], begun: true });
-  expect(await at()).toBe(null);
-  expect((await post(`/aloud/${id}/read`, { path: "Book/tides.html", lines, from: 2 })).status).toBe(409);
+  expect(heard.at(-1)!.read).toEqual({ path: "Book/tides.pdf", sentence: lines[1]!.text, before: lines[0]!.text, begun: true });
+  expect(await at()).toMatchObject({ file: null, more: false });
+  expect(() => sayFile("main", "Book/tides.pdf", lines, [], false)).toThrow(/cut in/);
   await p.cut();
   const n = p.got.length;
   reply("main", "m2", "Because of the moon.");
-  await post(`/aloud/${id}/read`, { path: "Book/tides.html", lines, from: 2 });
+  sayFile("main", "Book/tides.pdf", lines.slice(1), [], false);
   await until(() => p.text(n) === "Because of the moon. Then it falls. The end.");
   await p.words(99);
-  expect(await at()).toMatchObject({ i: 5, n: 5 });
+  expect(await at()).toMatchObject({ file: null, more: false });
+});
+
+it("what is attached to words is done when the voice gets there: in a file, in what is written later; never late", async () => {
+  const id = await on();
+  const p = await pipeline(id);
+  const did: string[] = [];
+  const act = (at: string, ok = true) => ({ at, run: async () => (did.push(at), { ok, text: "no such page" }) });
+  running.add("main");
+  ev("main", { type: "vc_turn_start", clientId: "m1" });
+  attachAt("main", [act("**second** part"), act("words that never come")]);
+  const lines = [{ text: "One two three." }, { text: "Four, five six." }];
+  expect(() => sayFile("main", "a.md", lines, [act("seven")], true)).toThrow(/"seven"/);
+  sayFile("main", "a.md", lines, [act("three. four", false)], true);
+  ev("main", { type: "message_start" });
+  ev("main", { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "Now the second part is here. " } });
+  ev("main", { type: "message_end", message: { role: "assistant", content: [] } });
+  await until(() => p.text().endsWith("part is here."));
+  await p.words(2);
+  expect(did).toEqual([]);
+  await p.words(3);
+  expect(did).toEqual(["three. four"]);
+  await p.words(9);
+  expect(did).toEqual(["three. four", "**second** part"]);
+  running.delete("main");
+  ev("main", { type: "vc_turn_end" });
+  expect(told.join("\n")).toMatch(/"three\. four": no such page.*"words that never come": those words were never said/s);
+  expect(did).toHaveLength(2);
 });
 
 it("the speech service is given what is soon heard, not a whole book: more as he hears it", async () => {
   const id = await on();
   const p = await pipeline(id);
-  const lines = Array.from({ length: 40 }, (_, i) => `This is sentence number ${i} of a book.`); // 8 words each
+  const lines = Array.from({ length: 40 }, (_, i) => ({ text: `This is sentence number ${i} of a book.` })); // 8 words each
   reply("main", "m1", "Here.");
-  await post(`/aloud/${id}/read`, { path: "Book/long.html", lines, from: 0 });
+  sayFile("main", "Book/long.html", lines, [], false);
   await until(() => p.text().includes("number 7 "));
   expect(p.text()).not.toContain("number 8 ");
   await p.words(17);
@@ -415,13 +440,8 @@ it("what he is told of a cut: a question on the way goes on after it, Stop does 
   const read = { path: "b.html", sentence: "The sea.", begun: false };
   const [ask, ...more] = heardText(cut, null, read);
   expect(more).toEqual([]);
-  expect(ask).toMatch(/last words he heard: "Tides come from".*Nor did the reading of b\.html begin.*go on from right after those words by yourself/s);
+  expect(ask).toMatch(/last words he heard: "Tides come from".*Nor had b\.html begun.*go on from right after those words by yourself/s);
   expect(heardText(cut, null, null, true)[0]).toMatch(/He stopped you: do not go on/);
-  expect(heardText([], null, { ...read, begun: true }, false)[0]).toMatch(/go on reading by yourself/);
-  expect(heardText([], null, { ...read, begun: true }, true)[0]).not.toMatch(/go on reading by yourself/);
-});
-
-it("\"highlight that sentence\": pointed at before the agent has read it; a question about one is not that", () => {
-  for (const t of ["Highlight that sentence for me, and keep it in the book.", "Can you highlight that?", "Mark this sentence please", "underline it"]) expect([t, pointsAt(t)]).toEqual([t, true]);
-  for (const t of ["Don't highlight that.", "Highlight the sentence about the bell", "Why is that marked?", "Mark that as done in my list", "highlight the next one", "What does that sentence mean?"]) expect([t, pointsAt(t)]).toEqual([t, false]);
+  expect(heardText([], null, { ...read, begun: true }, false)[0]).toMatch(/go on by yourself in the same turn/);
+  expect(heardText([], null, { ...read, begun: true }, true)[0]).not.toMatch(/go on by yourself in the same turn/);
 });

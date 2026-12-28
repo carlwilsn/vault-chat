@@ -32,7 +32,6 @@
 // key or token field (src/pageInput.ts SECRET_FIELD_JS) is never read: the script only says whether one is filled.
 import type { WebPageSeen } from "./layoutTypes";
 import { inputRecorderJs, SECRET_FIELD_JS } from "./pageInput";
-import { PAGE_READ_JS } from "./pageRead";
 
 /** What the pane's view can be asked: one step of the drive script. */
 export type DriveOp =
@@ -77,11 +76,6 @@ export type DriveOp =
   | ({ op: "point" } & Spot)
   /** Where it is (x, y), nothing shown. */
   | ({ op: "where" } & Spot)
-  /** Reading the page aloud (src/pageRead.ts): its sentences in order; the one the voice is at (no i: none); one marked. */
-  | { op: "lines" }
-  | { op: "nextFile" }
-  | { op: "reading"; i?: number; text?: string }
-  | { op: "mark"; text: string }
   | { op: "pickStart" }
   | { op: "pickPoll" }
   | { op: "pickStop" };
@@ -875,7 +869,6 @@ function pickStart() {
   return { picking: true };
 }
 function pickPoll() { var p = st.pick; if (!p) return st.stop ? { picking: true } : { picking: false }; st.pick = null; return p.cancelled ? { cancelled: true } : { picked: p }; }
-__READ__
 var out;
 try {
   var acts = /^(click|type|scroll|over|down|up|drag|key|keys|routine|tell|write|caretEnd|keep|has|point|where)$/.test(o.op);
@@ -913,10 +906,6 @@ try {
   else if (o.op === "describe") out = { picked: describe(find(o)) };
   else if (o.op === "point") out = point(o);
   else if (o.op === "where") { var q = spot(o); out = { x: q.x, y: q.y, on: said(q.el || q.hit) }; }
-  else if (o.op === "lines") out = { lines: readLines().map(function (l) { return l.text; }), title: d.title, next: nextFile() };
-  else if (o.op === "reading") return reading(o).then(JSON.stringify, function (e) { return JSON.stringify({ error: String(e && e.message || e) }); });
-  else if (o.op === "nextFile") { var nf = nextFile(); if (nf) nextLink().click(); out = { went: nf || null }; }
-  else if (o.op === "mark") out = markText(o);
   else if (o.op === "pickStart") out = pickStart();
   else if (o.op === "pickPoll") out = pickPoll();
   else if (o.op === "pickStop") { pickStop(); out = { picking: false }; }
@@ -928,7 +917,7 @@ return JSON.stringify(out);
 /** The page script as a function expression: a step in, its answer as JSON text out. No "</script" in it: the box puts
  *  it in a dev server's page as inline script (server/devProxy.ts frameScript). */
 export function driverJs(): string {
-  return `function(o){${PAGE_JS.replace("__TEXT_MAX__", () => String(TEXT_MAX)).replace("__ELEMENTS_MAX__", () => String(ELEMENTS_MAX)).replace("__SECRET__", () => SECRET_FIELD_JS).replace("__READ__", () => PAGE_READ_JS)}}`;
+  return `function(o){${PAGE_JS.replace("__TEXT_MAX__", () => String(TEXT_MAX)).replace("__ELEMENTS_MAX__", () => String(ELEMENTS_MAX)).replace("__SECRET__", () => SECRET_FIELD_JS)}}`;
 }
 
 // The steps of a page with frames in it: the page's own go to D (the script above), one that lands in a frame goes to that

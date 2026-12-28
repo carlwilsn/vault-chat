@@ -184,7 +184,8 @@ export function scrollToTarget(root: HTMLElement, t: ViewTarget, file: string, s
   const els = Array.from(root.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6"));
   const sections: Section[] = els.map((h) => ({ id: h.id || undefined, text: squash(h.textContent).slice(0, 200) })).filter((s) => s.text);
   const go = (el: Element, where: string) => {
-    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    const box = t.near ? el.getBoundingClientRect() : null;
+    if (!box || box.top < innerHeight * 0.1 || box.bottom > innerHeight * 0.85) el.scrollIntoView({ behavior: "smooth", block: box && box.height < innerHeight * 0.6 ? "center" : "start" });
     return `Scrolled to ${said ?? where} in ${name}`;
   };
   if (t.anchor) {
@@ -230,7 +231,7 @@ export async function scrollHtmlWith(ask: FrameAsk, t: ViewTarget, path: string,
     const i = matchSection(sections, t.heading);
     if (i === null) return notFound(t.heading, path, shown());
     go = { i };
-  } else if (t.text) go = { text: t.text };
+  } else if (t.text) go = { text: t.text, near: t.near };
   else {
     const i = listed.byId ? null : matchSection(sections, q);
     go = listed.byId ? { id: q.replace(/^#/, "") } : i !== null ? { i } : { text: q };

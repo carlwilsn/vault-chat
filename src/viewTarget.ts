@@ -25,11 +25,13 @@ export type ViewTarget = {
   text?: string;
   anchor?: string;
   cell?: number;
+  /** Following a voice (src/speakAloud.ts): what is well in view already does not move. */
+  near?: boolean;
   /** A free string from an older caller (voice ScrollTo, a note's anchor): id, heading, page or phrase. */
   query?: string;
 };
 
-export type TargetKey = Exclude<keyof ViewTarget, "query">;
+export type TargetKey = Exclude<keyof ViewTarget, "query" | "near">;
 
 /** Which keys each kind of file takes (nothing listed: it only opens). */
 export const TARGET_KEYS: Record<FileKind, TargetKey[]> = {
@@ -116,7 +118,7 @@ export function decodeTarget(anchor: string): ViewTarget {
   if (anchor.startsWith(PREFIX)) {
     try {
       const t = JSON.parse(anchor.slice(PREFIX.length));
-      if (t && typeof t === "object") return targetOf(t) as ViewTarget;
+      if (t && typeof t === "object") return { ...targetOf(t), ...(t.near === true ? { near: true } : {}) };
     } catch {
       /* fall through: treat it as text */
     }
