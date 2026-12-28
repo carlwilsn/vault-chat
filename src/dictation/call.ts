@@ -38,6 +38,8 @@ const SEND_CLEAN_MS = 1000;
 const ECHO_MS = 1200;
 /** Louder than the echo the browser's canceller leaves (src/voiceBrainClient.ts BARGE_RMS). */
 const LOUD_RMS = 0.05;
+/** Words that come with nothing heard for this long are not him talking now. */
+const HEARD_MS = 1500;
 /** The box is told again that he is talking, at most this often. */
 const TALKING_EVERY_MS = 800;
 const EDIT_MS = 600;
@@ -55,6 +57,8 @@ class CallWords {
   private turn: Promise<unknown> = Promise.resolve();
   private over: { reply: boolean; loud: boolean; took: boolean } | null = null;
   private toldAt = -Infinity;
+  /** The last partial of the sentence being said, and what of it is his. */
+  private last: { raw: string; words: string } | null = null;
   private offs: (() => void)[];
   private editing: ReturnType<typeof setTimeout> | undefined;
   private ended = false;
@@ -111,10 +115,18 @@ class CallWords {
     return p;
   }
 
-  /** A transcript's words that are his. */
+  /** A transcript's words that are his. The transcriber says a sentence it has not ended again and again, with no new
+   *  word and even with no sound: that is not him talking. */
   private his(raw: string, final: boolean): string {
-    const t = performance.now();
     if (raw) this.port.record(final ? "final" : "partial", { text: raw });
+    if (!final && this.last?.raw === raw) return this.last.words;
+    const words = this.mine(raw, final);
+    this.last = final ? null : { raw, words };
+    return words;
+  }
+
+  private mine(raw: string, final: boolean): string {
+    const t = performance.now();
     const sounded = t - this.port.soundedAt() < ECHO_MS;
     const o = (this.over ??= { reply: sounded, loud: false, took: false });
     if (final) this.over = null;
@@ -132,7 +144,7 @@ class CallWords {
       o.took = true;
       if (sounded) this.port.silence("words");
     }
-    if (!final && t - this.toldAt > TALKING_EVERY_MS) {
+    if (!final && t - this.toldAt > TALKING_EVERY_MS && this.hearing.heardWithin(HEARD_MS)) {
       this.toldAt = t;
       this.port.talking(true);
     }

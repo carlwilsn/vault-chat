@@ -433,3 +433,41 @@ test("which words are his: marks for noise, hums and echoes are not", () => {
   assert.equal(withoutEcho("the powerhouse of the cell", "is the powerhouse of the cell and", true), "");
   assert.equal(draftFor(null), activeDraft);
 });
+
+test("the transcriber repeats a sentence it never ends: the reply is not held, and sending ends it (2026-12-28: 34 s of \"Yeah.\")", async () => {
+  partial("Yeah.");
+  assert.deepEqual(port.talking, [true], "he said it: nothing new is said over him");
+  await wait(850); // the box may be told again
+  for (let i = 0; i < 3; i++) scribe().say("partial_transcript", "Yeah.");
+  mic(loud());
+  scribe().say("partial_transcript", "Yeah.");
+  assert.deepEqual(port.talking, [true], "the same words again are not him talking");
+  assert.ok(port.tape.filter((e) => e.ev === "partial").length >= 5, "still in the call's record");
+  Scribe.due = ["Yeah.", ""];
+  assert.equal(await send(), "Yeah.");
+  assert.equal(Scribe.due.length, 0, "the transcriber was asked to end it");
+  assert.equal(port.talking.at(-1), false);
+  await wait(30);
+  assert.equal(box(), "", "nothing of it is left in the box");
+});
+
+test("sent with only quiet sound since the last sentence, one still open: it is ended, not said again after the send", async () => {
+  scribe().say("committed_transcript", "Is this sent?");
+  await until("it", () => box() === "Is this sent?");
+  scribe().say("partial_transcript", "Yeah.");
+  Scribe.due = ["Yeah.", ""];
+  assert.equal(await send(), "Is this sent? Yeah.");
+  assert.equal(Scribe.due.length, 0);
+});
+
+test("new words with nothing heard do not hold the reply; talking over it still stops it, a repeat of old words does not", async () => {
+  scribe().say("partial_transcript", "But before that");
+  assert.deepEqual(port.talking, [], "no sound at all");
+  // The reply starts while the transcriber still repeats that.
+  port.soundedAt = performance.now();
+  scribe().say("partial_transcript", "But before that");
+  assert.deepEqual(port.silenced, [], "not cut off by old words");
+  partial("But before that I want");
+  assert.deepEqual(port.silenced, ["words"], "new words of his cut it");
+  assert.deepEqual(port.talking, [true]);
+});

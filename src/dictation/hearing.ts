@@ -119,6 +119,9 @@ export class Hearing {
   private fails = 0;
   private everUp = false;
   private sounding = false;
+  private soundAt = -Infinity;
+  /** It has words of a sentence it has not ended. */
+  private midway = false;
   /** While the gap between two words is looked for: what came since, not sent on yet. */
   private held: Int16Array<ArrayBuffer> | null = null;
   private gap: (() => void) | null = null;
@@ -184,10 +187,16 @@ export class Hearing {
     this.source.connect(this.node);
   }
 
+  /** Something that may be his voice was heard in the last `ms`. */
+  heardWithin(ms: number): boolean {
+    return performance.now() - this.soundAt < ms;
+  }
+
   /** A piece from the microphone. */
   sound(b: ArrayBuffer): void {
     this.silentLooks = 0;
     this.sounding = level(b) > SOUND_RMS;
+    if (this.sounding) this.soundAt = performance.now();
     if (!this.held) return this.send(b);
     const all = new Int16Array(this.held.length + b.byteLength / 2);
     all.set(this.held);
@@ -272,10 +281,12 @@ export class Hearing {
     let text = (m.text ?? "").trim();
     if (this.again && text) text = withoutRepeat(this.again, text);
     if (m.message_type === "partial_transcript") {
+      this.midway = !!text;
       if (text) this.on.partial(text);
       this.finishing?.(false);
     } else if (m.message_type === "committed_transcript") {
       this.fails = 0;
+      this.midway = false;
       this.answeredAt = performance.now();
       if (this.keep) {
         // The answer to an end asked for with nothing said since says nothing about the sound after it.
@@ -319,8 +330,9 @@ export class Hearing {
       if (at) this.send(held.slice(0, at).buffer);
       after = held.slice(at);
     }
-    // Not a sound since the last sentence came back: all of it is in.
-    if (this.dead || (this.up && !after.length && this.kept.every((k) => k.quiet))) return done(true);
+    // Not a sound since the last sentence came back: all of it is in. (Unless it still has one open: left so, it says that
+    // one again after the send, for as long as nothing is heard: 34 s on 2026-12-28.)
+    if (this.dead || (this.up && !after.length && !this.midway && this.kept.every((k) => k.quiet))) return done(true);
     await new Promise<void>((ok) => {
       let ends = 0;
       let patience = CUT_MS;
