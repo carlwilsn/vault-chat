@@ -164,7 +164,8 @@ function reached(a: Aloud): void {
   const r = a.reading;
   if (r) {
     const p = a.pieces.find((x) => x.line !== undefined && x.to > a.played);
-    const i = !p ? r.lines.length : p.from <= a.played ? p.line! : r.i;
+    // (At its first word, not at the last one of the sentence before: the pause between them is the old page's.)
+    const i = !p ? r.lines.length : p.from < a.played ? p.line! : r.i;
     moved = i !== r.i;
     r.i = i;
   }

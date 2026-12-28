@@ -357,10 +357,12 @@ it("a page is read after what is written, sentence by sentence; cut in on, he is
   await until(() => p.text() === "Here it is. The sea rises twice a day. Then it falls. The end.");
   expect(await at()).toMatchObject({ i: -1, n: 5 });
   await p.words(3);
+  expect(await at()).toMatchObject({ i: -1 });
+  await p.words(4);
   expect(await at()).toMatchObject({ i: 1, text: lines[1] });
-  await p.words(9);
-  expect(await at()).toMatchObject({ i: 2 });
   await p.words(10);
+  expect(await at()).toMatchObject({ i: 2 });
+  await p.words(11);
   await post(`/aloud/${id}/cut`);
   expect(heard.at(-1)!.read).toEqual({ path: "Book/tides.html", sentence: "Then it falls.", begun: true });
   expect(await at()).toBe(null);

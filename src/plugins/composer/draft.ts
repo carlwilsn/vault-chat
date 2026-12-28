@@ -20,6 +20,7 @@ import { scopedState } from "../../chatScope";
 
 import { splitFilesLine } from "../../filesLine";
 import { finishDictationIn } from "../../dictation/session";
+import { aloud } from "../../speakAloud";
 import { change, puttingWords } from "../../dictation/composerText";
 import { pickContext, type WebPick } from "../../webDrive";
 
@@ -38,6 +39,9 @@ export type Draft = {
   /** Sends still resolving their files (the send intent not yet dispatched). */
   sending: number;
 };
+
+/** How long a message dictated to a chat that is read aloud waits for its last words to be tidied. */
+const ALOUD_TIDY_MS = 200;
 
 const EMPTY: Draft = { input: "", mentions: [], images: [], files: [], picks: [], attachError: null, sending: 0 };
 
@@ -317,7 +321,8 @@ function createDraft(convId: string | null) {
     });
     const run = (async () => {
       // Words still being dictated here are finished first (at most a few seconds).
-      const spoken = await finishDictationIn(convId);
+      // In a chat read aloud he waits for an answer: it goes at once, the last words as heard if they are not tidied yet.
+      const spoken = await finishDictationIn(convId, aloud().chat === (convId ?? useStore.getState().activeConversationId ?? "main") ? ALOUD_TIDY_MS : undefined);
       if (typeof spoken === "string") {
         setAttachError(spoken);
         return spoken;

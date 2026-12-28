@@ -20,6 +20,8 @@ export type KeepOn = {
 const RATE = 16000;
 /** What the mic still takes in after a stop: the end of the last word. */
 const TAIL_MS = 150;
+/** Silent this long, he had finished: the transcriber's partial words are all of them (they come some 0.3 s behind). */
+const DONE_MS = 700;
 /** After a stop the transcriber is waited for while it still answers: this long with no answer, and never longer than
  *  LAST_MAX_MS. */
 const LAST_MS = 2500;
@@ -375,7 +377,12 @@ export class Hearing {
   }
 
   /** Stop listening; resolves when the last words are in (or have taken too long). */
-  async finish(): Promise<void> {
+  async finish(quick = false): Promise<void> {
+    // He has been silent for a while and its words are in: they are taken as they stand.
+    if (quick && !this.dead && !this.heardWithin(DONE_MS)) {
+      this.micOff();
+      return this.close();
+    }
     await new Promise((r) => setTimeout(r, TAIL_MS));
     this.micOff();
     if (this.dead) return;

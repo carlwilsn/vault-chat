@@ -79,15 +79,15 @@ class Session {
     if (!this.stopped) this.quiet = setTimeout(() => void this.stop(), QUIET_MS);
   }
 
-  /** Stop listening, clean what is left, and end. */
-  stop(): Promise<void> {
+  /** Stop listening, clean what is left, and end. `within`: what is not cleaned by then (ms) goes in as heard. */
+  stop(within?: number): Promise<void> {
     if (this.ended) return this.ended;
     this.stopped = true;
     clearTimeout(this.quiet);
     changed();
     return (this.ended = (async () => {
-      await this.hearing.finish();
-      await this.words.finish();
+      await this.hearing.finish(within !== undefined);
+      await this.words.finish(within);
       this.end();
     })());
   }
@@ -150,9 +150,10 @@ export function startDictation(): DictationState {
 export const stopDictation = (): Promise<void> => current?.stop() ?? Promise.resolve();
 export const cancelDictation = (): void => current?.cancel();
 /** Before a composer's message goes: what is being dictated into it is finished first (on a call: every word said up to
- *  now). `sent`: the message has gone, or not; what he says meanwhile waits for it. A string: why it can't go now. */
-export async function finishDictationIn(chatId: string | null): Promise<{ sent: (text: string | null) => void } | string> {
-  if (current?.place.kind === "composer" && current.place.where === chatId) await current.stop();
+ *  now). `sent`: the message has gone, or not; what he says meanwhile waits for it. `within`: Session.stop. A string:
+ *  why it can't go now. */
+export async function finishDictationIn(chatId: string | null, within?: number): Promise<{ sent: (text: string | null) => void } | string> {
+  if (current?.place.kind === "composer" && current.place.where === chatId) await current.stop(within);
   return callTakesWords(chatId) ? callWordsFor() : { sent: () => {} };
 }
 
