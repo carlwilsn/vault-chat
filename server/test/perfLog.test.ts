@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recordLaptopPerf } from "../laptopPerf";
-import { perfBuilds, perfCompare, perfLaunch } from "../perfLog";
+import { perfBuilds, perfCompare, perfLaunch, typingBefore } from "../perfLog";
 import { recordHostBuild } from "../hostBuild";
 import { readBoxOffer, actBoxOffer } from "../boxOffers";
 
@@ -46,5 +46,19 @@ describe("box:perf", () => {
     expect(Object.keys(r.state!)).toEqual(["builds", "launch", "numbers"]);
     const act = await actBoxOffer({ vault: root, stateDir: root }, "box:perf", "compare", { from: "aaaa", to: "bbbb", marginMs: 10 });
     expect(act.text).toMatch(/chat-panel-open/);
+  });
+
+  it("says how fast typing was before a core: the newest other build with enough keys, per box", () => {
+    const dir = mkdtempSync(join(root, "before-"));
+    const keys = (revision: string, metric: string, ms: number, n: number) => {
+      for (let i = 0; i < n; i += 20) expect(recordLaptopPerf(dir, batch(revision, Array.from({ length: Math.min(20, n - i) }, () => sample(metric, "double-raf-estimate", ms))), true, (clock += 2000)).status).toBe(200);
+    };
+    expect(typingBefore(dir, B)).toEqual({});
+    keys("c".repeat(40), "composer-key", 22, 60);
+    keys("c".repeat(40), "ctrl-k-key", 15, 60);
+    keys(A, "composer-key", 55, 60);
+    keys("d".repeat(40), "composer-key", 53, 14); // undone after 14 keys: says nothing
+    keys(B, "composer-key", 90, 60);
+    expect(typingBefore(dir, B)).toEqual({ composer: 55, "ctrl-k": 15 });
   });
 });

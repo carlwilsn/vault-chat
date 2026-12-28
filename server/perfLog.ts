@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { summarize, compare, compareTable, flatten, REQUIRED } from "../scripts/perf-baseline.mjs";
 import { readLaptopPerf } from "./laptopPerf";
 import { lastHostBuild } from "./hostBuild";
+import { KEEP_SLOW_KEYS, medianOf } from "../src/pluginDrafts";
 
 const KEEP_SAMPLES = 300;
 const KEEP_BUILDS = 20;
@@ -101,6 +102,16 @@ export function perfBuilds(stateDir: string): { revision: string; version: strin
       missing: (REQUIRED as string[]).filter((m) => !Object.keys(st).some((k) => k.startsWith(`${m}/`))),
     };
   });
+}
+
+/** How fast typing was on the laptop before the core `revision` (src/changeReady.ts judges a new core by it): per box, the
+ *  median of the newest other build with enough keys to say. */
+export function typingBefore(stateDir: string, revision: string): Record<string, number> {
+  const others = load(stateDir).builds.filter((b) => b.revision !== revision).reverse();
+  return Object.fromEntries(["composer", "ctrl-k"].flatMap((box) => {
+    const v = others.map((b) => b.keys[`${box}-key/double-raf-estimate`] ?? []).find((k) => k.length >= KEEP_SLOW_KEYS);
+    return v ? [[box, medianOf(v)]] : [];
+  }));
 }
 
 /** The last launch the laptop app reported (server/hostBuild.ts). */

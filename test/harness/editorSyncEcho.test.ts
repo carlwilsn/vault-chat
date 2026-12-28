@@ -134,3 +134,25 @@ test("the agent's edit of an older text waits for the merge, which has both; wit
   assert.equal(note(), both.replace("Note down the critical", "Write down all critical"));
   await p.close();
 });
+
+test("the look at the disk after each sync, answered late: what he typed and saved meanwhile stays", async () => {
+  fs.writeFileSync(NOTE, `${HEAD}- As it was when he came back to it${TAIL}`); // (no save of this editor's own)
+  const p = pane(), read = async (a: any) => fs.readFileSync(a.path, "utf8");
+  let late = true;
+  fake.setHandler("read_text_file", async (a: any) => {
+    const text = await read(a);
+    if (late) (late = false), await tick(700);
+    return text;
+  });
+  try {
+    const look = live.refreshOpenFiles({ vault: laptop });
+    await p.type([" first", " words"]);
+    const typed = note();
+    assert.equal(fs.readFileSync(NOTE, "utf8"), typed, "saved before the look was answered");
+    await look;
+    assert.equal(note(), typed);
+  } finally {
+    fake.setHandler("read_text_file", read);
+    await p.close();
+  }
+});

@@ -174,3 +174,94 @@ test("a core the gate kept is watched only in a window that runs it, from when i
   assert.equal(S.nativeWatchUntil([{ until: okAt + 5 }], okAt), okAt + 5, "never past the watch itself");
   CR.setCoreHere(null);
 });
+
+test("a swapped-in core is undone for slow typing only when it is reliably slower than the one before it", async () => {
+  // The box records the gate's keep; this window runs that core (2026-12-28: undone 14 s after its swap, on 14 keys at
+  // 53 ms, for a core that took 55).
+  const { signal } = await import("../../server/convlog/log.ts");
+  const now = Date.now, raf = G.requestAnimationFrame, perf = performance.now;
+  let clock = now(), at = 0, n = 0;
+  const frames: (() => void)[] = [];
+  G.requestAnimationFrame = (f: () => void) => frames.push(f);
+  Date.now = () => clock;
+  performance.now = () => at;
+  const box = (kind: string) => ({ closest: () => ({ getAttribute: () => kind }) });
+  const type = (ms: number, keys: number, kind = "composer") => {
+    for (let i = 0; i < keys; i++) {
+      fire("input", { target: box(kind) });
+      at += ms, clock += 200;
+      while (frames.length) frames.shift()!();
+    }
+  };
+  /** A core just swapped in, the median typing before it known (null: the box has none; undefined: no answer yet). */
+  const swapIn = async (before: Record<string, number> | null | undefined) => {
+    CR._resetChangeReady();
+    CR._resetCoreProven();
+    const version = `c0ffee1${(n++).toString(16)}`;
+    assert.ok(signal(vault, { type: "plugin.change", plugin: "app/core", change: "keep", version, from: "e07ef7aa", at: clock, by: "gate" }));
+    await loadSupervisor(true);
+    CR.setCoreHere({ version, since: clock });
+    CR._setTypingBefore(() => (before === undefined ? new Promise(() => {}) : before ? Promise.resolve(before) : Promise.reject(new Error("no box"))));
+    CR.watchTyping();
+    await tick();
+    posts.length = 0;
+  };
+  const undone = () => posts.filter((p) => p.plugin === "app/core" && p.change === "switch" && p.by === "auto");
+  CR._setCoreActs({ followNow: async () => {} });
+  try {
+    await swapIn({ composer: 55.5 });
+    type(53, 14);
+    clock += 30_000;
+    type(53, 200);
+    assert.deepEqual(undone(), [], "today's case: as fast as the one before, however long he types");
+
+    await swapIn({ composer: 22 });
+    type(120, 60); // 12 s: the window is still loading
+    assert.deepEqual(undone(), [], "its first seconds do not count");
+    clock += 30_000;
+    type(25, 100);
+    type(120, 14);
+    type(25, 100);
+    assert.deepEqual(undone(), [], "a slow moment is not a slow core");
+    type(70, 40);
+    await tick();
+    assert.equal(undone().length, 1, "a real slowdown is switched back");
+    assert.match(undone()[0].reason, /typing got slow after it was kept \(median 70 ms a key, 22 ms before it, the limit is 50 ms\)/);
+
+    await swapIn({ composer: 55 });
+    clock += 30_000;
+    type(75, 100);
+    assert.deepEqual(undone(), []);
+    type(95, 40);
+    await tick();
+    assert.equal(undone().length, 1, "slower still than a slow one: switched back");
+
+    await swapIn({ composer: 55, "ctrl-k": 15 });
+    clock += 30_000;
+    type(53, 39);
+    type(60, 39, "ctrl-k");
+    assert.deepEqual(undone(), [], "each box by its own speed");
+    type(60, 1, "ctrl-k");
+    await tick();
+    assert.equal(undone().length, 1);
+
+    await swapIn(null);
+    clock += 30_000;
+    type(80, 100);
+    assert.deepEqual(undone(), [], "nothing to compare with: only typing no one could miss");
+    type(110, 40);
+    await tick();
+    assert.equal(undone().length, 1);
+
+    await swapIn(undefined);
+    clock += 30_000;
+    type(300, 100);
+    assert.deepEqual(undone(), [], "not judged before the box has answered");
+  } finally {
+    Date.now = now;
+    performance.now = perf;
+    G.requestAnimationFrame = raf;
+    CR.setCoreHere(null);
+    CR._resetChangeReady();
+  }
+});

@@ -63,6 +63,7 @@ import { noteUserLine } from "./signal";
 import { isNews } from "./fileNews";
 import { deliveryChallenge, deliveryRepos, laptopTransportIdentity, reportLaptopHealth } from "./changeDelivery";
 import { recordLaptopPerf, readLaptopPerf } from "./laptopPerf";
+import { typingBefore } from "./perfLog";
 import { ATTACH_BODY_LIMIT, ATTACH_MAX_BYTES, mb, saveAttachment } from "./attachments";
 
 /** A vault on this box, as the routes see it (engine/index.ts VaultRef). */
@@ -477,6 +478,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
   }
 
   if (path === "/api/v1/laptop-perf") {
+    const before = url.searchParams.get("before");
+    if (method === "GET" && before !== null) return json(res, 200, { typing: typingBefore(cfg.stateDir, before) });
     if (method === "GET") return json(res, 200, { batches: readLaptopPerf(cfg.stateDir) });
     if (method === "POST") {
       const result = recordLaptopPerf(cfg.stateDir, await jsonBody(req, 32 * 1024), !!laptopTransportIdentity(req));

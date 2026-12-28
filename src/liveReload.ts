@@ -336,9 +336,16 @@ export async function refreshOpenFiles(o: { vault?: string | null; paths?: strin
         bumpRev(k);
         return;
       }
+      // A save that landed while the disk was read makes that text older than the note: read again, or it would take
+      // back what he typed.
+      const saved = () => [...(dirtyChecks.get(k) ?? [])].map((r) => r.hooks?.base()).join("\0");
       let text: string;
       try {
-        text = await invoke<string>("read_text_file", { path: file });
+        let was: string;
+        do {
+          was = saved();
+          text = await invoke<string>("read_text_file", { path: file });
+        } while (saved() !== was);
       } catch {
         return; // deleted or unreadable: the tree's own refresh handles it
       }

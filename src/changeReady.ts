@@ -15,7 +15,7 @@ import { APP_PLUGINS } from "./appPlugins";
 import { isMigrationId } from "./migrations";
 import { CORE_NAME, CORE_PART } from "./coreBundle";
 import { UNDO_CHORD, plainWhy } from "./changeFlow";
-import { BUILT_IN, KEEP_TYPING_MS, KEEP_WATCH_MS, TRY_SLOW_MS, landing, slowMedian, watchedKeep, type ChangeRecord } from "./pluginDrafts";
+import { BUILT_IN, KEEP_SETTLE_MS, KEEP_SLOW_KEYS, KEEP_TYPING_MS, KEEP_WATCH_MS, landing, slowAfterKeep, watchedKeep, type ChangeRecord } from "./pluginDrafts";
 
 export const CHANGES_PLUGIN = { id: "app/changes", name: "Changes" } as const;
 
@@ -208,7 +208,23 @@ export function noticeAutoSwitch(now = Date.now()): void {
 
 // ---------------------------------------------------------------- typing while a keep is watched
 
-let typing: { off: () => void; samples: number[]; until: number; layout: string } | null = null;
+/** Keystrokes per box (its data-perf-target: "composer", "ctrl-k"), and the medians before this core (undefined: not
+ *  known yet, nothing is judged; a box missing in it: never measured here). */
+type TypingWatch = { off: () => void; samples: Map<string, number[]>; until: number; layout: string; before?: Record<string, number> };
+let typing: TypingWatch | null = null;
+
+declare const __APP_REVISION__: string;
+/** How fast typing was here before this core: the medians of the last other one Carl typed enough in (server/perfLog.ts typingBefore). */
+let typingBefore = async (): Promise<Record<string, number>> => {
+  const { boxGet, boxLinkFor } = await import("./boxChat");
+  const link = await boxLinkFor(useStore.getState().vaultPath);
+  const r = link ? await boxGet(link, `/api/v1/laptop-perf?before=${typeof __APP_REVISION__ === "string" ? __APP_REVISION__ : ""}`) : null;
+  return r?.typing ?? {};
+};
+/** Tests replace it. */
+export function _setTypingBefore(fn: typeof typingBefore): void {
+  typingBefore = fn;
+}
 
 /** What the screen holds that changes typing speed (the open files and how big, the split, full-screen chat): typing is
  *  only compared like with like, so a slowdown after Carl opens a 600-page PDF is not blamed on a change. */
@@ -237,34 +253,41 @@ export function watchTyping(): void {
     return;
   }
   if (typeof window === "undefined" || typeof window.addEventListener !== "function" || typeof requestAnimationFrame !== "function") return;
-  const samples: number[] = [];
+  const samples = new Map<string, number[]>();
   const onInput = (e: Event) => {
     const t = e.target as Element | null;
-    if (!t || typeof t.closest !== "function" || !t.closest('[data-perf-target="composer"], [data-perf-target="ctrl-k"]')) return;
+    const box = t && typeof t.closest === "function" ? t.closest('[data-perf-target="composer"], [data-perf-target="ctrl-k"]')?.getAttribute("data-perf-target") : null;
+    if (!box) return;
     if (document.hidden) return; // a hidden window's frames are throttled: not typing speed
     if (typing && Date.now() > typing.until) return void watchTyping(); // the watch ended: stop listening
+    if (typing && Date.now() < typing.until - KEEP_TYPING_MS + KEEP_SETTLE_MS) return; // still loading
     // Another layout than the samples were taken in (a file opened, the split changed): start over, like with like.
     const lk = layoutKey();
     if (typing && typing.layout !== lk) {
       typing.layout = lk;
-      samples.length = 0;
+      samples.clear();
     }
     const t0 = performance.now();
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
-        if (typing && typing.layout !== lk) return; // the screen changed while this key painted: not like with like
-        samples.push(performance.now() - t0);
-        if (samples.length > 40) samples.splice(0, samples.length - 40);
-        const m = slowMedian(samples);
-        if (m === null || m <= TRY_SLOW_MS) return;
-        samples.length = 0;
-        const ms = `median ${Math.round(m)} ms a key, the limit is ${TRY_SLOW_MS} ms`;
+        if (!typing || typing.layout !== lk) return; // the screen changed while this key painted: not like with like
+        const mine = samples.get(box) ?? [];
+        samples.set(box, mine);
+        mine.push(performance.now() - t0);
+        if (mine.length > KEEP_SLOW_KEYS) mine.shift();
+        const before = typing.before?.[box] ?? null;
+        const slow = typing.before ? slowAfterKeep(mine, before) : null;
+        if (!slow) return;
+        samples.clear();
+        const ms = `median ${Math.round(slow.median)} ms a key, ${before === null ? "" : `${Math.round(before)} ms before it, `}the limit is ${Math.round(slow.limit)} ms`;
         for (const k of keepsForTyping()) autoRevert(k.plugin, k.version, `typing got slow after it was kept (${ms})`);
       }),
     );
   };
   window.addEventListener("input", onInput, true);
-  typing = { samples, until, layout: layoutKey(), off: () => window.removeEventListener("input", onInput, true) };
+  const watch: TypingWatch = { samples, until, layout: layoutKey(), off: () => window.removeEventListener("input", onInput, true) };
+  typing = watch;
+  void typingBefore().catch(() => ({})).then((b) => (watch.before = b));
 }
 
 // ---------------------------------------------------------------- after a core swap

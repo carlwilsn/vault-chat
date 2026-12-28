@@ -111,7 +111,7 @@ export function draftWhat(code: string): string {
 // ---------------------------------------------------------------- the typing limit
 
 /** A draft that makes composer typing slower than this (median keystroke-to-paint, ms) fails the gate; a kept one
- *  switches back by itself. */
+ *  switches back by itself when it is also slower than what it replaced (slowAfterKeep). */
 export const TRY_SLOW_MS = 50;
 /** Keystrokes measured before the median counts. */
 export const TRY_SLOW_KEYS = 8;
@@ -121,14 +121,34 @@ export const TRY_SLOW_WINDOW = 12;
 /** The median of the last keystrokes, or null when too few. */
 export function slowMedian(samples: readonly number[]): number | null {
   if (samples.length < TRY_SLOW_KEYS) return null;
-  const v = samples.slice(-TRY_SLOW_WINDOW).sort((a, b) => a - b);
+  return medianOf(samples.slice(-TRY_SLOW_WINDOW));
+}
+export function medianOf(samples: readonly number[]): number {
+  const v = [...samples].sort((a, b) => a - b);
   const m = v.length >> 1;
   return v.length % 2 ? v[m]! : (v[m - 1]! + v[m]!) / 2;
 }
 
+/** On the laptop a kept core is judged on this many keys in one box, none from its first KEEP_SETTLE_MS (the window is
+ *  still loading then). On 2026-12-28 a core was undone 14 s after its swap, on 14 keys at 53 ms; the one it went back to
+ *  took 55, and one core's own median moved between 29 and 65 ms within an hour. */
+export const KEEP_SLOW_KEYS = 40;
+export const KEEP_SETTLE_MS = 30_000;
+/** ... and undone only when its median is over this many times `before`, the median measured here before it. */
+export const KEEP_SLOWER = 1.5;
+
+/** Whether typing is reliably slower since a keep: its median and the limit it is over, else null. `before` null (nothing
+ *  measured here): only typing at twice TRY_SLOW_MS counts. */
+export function slowAfterKeep(samples: readonly number[], before: number | null): { median: number; limit: number } | null {
+  if (samples.length < KEEP_SLOW_KEYS) return null;
+  const median = medianOf(samples.slice(-KEEP_SLOW_KEYS));
+  const limit = before === null ? 2 * TRY_SLOW_MS : Math.max(TRY_SLOW_MS, before * KEEP_SLOWER);
+  return median > limit ? { median, limit } : null;
+}
+
 // ---------------------------------------------------------------- auto-revert after Keep
 
-/** How long after a Keep the kept copy is watched: when it throws, fails to load or slows typing past TRY_SLOW_MS in
+/** How long after a Keep the kept copy is watched: when it throws, fails to load or slows typing (slowAfterKeep) in
  *  that time, it switches back by itself (a switch record by "auto", with the reason). */
 export const KEEP_WATCH_MS = 24 * 3600_000;
 
