@@ -156,7 +156,10 @@ test("Ctrl+K: an edit the agent proposed (ProposeEdit) comes back with the reply
     assert.equal(req.body.model, undefined);
     assert.deepEqual(req.body.doc, { text: "# A very long title\nbody\n", from: 0, to: 19, ask: "shorten" });
     assert.ok(req.body.text.includes("FILE (2 lines;") && req.body.text.includes("1| # A very long title") && req.body.text.includes("CARET: selection on line 1"));
-    assert.equal(buildInlineRequest({ prompt: "x", selection: "", before: "", after: "", editable: false }).editable, false);
+    // Asked from what cannot be edited: no file goes as his, so an edit has to name an open one.
+    const readOnly = buildInlineRequest({ prompt: "x", selection: "", before: "", after: "" });
+    assert.equal("doc" in readOnly, false);
+    assert.ok(readOnly.text.includes("He did not ask from a file that can be edited"));
   } finally {
     proposals = undefined;
   }
@@ -175,7 +178,10 @@ test("Ctrl+K: the marquee's image goes with the first request; a follow-up conti
   assert.deepEqual(req.body.images, [`data:image/png;base64,${PNG}`]);
   // The popover's next request: only what is new, in the same side thread.
   const refine = buildInlineRequest({ prompt: "shorter", selection: "x", before: "", after: "", side: answer.side, convId: "conv-7", imageDataUrl: `data:image/png;base64,${PNG}` });
-  assert.deepEqual(refine, { kind: "inline", editable: true, side: answer.side, convId: "conv-7", text: "shorter" });
+  const { about, ...sent } = refine;
+  assert.deepEqual(sent, { kind: "inline", editable: true, side: answer.side, convId: "conv-7", text: "shorter" });
+  // Where he asked from, for a chat his words may be handed to.
+  assert.ok(about!.includes('His words there: "shorter"') && about!.includes("He had selected:\nx\n"));
 });
 
 test("Esc during start retains the captured conversation and file workspace after a vault switch", async () => {
