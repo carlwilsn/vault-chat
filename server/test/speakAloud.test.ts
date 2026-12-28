@@ -373,3 +373,16 @@ it("a page is read after what is written, sentence by sentence; cut in on, he is
   await p.words(99);
   expect(await at()).toMatchObject({ i: 5, n: 5 });
 });
+
+it("the speech service is given what is soon heard, not a whole book: more as he hears it", async () => {
+  const id = await on();
+  const p = await pipeline(id);
+  const lines = Array.from({ length: 40 }, (_, i) => `This is sentence number ${i} of a book.`); // 8 words each
+  reply("main", "m1", "Here.");
+  await post(`/aloud/${id}/read`, { path: "Book/long.html", lines, from: 0 });
+  await until(() => p.text().includes("number 7 "));
+  expect(p.text()).not.toContain("number 8 ");
+  await p.words(17);
+  await until(() => p.text().includes("number 9 "));
+  expect(p.text()).not.toContain("number 10 ");
+});

@@ -37,6 +37,10 @@ const STALL_MS = 25_000;
 /** His device says every 2 s that he still dictates; without it the next reply waits no longer. */
 export const DICTATING_MS = 5_000;
 
+/** What it is given stays this far ahead of what is heard (some 25 s): the speech service is paid for every word it is
+ *  given, so what he cuts off, or a book he does not hear to its end, is not made. */
+const AHEAD_WORDS = 60;
+
 /** One sentence of reply number `reply`, at its place in all that was given to say: words `from` up to `to`. */
 type Piece = { text: string; reply: number; from: number; to: number; /** of the page being read: this sentence of it */ line?: number };
 /** A page read aloud (src/readPage.ts): its sentences, and the one the voice is at (-1: not begun; their number: its end). */
@@ -84,6 +88,8 @@ type Aloud = {
   played: number;
   /** The pipeline counts its words from here. */
   base: number;
+  /** The pipeline has the words up to here (AHEAD_WORDS). */
+  given: number;
   /** Stops the pipeline has not confirmed: its word counts are of the speech before them. */
   stops: number;
   stoppedAt: number;
@@ -141,7 +147,7 @@ function detach(a: Aloud, why: string): void {
   a.along = [];
   a.reading = null;
   changed(a);
-  a.played = a.base = a.total;
+  a.played = a.base = a.given = a.total;
   hush(a);
 }
 
@@ -207,13 +213,25 @@ function hush(a: Aloud): void {
   tell(a, { interrupt: true, utt: a.utt });
 }
 
+/** The next sentences, to the pipeline. */
+function feed(a: Aloud): void {
+  if (!a.channel || a.dictating) return;
+  for (const p of a.pieces) {
+    if (p.from < a.given) continue;
+    if (a.given - a.played >= AHEAD_WORDS) return;
+    tell(a, { text: p.text, utt: a.utt, at: Date.now() });
+    a.given = p.to;
+  }
+}
+
 /** Say what is left, from the start of the sentence it was in. */
 function goOn(a: Aloud): void {
   a.utt++;
   a.pieces = a.pieces.filter((p) => p.to > a.played);
   a.base = a.pieces[0]?.from ?? a.total;
   a.movedAt = Date.now();
-  if (a.channel && !a.dictating) for (const p of a.pieces) tell(a, { text: p.text, utt: a.utt, at: Date.now() });
+  a.given = a.base;
+  feed(a);
 }
 
 /** Words were waiting and none has sounded for this long: he sees the text whole (src/readAlong.ts), so none of it goes. */
@@ -238,7 +256,7 @@ function cut(a: Aloud, by: "stop" | "dictation" | "send"): void {
   a.speakable.flush();
   a.raw = "";
   a.pieces = [];
-  a.played = a.base = a.total;
+  a.played = a.base = a.given = a.total;
   hush(a);
   a.quiet = { cut: cuts.length > 0 || running || !!read || !!a.quiet?.cut };
   const missed = by === "send" ? a.missed : null;
@@ -277,7 +295,7 @@ export async function startAloud(d: BrainDeps, b: { convId?: unknown; resume?: u
   endAloud("another chat");
   const a: Aloud = {
     id: `aloud-${randomBytes(9).toString("hex")}`, deps: d, engine, convId, token: null, channel: null, untap: null,
-    utt: 0, speakable: new Speakable(false), wrote: false, reply: 0, line: null, silent: false, pieces: [], total: 0, played: 0, base: 0,
+    utt: 0, speakable: new Speakable(false), wrote: false, reply: 0, line: null, silent: false, pieces: [], total: 0, played: 0, base: 0, given: 0,
     stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], reading: null, v: 0, waits: new Set(),
   };
   now = a;
@@ -388,8 +406,8 @@ function say(a: Aloud, delta: string | null): void {
       if (!n) continue;
       if (a.played >= a.total) a.movedAt = Date.now();
       a.pieces.push({ text, reply: a.reply, from: a.total, to: (a.total += n) });
-      if (!a.dictating) tell(a, { text, utt: a.utt, at: Date.now() });
     }
+  feed(a);
   reached(a);
 }
 
@@ -399,7 +417,12 @@ function read(a: Aloud, b: any): { status: number; body: Record<string, unknown>
   const from = Math.max(0, Math.floor(Number(b?.from) || 0));
   if (typeof b?.path !== "string" || !lines[from]) return { status: 400, body: { error: "path, lines, from" } };
   if (a.quiet) return { status: 409, body: { error: "he has cut in: nothing is read until he has been answered" } };
-  a.pieces = a.pieces.filter((p) => p.line === undefined || p.to <= a.played);
+  // Another page was being read: that one stops.
+  if (a.pieces.some((p) => p.line !== undefined && p.to > a.played)) {
+    a.pieces = a.pieces.filter((p) => p.line === undefined);
+    hush(a);
+    goOn(a);
+  }
   a.reading = null;
   // What is written so far comes first.
   say(a, null);
@@ -409,9 +432,9 @@ function read(a: Aloud, b: any): { status: number; body: Record<string, unknown>
     const n = spokenWords(text).length;
     if (!n) continue;
     a.pieces.push({ text, reply: a.reply, from: a.total, to: (a.total += n), line: i });
-    if (!a.dictating) tell(a, { text, utt: a.utt, at: Date.now() });
   }
   a.reading = { path: b.path, title: String(b.title ?? "").slice(0, 200), lines, i: -1 };
+  feed(a);
   log(a.deps, { ev: "aloud.read", call: a.id, path: b.path, from, lines: lines.length });
   reached(a);
   changed(a);
@@ -450,6 +473,7 @@ function heard(a: Aloud, b: any): void {
   if (at <= a.played) return;
   a.played = at;
   a.movedAt = Date.now();
+  feed(a);
   reached(a);
   // The sentence it is in stays: after a reload it goes on from its start.
   a.pieces = a.pieces.filter((p) => p.to >= at);
