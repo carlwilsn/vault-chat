@@ -605,14 +605,17 @@ describe("a conversation on Claude Code", () => {
       cuts = [];
       missed = null;
     });
-    // The turn is over, its voice is not: "REPLY to: tell" is what he heard.
+    // The turn is over, its voice is not: he heard the first two words and four letters.
     await engine.intent({ type: "send", convId, clientId: "al1", text: "tell me of the sea" });
     await answered(convId, "tell me of the sea");
-    cuts = [{ after: "al1", head: "REPLYto:tellmeofthesea", ink: 12, text: "REPLY to: tell", whole: "REPLY to: tell me of the sea" }];
+    const whole = (await shown(convId))[1]![1]!, bare = whole.replace(/\s+/g, ""), text = whole.slice(0, 14).trimEnd();
+    cuts = [{ after: "al1", head: bare.slice(0, 80), ink: text.replace(/\s+/g, "").length, text, whole }];
     await engine.intent({ type: "send", convId, clientId: "al2", text: "go on then" });
     await answered(convId, "go on then");
-    expect(sentText("go on then")).toContain('The last words he heard: "REPLY to: tell".');
-    expect((await shown(convId)).slice(0, 2)).toEqual([["user", "tell me of the sea"], ["assistant", "REPLY to: tell"]]);
+    expect(sentText("go on then")).toContain(`The last words he heard: "${text}".`);
+    const { ALOUD_LAST } = await import("../engine/engine");
+    expect(sentText("go on then")).toContain(ALOUD_LAST);
+    expect((await shown(convId)).slice(0, 2)).toEqual([["user", "tell me of the sea"], ["assistant", text]]);
     // While it works: no queue, the turn ends, no line about it; what a worker reported meanwhile goes with his message.
     api.script.push({ delayMs: 20_000 });
     await engine.intent({ type: "send", convId, clientId: "al3", text: "a slow one" });

@@ -325,7 +325,7 @@ export type EngineBackend = {
 
   // -- turns
   /** Start a turn. `turnId` is the engine's; a runtime that names turns itself returns its own. */
-  startTurn(threadId: string, o: { texts: string[]; /** Host context the runtime stores as a hidden message, not Carl's input. */ context?: string; request?: UserRequest; completion?: NativeCompletion; images: string[]; model: string; turnId?: string; thinking?: string }): Promise<{ turnId: string | null }>;
+  startTurn(threadId: string, o: { texts: string[]; /** Host context the runtime stores as a hidden message, not Carl's input. */ context?: string; /** The host's own last line, below his words. */ last?: string; request?: UserRequest; completion?: NativeCompletion; images: string[]; model: string; turnId?: string; thinking?: string }): Promise<{ turnId: string | null }>;
   /** Fold input into the running turn (Carl kept talking). */
   steer(threadId: string, turnId: string, o: { texts: string[]; context?: string; request?: UserRequest; completion?: NativeCompletion; images: string[] }): Promise<void>;
   /** Queue input as its own next turn. */

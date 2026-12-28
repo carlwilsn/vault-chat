@@ -849,7 +849,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
 
   async startTurn(
     threadId: string,
-    o: { texts: string[]; context?: string; request?: UserRequest; images: string[]; model: string; turnId?: string; thinking?: string },
+    o: { texts: string[]; context?: string; last?: string; request?: UserRequest; images: string[]; model: string; turnId?: string; thinking?: string },
   ): Promise<{ turnId: string | null }> {
     const t = this.threads[threadId];
     if (!t) throw new ThreadUnknownError(`no Claude Code thread ${threadId}`);
@@ -859,7 +859,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     const turnId = o.turnId ?? randomUUID();
     live.turnId = turnId;
     const images = imageUrls(o.images);
-    live.opener = this.push(live, { text: promptOf(o.texts, o.context, you), images }, { text: o.texts.join("\n\n"), request: o.request, images });
+    live.opener = this.push(live, { text: promptOf(o.texts, o.context, [you, o.last].filter(Boolean).join("\n\n")), images }, { text: o.texts.join("\n\n"), request: o.request, images });
     this.ev({ kind: "turnStarted", threadId, turnId });
     return { turnId };
   }
