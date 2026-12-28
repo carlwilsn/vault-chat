@@ -54,7 +54,7 @@ class Session {
     readonly place: Place,
     before: Promise<void>,
   ) {
-    this.hearing = new Hearing(address, {
+    this.hearing = new Hearing(() => address("dictation"), {
       partial: (t) => {
         this.words.partial(t);
         this.awake();
@@ -106,7 +106,7 @@ class Session {
     if (this.dead) return;
     this.dead = true;
     this.words.close();
-    noteDictation({ kind: this.place.kind, firstWordMs: this.firstWordMs, ms: Math.round(performance.now() - this.began), sentences: this.words.sentences, ended: this.how });
+    noteDictation({ kind: this.place.kind, firstWordMs: this.firstWordMs, ...this.hearing.took, ms: Math.round(performance.now() - this.began), sentences: this.words.sentences, ended: this.how });
     if (current === this) current = null;
     changed();
     listeners.forEach((f) => f({ type: "ended", kind: this.place.kind, where: this.place.where }));

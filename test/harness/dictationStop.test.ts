@@ -27,10 +27,28 @@ function stream(answer: (n: number, say: (m: Msg) => void) => void) {
     }
   };
 }
+/** The browser's audio: ready `readyMs` after it is asked for; `mic.piece` is a piece of sound coming in. */
+const mic: { piece?: (b: ArrayBuffer) => void } = {};
+function audio(readyMs = 0) {
+  const g = globalThis as Record<string, unknown>;
+  g.AudioContext = class {
+    audioWorklet = { addModule: () => new Promise<void>((r) => setTimeout(r, readyMs)) };
+    createMediaStreamSource = () => ({ connect() {}, disconnect() {} });
+    async close() {}
+  };
+  g.AudioWorkletNode = class {
+    port = {
+      set onmessage(f: (e: { data: ArrayBuffer }) => void) {
+        mic.piece = (data) => f({ data });
+      },
+    };
+  };
+}
 async function hear(answer: Parameters<typeof stream>[0]): Promise<{ heard: string[]; failed: string[]; ms: number }> {
   const g = globalThis as Record<string, unknown>;
   const was = g.WebSocket;
   g.WebSocket = stream(answer);
+  audio();
   Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: () => new Promise(() => {}) } });
   try {
     const heard: string[] = [];
@@ -87,4 +105,29 @@ test("one that never answers is a failure he sees, not silence", async () => {
   const r = await hear(() => {});
   assert.equal(r.failed.length, 1);
   assert.ok(r.ms < 4000);
+});
+
+test("what hears the sound is made ready while the microphone opens, not after it: no word is lost in between", async () => {
+  const g = globalThis as Record<string, unknown>;
+  const was = g.WebSocket;
+  g.WebSocket = stream((n, say) => n === 2 && say(said("")));
+  audio(200);
+  mic.piece = undefined;
+  const track = { stop() {}, onended: null };
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getUserMedia: () => new Promise((r) => setTimeout(() => r({ getTracks: () => [track], getAudioTracks: () => [track] }), 300)) },
+  });
+  try {
+    const h = new Hearing(async () => "ws://x", { partial: () => {}, sentence: () => {}, failed: () => {} });
+    await h.hears;
+    assert.ok(mic.piece, "it is listening");
+    mic.piece!(new ArrayBuffer(1600));
+    const { micMs, soundMs } = h.took;
+    assert.ok(micMs! >= 290 && soundMs! >= micMs!, `${micMs} ${soundMs}`);
+    assert.ok(soundMs! - micMs! < 150, `the sound came ${soundMs! - micMs!} ms after the microphone was open`);
+    await h.finish();
+  } finally {
+    g.WebSocket = was;
+  }
 });

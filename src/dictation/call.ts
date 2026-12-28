@@ -69,7 +69,7 @@ class CallWords {
   ) {
     this.now = this.part(port.chat());
     this.hearing = new Hearing(
-      address,
+      () => address("call"),
       {
         partial: (t) => this.now.words.partial(this.his(t, false)),
         sentence: (t) => this.now.words.sentence(this.his(t, true)),

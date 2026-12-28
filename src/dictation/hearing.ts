@@ -131,6 +131,9 @@ export class Hearing {
   private again = "";
   /** Until then an empty answer may be to an end asked for before. */
   private staleTill = 0;
+  /** From the start: until the microphone was open, until its first sound was in. */
+  readonly took: { micMs: number | null; soundMs: number | null } = { micMs: null, soundMs: null };
+  private readonly began = performance.now();
   private silentLooks = 0;
   private watching: ReturnType<typeof setInterval> | undefined;
   private retry: ReturnType<typeof setTimeout> | undefined;
@@ -161,17 +164,17 @@ export class Hearing {
 
   private async mic(given?: MediaStream): Promise<void> {
     if (!given && !navigator.mediaDevices?.getUserMedia) throw new Error("this device has no microphone");
+    // What hears the sound is made ready while the microphone opens: what an open microphone gives before it is lost.
+    const audio = (this.audio = new AudioContext({ sampleRate: RATE }));
+    const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+    const ready = audio.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
+    ready.catch(() => {});
     const stream = given ?? (await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }));
     if (this.dead) return given ? undefined : stream.getTracks().forEach((t) => t.stop());
     this.stream = stream;
+    this.took.micMs ??= Math.round(performance.now() - this.began);
     if (!given) stream.getAudioTracks()[0]!.onended = () => this.fail(new Error("the microphone went away"), true);
-    const audio = (this.audio = new AudioContext({ sampleRate: RATE }));
-    const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
-    try {
-      await audio.audioWorklet.addModule(url);
-    } finally {
-      URL.revokeObjectURL(url);
-    }
+    await ready;
     if (this.dead || this.audio !== audio) return;
     const node = (this.node = new AudioWorkletNode(audio, "vc-dictation", { numberOfOutputs: 0 }));
     node.port.onmessage = (e: MessageEvent<ArrayBuffer>) => this.sound(e.data);
@@ -195,6 +198,7 @@ export class Hearing {
   /** A piece from the microphone. */
   sound(b: ArrayBuffer): void {
     this.silentLooks = 0;
+    this.took.soundMs ??= Math.round(performance.now() - this.began);
     this.sounding = level(b) > SOUND_RMS;
     if (this.sounding) this.soundAt = performance.now();
     if (!this.held) return this.send(b);

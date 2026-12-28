@@ -13,8 +13,9 @@ ship.post = async (body) => {
   if (!r.ok) throw new Error(r.error ?? "not sent");
 };
 
-/** One dictation, when it ends. `firstWordMs`: from the key to the first word on the screen; null: none came. */
-export type DictationLine = { kind: string; firstWordMs: number | null; ms: number; sentences: number; ended: "stopped" | "cancelled" | "failed" };
+/** One dictation, when it ends. From the key: `micMs` until the microphone was open, `soundMs` until its first sound was
+ *  in (what he said before that is lost), `firstWordMs` until the first word was on the screen; null: it never came. */
+export type DictationLine = { kind: string; micMs: number | null; soundMs: number | null; firstWordMs: number | null; ms: number; sentences: number; ended: "stopped" | "cancelled" | "failed" };
 export function noteDictation(l: DictationLine): void {
   ship.installPageHide();
   ship.add("dictation", l);

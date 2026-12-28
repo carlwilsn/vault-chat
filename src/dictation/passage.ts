@@ -110,7 +110,10 @@ export class Passage {
     if (this.dead || !t || this.heard[0] !== sentence) return;
     // A sentence he has edited is sent as it was dictated: what he typed stays here.
     const prev = t.last() ?? t.edited();
-    const before = prev && prev.length <= BEFORE_MAX ? prev : "";
+    // One that was joined to the sentence before it begins with the comma: the cleaner would leave that out, and with it
+    // the space ("codeI'm").
+    const joint = /^[\s,.;:!?…]*/.exec(prev ?? "")![0];
+    const before = prev && prev.length <= BEFORE_MAX ? prev.slice(joint.length) : "";
     // Not cleaned (slow, refused, no key): the words as heard.
     const asked = (this.on.clean ?? cleanAtBox)(before, sentence).catch(() => null);
     const text = await (this.hurry ? Promise.race([asked, this.hurry]) : Promise.race([asked, this.hurried.then(() => this.hurry!)]));
@@ -122,10 +125,10 @@ export class Passage {
     if (text === null) t.put(sentence);
     else if (rest !== null) rest && t.put(rest);
     // The correction reaches into the sentence before, unless he has edited that one.
-    else if (t.last() === before) t.replaceLast(text);
+    else if (t.last() === prev) t.replaceLast(joint + text);
     else {
       // He has edited it: only the words the correction replaces change, when they still stand there as dictated.
-      const c = t.edited() === before ? correction(before, text) : null;
+      const c = t.edited() === prev ? correction(before, text) : null;
       if (c && t.fixEdited(c.was, c.now)) c.rest && t.put(c.rest);
       else t.put(sentence);
     }

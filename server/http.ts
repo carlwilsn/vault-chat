@@ -523,8 +523,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
   if (path.startsWith("/api/v1/dictation/") && method === "POST") {
     const { listenUrl, cleanDictation } = await import("./dictation");
     try {
-      if (path.endsWith("/listen")) return json(res, 200, { url: await listenUrl() });
       const b = await jsonBody(req);
+      if (path.endsWith("/listen")) return json(res, 200, { url: await listenUrl(b.for === "dictation" ? "dictation" : "call") });
       if (path.endsWith("/clean")) {
         const log = (l: object) => boxLogs(cfg.stateDir).voice.append({ at: new Date().toISOString(), ev: "dictation clean", ...l });
         return json(res, 200, { text: await cleanDictation(String(b.before ?? "").slice(-4000), String(b.heard ?? "").slice(0, 8000), undefined, undefined, log) });

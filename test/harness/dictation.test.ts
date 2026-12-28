@@ -9,6 +9,7 @@ import { correction, onlyPlace, registerPlace, turnOnly } from "../../src/dictat
 (globalThis as { localStorage?: unknown }).localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
 const { after, dictationBlocked } = await import("../../src/dictation/session.ts");
 const { useStore } = await import("../../src/store.ts");
+const { Passage } = await import("../../src/dictation/passage.ts");
 const { answerWithin } = await import("../../src/dictation/diary.ts");
 
 /** "W+ A+ 600 A- W-": keys down and up, a number waits. */
@@ -130,4 +131,31 @@ test("a box that never answers a cleaning is given up on at the limit, and said 
   await assert.rejects(answerWithin(() => Promise.reject(new Error("HTTP 502")), 100, (l) => said.push(l)));
   assert.equal(await answerWithin(async () => "Hi.", 100, (l) => said.push(l)), "Hi.");
   assert.deepEqual(said.map((l) => l.outcome), ["never answered", "unreachable"]);
+});
+
+test("a sentence joined to the one before by a comma keeps the comma and its space when the next one changes it", async () => {
+  let text = "";
+  let last = "";
+  const place = {
+    grey() {},
+    put(t: string) {
+      text += spaced(t, text.slice(-1), "");
+      last = t;
+    },
+    last: () => (last && text.endsWith(last) ? last : null),
+    replaceLast(t: string) {
+      text = text.slice(0, text.length - last.length) + t;
+      last = t;
+    },
+    edited: () => null,
+    fixEdited: () => false,
+    close() {},
+  };
+  const asked: string[] = [];
+  const answers = ["like regular Claude Code", "like regular Claude Code, I'm able to talk", "I'm able to talk, and you work."];
+  const p = new Passage(Promise.resolve(), () => place, { clean: async (before) => (asked.push(before), answers.shift()!) });
+  for (const s of ["like regular Claude Code", "I'm able to talk", "And you work."]) p.sentence(s);
+  await p.finish();
+  assert.equal(text, "like regular Claude Code, I'm able to talk, and you work.");
+  assert.deepEqual(asked, ["", "like regular Claude Code", "I'm able to talk"]);
 });

@@ -6,8 +6,14 @@ import { keyValue } from "./keys";
 import { lostWords, spoken } from "./dictationGuard";
 import { ELEVENLABS_VOICE_KEY } from "./voiceProvider";
 
-/** Silence that ends a sentence, in seconds. */
-const PAUSE_SECS = "0.5";
+/** What ends a sentence. Dictation: the transcriber's own judgement that he has finished, or 1.2 s of silence. Ended at
+ *  each 0.5 s pause, a sentence was cut where he stopped to think, and the word at the cut was sometimes lost (12-27, his
+ *  own recorded calls and 30 made-up messages, 35 word errors of 3,458, now 8). A call still ends them at
+ *  0.5 s: what it keeps for a lost stream counts on it (src/dictation/hearing.ts PAUSE_PIECES). */
+const ENDS = {
+  dictation: { commit_strategy: "turn_prediction", vad_silence_threshold_secs: "1.2" },
+  call: { commit_strategy: "vad", vad_silence_threshold_secs: "0.5" },
+};
 /** Names he says, given to the transcriber (+20% on its price). On 96 synthetic lines (12-26): word errors 16 -> 8 of 621,
  *  "Poisson" 2 -> 6 of 6, and none of 39 sound-alikes ("poison", "able", "open us") became a name. */
 const TERMS = ["vault-chat", "Ctrl+K", "Soft", "Graphite", "Poisson", "MLE", "Fable", "Opus"];
@@ -16,12 +22,12 @@ const CLEAN_MODEL = "gpt-5.6-luna";
 export const CLEAN_MS = 2000;
 
 /** The address of a new live transcription stream, good for one use. */
-export async function listenUrl(key = keyValue(ELEVENLABS_VOICE_KEY), get: typeof fetch = fetch): Promise<string> {
+export async function listenUrl(of: keyof typeof ENDS, key = keyValue(ELEVENLABS_VOICE_KEY), get: typeof fetch = fetch): Promise<string> {
   if (!key) throw new Error(`Dictation needs the key ${ELEVENLABS_VOICE_KEY} in Settings, Keys`);
   const r = await get("https://api.elevenlabs.io/v1/single-use-token/realtime_scribe", { method: "POST", headers: { "xi-api-key": key }, signal: AbortSignal.timeout(8000) });
   const token = r.ok ? ((await r.json()) as { token?: string }).token : null;
   if (!token) throw new Error(`ElevenLabs refused to start transcription (HTTP ${r.status})`);
-  const q = new URLSearchParams({ model_id: "scribe_v3_live", token, audio_format: "pcm_16000", commit_strategy: "vad", vad_silence_threshold_secs: PAUSE_SECS, language_code: "en" });
+  const q = new URLSearchParams({ model_id: "scribe_v3_live", token, audio_format: "pcm_16000", ...ENDS[of], language_code: "en" });
   for (const t of TERMS) q.append("keyterms", t);
   return `wss://api.elevenlabs.io/v1/speech-to-text/realtime?${q}`;
 }

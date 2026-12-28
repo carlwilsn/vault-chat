@@ -18,14 +18,18 @@ test("the cleaned words come back, asked for unstored; words nobody said do not"
 });
 
 test("the stream's address holds the single-use token, never the key", async () => {
-  const url = await listenUrl("the-key", (async () => new Response(JSON.stringify({ token: "once" }))) as typeof fetch);
+  const url = await listenUrl("dictation", "the-key", (async () => new Response(JSON.stringify({ token: "once" }))) as typeof fetch);
   expect(url).toContain("token=once");
   expect(url).not.toContain("the-key");
   // The names he says that the transcriber writes as other words ("poison process"); the provider's limits: 100, 1,000 characters.
   const terms = new URL(url).searchParams.getAll("keyterms");
   expect(terms).toEqual(expect.arrayContaining(["vault-chat", "Ctrl+K", "Poisson", "MLE"]));
   expect(terms.length <= 100 && terms.join("").length <= 1000).toBe(true);
-  await expect(listenUrl(null)).rejects.toThrow("Keys");
+  // A pause to think does not end his sentence; a call's still does, at the pause its kept sound is counted by.
+  expect(new URL(url).searchParams.get("commit_strategy")).toBe("turn_prediction");
+  const call = new URL(await listenUrl("call", "the-key", (async () => new Response(JSON.stringify({ token: "once" }))) as typeof fetch)).searchParams;
+  expect([call.get("commit_strategy"), call.get("vad_silence_threshold_secs")]).toEqual(["vad", "0.5"]);
+  await expect(listenUrl("dictation", null)).rejects.toThrow("Keys");
 });
 
 test("a cleaning may lose fillers, stumbles and what a correction replaced, never other words", () => {
