@@ -57,11 +57,11 @@ export class OpenFileWatch {
         const s = statSync(f.abs);
         sig = `${s.mtimeMs}:${s.size}`;
       } catch {
-        continue; // not on the box's disk (yet): seen once it is
+        sig = ""; // not on the box's disk (yet): announced once it is
       }
       next.set(f.abs, sig);
       const was = this.seen.get(f.abs);
-      if (was !== undefined && was !== sig) this.d.changed(f.vault, f.rel);
+      if (sig && was !== undefined && was !== sig) this.d.changed(f.vault, f.rel);
     }
     this.seen = next;
   }

@@ -56,6 +56,10 @@ describe("the files on the laptop's screen", () => {
     writeFileSync(other, "<p>now on screen, changed</p>");
     w.tick();
     expect(events[2]).toEqual({ vault: "research", type: "file_changed", path: "pages/other.html" });
+    // A page shown before it is written (read aloud: its worker is at it) is announced as it appears.
+    writeFileSync(join(root, "pages", "not-yet.html"), "<p>made</p>");
+    w.tick();
+    expect(events[3]).toEqual({ vault: "research", type: "file_changed", path: "pages/not-yet.html" });
     live.stop();
   });
 });

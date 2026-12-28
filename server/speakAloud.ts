@@ -128,6 +128,9 @@ const tell = (a: Aloud, o: Record<string, unknown>) => void a.channel?.write(`da
 export const aloudNow = (): { id: string; convId: string; connected: boolean; saying: boolean } | null =>
   now && { id: now.id, convId: now.convId, connected: !!now.channel, saying: !!now.channel && now.played < now.total && Date.now() - now.movedAt < STALL_MS };
 
+/** The pages shown in that chat: a worker writes them while he looks (server/openFileWatch.ts). */
+export const aloudPages = (): { root: string; rel: string }[] => (now?.engine.shownPages?.(now.convId) ?? []).map((rel) => ({ root: now!.deps.vault, rel }));
+
 function attach(a: Aloud): void {
   if (a.untap) return;
   a.silent = a.engine.isRunning(a.convId);

@@ -5,7 +5,7 @@
 import "./shims/globals";
 import { spawnSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { activeVoiceSessions, voiceLiveIn } from "./voiceBrain";
 import { speechReady } from "./speakMath";
 import { localVoiceReady, pipelineState, stopPipeline, wantPipeline } from "./voicePipeline";
@@ -214,11 +214,18 @@ async function main(): Promise<void> {
   {
     const { OpenFileWatch, layoutFiles } = await import("./openFileWatch");
     const { keptWindows, keptVaultName } = await import("./layoutTool");
+    const { aloudPages } = await import("./speakAloud");
     new OpenFileWatch({
       files: () => {
         const name = keptVaultName();
         const root = name ? vaultRefs().find((v) => v.name === name)?.path : null;
-        return name && root ? layoutFiles(keptWindows().map((w) => w.layout), name, root) : [];
+        const open = name && root ? layoutFiles(keptWindows().map((w) => w.layout), name, root) : [];
+        // And the pages in the chat that is read aloud: a worker writes them while he looks.
+        for (const p of aloudPages()) {
+          const vault = vaultRefs().find((v) => resolve(v.path) === resolve(p.root))?.name;
+          if (vault) open.push({ vault, rel: p.rel, abs: resolve(p.root, p.rel) });
+        }
+        return open;
       },
       changed: (name, rel) => liveEdits.note(name, [rel]),
     }).start();

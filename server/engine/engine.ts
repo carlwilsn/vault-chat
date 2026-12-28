@@ -2249,6 +2249,11 @@ export class Engine {
     const where = page ? `while the page ${page.path} was read to him, in the sentence "${page.sentence.slice(0, 600)}"` : `while you were read aloud. The last words he heard: "${heard.trim().slice(-300)}"`;
     this.handover.set(convId, [this.handover.get(convId), `[The voice was turned off ${where}. ${page ? "" : "The rest is in the chat to read; he has not heard it. "}Asked to go on, aloud again, go on from ${page ? "that sentence (app/voice read, from: it)" : "right after those words, in the same words as before"}.]`].filter(Boolean).join("\n"));
   }
+  /** The vault pages its last replies show inline (a worker may still be writing one). */
+  shownPages(convId: string): string[] {
+    const text = (this.picture(convId)?.items ?? []).slice(-40).map((x) => (x.kind === "assistant" ? (x.text ?? "") : "")).join("\n");
+    return [...new Set([...text.matchAll(/!\[[^\]\n]*\]\(<?([^)>"\n]+?\.html?)[>\s")]/g)].map((m) => m[1]!))].filter((p) => !/^([a-z][a-z0-9+.-]*:|\/)/i.test(p) && !p.includes(".."));
+  }
   /** A voice is saying this chat's reply now. */
   sayingNow(convId: string): boolean {
     return this.saying.has(convId);
