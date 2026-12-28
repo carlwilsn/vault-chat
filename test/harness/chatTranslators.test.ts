@@ -51,6 +51,8 @@ const notice = (text: string): any => {
   const n = ++seq;
   return { seq: n, conv: C, at: 1000 + n, type: "entry", file: "f", clientId: `n${n}`, entry: { type: "custom", customType: "vc-note", id: `e${n}`, data: { kind: "notice", text } } };
 };
+/** What the chat draws: a hidden message is not. */
+const seen = (p: any) => messagesOf(p).filter((m) => !m.hidden);
 const shown = (ms: any[]) => ms.map((m) => (m.toolCalls ? `tools:${m.toolCalls.map((t: any) => t.name).join(",")}` : m.thinking ? `thought:${m.thinking}` : `${m.system ? "line" : m.role}:${m.content}`));
 
 // Carl's case (2026-11-13, "the translator puts some not-thought messages as thoughts so I lose them"): Claude answered,
@@ -65,8 +67,8 @@ test("every event type has the app's own translator; the transcript is what it w
   for (const t of ["user", "user:job", "user:delegate", "user:retry", "user:handoff", "user:wake", "user:nudge", "user:resume", "worker", "assistant", "thinking", "commentary", "compaction", "notice"]) {
     assert.equal(T.translatorChain(t)[0]?.id, `builtin:${t}`, t);
   }
-  const ms = messagesOf(fold([user("hi"), user("Job sweep-ab12cd34 finished: exit 1.", "job"), user("check the run", "wake"), user("Try again", "retry"), reply([{ type: "thinking", thinking: "Weighing." }, { type: "text", text: "Done." }]), notice("Voice call ended · 2 min")], C));
-  assert.deepEqual(shown(ms), ["user:hi", "line:Job failed (exit 1) · sweep", "line:⏰ check the run", "line:↻ Trying again", "thought:Weighing.", "assistant:Done.", "line:Voice call ended · 2 min"]);
+  const ms = seen(fold([user("hi"), user("Job sweep-ab12cd34 finished: exit 1.", "job"), user("check the run", "wake"), user("Try again", "retry"), reply([{ type: "thinking", thinking: "Weighing." }, { type: "text", text: "Done." }]), notice("Voice call ended · 2 min")], C));
+  assert.deepEqual(shown(ms), ["user:hi", "line:Job failed (exit 1) · sweep", "line:↻ Trying again", "thought:Weighing.", "assistant:Done.", "line:Voice call ended · 2 min"]);
 });
 
 test("U28: text beside a tool call is shown as what the agent said; the old fold under Thought is one choice away", () => {

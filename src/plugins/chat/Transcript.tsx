@@ -507,7 +507,7 @@ export function Transcript() {
           <PinnedPlan todos={todos} busy={busy} />
           {activeConv && (
             <OngoingLine
-              conversation={{ ...activeConv, messages, ...(uiChoice("cost") !== "reply" ? { costUsd: undefined } : {}) }}
+              conversation={{ ...activeConv, ...(uiChoice("cost") !== "reply" ? { costUsd: undefined } : {}) }}
               size="chat"
               className="px-1 pb-1.5"
               verdict={uiChoice("verdict") === "ongoing"}

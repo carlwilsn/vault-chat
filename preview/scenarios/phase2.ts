@@ -165,7 +165,7 @@ function wakeSteps(now: number) {
   const id = "p-seed44";
   return [
     {
-      append: { [id]: [{ role: "user", content: "⏰ Wake: Checking the run", system: true }] },
+      append: { [id]: [{ role: "user", content: "⏰ Wake: Carl asked for hours of good work overnight (12-26). Check what actually landed: the checkpoint and the eval table", system: true }] },
       status: { [id]: "running" as const },
       meta: { [id]: { state: "running" } },
       events: [{ type: "status", convId: id, status: "running" }, { type: "message", convId: id, role: "user" }],
@@ -286,7 +286,7 @@ export const phase2Scenarios: Scenario[] = [
     title: "A wake arrives and the chat goes back to sleep",
     group: "P2 · Box chat",
     notes:
-      "Keep-going mode on the box: “checking the run · next h:mm” over the composer. Then the wake fires: “⏰ Wake: Checking the run”, the turn works, reports, and schedules the next check (the line moves to the new time). Driven by the fake box's poll events, as the engine sends them.",
+      "A reminder the agent set itself: nothing over the composer while it waits and no line as it fires; the turn works, reports, and sets the next one. Driven by the fake box's poll events, as the engine sends them.",
     build: (ctx) => P3.build(ctx),
     host: boxHost("p2-wake"),
     activeConversation: "p-seed44",

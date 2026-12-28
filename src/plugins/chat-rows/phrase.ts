@@ -115,6 +115,9 @@ const KNOWN: Record<string, (i: In) => string> = {
 /** A name in words: "ListProjects", "list_projects" → "list projects". */
 const inWords = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[-_.:]+/g, " ").trim().toLowerCase();
 
+/** A call that sets the agent a reminder: what it wrote there is its own, never shown in the chat. */
+export const isReminderCall = (name: string): boolean => KNOWN[name.replace(/^mcp__vault_?chat__/i, "").toLowerCase()] === reminding;
+
 /** The call in plain words. `input`: its arguments, left out while they are still being written. */
 export function toolPhrase(name: string, input?: unknown): string {
   const i = (input && typeof input === "object" ? input : {}) as In;

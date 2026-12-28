@@ -51,7 +51,6 @@ interface ConvSummary {
   state?: string;
   nextWakeAt?: number;
   costUsd?: number;
-  wakeReason?: string;
 }
 
 /** A live run from /status (heartbeat-backed — the Activity board's truth;

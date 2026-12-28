@@ -9,7 +9,7 @@ import type { PendingInput, Todo } from "./protocol";
 import { isOpen, pendingOf, planOf, shown, type Item, type Picture } from "./reduce";
 import { isPastAsk } from "../review";
 import { hostToolName } from "../mcpNames";
-import { boxInputOf } from "./boxInputs";
+import { boxInputOf, WAKE_LINE } from "./boxInputs";
 import { hasTranslators, registerBuiltinTranslator, translate, translatorChain, translatorsVersion } from "./translators";
 
 export const DIVIDER_TEXT = "Earlier conversation summarized";
@@ -118,6 +118,10 @@ export function jobEndOf(text: string): JobEnd | null {
   return { id, name, status, failed, output };
 }
 
+/** A reminder the agent set itself: its words are the agent's own, so the chat never shows them (Carl, 12-25). */
+const ownReminder = (it: Item): boolean => it.kind === "user" && it.via === "wake" && (!!it.reminder || !WAKE_LINE.test(it.text ?? ""));
+const isWorkerLine = (it: Item): boolean => it.kind === "user" && it.via === "wake" && !ownReminder(it) && /^Worker /.test(it.text ?? "");
+
 /** A user line the engine wrote (a wake, a nudge, a job's or a task's end not parsed): a quiet line, never Carl's words. */
 const engineLine = (it: Item): ViewMessage[] => [{ role: "user", system: true, content: `${it.via === "wake" || it.via === "job" || it.via === "delegate" ? "⏰" : "↻"} ${it.text ?? ""}`.trim(), mid: it.id }];
 
@@ -166,7 +170,7 @@ registerBuiltinTranslator("user:delegate", ({ item: it }) => {
 registerBuiltinTranslator("user:retry", ({ item: it }) => [{ role: "user", system: true, content: "↻ Trying again", mid: it.id }]);
 // Work another chat (or Carl's laptop) handed to this one: a quiet line, so it never reads as something Carl typed here.
 registerBuiltinTranslator("user:handoff", ({ item: it }) => [{ role: "user", system: true, content: `↗ ${it.text ?? ""}`.trim(), mid: it.id }]);
-for (const t of ENGINE_TYPES) registerBuiltinTranslator(t, ({ item: it }) => engineLine(it));
+for (const t of ENGINE_TYPES) registerBuiltinTranslator(t, ({ item: it }) => (ownReminder(it) ? engineLine(it).map((m) => ({ ...m, hidden: true })) : engineLine(it)));
 registerBuiltinTranslator("worker", ({ item: it, repeat }) => {
   if (repeat) return [];
   const w = workerLine(it.text ?? "");
@@ -206,7 +210,7 @@ export function boxItem(it: Item): Item {
  *  beside a tool call, else the item's kind. */
 export function eventTypeOf(it: Item, commentaryIds?: ReadonlySet<string>): string {
   if (it.kind === "user") {
-    if (it.via === "wake" && /^Worker /.test(it.text ?? "")) return "worker";
+    if (isWorkerLine(it)) return "worker";
     const own = it.via ? `user:${it.via}` : "";
     return own && hasTranslators(own) && translatorChain(own).length ? own : "user";
   }
@@ -345,7 +349,7 @@ export function makeChatView(): (p: Picture, opts?: { split?: boolean }) => Chat
       const retry = isTurnFailure(it) && i === items.length - 1 && !p.meta.running;
       // A worker's line said again since the last reply (the box repeats some after a restart).
       let repeat = false;
-      if (it.kind === "user" && it.via === "wake" && /^Worker /.test(it.text ?? "")) {
+      if (isWorkerLine(it)) {
         const key = (it.text ?? "").trim();
         repeat = said.has(key);
         said.add(key);

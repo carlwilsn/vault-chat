@@ -34,6 +34,14 @@ const FIXED: [string, string][] = [
   [SEND_NOW_TEXT, SEND_NOW_SHOWN],
 ];
 
+/** A wake the agent set itself (ScheduleWake, a laptop-build watch), by what it was sent and the line that goes with it:
+ *  a wake the box has something to tell Carl about carries a line of its own (server/engine/wakes.ts `shown`). */
+export const isReminder = (text: string, shown: string): boolean => /^Wake:/.test(text) && text.replace(/^Wake:\s*/, "").trim() === shown.trim();
+
+/** The lines a wake may show Carl (a ship's end, a worker's). In a picture folded before reminders were marked, any other
+ *  wake is taken for one. */
+export const WAKE_LINE = /^(Shipped to main\b|Ship failed: |Ship result |No ship result |Worker )/;
+
 /** A user entry with no kind on it that is one of the box's own inputs: how it shows. Null: Carl's (or unknown). */
 export function boxInputOf(text: string): { via: string; shown: string } | null {
   const t = text.trim();

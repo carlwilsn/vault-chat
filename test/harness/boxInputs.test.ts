@@ -28,7 +28,7 @@ const SHORT = 'The box restarted (an update) while background work ran: resuming
 
 const user = (text: string) => ({ role: "user" as const, content: [{ type: "text", text }] });
 const rec = (seq: number, b: EventBody): LogRecord => ({ seq, conv: "c", at: seq, ...(b as any) });
-const view = (recs: LogRecord[]) => messagesOf(fold(recs, "c")).map((m) => `${m.system ? "system" : m.role}:${m.content}`);
+const view = (recs: LogRecord[]) => messagesOf(fold(recs, "c")).map((m) => `${m.hidden ? "hidden" : m.system ? "system" : m.role}:${m.content}`);
 
 test("a box input's kind rides on its entry: shown as a quiet line even with no feed expecting it", () => {
   const file = newSessionFile(path.join(TMP, "s1.jsonl"), TMP);
@@ -57,7 +57,7 @@ test("old chats: an entry with no kind that is the box's own text shows as a qui
     "system:↻ The box restarted (an update) while background work ran: resuming 1 background worker",
     "system:↻ The box restarted: picking up where the last turn stopped",
     `system:↻ ${LIMIT_SHOWN}`,
-    "system:⏰ check the run",
+    "hidden:⏰ check the run",
     "user:The box's server restarted, did it?",
   ]);
   assert.equal(boxInputOf("please resume the workers"), null);
@@ -77,9 +77,9 @@ test("a picture folded before the kind rode on the entry (a checkpoint keeps it 
     rec(i, { type: "entry", file: "f", entry: { type: "message", id: `e${i}`, message: user(t) } as any, ...extra } as any);
   const recs = [entry(1, JOB, { via: "chat" }), entry(2, "Wake: check the run", { via: "chat" }), entry(3, "Wake: my own words", { via: "chat", device: "laptop" })];
   const msgs = messagesOf(fold(recs, "c"));
-  assert.deepEqual(msgs.map((m) => `${m.system ? "system" : m.role}:${m.content}`), [
+  assert.deepEqual(msgs.map((m) => `${m.hidden ? "hidden" : m.system ? "system" : m.role}:${m.content}`), [
     "system:Job finished · job dollar verify",
-    "system:⏰ check the run",
+    "hidden:⏰ check the run",
     "user:Wake: my own words",
   ]);
   assert.match(msgs[0]!.job!.output, /indirect=\[\]/);

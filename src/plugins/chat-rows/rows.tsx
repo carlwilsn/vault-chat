@@ -28,7 +28,7 @@ import { cn } from "../../lib/utils";
 import { boxLinkFor, fetchBoxFile } from "../../boxChat";
 import { ReplyCost, Thought, isLegacySubagentRecord } from "../../chatExtras";
 import { chainFor, kindOf, noteRowFailure, registerBuiltin, registerRowOptions, rowChain, rowOption, rowsVersion, subscribeRows, toolChain, type RowData, type RowRenderer } from "../../chatRows";
-import { stepsWords, toolPhrase, workingWords } from "./phrase";
+import { isReminderCall, stepsWords, toolPhrase, workingWords } from "./phrase";
 import { LINE, Words } from "./words";
 import { inlineHtmlOptionDefs, planOptionDefs, type InlinePlacement, type PlanDone, type PlanPlacement } from "./options";
 
@@ -574,6 +574,7 @@ function MessageSteps({ message, index }: { message: ChatMessage; index: number 
         const chain = chainFor(toolChain(t.name), data);
         // A plugin draws this call its own way: as it is, not folded away.
         if (chain[0] && !chain[0].builtin) return <Part key={t.id ?? j} chain={chain} props={{ tool: t }} data={data} />;
+        if (isReminderCall(t.name)) return <ReminderStep key={t.id ?? j} name={t.name} />;
         return (
           <OpenRow key={t.id ?? j} index={index} part={`call:${j}`} className="group" attrs={{ "data-el": "tool-step" }}>
             <summary className={STEP}>
@@ -591,9 +592,15 @@ function MessageSteps({ message, index }: { message: ChatMessage; index: number 
   );
 }
 
+/** The agent setting itself a reminder: that it did, with nothing to open (its words are its own). */
+const ReminderStep = ({ name }: { name: string }) => (
+  <div className="text-[11px] text-muted-foreground" data-el="tool-step">{toolPhrase(name)}</div>
+);
+
 type ToolCallProps = { tool: NonNullable<ChatMessage["toolCalls"]>[number]; bare?: boolean };
 /** One tool call inside a reply's "N tool calls" (`bare`: its name is already on the line that opened it). */
 function ToolCallRow({ tool: t, bare }: ToolCallProps) {
+  if (isReminderCall(t.name)) return <ReminderStep name={t.name} />;
   return (
     <div className="space-y-1">
       {!bare && <div className="text-[11px] font-mono text-primary">{t.name}</div>}

@@ -32,10 +32,9 @@ function collapse(t: string, n: number): string {
 }
 
 /** The project and ongoing-work fields (Phase 3): the conversation's
- *  project slug, engine state, next wake, cost, and the reason of its last
- *  ScheduleWake — what the clients' ongoing-work line is built from. Absent
- *  fields are left out, so old clients see the same shape. */
-function ongoingMeta(c: any, msgs: any[]): Record<string, unknown> {
+ *  project slug, engine state, next wake and cost (never why the agent set the
+ *  wake: that is its own). Absent fields are left out, so old clients see the same shape. */
+function ongoingMeta(c: any): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (typeof c.project === "string" && c.project) out.project = c.project;
   if (typeof c.state === "string" && c.state) out.state = c.state;
@@ -44,18 +43,6 @@ function ongoingMeta(c: any, msgs: any[]): Record<string, unknown> {
   if (c.working === true) out.working = true;
   // Messages Carl queued while a turn ran (engine.ts), waiting for it to end.
   if (Array.isArray(c.queued) && c.queued.length) out.queued = c.queued.map((q: any) => ({ id: str(q?.id), text: str(q?.text) }));
-  if (c.state === "sleeping") {
-    outer: for (let i = msgs.length - 1; i >= 0; i--) {
-      const calls: any[] = Array.isArray(msgs[i]?.toolCalls) ? msgs[i].toolCalls : [];
-      for (let j = calls.length - 1; j >= 0; j--) {
-        const r = /ScheduleWake/i.test(str(calls[j]?.name)) ? calls[j]?.input?.reason : undefined;
-        if (typeof r === "string" && r.trim()) {
-          out.wakeReason = collapse(r, 80);
-          break outer;
-        }
-      }
-    }
-  }
   return out;
 }
 
@@ -88,7 +75,7 @@ export function conversationsSummary(vault: string): unknown {
       missionState: str(c.missionState),
       billing: c.billing === true,
       surfaced: c.surfaced === true,
-      ...ongoingMeta(c, msgs),
+      ...ongoingMeta(c),
     };
   });
   return { vault: basename(vault.replace(/[\\/]+$/, "")) || vault, conversations: rows };
@@ -142,7 +129,7 @@ export function conversationDetail(vault: string, id: string, n: number, full = 
     source: str(c.source, "manual"),
     status: str(c.status, "idle"),
     runStartedAt: int(c.runStartedAt),
-    ...ongoingMeta(c, msgs),
+    ...ongoingMeta(c),
     ...(c.verdict && typeof c.verdict === "object" ? { verdict: c.verdict } : {}),
     ...(Array.isArray(c.todos) && c.todos.length ? { todos: c.todos } : {}),
     ...(Array.isArray(c.subagents) && c.subagents.length ? { subagents: c.subagents.map((x: any) => ({ threadId: x.threadId, task: x.task ?? x.prompt, agent: x.agent, model: x.model, state: x.state ?? x.status, costUsd: x.costUsd, toolCallId: x.toolCallId, startedAt: x.startedAt, endedAt: x.endedAt, title: x.title, activity: x.activity, steps: x.steps })) } : {}),

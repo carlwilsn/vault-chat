@@ -10,15 +10,6 @@ const VAULT = "/home/carl/vaults/summer-demo";
 function meta(c: W.Conv) {
   const out: Record<string, unknown> = {};
   for (const k of ["project", "state", "nextWakeAt"]) if (c[k] !== undefined) out[k] = c[k];
-  if (c.state === "sleeping") {
-    for (const m of [...c.messages].reverse()) {
-      const w = ((m as any).toolCalls ?? []).filter((t: any) => /ScheduleWake/.test(t.name)).pop();
-      if (w?.input?.reason) {
-        out.wakeReason = w.input.reason;
-        break;
-      }
-    }
-  }
   return out;
 }
 

@@ -15,7 +15,7 @@
 //
 // A record at or below the picture's `seq` is skipped: replaying an overlap (a
 // reconnect, a checkpoint plus its tail) never applies anything twice.
-import { boxInputOf } from "./boxInputs";
+import { boxInputOf, isReminder } from "./boxInputs";
 import { isCommentary } from "./commentary";
 import type { ConvMeta, ConvRow, ItemImage, LogRecord, PendingInput, PiBlock, PiEntry, PiMessage, StoredRecord, StoredSubagentsRecord, SubagentRec, Todo } from "./protocol";
 import { VC_NOTE, VC_VOICE } from "./protocol";
@@ -37,6 +37,8 @@ export type Item = {
   text?: string;
   /** user: how it came in (chat, steer, queue, answer, voice, wake, nudge, resume, job). */
   via?: string;
+  /** user: a reminder the agent set itself (a wake with no line written for Carl): the chat never shows it. */
+  reminder?: boolean;
   /** user: the surface it was sent from (laptop, phone, voice), when the box knows it. */
   device?: string;
   images?: ItemImage[];
@@ -234,7 +236,7 @@ function onEntry(d: Draft, r: Extract<LogRecord, { type: "entry" }>): void {
         : [];
       // The feed keeps an image's path; pi's entry holds its pixels.
       const images = r.images ? r.images.map((im, i) => (im.dataUrl || !fromContent[i] ? im : { ...im, dataUrl: fromContent[i]!.dataUrl })) : fromContent;
-      place(d, [{ id: r.clientId ?? e.id, kind: "user", status: "done", text, via: r.via ?? "chat", ...(r.device ? { device: r.device } : {}), ...(images.length ? { images } : {}), at: r.at }]);
+      place(d, [{ id: r.clientId ?? e.id, kind: "user", status: "done", text, via: r.via ?? "chat", ...(r.via === "wake" && isReminder(textOf(m.content), text) ? { reminder: true } : {}), ...(r.device ? { device: r.device } : {}), ...(images.length ? { images } : {}), at: r.at }]);
       touch(d, r.at);
       if (d.meta.title === NEW_CHAT && text.trim() && !["wake", "nudge", "resume", "job", "handoff"].includes(r.via ?? "")) d.meta = { ...d.meta, title: titleFrom(text) };
       return;

@@ -111,11 +111,11 @@ export function chatOffers() {
         },
       },
       ongoing: {
-        description: "The ongoing-work line above the composer (a chat waiting on its own schedule, blocked, or done with the verifier's verdict): tone (waiting, you, blocked, done) and text; null when it is not shown.",
+        description: "The ongoing-work line above the composer (a chat blocked, or done with the verifier's verdict): tone (blocked, done, waiting: the verifier was unsure) and text; null when it is not shown.",
         read: () => {
           const c = active();
           if (!c) return null;
-          const o = ongoingWork({ ...c, messages: S().messages, ...(uiChoice("cost") !== "reply" ? { costUsd: undefined } : {}) }, Date.now(), undefined, uiChoice("verdict") === "ongoing");
+          const o = ongoingWork({ ...c, ...(uiChoice("cost") !== "reply" ? { costUsd: undefined } : {}) }, uiChoice("verdict") === "ongoing");
           return o ? { tone: o.tone, text: ongoingText(o) } : null;
         },
       },

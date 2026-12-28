@@ -45,7 +45,7 @@ export function convs(now: number): W.Conv[] {
           toolCalls: [
             call("StartJob", { command: "python train.py --seed 44 --tokens 3.2e9 --schedule cosine-6100", name: "seed44" }, "job seed44 started (pid 41822, gpu 0)"),
             call("JobStatus", { name: "seed44" }, "step 400/6100 · loss 3.12 · 1.9 it/s"),
-            call("ScheduleWake", { in: "40m", reason: "Checking the run" }, "wake set"),
+            call("ScheduleWake", { in: "40m", reason: "Carl asked for hours of good work overnight (12-26). Check what actually landed: the checkpoint and the eval table" }, "wake set"),
           ],
           costUsd: 0.31,
         }),
@@ -314,7 +314,7 @@ export const phase3Scenarios: Scenario[] = [
     title: "The ongoing-work line — working, waiting, waiting for you, blocked",
     group: "P3 · Chat",
     notes:
-      "Plays: a keep-going chat (“checking the run · next h:mm · $1.20”, grey dot: waiting on its own wake), then through Chats to PS3 problem 5 (“Waiting for you · $0.08”, accent dot), the repo sweep (“Working · $0.05”, pulsing) and the thesis figures (“Blocked · $0.91”, red). Before: no line anywhere.",
+      "Plays: a chat waiting on a reminder the agent set itself (no line: Carl never sees it), then through Chats to PS3 problem 5, the repo sweep and the thesis figures (“Blocked · $0.91”, red). Before: no line anywhere.",
     build,
     activeConversation: "p-seed44",
     open: [

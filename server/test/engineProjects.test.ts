@@ -111,6 +111,30 @@ describe("direct action, sized to the ask, read back", () => {
     await settle(s);
   });
 
+  it("a reminder the agent sets itself: Carl's chat shows none of its words, waiting or fired; the agent still reads them", async () => {
+    // One that reads like a line the box writes for Carl: still the agent's own.
+    const reason = "Worker finished? Carl asked for hours of good work overnight: check what landed";
+    const s = await rig.start("Work through the night.");
+    expect(out(await rig.backend.call(s.tid, "ScheduleWake", { in: "1h", reason }))).toContain(reason);
+    await settle(s);
+    const { conversationsSummary } = await import("../phoneData");
+    const row = () => (conversationsSummary(rig.vault) as any).conversations.find((c: any) => c.id === s.convId);
+    expect(row().state).toBe("sleeping");
+    expect(JSON.stringify(row())).not.toContain("overnight");
+    const { readWakes, wakesPath } = await import("../engine/wakes");
+    const turns = rig.backend.turns.length;
+    writeFileSync(wakesPath(rig.vault), JSON.stringify(readWakes(rig.vault).map((w) => (w.conv === s.convId ? { ...w, at: Date.now() - 1 } : w))));
+    await until(() => rig.backend.turns.length > turns);
+    expect(rig.backend.turns.at(-1).texts.join("\n")).toContain(`Wake: ${reason}`);
+    const mine = async () => ((await rig.readConv(s.convId)).messages as any[]).filter((m) => String(m.content).includes("overnight"));
+    await until(async () => (await mine()).length > 0);
+    expect((await mine()).map((m) => [m.system, m.hidden])).toEqual([[true, true]]);
+    expect(JSON.stringify(row())).not.toContain("overnight");
+    const { readChatText } = await import("../context/tools");
+    expect(readChatText([await rig.readConv(s.convId)], "self", s.convId).text).toContain(reason);
+    await settle({ convId: s.convId, tid: rig.backend.turns.at(-1).threadId });
+  });
+
   it("ScheduleWake never sets the same wake twice", async () => {
     const s = await rig.start("Remind me to check the run.");
     const a = await rig.backend.call(s.tid, "ScheduleWake", { in: "1h", reason: "check the run" });

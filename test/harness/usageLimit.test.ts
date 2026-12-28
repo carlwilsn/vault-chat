@@ -27,6 +27,7 @@ test("held for the usage limit: his messages, one quiet line, and Stop cancels t
   assert.match(html, /First\?/);
   assert.match(html, /Second\?/);
   assert.equal(html.split("Usage limit reached.").length - 1, 1, "one quiet line");
+  assert.doesNotMatch(html, /data-ongoing/, "that line says it: no second one over the composer");
   assert.doesNotMatch(html, /Couldn(&#x27;|')t get a reply/);
   assert.match(html, /data-el="composer-stop"/, "Stop is there while it is held");
   assert.match(html, /Don(&#x27;|')t pick it up at the reset/);
