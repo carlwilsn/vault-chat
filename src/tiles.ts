@@ -483,6 +483,14 @@ export function placeTile(what: TileWhat): string {
   return id;
 }
 
+/** The chats that would close if `what` took `to` (a spot, a tile's id, or null: the whole viewer). */
+export function chatsCovered(what: TileWhat, to: Rect | string | null): string[] {
+  const all = slots(), have = existingTile(what);
+  const rect = typeof to === "string" ? findSlot(all, to)?.rect : to;
+  const gone = to === null ? all.flatMap((s) => (s.content && s.id !== have?.id ? [s.content] : [])) : rect ? (snapTo(all, have?.id ?? null, rect, { type: "chat", chatId: "" })?.dropped ?? []) : [];
+  return gone.flatMap((c) => (c.type === "chat" ? [c.chatId] : []));
+}
+
 /** As placeTile, and nothing of his closes for it: where that would replace a tile it takes a free place (openFree).
  *  Null: there is none, nothing changed. */
 export function placeKeeping(what: TileWhat): string | null {

@@ -19,6 +19,7 @@ export async function layoutOnLaptop(sig: LayoutSignal, deps: ShowDeps = {}): Pr
       return { ok: true, landed: layoutText(layout), data: { ok: true, results: [], layout } };
     }
     const r = await applyLayoutOps(ops, {
+      keepChats: true,
       async openInPane(path, pane) {
         const a = await showOnLaptop({ type: "show", id: "", to: "laptop", path, pane }, deps);
         return a.ok ? { ok: true, note: a.landed } : { ok: false, error: a.error };

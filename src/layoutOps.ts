@@ -9,7 +9,7 @@ import { useStore } from "./store";
 import { onZoomMoved } from "./plugins/viewer/zoom";
 import { PANE_SIDES, relToVault, sideOf } from "./paneLayout";
 import { isBoxPath, readForPane } from "./boxFiles";
-import { SPOTS, leaveApp, spotName, rectEq, zoomTile, setWebBar, webBarHidden, closeTile, ensureChatTile, ensureTilesStarted, fileTilesInPlace, fillTile, findLeaf, findSlot, focusTile, moveTile, newChatAt, openAt, openBeside, openFilling, placeKeeping, restoreTiles, restoredFrom, setSplit, takeMigration, tileAtSide, tilesFromLegacy, tileOfPane, tilesForLayout, useTiles, type Rect, type SavedTiles, type TileWhat } from "./tiles";
+import { SPOTS, leaveApp, spotName, rectEq, zoomTile, setWebBar, webBarHidden, closeTile, ensureChatTile, ensureTilesStarted, fileTilesInPlace, fillTile, findLeaf, findSlot, focusTile, moveTile, newChatAt, openAt, openBeside, openFilling, placeKeeping, chatsCovered, restoreTiles, restoredFrom, setSplit, takeMigration, tileAtSide, tilesFromLegacy, tileOfPane, tilesForLayout, useTiles, type Rect, type SavedTiles, type TileWhat } from "./tiles";
 import type { HostLayout, LayoutOp, LayoutOpResult, LayoutResult, PaneSide, WebPageSeen } from "./layoutTypes";
 import { isPicking, isWebAddress, navigateWebPane, openWebInPane, paneKey, webPageAct } from "./webPane";
 import { signOutOfSites } from "./webProfile";
@@ -221,6 +221,8 @@ export function onSashMoved(fn: () => void): () => void {
 /** What applying needs from outside the store: putting a file in a pane (it must be read; the agent's path syncs first). */
 export type LayoutIO = {
   openInPane(path: string, pane: PaneSide): Promise<{ ok: boolean; note?: string; error?: string }>;
+  /** The agent's: a chat tile never closes to make room, unless he asked for that (`replace: true`). */
+  keepChats?: boolean;
   /** Measures the screen (default: the DOM). */
   measure?: () => Pick<HostLayout, "viewport" | "sizes">;
 };
@@ -297,6 +299,14 @@ const sideOk = (v: unknown): v is PaneSide => PANE_SIDES.includes(v as PaneSide)
 const done = (note?: string) => ({ ok: true, ...(note ? { note } : {}) });
 const no = (error: string) => ({ ok: false, error });
 
+/** His chat would close under what the agent opens: refused, and what to do instead. */
+function chatKept(op: LayoutOp & { op: "openInPane" }, io: LayoutIO, what: TileWhat): Omit<LayoutOpResult, "op"> | null {
+  const o = op as { spot?: string; tile?: string; replace?: boolean };
+  if (!io.keepChats || o.replace === true || (!o.spot && !o.tile)) return null;
+  const gone = chatsCovered(what, o.spot === "full" ? null : o.spot ? SPOTS[o.spot as keyof typeof SPOTS] : o.tile!);
+  return gone.length ? no(`a chat of his is there (${gone.join(", ")}) and would close: nothing was opened. Leave out spot and tile: it takes a free place and nothing closes. Only when he asked for it in the chat's place: replace: true`) : null;
+}
+
 async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note?: string; error?: string }> {
   const st = () => useStore.getState();
   switch (op.op) {
@@ -353,6 +363,8 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
           // In a spot, as a drop there (a link dragged from its popover: src/LinkChoice.tsx).
           if (op.spot !== "full" && !(op.spot in SPOTS)) return no(`spot is one of full, ${Object.keys(SPOTS).join(", ")}`);
           const what = { file: op.url.trim(), text: "" };
+          const kept = chatKept(op, io, what);
+          if (kept) return kept;
           if (op.spot === "full") return openFilling(what), done();
           return openAt(what, SPOTS[op.spot]) ? done() : no("it can't go there");
         }
@@ -374,6 +386,8 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
           // This disk's copy, else the box's (not synced yet, or machine-local: .vault-chat/local/), as a chat's page.
           what = { file: abs, text: await readForPane(abs) };
         } else return no("openInPane needs a path or a chat");
+        const kept = chatKept(op, io, what);
+        if (kept) return kept;
         if (op.beside) return openBeside(what, op.beside) ? done() : no("it can't go there");
         if (op.spot === "full") return openFilling(what), done();
         if (op.spot) return openAt(what, SPOTS[op.spot]) ? done() : no("it can't go there");

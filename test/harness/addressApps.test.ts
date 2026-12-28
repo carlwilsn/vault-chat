@@ -111,3 +111,17 @@ test("openInPane with no place named: what he has stays, it takes a free place; 
   T.placeKeeping({ file: "https://d.example/", text: "" });
   for (const id of was) assert.ok(ids().includes(id));
 });
+
+test("the agent's openInPane never closes a chat for its spot, unless he asked for it", async () => {
+  const { layoutOnLaptop } = await import("../../src/layoutOnLaptop.ts");
+  T.openFree({ chat: "main" });
+  const chat = T.useTiles.getState().slots.find((s: any) => s.content?.type === "chat")!;
+  const was = T.useTiles.getState().slots.map((s: any) => s.id);
+  const no = await layoutOnLaptop({ type: "layout", id: "x", ops: [{ op: "openInPane", url: "https://e.example/", spot: "full" }] });
+  assert.ok(chat, "a chat tile");
+  assert.match(no.error ?? JSON.stringify(no), /a chat of his is there/);
+  assert.deepEqual(T.useTiles.getState().slots.map((s: any) => s.id), was);
+  const yes = await layoutOnLaptop({ type: "layout", id: "y", ops: [{ op: "openInPane", url: "https://e.example/", spot: "full", replace: true }] });
+  assert.equal(yes.ok, true);
+  assert.ok(!T.useTiles.getState().slots.some((s: any) => s.id === chat.id));
+});

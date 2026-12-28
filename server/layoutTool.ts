@@ -49,7 +49,7 @@ function parseOps(a: Record<string, unknown>): Op[] | string {
     const tileArgs = typeof o.tile === "string" || typeof o.spot === "string" || typeof o.chat === "string" || (action === "openInPane" && typeof o.beside === "string");
     if (o.spot !== undefined && !SPOTS.includes(String(o.spot))) return `spot is one of: ${SPOTS.join(", ")}.`;
     if ((action === "closePane" || action === "openInPane") && tileArgs) {
-      for (const k of ["tile", "spot", "chat", "beside"]) if (o[k] !== undefined) op[k] = o[k];
+      for (const k of ["tile", "spot", "chat", "beside", "replace"]) if (o[k] !== undefined) op[k] = o[k];
       if (typeof o.path === "string" && o.path.trim()) op.path = o.path.trim();
       // A web tile (tile) to an address (url), as its address bar's Enter; or a page in a spot, as a link dropped there.
       if (action === "openInPane" && (typeof o.tile === "string" || typeof o.spot === "string") && o.url !== undefined) {
