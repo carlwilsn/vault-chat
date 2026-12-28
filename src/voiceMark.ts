@@ -46,9 +46,21 @@ export async function markPlace(root: Element, t: ViewTarget | null, find: typeo
   if (!d.getElementById("vc-voice-look")) {
     const s = d.createElement("style");
     s.id = "vc-voice-look";
-    s.textContent = "::highlight(vc-voice){text-decoration:underline 2px #5b8def;text-underline-offset:3px}.vc-voice-area{position:absolute;pointer-events:none;border:2px solid #5b8def;border-radius:4px;box-sizing:border-box;z-index:5}";
+    s.textContent = "::highlight(vc-voice){text-decoration:underline 2px #5b8def;text-underline-offset:3px}.vc-voice-box{position:absolute;inset:0;pointer-events:none;z-index:5}.vc-voice-box>*{position:absolute;box-sizing:border-box}.vc-voice-area{border:2px solid #5b8def;border-radius:4px}.vc-voice-line{border-bottom:2px solid #5b8def}";
     d.head.appendChild(s);
   }
+  /** Drawn on a page of a PDF, in parts of it, so that it stays right as the page is zoomed. */
+  const box = (on: Element, all: { left: number; top: number; width: number; height: number }[], line: boolean) => {
+    const p = on.getBoundingClientRect();
+    st.box = d.createElement("div");
+    st.box.className = "vc-voice-box";
+    for (const b of all) {
+      const e = st.box.appendChild(d.createElement("div"));
+      e.className = line ? "vc-voice-line" : "vc-voice-area";
+      Object.assign(e.style, { left: `${((b.left - p.left) / p.width) * 100}%`, top: `${((b.top - p.top) / p.height) * 100}%`, width: `${(b.width / p.width) * 100}%`, height: `${(b.height / p.height) * 100}%` });
+    }
+    on.appendChild(st.box);
+  };
   const page = (): Element | null => (t.page ? root.querySelector(`.pdf-page-wrap[data-page="${t.page}"]`) : null);
   const shown = (e: Element) => e.getClientRects().length > 0;
   /** Its words, as a range over the text that is drawn (a formula is one piece: its source). */
@@ -98,10 +110,13 @@ export async function markPlace(root: Element, t: ViewTarget | null, find: typeo
       const el = r && (r.startContainer.nodeType === 3 ? r.startContainer.parentElement! : (r.startContainer as Element));
       if (r && el && shown(el)) at = { getBoundingClientRect: () => r.getBoundingClientRect(), el };
       else why = r ? "those words are on a part of the page that is not shown" : "those words are not in it";
-      if (at && w.CSS?.highlights && w.Highlight) {
+      if (r && el && at) {
         none();
         st.last = st.next;
-        w.CSS.highlights.set("vc-voice", new w.Highlight(r));
+        // A PDF's text lies unseen over its picture: a line of its own under each line of the words.
+        const pg = el.closest(".pdf-page-wrap");
+        if (pg) box(pg, [...r.getClientRects()], true);
+        else if (w.CSS?.highlights && w.Highlight) w.CSS.highlights.set("vc-voice", new w.Highlight(r));
       }
     } else {
       const el = page();
@@ -109,12 +124,11 @@ export async function markPlace(root: Element, t: ViewTarget | null, find: typeo
       if (el) {
         none();
         if (t.area) {
-          st.box = d.createElement("div");
-          st.box.className = "vc-voice-area";
-          Object.assign(st.box.style, { left: `${t.area[0]! * 100}%`, top: `${t.area[1]! * 100}%`, width: `${t.area[2]! * 100}%`, height: `${t.area[3]! * 100}%` });
-          el.appendChild(st.box);
+          const p = el.getBoundingClientRect();
+          const [x, y, wide, high] = t.area as [number, number, number, number];
+          box(el, [{ left: p.left + x * p.width, top: p.top + y * p.height, width: wide * p.width, height: high * p.height }], false);
         }
-        const it: Element = st.box ?? el;
+        const it: Element = st.box?.firstElementChild ?? el;
         at = { getBoundingClientRect: () => it.getBoundingClientRect(), el: it };
       }
     }
@@ -151,13 +165,18 @@ export function marksIn(path: string, m: Marker): () => void {
   viewers.set(key(path), set.add(m));
   return () => void (set.delete(m), !set.size && viewers.get(key(path)) === set && viewers.delete(key(path)));
 }
+/** Its viewer has nothing drawn yet. */
+export const NOT_YET = "it is not on screen";
 let marked: string | null = null;
 /** The voice is at `t` in the file (null: nowhere). Why nothing is marked, or null. `opening`: its viewer is still to come. */
 export async function voiceAt(path: string | null, t: ViewTarget | null = null, opening = false): Promise<string | null> {
   const all = (p: string | null) => [...((p && viewers.get(key(p))) || [])];
-  for (let i = 0; opening && i < 50 && !all(path).length; i++) await new Promise((r) => setTimeout(r, 100));
   if (marked && marked !== path) for (const m of all(marked)) void m(null);
   marked = t ? path : null;
-  const got = await Promise.all(all(path).map((m) => m(t)));
+  let got = await Promise.all(all(path).map((m) => m(t)));
+  for (let i = 0; opening && i < 50 && marked === path && got.every((x) => x === NOT_YET); i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    got = await Promise.all(all(path).map((m) => m(t)));
+  }
   return got.length ? (got.includes(null) ? null : got[0]!) : t ? "it is not open in the viewer" : null;
 }

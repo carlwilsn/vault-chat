@@ -13,7 +13,7 @@
 // The sound is made by the same pipeline as a call's (voice-pipeline/bot.py with nothing to hear), which reaches this
 // server at a call's addresses: GET .../call/<id>/speak (what to say), .../speakable/<n> (still to be said?), POST .../cue
 // (how many words have sounded) and .../end (his device is gone). Each connection has its own token, so an older one that
-// is still ending changes nothing. While his page reloads what is left waits, and goes on when it is back.
+// is still ending changes nothing. A connection or a service that is lost ends what was being said (broke).
 //
 //   POST /api/v1/brain/aloud/start {convId, device, resume?}  -> {callId, convId}   (409 taken: another window has it now)
 //   POST /api/v1/brain/aloud/<id>/move {convId} | /offer {sdp, type} | /cut | /dictating {on} | /away | /end
@@ -35,8 +35,8 @@ import { connectPipeline, spokenWords, type BrainDeps, type BrainEngine } from "
 
 /** His page gone this long: what was left is not said any more. */
 export const AWAY_MS = 60_000;
-/** Words waiting and none sounded for this long: the voice failed, and an update need not wait for it. */
-const STALL_MS = 25_000;
+/** Words waiting and none sounded for this long: the voice failed. */
+const STALL_MS = 10_000;
 /** His device says every 2 s that he still dictates; without it the next reply waits no longer. */
 export const DICTATING_MS = 5_000;
 
@@ -106,9 +106,8 @@ type Aloud = {
   /** The written text of the message that is not given to say yet. */
   raw: string;
   along: Along[];
-  /** The sentence of a file the voice is at, and the one before it. */
+  /** The sentence of a file the voice is at. */
   src: Piece | null;
-  before: Piece | null;
   /** Attached and not done yet; word: where its words begin (null: not written yet). */
   attached: (Attached & { word: number | null })[];
   /** One more at every change of `along`; who waits for the next. */
@@ -150,21 +149,42 @@ function detach(a: Aloud, why: string): void {
   a.untap?.();
   a.untap = null;
   a.engine.setAloud?.(a.convId, null);
-  // The rest stays in the chat to read: the agent knows how far he heard it, for a "go on" when it speaks again.
-  const at = a.played < a.total ? a.along.filter((r) => !r.cut && r.shown > 0).at(-1) : undefined;
-  const next = a.pieces.find((p) => p.to > a.played)?.src;
-  const page = a.src && next ? { path: next.path, sentence: next.text } : null;
-  notDone(a, a.attached, "the voice was turned off before those words");
-  if (at || page) a.engine.voiceLeft?.(a.convId, at ? cutText(at.text, at.shown) : "", page);
+  drop(a, false);
   a.quiet = a.missed = null;
+}
+/** What is left is not said: it stays in the chat to read, and the agent knows how far he heard it. */
+function drop(a: Aloud, lost: boolean): void {
+  const at = a.played < a.total ? a.along.filter((r) => !r.cut && r.shown > 0).at(-1) : undefined;
+  const file = fileLeft(a);
+  notDone(a, a.attached, "the voice stopped before those words");
+  if (at || file || (lost && a.played < a.total)) a.engine.voiceLeft?.(a.convId, at ? cutText(at.text, at.shown) : "", file, lost);
+  a.along = [];
+  silence(a);
+}
+/** Nothing is left to say. */
+function silence(a: Aloud): void {
+  a.src = null;
   a.speakable.flush();
   a.raw = "";
   a.pieces = [];
-  a.along = [];
-  a.src = a.before = null;
-  changed(a);
   a.played = a.base = a.given = a.total;
+  changed(a);
   hush(a);
+}
+/** The voice broke off (its connection, its service): it does not begin again by itself, only with his next message. */
+function broke(a: Aloud, why: string): void {
+  if (a.played >= a.total) return;
+  log(a.deps, { ev: "aloud.broke", call: a.id, why, left: a.total - a.played });
+  drop(a, true);
+  a.silent = a.engine.isRunning(a.convId);
+  a.quiet = { cut: true };
+}
+/** Where he is in a file that is not said to its end. */
+function fileLeft(a: Aloud): { path: string; heard: string; next: string } | null {
+  const p = a.pieces.find((x) => x.src && x.to > a.played);
+  if (!p) return null;
+  const heard = a.pieces.filter((x) => x.src?.path === p.src!.path && x.from < a.played).map((x) => (x.to <= a.played ? x.src!.text : spokenWords(x.text).slice(0, a.played - x.from).join(" ")));
+  return { path: p.src!.path, heard: heard.join(" "), next: p.src!.text };
 }
 
 const HEAD = 80;
@@ -181,7 +201,6 @@ function reached(a: Aloud): void {
   // At its first word: until then, in the pause, it is at the one before.
   const src = !p?.src ? null : p.from < a.played ? p : a.src;
   if (src !== a.src) {
-    a.before = a.src;
     a.src = src;
     moved = true;
   }
@@ -273,23 +292,15 @@ function cut(a: Aloud, by: "stop" | "dictation" | "send"): void {
   log(a.deps, { ev: "aloud.cut", call: a.id, by, replies: cuts.length, left: a.total - a.played, running, dead });
   for (const r of cuts) Object.assign(r, { cut: true, done: true, marks: [] });
   a.along = a.along.filter((r) => r.cut);
-  const at = a.pieces.find((p) => p.to > a.played);
-  const begun = !!at && at.from < a.played;
-  const read = at?.src ? { path: at.src.path, sentence: at.src.text, before: (begun ? a.before : a.src)?.src?.text, begun } : null;
-  a.src = a.before = null;
+  const file = fileLeft(a);
   notDone(a, a.attached, "he cut in before those words");
-  changed(a);
   a.silent = running;
-  a.speakable.flush();
-  a.raw = "";
-  a.pieces = [];
-  a.played = a.base = a.given = a.total;
-  hush(a);
-  a.quiet = { cut: cuts.length > 0 || running || !!read || !!a.quiet?.cut };
+  silence(a);
+  a.quiet = { cut: cuts.length > 0 || running || !!file || !!a.quiet?.cut };
   const missed = by === "send" ? a.missed : null;
   if (by === "send") a.missed = null;
-  if (!cuts.length && missed === null && !read) return;
-  const told = a.engine.heardTo?.(a.convId, cuts.map((r) => ({ after: r.line, head: r.head, ink: r.shown, text: cutText(r.text, r.shown), whole: r.text })), missed, read, by === "stop");
+  if (!cuts.length && missed === null && !file) return;
+  const told = a.engine.heardTo?.(a.convId, cuts.map((r) => ({ after: r.line, head: r.head, ink: r.shown, text: cutText(r.text, r.shown), whole: r.text })), missed, file);
   void Promise.resolve(told).then(() => setTimeout(() => free(a, (r) => cuts.includes(r)), KEPT_MS).unref?.());
 }
 
@@ -323,7 +334,7 @@ export async function startAloud(d: BrainDeps, b: { convId?: unknown; resume?: u
   const a: Aloud = {
     id: `aloud-${randomBytes(9).toString("hex")}`, deps: d, engine, convId, token: null, channel: null, untap: null,
     utt: 0, speakable: new Speakable(false), wrote: false, reply: 0, line: null, silent: false, pieces: [], total: 0, played: 0, base: 0, given: 0,
-    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], src: null, before: null, attached: [], v: 0, waits: new Set(),
+    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], src: null, attached: [], v: 0, waits: new Set(),
   };
   now = a;
   attach(a);
@@ -353,9 +364,10 @@ function moveAloud(a: Aloud, convId: string): void {
   log(a.deps, { ev: "aloud.move", call: a.id, convId });
 }
 
-/** His page is gone (a reload, a lost connection): what is left waits for it. */
+/** His page is gone (a reload, a lost connection). */
 function away(a: Aloud): void {
   a.token = null;
+  if (a.channel) broke(a, "connection");
   const ch = a.channel;
   a.channel = null;
   ch?.end();
@@ -517,9 +529,13 @@ function openChannel(a: Aloud, res: ServerResponse): void {
   a.awayTimer = null;
   attach(a);
   const ping = setInterval(() => res.write(": ping\n\n"), 15_000);
+  const watch = setInterval(() => {
+    if (a.channel === res && !a.dictating && a.given > a.played && Date.now() - a.movedAt > STALL_MS) broke(a, "no sound");
+  }, 1_000);
   res.on("close", () => {
     clearInterval(ping);
-    if (a.channel === res) a.channel = null;
+    clearInterval(watch);
+    if (a.channel === res && now === a) away(a);
   });
   a.stops = 0;
   goOn(a);
@@ -540,8 +556,8 @@ function heard(a: Aloud, b: any): void {
   a.movedAt = Date.now();
   feed(a);
   reached(a);
-  // The sentence it is in stays: after a reload it goes on from its start.
-  a.pieces = a.pieces.filter((p) => p.to >= at);
+  // The last ones stay: what he heard last (fileLeft).
+  a.pieces = a.pieces.filter((p) => p.to >= at - AHEAD_WORDS);
 }
 
 const json = (res: ServerResponse, status: number, body: unknown): true => {

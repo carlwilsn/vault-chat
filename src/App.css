@@ -630,14 +630,19 @@
     -webkit-user-select: none;
     pointer-events: none;
     cursor: default;
+    --min-font-size: 1;
   }
-  .pdf-text-layer > span,
-  .pdf-text-layer > br {
+  /* Each piece as wide and as high as it is drawn: pdf.js gives the numbers, its own stylesheet (not loaded) uses them so. */
+  .pdf-text-layer span,
+  .pdf-text-layer br {
     color: transparent;
     position: absolute;
     white-space: pre;
     transform-origin: 0% 0%;
+    font-size: calc(var(--scale-factor) * var(--min-font-size) * var(--font-height, 0px));
+    transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
   }
+  .pdf-text-layer .markedContent { display: contents; }
   .pdf-text-layer .endOfContent {
     display: none;
   }

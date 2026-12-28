@@ -254,18 +254,22 @@ it("a reply that starts once the last was said whole just follows it", async () 
   expect(activeVoiceSessions()).toBe(0);
 });
 
-it("a reload in the middle: it goes on from the start of its sentence, the old connection ignored", async () => {
+it("a connection lost in the middle: the rest is to read, it does not begin again by itself, his next message is answered aloud", async () => {
   const id = await on();
   const p = await pipeline(id);
   reply("main", "m1", LONG, false);
   await p.words(14);
   await post(`/aloud/${id}/away`);
   finish("main", LONG); // written while the page loads
+  expect(left).toEqual([["main", "The first sentence of this reply is a long one for a test. The", null, true]]);
   expect((await p.words(20)).status).toBe(401);
   expect((await p.end()).status).toBe(401);
   expect(await post("/aloud/start", { convId: "main", device: "laptop", resume: id })).toMatchObject({ status: 200, callId: id });
   const q = await pipeline(id);
-  await until(() => q.text() === "The second one follows it. The third ends it.");
+  await new Promise((r) => setTimeout(r, 30));
+  expect([q.text(), await seen(id)]).toEqual(["", []]);
+  sends("m2", A1);
+  await until(() => q.text() === A1);
 });
 
 it("off, or another chat, in the middle of a reply: nothing is cut, the agent knows where he stopped hearing", async () => {
@@ -274,7 +278,7 @@ it("off, or another chat, in the middle of a reply: nothing is cut, the agent kn
   await until(() => p.text() === LONG);
   await p.words(5);
   await on("b");
-  expect([left, heard]).toEqual([[["a", "The first sentence of this", null]], []]);
+  expect([left, heard]).toEqual([[["a", "The first sentence of this", null, false]], []]);
   // All of it heard: nothing to say.
   const q = await pipeline(await on("a"));
   reply("a", "m2", A1);
@@ -383,7 +387,7 @@ it("a file is said after what is written, in its own words; cut in on, he is tol
   await p.words(11);
   expect((await at()).file).toMatchObject({ page: 2 });
   await post(`/aloud/${id}/cut`);
-  expect(heard.at(-1)!.read).toEqual({ path: "Book/tides.pdf", sentence: lines[1]!.text, before: lines[0]!.text, begun: true });
+  expect(heard.at(-1)!.read).toEqual({ path: "Book/tides.pdf", heard: "The sea rises twice a day. Then it", next: "Then it falls." });
   expect(await at()).toMatchObject({ file: null, more: false });
   expect(() => sayFile("main", "Book/tides.pdf", lines, [], false)).toThrow(/cut in/);
   await p.cut();
@@ -435,13 +439,12 @@ it("the speech service is given what is soon heard, not a whole book: more as he
   expect(p.text()).not.toContain("number 10 ");
 });
 
-it("what he is told of a cut: a question on the way goes on after it, Stop does not; a page that was still to come did not begin", () => {
+it("what the agent is told of a cut: the one place he had reached, as facts, with no order to go on or to stop", () => {
   const cut = [{ after: "m1", ink: 9, text: "Tides come from", whole: "Tides come from the moon." }];
-  const read = { path: "b.html", sentence: "The sea.", begun: false };
-  const [ask, ...more] = heardText(cut, null, read);
+  const [before, ...more] = heardText(cut, null, { path: "b.html", heard: "", next: "The sea." });
   expect(more).toEqual([]);
-  expect(ask).toMatch(/last words he heard: "Tides come from".*Nor had b\.html begun.*go on from right after those words by yourself/s);
-  expect(heardText(cut, null, null, true)[0]).toMatch(/He stopped you: do not go on/);
-  expect(heardText([], null, { ...read, begun: true }, false)[0]).toMatch(/go on by yourself in the same turn/);
-  expect(heardText([], null, { ...read, begun: true }, true)[0]).not.toMatch(/go on by yourself in the same turn/);
+  expect(before).toMatch(/while you were read aloud\. The last words he heard: "Tides come from"\. Of b\.html he has not heard anything.*no longer in the chat/s);
+  const [within] = heardText(cut, null, { path: "b.html", heard: "The sea. It", next: "It rose." });
+  expect(within).toMatch(/while b\.html was said aloud to him\. The last words he heard: "The sea\. It"\..*"It rose\."/s);
+  expect(before + within!).not.toMatch(/go on|do not|unless/i);
 });

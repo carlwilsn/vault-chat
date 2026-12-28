@@ -23,7 +23,7 @@ import { NoteSurface, reviewMarks } from "./noteReview";
 import { landSource, reportScroll, whenSettled } from "./scrollTarget";
 import { cmKey } from "./shortcuts";
 import { decodeTarget, landLines } from "./viewTarget";
-import { lettersIn, markPlace, marksIn } from "./voiceMark";
+import { lettersIn, markPlace, marksIn, NOT_YET } from "./voiceMark";
 // The in-place preview (math, tables, images, rules, …) lives in livePreview.ts.
 import { placeInEditor, showInEditor, type ModePlace } from "./modePlace";
 import { liveLists } from "./liveLists";
@@ -503,7 +503,7 @@ export function LiveEditor({
   // Where a voice is in it: only what is near the view is drawn, so it goes there first.
   useEffect(() => (file ? marksIn(file, (t) => {
     const view = viewRef.current;
-    if (!view) return "it is not on screen";
+    if (!view) return NOT_YET;
     const text = t?.line ? view.state.doc.line(Math.min(t.line, view.state.doc.lines)).text : t?.text;
     const at = text && lettersIn(view.state.doc.toString(), text);
     if (t && !at) return "those words are not in it";

@@ -57,15 +57,15 @@ export type BrainEngine = {
   /** He cuts in: silent at once, the turn ends (it calls the `cut` above). */
   cutIn?(convId: string, by: "stop" | "dictation" | "send"): Promise<void>;
   /** How far he heard the replies he cut; what he was not told of. */
-  heardTo?(convId: string, cuts: { after: string | null; head: string; ink: number; text: string; whole: string }[], missed: string | null, read?: { path: string; sentence: string; before?: string; begun: boolean } | null, stopped?: boolean): Promise<void>;
+  heardTo?(convId: string, cuts: { after: string | null; head: string; ink: number; text: string; whole: string }[], missed: string | null, file?: { path: string; heard: string; next: string } | null): Promise<void>;
   /** Told to the agent in front of his next message. */
   tellNext?(convId: string, text: string): void;
   /** He heard no word of the reply to this line of his: the chat drops it, the agent is told. */
   unheard?(convId: string, after: string): void;
   /** The vault pages its last replies show inline. */
   shownPages?(convId: string): string[];
-  /** The voice was turned off, or went to another chat, in the middle of a reply or a page. */
-  voiceLeft?(convId: string, heard: string, page: { path: string; sentence: string } | null): void;
+  /** The voice was turned off, went to another chat or broke off (lost: he sees a line) in the middle of a reply or a file. */
+  voiceLeft?(convId: string, heard: string, file: { path: string; heard: string; next: string } | null, lost: boolean): void;
   /** The reply points at a vault file (a link to it) and the voice has reached it: open it on his screen. */
   open?(convId: string, target: string, device: Device): void;
   /** Stop the running turn and the work started since `since` (his previous line; server/engine stopWork). */

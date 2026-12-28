@@ -24,7 +24,7 @@ import { fileKind } from "../../fileKind";
 import { placeInView, showInView } from "../../modePlace";
 import type { EditorPlace } from "../../LiveEditor";
 import { mdLineQuery } from "../../viewTarget";
-import { lettersIn, markPlace, marksIn } from "../../voiceMark";
+import { lettersIn, markPlace, marksIn, NOT_YET } from "../../voiceMark";
 import { landMarkdown, reportScroll, whenSettled } from "../../scrollTarget";
 import { findVaultFileByTail, tryOpenLink } from "../../linkNav";
 import { noteEditedFile } from "../../commit-controller";
@@ -690,7 +690,7 @@ function FilePane({ paneId }: Props) {
     if (!file || editing || fileKind(file).kind !== "markdown") return;
     return marksIn(file, (t) => {
       const text = t?.line ? ((q) => q?.text ?? q?.heading)(mdLineQuery(content, t.line)) : t?.text;
-      return viewScrollRef.current ? markPlace(viewScrollRef.current, t && { text: text ?? "" }, lettersIn) : "it is not on screen";
+      return viewScrollRef.current ? markPlace(viewScrollRef.current, t && { text: text ?? "" }, lettersIn) : NOT_YET;
     });
   }, [file, editing, content]);
 

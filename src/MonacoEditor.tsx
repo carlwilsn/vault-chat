@@ -6,7 +6,7 @@ import { useStore } from "./store";
 import { reportScroll } from "./scrollTarget";
 import { monacoKeys } from "./shortcuts";
 import { decodeTarget, landLines } from "./viewTarget";
-import { lettersIn, marksIn } from "./voiceMark";
+import { lettersIn, marksIn, NOT_YET } from "./voiceMark";
 import { extToMonacoLang } from "./monaco-setup";
 import { openAsks } from "./openAsks";
 import { focusAskBox } from "./plugins/ask/view";
@@ -41,7 +41,7 @@ export function MonacoEditor({
     return path ? marksIn(path, (t) => {
       const ed = editorRef.current;
       const model = ed?.getModel();
-      if (!ed || !model) return "it is not on screen";
+      if (!ed || !model) return NOT_YET;
       const lines = t?.line !== undefined ? landLines(t, model.getLineCount(), path) : null;
       const words = t?.text ? lettersIn(model.getValue(), t.text) : null;
       const [a, b] = lines && !("error" in lines) ? [{ lineNumber: lines.line, column: 1 }, { lineNumber: lines.endLine, column: model.getLineMaxColumn(lines.endLine) }] : words ? words.map((x) => model.getPositionAt(x)) : [];

@@ -8,7 +8,7 @@ import { cropsRegions, type Cropper } from "./regionCapture";
 import { readShownBytes } from "./liveReload";
 import { reportScroll } from "./scrollTarget";
 import { decodeTarget, landPdf } from "./viewTarget";
-import { lettersIn, markPlace, marksIn } from "./voiceMark";
+import { lettersIn, markPlace, marksIn, NOT_YET } from "./voiceMark";
 import { registerZoom, setZoomOf, zoomMoved } from "./plugins/viewer/zoom";
 import { TileHeadActions, useFileTile } from "./TileTitle";
 
@@ -214,7 +214,7 @@ export function PdfView({
   // Where a voice is in it: its page first (its text is there only once it is drawn), then the words.
   useEffect(() => (loading || !path ? undefined : marksIn(path, async (t) => {
     const host = hostRef.current;
-    if (!host) return "it is not on screen";
+    if (!host) return NOT_YET;
     if (t?.text && !t.page) {
       const at = landPdf(t, pages, pageTextsRef.current, path);
       if ("error" in at) return at.error;
