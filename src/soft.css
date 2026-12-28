@@ -154,11 +154,11 @@
 /* ---- Reading. Sizes, row heights and padding are today's, never more (Carl, 12-25) ---- */
 [data-look="soft"] :is(.prose-md, .prose-chat, .cm-code-block) pre { border: 0; background: hsl(var(--s-well)); border-radius: 5px; }
 [data-look="soft"] :is(.prose-md, .prose-chat) blockquote { font-style: normal; border-left-width: 2px; border-color: hsl(var(--border)); }
-[data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) table { border-collapse: separate; border-spacing: 0; }
-[data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) :is(th, td) { border: 0; border-bottom: 1px solid hsl(var(--border)); }
-[data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) :is(th, td):first-child { padding-left: 0; }
-[data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) th { background: none; font-weight: 500; color: hsl(var(--muted-foreground)); }
-[data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) tbody tr:last-child td { border-bottom: 0; }
+/* Tables: Classic's grid, with round corners (Carl, 12-27). The lines are the cells' top and left, the outline the table's. */
+[data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) table { border-collapse: separate; border-spacing: 0; border: 1px solid hsl(var(--border)); border-radius: var(--s-r-sheet); overflow: hidden; }
+[data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) :is(th, td) { border-width: 1px 0 0 1px; }
+[data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) :is(th, td):first-child { border-left-width: 0; }
+[data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) :is(thead, tbody:first-child) tr:first-child > :is(th, td) { border-top-width: 0; }
 
 /* Less air around a note, so a tile holds more of it (Carl, 12-26). View and Edit alike. */
 html[data-look="soft"] [data-look-scroll]:has(> .prose-md), html[data-look="soft"] .cm-editor .cm-content { padding: 10px 20px 16px; }
@@ -167,8 +167,6 @@ html[data-look="soft"] :is(.prose-md:not(.note-flow), .cm-code-block) pre:has(> 
 /* ---- Names are words, not paths ---- */
 [data-look="soft"] :is([data-tile-head], [data-el="file-tree"]) .font-mono { font-family: inherit; }
 [data-look="soft"] ::selection { background: hsl(var(--foreground) / 0.14); }
-
-[data-look="soft"] :is(.prose-md, .prose-chat, .cm-table-wrap) th:not([align]):not([style*="text-align"]) { text-align: left; }
 
 /* ---- Code is on the same sheet as everything else ---- */
 [data-look="soft"] :is(.monaco-editor, .monaco-editor-background, .monaco-editor .margin) { background-color: hsl(var(--background)); --vscode-editor-background: hsl(var(--background)); }
