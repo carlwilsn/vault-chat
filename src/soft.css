@@ -112,8 +112,8 @@
 [data-look="soft"] [data-el="files-foot"] [data-offer="app/filetree.create"] + div { inset: auto 6px 100% auto; min-width: min(140px, 100% - 12px); }
 [data-look="soft"] [data-el="tile-drop-preview"] { border-radius: var(--s-r-sheet); border-width: 0; background: hsl(var(--foreground) / 0.1); }
 
-/* ---- Lifted: menus, boxes and dialogs share one shape and one shadow ---- */
-[data-look="soft"] :is([role="menu"], .mention-picker, [data-el$="-menu"], [data-el$="-menu-list"], [data-el="settings-modal"] > div, [data-el="notes-modal"] > div, .shadow-lg, .shadow-xl, .shadow-2xl):not(.vc-ask, .h-full) {
+/* ---- Lifted: menus, boxes and dialogs share one shape and one shadow (never the button that opens one) ---- */
+[data-look="soft"] :is([role="menu"], .mention-picker, [data-el$="-menu"]:not(button), [data-el$="-menu-list"], [data-el="settings-modal"] > div, [data-el="notes-modal"] > div, .shadow-lg, .shadow-xl, .shadow-2xl):not(.vc-ask, .h-full) {
   border-color: transparent; border-radius: var(--s-r-box); background-color: hsl(var(--popover)); box-shadow: var(--s-lift);
 }
 /* Graphite's lifted paper is the well's own grey: there a well is the sheet's darker one. */

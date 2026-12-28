@@ -213,7 +213,7 @@ export function Picker() {
                           e.stopPropagation();
                           showActions(r, e.currentTarget);
                         }}
-                        className="h-6 w-6 shrink-0 flex items-center justify-center rounded hover:bg-accent text-muted-foreground"
+                        className="h-6 w-6 shrink-0 flex items-center justify-center rounded text-muted-foreground hover:text-foreground aria-expanded:text-foreground focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                       >
                         <MoreHorizontal className="h-3.5 w-3.5" />
                       </button>

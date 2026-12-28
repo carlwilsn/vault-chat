@@ -70,3 +70,13 @@ test("Classic is untouched: every rule of soft.css asks for the look", () => {
   for (const s of selectors) assert.match(s, /^(html)?\[data-look="soft"\]/, s);
   for (const s of selectors) assert.ok(!/,\s*(?!\s*(html)?\[data-look)/.test(s.replace(/\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g, "")), `each part of: ${s}`);
 });
+
+test("Soft's lifted box is for a menu, never for the button that opens one", async () => {
+  const { parseHTML } = await import("linkedom");
+  const css = read("src/soft.css").replace(/\/\*[\s\S]*?\*\//g, "");
+  const lifted = css.split("}").map((r) => r.split("{")).filter((r) => r[1]?.includes("box-shadow: var(--s-lift)")).map((r) => r[0]!.trim());
+  const { document } = parseHTML('<html data-look="soft"><body><div data-el="vault-picker-menu"><button data-el="picker-row-menu"></button></div></body></html>');
+  const hit = (el: string) => lifted.some((s) => document.querySelector(`[data-el="${el}"]`)!.matches(s));
+  assert.equal(hit("vault-picker-menu"), true);
+  assert.equal(hit("picker-row-menu"), false);
+});
