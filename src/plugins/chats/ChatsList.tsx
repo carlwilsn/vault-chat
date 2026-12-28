@@ -63,7 +63,7 @@ export function ChatsOverlay() {
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-30 flex justify-end pointer-events-none">
+    <div data-el="chats-overlay" className="fixed inset-0 z-30 flex justify-end pointer-events-none">
       <div
         ref={panelRef}
         data-el="chats-panel"

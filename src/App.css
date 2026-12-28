@@ -843,6 +843,10 @@ input[type="number"]::-webkit-outer-spin-button {
   border-left-width: 0;
 }
 
+/* The chat list's overlay stands where the docked chat does: under the title bar (h-9), or from the window's top when the bar auto-hides. */
+[data-el="titlebar-slot"]:not([data-autohide]) ~ [data-el="chats-overlay"],
+[data-el="titlebar-slot"]:not([data-autohide]) ~ * [data-el="chats-overlay"] { top: 2.25rem; }
+
 /* High contrast: the fill grey as text on black is 1.9:1, so text accents are white (grey stays a fill); selections fill
    grey with white text; code in the user's grey bubble sits on the darker code grey. */
 [data-theme="contrast"] .text-primary { color: hsl(var(--foreground)); }
