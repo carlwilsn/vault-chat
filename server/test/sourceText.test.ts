@@ -43,3 +43,8 @@ it("a PDF's figure: its labels are not read out, it is named", async () => {
   const lines = ["Figure 3 shows the whole of the mill from the side at low tide.", "the pond", "the sluice gate", "the race", "the wheel", "The pond stores the high tide and the wheel takes its push."];
   expect(await said(put("f.pdf", makePdf([page(lines)])))).toEqual([lines[0], "There is a figure or a table here.", lines[5]]);
 });
+
+it("a book whose other pages are hidden: all of it, and where the hidden ones begin", async () => {
+  const p = put("book.html", '<section class="p"><h2>One</h2><p>First.</p></section><section class="p" hidden><h2>Two</h2><p>Second.</p></section><p hidden>Never.</p>');
+  expect(await sourceText(p)).toEqual([{ text: "One" }, { text: "First." }, { text: "Two", turn: true }, { text: "Second." }]);
+});

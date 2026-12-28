@@ -5,7 +5,7 @@ import { norm, likeness } from "../src/scrollTarget";
 import { pdfToText } from "./engine/lookup";
 import { toSpeech } from "./speakable";
 
-export type Sentence = { text: string; page?: number; /** as it is said, when that is not its text */ say?: string };
+export type Sentence = { text: string; page?: number; /** as it is said, when that is not its text */ say?: string; /** a hidden page of it begins here, seen once it is turned to */ turn?: boolean };
 
 /** Said where something stands that is seen, not read. */
 const shown = (what: string): string => `There is ${what} here.`;
@@ -78,13 +78,18 @@ async function ofHtml(html: string): Promise<Sentence[]> {
   const { document } = parseHTML(/<body[\s>]/i.test(html) ? html : `<html><body>${html}</body></html>`);
   const drawn = [...document.querySelectorAll("script")].some((s) => !!s.textContent?.trim() || s.getAttribute("src"));
   for (const k of document.querySelectorAll(".katex")) k.replaceWith(`$${k.querySelector("annotation")?.textContent?.trim() ?? ""}$`);
-  for (const e of document.querySelectorAll(SKIP)) if (!turned(e)) e.remove();
+  for (const e of document.querySelectorAll(SKIP)) turned(e) ? e.prepend("\u0001\u0002") : e.remove();
   for (const [sel, what] of [["table", "a table"], ["pre", "a piece of code"], ["img,svg,canvas,video,iframe,object", "a figure"]] as const)
     for (const e of document.querySelectorAll(sel)) e.replaceWith(`\u0001${shown(what)}\u0001`);
   for (const e of document.querySelectorAll(BLOCK)) (e.before("\u0001"), e.after("\u0001"));
-  const lines = (document.body?.textContent ?? "").split("\u0001").flatMap(sentencesOf);
+  let turn = false;
+  const lines: Sentence[] = [];
+  for (const p of (document.body?.textContent ?? "").split("\u0001")) {
+    turn ||= p.includes("\u0002");
+    for (const text of sentencesOf(p.replace("\u0002", ""))) (lines.push({ text, ...(turn ? { turn } : {}) }), (turn = false));
+  }
   if (!lines.length) throw new Error(drawn ? "its text is drawn by its own script, so the file has none to say: read the page (box:workspace webPage {do: \"read\"}) and say it yourself" : "there is no text in it");
-  return lines.map((text) => ({ text }));
+  return lines;
 }
 
 /** Every sentence of the file at `path`. */
