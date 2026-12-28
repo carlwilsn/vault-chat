@@ -185,6 +185,9 @@ describe("stallOf", () => {
   it("a running worker: a long tool call is fine up to Bash's own cap, a model call up to 5 min, nothing open is idle at a minute", () => {
     expect(stallOf({ view: v("running"), children: 0 }, facts(pendingTool), at(20) + 9 * 60_000)).toBeNull();
     expect(stallOf({ view: v("running"), children: 0 }, facts(pendingTool), at(20) + 12 * 60_000)).toMatch(/stuck on one tool call \(Bash npm test\)/);
+    // A chat read aloud hears of it sooner.
+    expect(stallOf({ view: v("running"), children: 0 }, facts(pendingTool), at(20) + 60_000, true)).toBeNull();
+    expect(stallOf({ view: v("running"), children: 0 }, facts(pendingTool), at(20) + 2 * 60_000, true)).toMatch(/on one step for 2 min \(Bash npm test\)/);
     const thinking = facts(working + apiReq(12) + "\n");
     expect(thinking.inferring).toBe(true);
     expect(stallOf({ view: v("running"), children: 0 }, thinking, at(12) + 3 * 60_000)).toBeNull();

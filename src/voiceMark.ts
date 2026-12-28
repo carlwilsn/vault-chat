@@ -170,8 +170,10 @@ export const NOT_YET = "it is not on screen";
 let marked: string | null = null;
 /** A web page marks through the script that drives it (./webDrive.ts). */
 export const markBy = (drive: (op: { op: "voice"; t?: ViewTarget | null; asked?: true }) => Promise<Record<string, unknown>>): Marker => async (t) => {
-  let a = await drive({ op: "voice", t });
-  for (let i = 0; i < 20 && !a.done && !a.error; i++) (await new Promise((r) => setTimeout(r, 100)), (a = await drive({ op: "voice", asked: true })));
+  // (He may have left the page: its view is gone.)
+  const ask = (op: Parameters<typeof drive>[0]) => drive(op).catch((e: unknown): Record<string, unknown> => ({ error: e instanceof Error ? e.message : String(e) }));
+  let a = await ask({ op: "voice", t });
+  for (let i = 0; i < 20 && !a.done && !a.error; i++) (await new Promise((r) => setTimeout(r, 100)), (a = await ask({ op: "voice", asked: true })));
   return typeof (a.error ?? a.why) === "string" ? String(a.error ?? a.why) : null;
 };
 /** The voice is at `t` in the file (null: nowhere). Why nothing is marked, or null. `opening`: its viewer is still to come. */

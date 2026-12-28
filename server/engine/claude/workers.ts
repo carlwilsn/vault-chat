@@ -217,6 +217,8 @@ export function deriveState(f: TranscriptFacts, task: TaskView, now: number, idl
 export const STALL_MS = 60_000;
 /** A foreground tool call runs at most 10 min (Bash's own cap): one open past this is stuck. */
 export const STUCK_TOOL_MS = 11 * 60_000;
+/** The same in a chat read aloud: he hears nothing of it, so he is told after two minutes (Bash's own time for a command that asks for none). */
+export const SLOW_MS = 2 * 60_000;
 /** One model call open this long (5 of 3,925 calls passed 60 s, report 37) is hung. */
 export const STUCK_CALL_MS = 5 * 60_000;
 
@@ -243,6 +245,7 @@ export function stallOf(
   w: { view: NonNullable<TaskView>; children: number; compacting?: number; refused?: { at: number; why: string } | null },
   f: TranscriptFacts,
   now: number,
+  aloud = false,
 ): string | null {
   const quiet = now - f.lastAt;
   if (quiet < STALL_MS) return null;
@@ -259,6 +262,7 @@ export function stallOf(
     if (w.children > 0) return null;
     return `stopped to wait on its own background work, and that work has ended without it going on (a wait or monitor that died?)`;
   }
+  if (aloud && busy && quiet >= SLOW_MS) return `has been on one step for ${Math.round(quiet / 60_000)} min${f.pending ? ` (${f.pending.name} ${f.pending.brief})` : ""}`;
   if (f.pending) return quiet >= STUCK_TOOL_MS ? `has been stuck on one tool call (${f.pending.name} ${f.pending.brief}) for ${Math.round(quiet / 60_000)} min` : null;
   if (calling) return quiet >= STUCK_CALL_MS ? `has been stuck on one model call for ${Math.round(quiet / 60_000)} min` : null;
   if (f.endedClean) return null; // its report is on the way (the notice follows the stop)

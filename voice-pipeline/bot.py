@@ -1271,6 +1271,16 @@ def cue_sender(call: dict):
     return send
 
 
+async def end_on_box(call: dict, lost: bool = False) -> None:
+    if not call.get("base"):
+        return
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as s:
+            await s.post(f"{call['base']}/api/v1/brain/call/{call['id']}/end", json={"lost": lost}, headers={"Authorization": f"Bearer {call['token']}"})
+    except Exception as e:
+        logger.warning(f"ending the call on the box: {e}")
+
+
 async def speak_channel(call: dict, task: PipelineTask, quiet: Quiet, cut=None, hold: "Hold | None" = None):
     """The conversation's speech outside a request (typed turns, results): said when both are quiet. `cut` stops what the
     voice is saying (SpeechCut.cut, below the brain); without one (tests), an interruption queued at the task."""
@@ -1735,6 +1745,9 @@ async def run_call(connection, call: dict):
     async def _error(_task, frame):
         # A provider's error (an STT refusing the key, a TTS out of quota) used to go only to the discarded stderr.
         stats.error(getattr(getattr(frame, "processor", None), "name", None) or "pipeline", getattr(frame, "error", frame))
+        # Gone for good (no credits left): the box is told now, not found out by a silence.
+        if not getattr(getattr(frame, "processor", None), "is_usable", True):
+            await end_on_box(call, lost=True)
 
     side = asyncio.create_task(speak_channel(call, task, quiet, speech_cut.cut, hold)) if BRAIN == "pi" else None
     after_stt.start(task)
@@ -1771,12 +1784,8 @@ async def run_call(connection, call: dict):
         EARS.refill_soon()  # a second press right after this call finds its models loaded
         # The device is gone: the call ends on the box too (its turns go back to the conversation's own model) —
         # unless a reconnect took it over.
-        if call.get("base") and not replaced:
-            try:
-                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as s:
-                    await s.post(f"{call['base']}/api/v1/brain/call/{call['id']}/end", headers={"Authorization": f"Bearer {call['token']}"})
-            except Exception as e:
-                logger.warning(f"ending the call on the box: {e}")
+        if not replaced:
+            await end_on_box(call)
 
 
 # ---------------------------------------------------------------- signalling (loopback)

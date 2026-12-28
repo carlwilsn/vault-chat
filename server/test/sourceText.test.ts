@@ -35,6 +35,8 @@ it("a PDF: sentences over line and page ends, their page, no page numbers; place
   expect(all.map((s) => [s.page, s.text.slice(0, 24)])).toEqual([[1, "Tides"], [1, "The sea rises twice a da"], [1, "It then falls."], [1, "The second half of this "], [2, "The end."]]);
   expect(all[1]!.text).toMatch(/very wonderful\.$/);
   expect([placeIn(all, 2), placeIn(all, 1, true), placeIn(all, "it then falls"), placeIn(all, "the moon pulls on it")]).toEqual([4, 3, 2, 1]);
+  const two = [{ text: "Hello!" }, { text: "I always wish that tools came with data." }, { text: "So I asked." }];
+  expect([placeIn(two, "Hello! I always wish"), placeIn(two, "with data. So I asked", true), placeIn(two, "wish that")]).toEqual([0, 2, 1]);
   expect(() => placeIn(all, 9)).toThrow(/pages 1 to 2/);
   expect(() => placeIn(all, "nothing like this at all")).toThrow(/no sentence/);
 });

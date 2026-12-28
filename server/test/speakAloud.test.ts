@@ -119,6 +119,39 @@ it("all the prose, also before a tool call; no table, code, equation on its own 
   expect(p.text().replace(/\s+/g, " ")).toBe("Let me look. Here is the table: That is all, see the notes.");
 });
 
+it("a line before a tool call that comes as a thought is said, a real thought (no words) is not", async () => {
+  const p = await pipeline(await on());
+  running.add("main");
+  const up = (e: any) => ev("main", { type: "message_update", assistantMessageEvent: e });
+  ev("main", { type: "vc_turn_start", kind: "user", clientId: "m1" });
+  ev("main", { type: "message_start", message: { role: "assistant" } });
+  up({ type: "thinking_start" }), up({ type: "thinking_delta", delta: "" }), up({ type: "thinking_end", content: "" });
+  up({ type: "thinking_start" }), up({ type: "thinking_delta", delta: "I am looking at " }), up({ type: "thinking_delta", delta: "the slides." }), up({ type: "thinking_end", content: "I am looking at the slides." });
+  up({ type: "toolcall_start" });
+  await until(() => p.text() === "I am looking at the slides.");
+  ev("main", { type: "message_start", message: { role: "assistant" } });
+  up({ type: "text_delta", delta: "They show three waves." });
+  finish("main", "They show three waves.");
+  await until(() => p.text() === "I am looking at the slides. They show three waves.");
+});
+
+it("no credits left while he is still answered: one line, and his next message tries again", async () => {
+  const id = await on();
+  const p = await pipeline(id);
+  reply("main", "m1", "One moment. ", false);
+  await until(() => p.text().includes("One moment."));
+  await p.words(2);
+  await post(`/call/${id}/end`, { lost: true }, p.token);
+  await until(() => left.length === 1);
+  expect(left[0].at(-1)).toBe(true);
+  const seen = async () => ((await (await fetch(`${base}/aloud/${id}/at?after=-1`)).json()) as any).broken;
+  const was = await seen();
+  finish("main", "One moment. ");
+  reply("main", "m2", LONG);
+  expect(await seen()).toBe(was + 1);
+  expect(left).toHaveLength(1);
+});
+
 const A1 = "The first answer is about apples. It ends here.", A2 = "The second answer is about pears. It ends here.", A3 = "The third answer is about plums. It ends here.";
 /** A line he sent while the chat works: taken up in the running turn, or in one the engine opens by itself. */
 function stacked(line: string, text: string, own: boolean) {

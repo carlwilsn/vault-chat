@@ -1825,13 +1825,13 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         if (w.view.status === "completed" && !refused) continue;
         const f = this.workerFile(t.sessionId, w.id, fileFacts);
         if (!f) continue;
-        const why = stallOf({ ...w, refused }, f, now);
-        const key = `${t.sessionId}:${w.id}:${f.lastAt}`;
+        const dead = stallOf({ ...w, refused }, f, now), why = dead ?? stallOf({ ...w, refused }, f, now, this.h?.readAloud?.(threadId));
+        const key = `${t.sessionId}:${w.id}:${f.lastAt}${dead ? "" : ":slow"}`;
         if (!why || this.flagged.has(key)) continue;
         this.flagged.add(key);
         this.refused.delete(w.id);
         this.log(`worker ${w.id} of ${threadId} ${why}: waking its chat`);
-        this.ev({ kind: "workerStalled", threadId, worker: { id: w.id, title: w.title }, why });
+        this.ev({ kind: "workerStalled", threadId, worker: { id: w.id, title: w.title }, why, ...(dead ? {} : { slow: true }) });
       }
     }
   }

@@ -133,8 +133,10 @@ export function placeIn(all: Sentence[], place: unknown, last = false): number {
   const t = all.map((s) => norm(s.text));
   const same = t.indexOf(q);
   if (same >= 0) return same;
-  const within = at((s) => norm(s.text).includes(q));
-  if (within >= 0) return within;
+  // Within one, or over the end of one.
+  const run = t.join(" ");
+  const pos = q ? (last ? run.lastIndexOf(q) + q.length - 1 : run.indexOf(q)) : -1;
+  if (q && run.includes(q)) for (let i = 0, end = 0; i < t.length; i++) if (pos < (end += t[i]!.length + 1)) return i;
   const part = at((s) => norm(s.text).length > 12 && q.includes(norm(s.text)));
   if (part >= 0) return part;
   const best = t.map((l, i) => ({ i, s: likeness(l, q) })).sort((a, b) => b.s - a.s)[0];

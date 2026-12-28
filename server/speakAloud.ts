@@ -112,6 +112,8 @@ type Aloud = {
   attached: (Attached & { word: number | null })[];
   /** How often it broke off: his page connects again (the service it had is of no more use). */
   broken: number;
+  /** Its service is gone for good: tried again with his next message, not before. */
+  gone: boolean;
   /** One more at every change of `along`; who waits for the next. */
   v: number;
   waits: Set<() => void>;
@@ -159,7 +161,7 @@ function drop(a: Aloud, lost: boolean): void {
   const at = a.played < a.total ? a.along.filter((r) => !r.cut && r.shown > 0).at(-1) : undefined;
   const file = fileLeft(a);
   notDone(a, a.attached, "the voice stopped before those words");
-  if (at || file || (lost && a.played < a.total)) a.engine.voiceLeft?.(a.convId, at ? cutText(at.text, at.shown) : "", file, lost);
+  if (at || file || lost) a.engine.voiceLeft?.(a.convId, at ? cutText(at.text, at.shown) : "", file, lost);
   a.along = [];
   silence(a);
 }
@@ -174,10 +176,11 @@ function silence(a: Aloud): void {
   hush(a);
 }
 /** The voice broke off (its connection, its service): it does not begin again by itself, only with his next message. */
-function broke(a: Aloud, why: string): void {
-  if (a.played >= a.total) return;
+function broke(a: Aloud, why: string, gone = false): void {
+  if (gone) a.gone = true;
+  if (a.played >= a.total && !(gone && a.engine.isRunning(a.convId) && !a.quiet)) return;
   log(a.deps, { ev: "aloud.broke", call: a.id, why, left: a.total - a.played });
-  a.broken++;
+  if (!gone) a.broken++;
   drop(a, true);
   a.silent = a.engine.isRunning(a.convId);
   a.quiet = { cut: true };
@@ -338,7 +341,7 @@ export async function startAloud(d: BrainDeps, b: { convId?: unknown; resume?: u
   const a: Aloud = {
     id: `aloud-${randomBytes(9).toString("hex")}`, deps: d, engine, convId, token: null, channel: null, untap: null,
     utt: 0, speakable: new Speakable(false), wrote: false, reply: 0, line: null, silent: false, pieces: [], total: 0, played: 0, base: 0, given: 0,
-    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], src: null, attached: [], broken: 0, v: 0, waits: new Set(),
+    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], src: null, attached: [], broken: 0, gone: false, v: 0, waits: new Set(),
   };
   now = a;
   attach(a);
@@ -369,9 +372,10 @@ function moveAloud(a: Aloud, convId: string): void {
 }
 
 /** His page is gone (a reload, a lost connection). */
-function away(a: Aloud): void {
+/** `lost`: the voice's service is gone for good, also for what is still being written. */
+function away(a: Aloud, lost = false): void {
   a.token = null;
-  if (a.channel) broke(a, "connection");
+  if (a.channel) broke(a, lost ? "service" : "connection", lost);
   const ch = a.channel;
   a.channel = null;
   ch?.end();
@@ -392,6 +396,7 @@ function onEvent(a: Aloud, ev: any): void {
     written(a);
     // His next message is taken up: from here on all is said again.
     if (line) a.quiet = a.missed = null;
+    if (line && a.gone) (a.gone = false), a.broken++;
     a.reply++;
     a.line = line;
     a.raw = "";
@@ -416,6 +421,9 @@ function onEvent(a: Aloud, ev: any): void {
     a.wrote = true;
     say(a, String(ev.assistantMessageEvent.delta ?? ""));
   } else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "toolcall_start") say(a, null);
+  // What it writes to him before a call can come as a thought (his chat shows it with the steps); a real one has no words.
+  else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "thinking_delta" && ev.assistantMessageEvent.delta) say(a, String(ev.assistantMessageEvent.delta), true);
+  else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "thinking_end") say(a, null, true);
   else if (ev?.type === "message_end" && ev.message?.role === "assistant") {
     const c = ev.message.content;
     // A provider that sent no deltas: the final text.
@@ -426,11 +434,11 @@ function onEvent(a: Aloud, ev: any): void {
 
 const SENTENCE = /(?<=[.!?]["'\u2019\u201d)\]]*)\s+(?=\S)/;
 
-/** What is written next of the reply (null: its message ends here), given to say. */
-function say(a: Aloud, delta: string | null): void {
+/** What is written next of the reply (null: its message ends here), given to say. `aside`: it is no part of the text he sees grow. */
+function say(a: Aloud, delta: string | null, aside = false): void {
   const text = (delta ?? "").replace(/\r\n?/g, "\n");
   a.raw += text;
-  const r = a.along.find((x) => x.n === a.reply);
+  const r = aside ? undefined : a.along.find((x) => x.n === a.reply);
   if (r) r.text += text;
   if (r && text && r.head.length < HEAD) {
     r.head = (r.head + text.replace(/\s+/g, "")).slice(0, HEAD);
@@ -576,7 +584,7 @@ export async function aloudRoute(d: BrainDeps, req: IncomingMessage, res: Server
     if (pipe[2] === "speak") return openChannel(a, res), true;
     if (pipe[2] === "speakable") return json(res, 200, { speak: Number(pipe[3]) === a.utt });
     if (pipe[2] === "cue") heard(a, await readJson());
-    else away(a);
+    else away(a, (await readJson())?.lost === true);
     return json(res, 200, { ok: true });
   }
   if (path === "/api/v1/brain/aloud" && method === "GET") return json(res, 200, { aloud: aloudNow() });
