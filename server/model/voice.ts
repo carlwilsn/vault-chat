@@ -15,7 +15,7 @@ export type VoiceCtx = {
 
 const DO = {
   type: "array",
-  description: "what to do when the voice gets to words: each {at: those words as they are said (a few in a row, enough to be found once), tool: one of your vault_chat tools (Show, PluginAct), input: that tool's input}. A Show here also marks its place while you speak of it (words, lines, an area of a PDF's page), until the next one",
+  description: "what to do when the voice gets to words: each {at: those words as they are said (a few in a row, enough to be found once), tool: one of your vault_chat tools (Show, PluginAct), input: that tool's input}. A Show here also marks its place while you speak of it, until the next one: point at the very part you speak of as you come to it (its words with text, lines of code, or, for what is drawn on a PDF's page, page with area), not only at the page",
   items: { type: "object", properties: { at: { type: "string" }, tool: { type: "string" }, input: { type: "object" } }, required: ["at", "tool", "input"], additionalProperties: false },
 };
 
