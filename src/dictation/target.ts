@@ -1,12 +1,15 @@
-// Where dictated words go: a note's editor (./note.ts) or a composer's text box (./composerText.ts). The words being heard
+// Where dictated words go: a note's editor (./note.ts), a code or text file's (./codeFile.ts), or a text box: a composer's,
+// the Ctrl+K box's, a note's in the Notes panel (./composerText.ts). The words being heard
 // are only drawn (grey) at the place dictation began; the text itself, what is saved, synced and sent, gets a sentence
 // once it is finished.
+
+import type { Around } from "./around";
 
 export type Target = {
   /** Draw the words being heard. "" draws nothing. */
   grey(text: string): void;
-  /** Put a finished sentence in the text at the place, as one undo step. */
-  put(text: string): void;
+  /** Put a finished sentence in the text at the place, as one undo step, with the spaces it needs; `exact`: as it is. */
+  put(text: string, exact?: boolean): void;
   /** The last sentence put there, when it still reads as it did and the place is right after it. */
   last(): string | null;
   /** Put `text` in place of the last sentence, as one undo step. */
@@ -17,6 +20,8 @@ export type Target = {
    *  once, as dictated; nothing changed. */
   fixEdited(was: string, now: string): boolean;
   close(): void;
+  /** What is at the place: code, the inside of a formula or words, and the text on either side (left out: a message). */
+  around?(): Around;
   /** The place is moving (a chat put on screen or taken off it): resolves when it can be written to again. */
   ready?(): Promise<void>;
 };
@@ -27,8 +32,10 @@ export type Heard = {
   dropped(): void;
 };
 
-/** Somewhere the cursor is that takes dictation: a note's path, or the chat whose composer it is (null: the panel's). */
-export type Place = { kind: "note" | "composer"; where: string | null; open(on: Heard): Target };
+/** Somewhere the cursor is that takes dictation. note: a note being edited; file: a code or text file (where: its path);
+ *  composer: a chat's (where: the chat, null: the panel's); ask: the Ctrl+K box (where: the file it was opened on); notes: the
+ *  Notes panel's box for a new note, or one being edited (where: that note's id, null: a new one). `key`: its text box. */
+export type Place = { kind: "note" | "file" | "composer" | "ask" | "notes"; where: string | null; key?: string; open(on: Heard): Target };
 
 /** `text` with the space it needs between what is on either side. */
 export function spaced(text: string, before: string, after: string): string {
@@ -84,3 +91,10 @@ export function placeWithCursor(): Place | null {
   }
   return null;
 }
+
+/** The dictation going on (./session.ts sets it). */
+export const running: { now: { place: Place; stop(): Promise<void>; cancel(): void } | null } = { now: null };
+/** The dictation into the text box `key`: is there one, end it (resolves with its last words in the text), drop it. */
+export const dictatingIn = (key: string): boolean => running.now?.place.key === key;
+export const finishIn = (key: string): Promise<void> => (dictatingIn(key) ? running.now!.stop() : Promise.resolve());
+export const dropIn = (key: string): void => (dictatingIn(key) ? running.now!.cancel() : undefined);

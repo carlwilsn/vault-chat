@@ -801,7 +801,11 @@ input[type="number"]::-webkit-outer-spin-button {
 /* In the composer the chip is drawn under the text box (its text transparent over it), so it must take exactly the
    room its "@name" takes: an inline span, the "@" hidden under the icon, the fill drawn wider than the text behind it. */
 /* Words being dictated, not text yet (src/dictation). */
-.dictated-grey { color: hsl(var(--muted-foreground) / 0.75); }
+.dictated-grey, .monaco-editor .dictated-grey { color: hsl(var(--muted-foreground) / 0.75); }
+/* The same in a text box (src/dictation/GreyUnder.tsx). */
+.dictated-under { position: absolute; margin: 0 !important; box-sizing: border-box; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; pointer-events: none; color: hsl(var(--foreground)); }
+textarea.dictated-into { color: transparent !important; caret-color: hsl(var(--foreground)); }
+textarea.dictated-into::selection { background: hsl(var(--foreground) / 0.2); color: transparent; }
 
 .composer-backdrop {
   position: absolute;

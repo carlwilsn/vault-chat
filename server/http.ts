@@ -525,13 +525,13 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
 
   // Dictation (src/dictation): a stream to hear with, and the heard words cleaned (server/dictation.ts).
   if (path.startsWith("/api/v1/dictation/") && method === "POST") {
-    const { listenUrl, cleanDictation } = await import("./dictation");
+    const { listenUrl, cleanDictation, spotOf } = await import("./dictation");
     try {
       const b = await jsonBody(req);
       if (path.endsWith("/listen")) return json(res, 200, { url: await listenUrl(b.for === "dictation" ? "dictation" : "call") });
       if (path.endsWith("/clean")) {
         const log = (l: object) => boxLogs(cfg.stateDir).voice.append({ at: new Date().toISOString(), ev: "dictation clean", ...l });
-        return json(res, 200, { text: await cleanDictation(String(b.before ?? "").slice(-4000), String(b.heard ?? "").slice(0, 8000), undefined, undefined, log) });
+        return json(res, 200, { text: await cleanDictation(String(b.before ?? "").slice(-4000), String(b.heard ?? "").slice(0, 8000), undefined, undefined, log, undefined, spotOf(b.at)) });
       }
     } catch (e) {
       return json(res, 502, { error: String((e as Error)?.message ?? e).slice(0, 200) });

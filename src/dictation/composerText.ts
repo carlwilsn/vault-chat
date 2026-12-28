@@ -1,10 +1,10 @@
-// Dictation in a composer (src/plugins/composer/Composer.tsx). A text box can only show its own value, so the box is given
+// Dictation in a text box: a composer (src/plugins/composer/Composer.tsx), the Ctrl+K box, the Notes panel's. A text box can only show its own value, so the box is given
 // the draft with the grey words in it (`shown`) while the draft itself never holds them: what is sent is the draft. An
 // edit in the box is read back as an edit of the draft (`setShown`).
-import { useEffect, useLayoutEffect, useMemo, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { create } from "zustand";
-import { onlyPlace, registerPlace, spaced, type Heard, type Target } from "./target";
+import { onlyPlace, registerPlace, spaced, type Heard, type Place, type Target } from "./target";
 
 /** Where the last sentence is in the draft, and what was put there (he may have edited it since). */
 type Last = { from: number; to: number; text: string };
@@ -235,9 +235,41 @@ function makeDictatedIn(key: string, draft: DraftStore, setInput: (v: string) =>
   };
 }
 
+/** The text of a box that keeps it in its own state, as a draft. */
+export function useDraftOf(input: string, setInput: (v: string) => void) {
+  const set = useRef(setInput);
+  set.current = setInput;
+  const [draft] = useMemo(() => {
+    let now = input;
+    const fns = new Set<(s: { input: string }, prev: { input: string }) => void>();
+    const draft = {
+      getState: () => ({ input: now }),
+      subscribe: (fn: (s: { input: string }, prev: { input: string }) => void) => (fns.add(fn), () => void fns.delete(fn)),
+      write: (v: string) => {
+        now = v;
+        set.current(v);
+      },
+      /** What it is by now, whoever changed it. */
+      is: (v: string) => {
+        if (v === now) return;
+        const prev = now;
+        now = v;
+        fns.forEach((f) => f({ input: v }, { input: prev }));
+      },
+    };
+    return [draft];
+  }, []);
+  useLayoutEffect(() => draft.is(input), [input]);
+  return draft;
+}
+
 /** The composer's side of it. `box`: its text box. */
-export function useDictatedText(chatId: string | null, draft: DraftStore, setInput: (v: string) => void, input: string, box: RefObject<HTMLTextAreaElement | null>) {
-  const key = chatId ?? "";
+export const useDictatedText = (chatId: string | null, draft: DraftStore, setInput: (v: string) => void, input: string, box: RefObject<HTMLTextAreaElement | null>) =>
+  useDictatedBox(chatId ?? "", { kind: "composer", where: chatId }, draft, setInput, input, box);
+
+/** The same for any text box. `key`: its own, among all of them. */
+export function useDictatedBox(key: string, place: Pick<Place, "kind" | "where">, draft: DraftStore, setInput: (v: string) => void, input: string, box: RefObject<HTMLTextAreaElement | null>) {
+  const { kind, where } = place;
   const spot = useSpots((s) => s[key]);
   const at = spot ? Math.min(spot.at, input.length) : 0;
   const grey = spot?.grey ? { from: at, to: at + spot.grey.length } : null;
@@ -254,8 +286,8 @@ export function useDictatedText(chatId: string | null, draft: DraftStore, setInp
     };
   }, [key, box]);
   useEffect(
-    () => registerPlace(() => (box.current && box.current === document.activeElement && !box.current.disabled ? { kind: "composer", where: chatId, open: ctl.open } : null)),
-    [ctl, chatId],
+    () => registerPlace(() => (box.current && box.current === document.activeElement && !box.current.disabled ? { kind, where, key, open: ctl.open } : null)),
+    [ctl, key, kind, where],
   );
   return { shown: spot?.grey ? input.slice(0, at) + spot.grey + input.slice(at) : input, grey, setShown: ctl.setShown, undo: ctl.undo };
 }

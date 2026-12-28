@@ -3,9 +3,13 @@ import { Plus, X as XIcon, Camera } from "lucide-react";
 import { useStore } from "./store";
 import { anchorImages, type NoteAnchor } from "./notes";
 import { fileKind } from "./fileKind";
+import { isMod } from "./shortcuts";
 import { addNoteAnchor, captureForNote, removeNoteAnchor, removeNoteImage, saveNoteComposer, seedNoteComposer, setNoteComposerText, useNoteComposer } from "./noteComposer";
 import { Button, Textarea } from "./ui";
 import { cn } from "./lib/utils";
+import { useDictatedBox } from "./dictation/composerText";
+import { GreyUnder } from "./dictation/GreyUnder";
+import { dropIn, finishIn } from "./dictation/target";
 
 // Lightweight capture popover. Triggered by Ctrl+N or the "Save as
 // note" button on InlineEditPrompt. Stores a text draft + the current
@@ -25,6 +29,10 @@ type NotePopupProps = {
   onSaved?: () => void;
 };
 
+/** Its text box among those that take dictation (src/dictation). */
+const DICTATION = "notes:new";
+const noteDraft = { getState: () => ({ input: useNoteComposer.getState().text }), subscribe: (fn: (s: { input: string }, was: { input: string }) => void) => useNoteComposer.subscribe((s, was) => fn({ input: s.text }, { input: was.text })) };
+
 export function NotePopup({
   open,
   onClose,
@@ -41,6 +49,8 @@ export function NotePopup({
   // What it holds is the note composer's own state (src/noteComposer.ts), which the agent reads and changes too.
   const anchors = useNoteComposer((s) => s.anchors);
   const text = useNoteComposer((s) => s.text);
+  const { shown, grey, setShown, undo } = useDictatedBox(DICTATION, { kind: "notes", where: null }, noteDraft, setNoteComposerText, text, textareaRef);
+  useEffect(() => (open ? () => dropIn(DICTATION) : undefined), [open]);
   const [pickerQuery, setPickerQuery] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerIdx, setPickerIdx] = useState(0);
@@ -125,11 +135,13 @@ export function NotePopup({
   if (!open) return null;
 
   const save = async () => {
+    await finishIn(DICTATION);
     await saveNoteComposer();
     onSaved?.();
   };
 
   const onTextareaKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isMod(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && undo()) return e.preventDefault();
     if ((e.key === "Enter" && (e.ctrlKey || e.metaKey)) || (e.key === "Enter" && !e.shiftKey)) {
       e.preventDefault();
       save();
@@ -306,12 +318,13 @@ export function NotePopup({
 
         <Textarea
           ref={textareaRef}
-          value={text}
-          onChange={(e) => setNoteComposerText(e.target.value)}
+          value={shown}
+          onChange={(e) => setShown(e.target.value)}
           placeholder="What are you stuck on? (empty is fine — the anchor alone is a bookmark.)"
           onKeyDown={onTextareaKey}
           className="min-h-[96px] text-[13px]"
         />
+        <GreyUnder box={textareaRef} text={shown} grey={grey} />
 
         {initialTurns.length > 0 && (
           <details className="text-[11px] text-muted-foreground">

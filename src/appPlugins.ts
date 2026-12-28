@@ -189,13 +189,13 @@ export const ELEVENLABS_VOICE_PLUGIN: AppPluginInfo = {
 
 export const DICTATION_PLUGIN_ID = "app/dictation";
 
-/** Dictation (src/plugins/dictation): Win+Alt, speech into a note being edited or a composer. Draws nothing of its own. */
+/** Dictation (src/plugins/dictation): Win+Alt, speech into whatever he is typing in. Draws nothing of its own. */
 export const DICTATION_PLUGIN: AppPluginInfo = {
   id: DICTATION_PLUGIN_ID,
   name: "Dictation",
   mount: "panel",
   description:
-    "Dictation (Win+Alt, held or tapped): speech becomes text at the cursor, in a note being edited or a chat's composer; whether it is on and where, start it, stop it. Heard by ElevenLabs, cleaned by OpenAI, with the keys in Keys. Off: Win+Alt does nothing.",
+    "Dictation (Win+Alt, held or tapped): speech becomes text at the cursor, in a note being edited, a code or text file open in the editor, a chat's composer, the Ctrl+K box, or a note in the Notes panel; spoken formulas become LaTeX, and in code speech becomes code; whether it is on and where, start it, stop it. Heard by ElevenLabs, cleaned by OpenAI, with the keys in Keys. Off: Win+Alt does nothing.",
   words: ["dictation", "dictate", "speech to text", "win+alt"],
 };
 

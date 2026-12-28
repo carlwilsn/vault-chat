@@ -10,6 +10,7 @@ import { extToMonacoLang } from "./monaco-setup";
 import { openAsks } from "./openAsks";
 import { focusAskBox } from "./plugins/ask/view";
 import { CodeSurface } from "./codeReview";
+import { registerFileEditor } from "./dictation/codeFile";
 
 export function MonacoEditor({
   value,
@@ -66,6 +67,9 @@ export function MonacoEditor({
   // A new value from outside (an agent's edit reloaded live): edit only the
   // span that differs, before the wrapper would replace the whole model, so
   // the cursor and scroll position stay where they were.
+  const dictationRef = useRef<ReturnType<typeof registerFileEditor> | null>(null);
+  // (Before the editor itself goes, whose text the last words are put in.)
+  useLayoutEffect(() => () => dictationRef.current?.off(), []);
   const valuePathRef = useRef(path);
   const caretPathRef = useRef(path);
   caretPathRef.current = path;
@@ -73,6 +77,8 @@ export function MonacoEditor({
   useLayoutEffect(() => {
     const samePath = valuePathRef.current === path;
     valuePathRef.current = path;
+    // The text of the file before is still in it.
+    if (!samePath) dictationRef.current?.gone();
     const ed = editorRef.current;
     const model = ed?.getModel();
     if (!samePath || !ed || !model) return;
@@ -97,6 +103,7 @@ export function MonacoEditor({
     monacoNs: typeof monaco,
   ) => {
     editorRef.current = editor;
+    dictationRef.current = registerFileEditor(editor, () => caretPathRef.current ?? null);
     // Typing and selecting as Carl's keys do, for app/viewer's type / select actions.
     const offHandle = registerEditor(caretPathRef.current, {
       type: (text) => editor.trigger("keyboard", "type", { text }),

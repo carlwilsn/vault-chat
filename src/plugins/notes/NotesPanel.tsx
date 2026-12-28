@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { HostApi } from "../../hostApi";
 import {
   StickyNote,
@@ -20,7 +20,10 @@ type NoteAnchorLike = Pick<NoteAnchor, "source_path" | "source_anchor">;
 import { cn } from "../../lib/utils";
 import { MessageSquare } from "lucide-react";
 import { createNotesView, type NotesView } from "./view";
-import { shortcutHint } from "../../shortcuts";
+import { isMod, shortcutHint } from "../../shortcuts";
+import { useDictatedBox, useDraftOf } from "../../dictation/composerText";
+import { GreyUnder } from "../../dictation/GreyUnder";
+import { dropIn, finishIn } from "../../dictation/target";
 
 // Slide-in review panel for vault notes. Shows active by default;
 // toggle pill flips to resolved. Click a card → opens the note's
@@ -257,7 +260,15 @@ function NoteCard({
   const setDraft = (text: string) => view.set({ editing: { id: note.id, text } });
   const setEditing = (on: boolean) => view.set({ editing: on ? { id: note.id, text: note.user_draft ?? note.turns.map((t) => t.content).join("\n") } : null });
   const [error, setError] = useState("");
+  const editRef = useRef<HTMLTextAreaElement | null>(null);
+  const dictation = `notes:${note.id}`;
+  const text = useDraftOf(draft, setDraft);
+  const { shown, grey, setShown, undo } = useDictatedBox(dictation, { kind: "notes", where: note.id }, text, text.write, draft, editRef);
+  const boxed = editing && expanded;
+  useEffect(() => (boxed ? () => dropIn(dictation) : undefined), [boxed]);
   const saveEdit = async () => {
+    await finishIn(dictation);
+    const draft = text.getState().input;
     if (!draft.trim()) return;
     try {
       await host.notes.saveDraft(note.id, draft);
@@ -374,8 +385,9 @@ function NoteCard({
 
       {expanded && (
         <div className="px-3 pb-3 pl-[34px] space-y-3 bg-accent/5">
-          {editing ? <div className="space-y-2">
-            <textarea data-offer="app/notes.editInPlace" aria-label="Edit note" className="w-full bg-background border border-border rounded p-2 text-[12.5px]" value={draft} onChange={e => setDraft(e.target.value)} />
+          {editing ? <div className="relative space-y-2">
+            <textarea data-offer="app/notes.editInPlace" aria-label="Edit note" className="w-full bg-background border border-border rounded p-2 text-[12.5px]" ref={editRef} value={shown} onChange={e => setShown(e.target.value)} onKeyDown={e => isMod(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && undo() && e.preventDefault()} />
+            <GreyUnder box={editRef} text={shown} grey={grey} />
             <button data-offer="box:notes.edit" onClick={() => void saveEdit()} className="text-xs mr-3">Save</button>
             <button data-offer="app/notes.editInPlace" onClick={() => setEditing(false)} className="text-xs">Cancel</button>
             {error && <div role="alert">{error}</div>}

@@ -1,6 +1,7 @@
 // The words of one dictation, or of one message on a call, on their way into the text: heard (grey at the place), cleaned
 // a sentence at a time (server/dictation.ts cleanDictation), put in the text. In order, and none lost: a cleaning that
 // fails or is late leaves the words as heard.
+import type { Around } from "./around";
 import { answerWithin } from "./diary";
 import { askBox } from "./askBox";
 import { correction, turnOnly, type Target } from "./target";
@@ -10,8 +11,8 @@ const CLEAN_MS = 2300;
 /** A sentence longer than this is not sent again for the next one's cleaning. */
 const BEFORE_MAX = 600;
 
-const cleanAtBox = (before: string, heard: string): Promise<string> =>
-  answerWithin(() => askBox("clean", { before, heard }).then((r) => String(r.text ?? "")), CLEAN_MS);
+const cleanAtBox = (before: string, heard: string, at?: Around): Promise<string> =>
+  answerWithin(() => askBox("clean", { before, heard, at }).then((r) => String(r.text ?? "")), CLEAN_MS);
 
 export type PassageOn = {
   /** The first grey word is drawn. */
@@ -109,20 +110,28 @@ export class Passage {
     const t = this.target;
     if (this.dead || !t || this.heard[0] !== sentence) return;
     // A sentence he has edited is sent as it was dictated: what he typed stays here.
-    const prev = t.last() ?? t.edited();
+    const at = t.around?.();
+    // Code, or the inside of a formula: the answer is typed as it is, line breaks and all.
+    const exact = !!at && at.kind !== "prose";
+    const prev = t.last() ?? (exact ? null : t.edited());
     // One that was joined to the sentence before it begins with the comma: the cleaner would leave that out, and with it
     // the space ("codeI'm").
-    const joint = /^[\s,.;:!?…]*/.exec(prev ?? "")![0];
+    const joint = exact ? "" : /^[\s,.;:!?…]*/.exec(prev ?? "")![0];
     const before = prev && prev.length <= BEFORE_MAX ? prev.slice(joint.length) : "";
     // Not cleaned (slow, refused, no key): the words as heard.
-    const asked = (this.on.clean ?? cleanAtBox)(before, sentence).catch(() => null);
+    const asked = (this.on.clean ?? cleanAtBox)(before, sentence, at && before && at.left.endsWith(before) ? { ...at, left: at.left.slice(0, -before.length) } : at).catch(() => null);
     const text = await (this.hurry ? Promise.race([asked, this.hurry]) : Promise.race([asked, this.hurried.then(() => this.hurry!)]));
     await t.ready?.();
     if (this.dead || this.heard[0] !== sentence) return;
     this.on.cleaned?.({ before, heard: sentence, text });
     this.heard.shift();
-    const rest = before && text !== null ? after(text, before) : text;
+    const rest = exact ? (text?.startsWith(before) ? text.slice(before.length) : null) : before && text !== null ? after(text, before) : text;
     if (text === null) t.put(sentence);
+    else if (exact) {
+      if (rest !== null) rest && t.put(rest, true);
+      else if (t.last() === prev) t.replaceLast(text);
+      else t.put(sentence);
+    }
     else if (rest !== null) rest && t.put(rest);
     // The correction reaches into the sentence before, unless he has edited that one.
     else if (t.last() === prev) t.replaceLast(joint + text);

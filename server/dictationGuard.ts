@@ -1,5 +1,6 @@
 // What a cleaning may leave out (server/dictation.ts): a filler, a word stumbled over twice, and what a correction
-// replaced. Anything else missing is a word he said and would lose, so the heard words are kept instead. Pure.
+// replaced. Anything else missing is a word he said and would lose, so the heard words are kept instead. And what speech
+// written as a formula or as code may look like: it stands for the words it is put in the place of, and only those. Pure.
 
 type Word = { w: string; /** Punctuation (or an end) before it, after it. */ pre: boolean; post: boolean; /** First of its sentence. */ first: boolean; sentence: number; /** Broken off, as the transcriber writes it: "produc- uh, just". */ cut: boolean };
 
@@ -60,7 +61,7 @@ const brokenOff = (S: Word[], i: number): boolean => {
 export function lostWords(said: string, cleaned: string): string[] {
   const S = spoken(said);
   const C = spoken(cleaned);
-  const kept = align(S, C);
+  const kept = align(S, C).map((c) => c >= 0);
   // A word moved by a correction ("200 copies, make that 300" to "300 copies") is not lost.
   const spare = new Map<string, number>();
   for (const c of C) spare.set(c.w, (spare.get(c.w) ?? 0) + 1);
@@ -108,19 +109,224 @@ export function lostWords(said: string, cleaned: string): string[] {
   return S.filter((_, i) => why[i] === null || (why[i] === "turn" && !used[i])).map((x) => x.w);
 }
 
-/** Which of S are in C, in order (longest common subsequence). */
-function align(S: Word[], C: Word[]): boolean[] {
+/** Where each of S is in C, in order (longest common subsequence); -1: it is not. */
+function align(S: Word[], C: Word[]): number[] {
   const L = Array.from({ length: S.length + 1 }, () => new Uint16Array(C.length + 1));
   for (let i = S.length - 1; i >= 0; i--) for (let j = C.length - 1; j >= 0; j--) L[i]![j] = S[i]!.w === C[j]!.w ? L[i + 1]![j + 1]! + 1 : Math.max(L[i + 1]![j]!, L[i]![j + 1]!);
-  const kept = S.map(() => false);
+  const at = S.map(() => -1);
   let i = 0;
   let j = 0;
   while (i < S.length && j < C.length) {
-    if (S[i]!.w === C[j]!.w) {
-      kept[i++] = true;
-      j++;
-    } else if (L[i + 1]![j]! >= L[i]![j + 1]!) i++;
+    if (S[i]!.w === C[j]!.w) at[i++] = j++;
+    else if (L[i + 1]![j]! >= L[i]![j + 1]!) i++;
     else j++;
   }
-  return kept;
+  return at;
+}
+
+/** The words in names and commands: read csv, fit model and hat in "read_csv", "fitModel" and "\\hat". */
+const pieces = (code: string): string[] =>
+  code
+    .replace(/([\p{Ll}\d])(\p{Lu})/gu, "$1 $2")
+    .toLowerCase()
+    .match(/\p{L}+|\p{N}+/gu) ?? [];
+
+/** What makes `code` no writing of the words `said`, or null. It may leave out words its symbols stand for ("equals", "open
+ *  paren", "over"), and add few of its own. `near`: the text around it, whose names it may use. */
+function unlike(said: string, code: string, near = ""): string | null {
+  const heard = spoken(said).filter((x) => !SOUND.test(x.w));
+  if (!heard.length || !code.trim()) return "it dropped words";
+  const out = pieces(code);
+  // Also a word inside a name written as one ("dataframe").
+  const run = out.join("");
+  const digits = /\d/.test(code);
+  // ("Bracket" and "quote" are said for each one.)
+  const missing = new Set(heard.map((x) => x.w).filter((w) => !(digits && NUMBER.test(w)) && !out.includes(w) && !(w.length > 2 && run.includes(w)))).size;
+  const known = [...pieces(said), ...pieces(near), ...(code.match(/\\\p{L}+/gu) ?? []).map((c) => c.slice(1).toLowerCase())].join(" ");
+  const unsaid = out.filter((w) => w.length > 1 && !/^\d/.test(w) && !known.includes(w)).length;
+  if (unsaid > 2 + heard.length / 2) return "it added words";
+  const symbols = code.match(/[^\p{L}\p{N}\s]/gu)?.length ?? 0;
+  const turned = TURN.some((t) => heard.some((_, i) => t.every((w, k) => heard[i + k]?.w === w)));
+  // (A formula's symbols say more: "the integral from zero to infinity of".)
+  const room = /\\|\$/.test(code) ? 3 + 2 * symbols : 1 + symbols;
+  return missing > room + (turned ? REPLACED_BACK : 0) ? "it dropped words" : null;
+}
+
+/** Where each word of `spoken(text)` stands in `text`. */
+const places = (text: string) => [...text.matchAll(/\p{N}+(?:[.,:]\p{N}+)*|[\p{L}\p{N}]+(?:[’'][\p{L}\p{N}]+)*/gu)].map((m) => ({ from: m.index, to: m.index + m[0].length }));
+/** Only what announces a correction: "no, wait". */
+const onlyTurn = (S: Word[]): boolean => S.every((x) => SOUND.test(x.w) || TURN.some((t) => t.includes(x.w)));
+
+/** The words of `said` that a piece of code in a sentence stands for: each one is in it, or is one of its symbols. "The lm
+ *  function" is not all `lm`: the words around the name stay. `near`: the document. Null: it does not fit. */
+function named(said: Word[], code: string, near: string): Word[] | null {
+  // Words joined into a name in a document that has no such name: ordinary words, taken for one.
+  if (near && !/[^\p{L}\p{N}\s_]/u.test(code.slice(1, -1)) && !near.includes(code.slice(1, -1))) return null;
+  // Only the same words, set apart: no code was said.
+  if (!/[^\p{L}\p{N}\s]/u.test(code.slice(1, -1)) && spoken(code).map((x) => x.w).join(" ") === said.filter((x) => !SOUND.test(x.w)).map((x) => x.w).join(" ")) return null;
+  const out = pieces(code);
+  const has = (x: Word) => out.includes(x.w) || (x.w.length > 2 && out.join("").includes(x.w));
+  const symbols = code.slice(1, -1).match(/[^\p{L}\p{N}\s_]/gu)?.length ?? 0;
+  let s = said;
+  while (s.length && s.filter((x) => !has(x) && !SOUND.test(x.w)).length > symbols) {
+    if (!has(s[s.length - 1]!)) s = s.slice(0, -1);
+    else if (!has(s[0]!)) s = s.slice(1);
+    else return null;
+  }
+  return s.length ? s : null;
+}
+
+/** It is a formula, and not a letter or a word set apart, and its letters were said ("x", "x i", "dx"), or most of them. */
+function lettersSaid(said: string, formula: string): boolean {
+  if (!/[^\p{L}\p{N}\s$]/u.test(formula) || !/\P{L}/u.test(said.trim().replace(/\d+$/, ""))) return false;
+  const words = spoken(said).map((x) => x.w);
+  const commands = (formula.match(/\\\p{L}+/gu) ?? []).map((c) => c.slice(1).toLowerCase());
+  const spelled = commands.some((c) => words.some((w) => w === c || (c.length > 3 && w.slice(0, 3) === c.slice(0, 3))));
+  const short = words.filter((w) => w.length <= 2).join("");
+  const letters = formula.toLowerCase().replace(/\\(?:text|mathrm|operatorname)\{[^}]*\}|\\\p{L}+/gu, " ").match(/\p{L}+/gu) ?? [];
+  const were = letters.filter((run) => words.includes(run) || [...run].every((l) => short.includes(l)));
+  return letters.length ? were.length >= letters.length / 2 : spelled || /\d/.test(formula);
+}
+
+/** Words a formula begins or ends with though nothing in it is spelled like them. */
+const BEGINS = /^(absolute|square|root|minus|negative|plus|open|left|not|there|for|exists)$/;
+const ENDS = /^(squared|cubed|factorial|inverse|transpose|transposed|prime|paren|parenthesis|bracket|close|closed|complement|root|absolute|value|degrees|percent|infinity|star|tilde)$/;
+/** The words of `said` that a formula stands for. "The estimator is lambda hat" is not all lambda hat: words before and after
+ *  what the formula spells stay. */
+function read(said: Word[], formula: string): Word[] {
+  const out = pieces(formula);
+  const has = (w: string) => out.includes(w) || NUMBER.test(w) || (w.length > 1 && out.join("").includes(w)) || out.some((p) => p.length > 2 && p.slice(0, 3) === w.slice(0, 3)) || (w.length > 3 && formula.includes(w[0]!.toUpperCase()));
+  let a = said.findIndex((x) => has(x.w) || BEGINS.test(x.w));
+  if (a < 0) return [];
+  if (a === 1 && said[0]!.w === "the") a = 0;
+  let b = said.length;
+  while (b > a && !has(said[b - 1]!.w) && !ENDS.test(said[b - 1]!.w)) b--;
+  return said.slice(a, b);
+}
+
+const NOTATION = /^(?:\$[^$]+\$|`[^`]+`|\\texttt\{.+\})$/;
+/** `cleaned` (of `before` and `heard`) with the formulas and code in it written as such. `lines`: "the heard words => the
+ *  notation" each, or "the heard words => the formula before => what it is corrected to". `near`: the text around it in the document. A line that does not fit the
+ *  words is left out: they stay words. */
+export function withNotation(before: string, heard: string, cleaned: string, lines: string, near = ""): string {
+  const all = `${before} ${heard}`;
+  const S = spoken(all);
+  const B = spoken(before).length;
+  const C = spoken(cleaned);
+  const at = align(S, C);
+  const where = places(cleaned);
+  if (where.length !== C.length) return cleaned;
+  const edits: { from: number; to: number; text: string }[] = [];
+  let next = B;
+  for (const line of lines.split("\n")) {
+    const part = line.split(" => ").map((x) => x.trim());
+    const text = part[part.length - 1]!;
+    if (part.length < 2 || part.length > 3 || !NOTATION.test(text) || unlike(part[0]!, text, part[1])) continue;
+    const said = (text.startsWith("$") ? lettersSaid(part.slice(0, -1).join(" "), text) && read(spoken(part[0]!), text) : named(spoken(part[0]!), text, near)) || [];
+    // (An "uh" in the middle of it may be in the line or not.)
+    const real = said.filter((x) => !SOUND.test(x.w));
+    if (!real.length) continue;
+    const ends = (from: number): number => {
+      let k = from;
+      for (const x of real) {
+        while (k > from && k < S.length && SOUND.test(S[k]!.w)) k++;
+        if (S[k++]?.w !== x.w) return -1;
+      }
+      return k;
+    };
+    let i = next;
+    while (i < S.length && ends(i) < 0) i++;
+    if (i >= S.length) continue;
+    // In the cleaned words: all that is between the words kept on either side.
+    const last = ends(i);
+    let a = i - 1;
+    while (a >= 0 && at[a]! < 0) a--;
+    let b = last;
+    while (b < S.length && at[b]! < 0) b++;
+    const from = a < 0 ? 0 : at[a]! + 1;
+    const to = b < S.length ? at[b]! : C.length;
+    if (part.length === 3) {
+      const old = before.lastIndexOf(part[1]!);
+      // Nothing but the correction was said.
+      if (old < 0 || !onlyTurn(S.slice(B, i)) || !onlyTurn(S.slice(last))) continue;
+      return before.slice(0, old) + text + before.slice(old + part[1]!.length);
+    }
+    if (from >= to) continue;
+    edits.push({ from: where[from]!.from, to: where[to - 1]!.to, text });
+    next = last;
+  }
+  let out = cleaned;
+  for (const e of edits.reverse()) out = out.slice(0, e.from) + e.text + out.slice(e.to);
+  return out;
+}
+
+/** The letters of `w` stand in `text` in that order ("sqft" in "square feet"). */
+const within = (w: string, text: string): boolean => {
+  let i = 0;
+  for (const c of text) if (c === w[i]) i++;
+  return i === w.length;
+};
+/** A name of the document stands where he said another one. */
+function otherName(said: string, code: string, near: string): boolean {
+  const heard = pieces(said).join("");
+  const there = new Set(pieces(near));
+  return pieces(code).some((w) => w.length > 2 && !/\d/.test(w) && there.has(w) && !within(w, heard));
+}
+
+/** Words that say a symbol or a layout, or only join others: code need not hold them. */
+const SAYS_SYMBOL = new Set(
+  "equals equal is gets get arrow assign assigned assignment dollar sign dot point period comma colon semicolon open opening close closed closing end left right paren parens parenthesis parentheses bracket brackets brace braces curly angle square squared cubed quote quotes quoted string single double triple tilde plus minus negative times multiplied star asterisk over divided by slash backslash percent pipe hash hashtag underscore dash hyphen caret ampersand bang exclamation question mark at greater more less than not and or to the a of for in with as from then so new next line space indent tab power root value function call called define let set all same sub mod modulo be it that this go goes if do through until formatted f".split(" "),
+);
+/** A name or a word he said that is nowhere in the code, not even shortened ("len", "sd"). */
+function lostName(said: string, code: string): boolean {
+  const out = pieces(code);
+  const all = out.join("");
+  const short = (w: string) => out.some((p) => (p.length > 1 && within(p, w)) || (p.length > 1 && p.length < 5 && p.includes(w[0]!)));
+  const heard = spoken(said);
+  if (TURN.some((t) => heard.some((_, i) => t.every((w, k) => heard[i + k]?.w === w)))) return false;
+  return heard.some(({ w }) => w.length > 1 && !SOUND.test(w) && !NUMBER.test(w) && !/\d/.test(w) && !SAYS_SYMBOL.has(w) && !all.includes(w) && !short(w));
+}
+
+/** The brackets `code` leaves open, as what closes them (")]"); null: one is closed by another kind. Strings aside. */
+function leftOpen(code: string): string | null {
+  const open: string[] = [];
+  for (const c of code.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, "")) {
+    if (c === "(") open.unshift(")");
+    else if (c === "[") open.unshift("]");
+    else if ((c === ")" || c === "]") && open.length && open.shift() !== c) return null;
+  }
+  return open.join("");
+}
+
+const REMARK = /^\s*(?:#+|\/\/+|--|%+|\/\*+|\*|<!--|"""|\'\'\')\s*/;
+/** What was typed into code or a formula, from the model's `answer`: the new text (with `before`, which it may correct),
+ *  and what is wrong with it. `line`: the text of the line before that, which has to stand. */
+export function codeAsSaid(line: string, before: string, heard: string, answer: string, near: string): { text: string; why: string | null } {
+  let out = answer.replace(/^\s*```[^\n]*\n([\s\S]*?)\n?```\s*$/, "$1").trimEnd();
+  const start = line.trim();
+  if (out.startsWith(line)) out = out.slice(line.length);
+  else if (!start) out = out.trimStart();
+  else if (out.trimStart().startsWith(start)) out = out.trimStart().slice(start.length).replace(/^[ \t]+/, "");
+  else return { text: out, why: "it changed the line" };
+  const kept = out.startsWith(before);
+  const said = kept ? heard : `${before} ${heard}`;
+  const code = kept ? out.slice(before.length) : out;
+  // A remark keeps every word but those that announced it ("comment", "add a comment").
+  const lines = code.split("\n").filter((l) => l.trim());
+  if (lines.length && lines.every((l) => REMARK.test(l))) {
+    const lost = lostWords(said, lines.map((l) => l.replace(REMARK, "")).join(" "));
+    const first = spoken(said).slice(0, lost.length).map((x) => x.w);
+    return { text: out, why: lost.length > 3 || lost.join(" ") !== first.join(" ") ? "it dropped words" : null };
+  }
+  // The transcriber's period.
+  if (/\.\s*$/.test(heard)) out = out.replace(/\.$/, "");
+  const words = spoken(said).map((x) => x.w);
+  if (!/\\\p{L}/u.test(code)) {
+    const open = leftOpen(code);
+    if (open === null) return { text: out, why: "its brackets do not match" };
+    // A bracket he did not open himself, in code that does not go on, is closed.
+    if (open && !words.includes("open") && !/[,=+*\/<>|&~:([{-]\s*$/.test(code)) out += open;
+  }
+  if (words.length > 2 && !/[^\p{L}\p{N}\s.,?!'’-]/u.test(code) && spoken(code).map((x) => x.w).join(" ") === words.join(" ")) return { text: out, why: "it is still words" };
+  return { text: out, why: unlike(said, code, near) ?? (otherName(said, code, near) ? "it put another name" : !/\\\p{L}/u.test(code) && lostName(said, code) ? "it dropped words" : null) };
 }

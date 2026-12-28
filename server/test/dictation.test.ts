@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { type CleanLine, cleanDictation, listenUrl } from "../dictation";
-import { lostWords } from "../dictationGuard";
+import { type CleanLine, cleanDictation, listenUrl, spotOf } from "../dictation";
+import { codeAsSaid, lostWords, withNotation } from "../dictationGuard";
 
 const answers = (text: string, seen: { body?: string } = {}) =>
   (async (_u: unknown, o: RequestInit) => {
@@ -87,11 +87,13 @@ test("a word he broke off is no lost word, and because for 'cause no new one; th
   for (const [said, cleaned] of lost) await expect(cleanDictation("", said, "k", answers(cleaned)), said).rejects.toThrow(/dropped|added/);
 });
 
+/** The call beside a cleaning, which looks for formulas and code. */
+const looks = (o: RequestInit) => String(JSON.parse(String(o.body)).instructions).startsWith("You find formulas");
 const HANGS = (() => new Promise(() => {})) as unknown as typeof fetch;
 /** Each call in turn gets the next of `ways` (the last one from then on). */
 const inTurn = (...ways: (typeof fetch)[]) => {
   let n = 0;
-  return Object.assign(((u: string, o: RequestInit) => ways[Math.min(n++, ways.length - 1)]!(u, o)) as typeof fetch, { calls: () => n });
+  return Object.assign(((u: string, o: RequestInit) => (looks(o) ? answers("none")(u, o) : ways[Math.min(n++, ways.length - 1)]!(u, o))) as typeof fetch, { calls: () => n });
 };
 const status = (s: number) => (async () => new Response("no", { status: s })) as typeof fetch;
 const down = (async () => Promise.reject(new TypeError("fetch failed"))) as typeof fetch;
@@ -123,4 +125,70 @@ test("a quick failure is tried once more; a late one, a wrong key and the guard'
   expect(await run(inTurn(answers("Hi.")))).toMatchObject({ text: null, calls: 1, outcome: "guard" });
   const late = (async () => (await new Promise((r) => setTimeout(r, 1200)), new Response("no", { status: 503 }))) as unknown as typeof fetch;
   expect(await run(inTurn(late))).toMatchObject({ calls: 1, outcome: "refused", tries: 1 });
+});
+
+test("a formula or code read out loud is written as one in the cleaned words; what does not fit them stays words", () => {
+  const f = (heard: string, cleaned: string, lines: string, near = "") => withNotation("", heard, cleaned, lines, near);
+  expect(f("Um, so the estimator is lambda hat equals one over n sum of xi.", "So the estimator is lambda hat equals one over n sum of xi.", "lambda hat equals one over n sum of xi => $\\hat{\\lambda} = \\frac{1}{n}\\sum x_i$")).toBe("So the estimator is $\\hat{\\lambda} = \\frac{1}{n}\\sum x_i$.");
+  // Its line may take in words around the formula: they stay.
+  expect(f("The estimator is lambda hat.", "The estimator is lambda hat.", "the estimator is lambda hat => $\\hat{\\lambda}$")).toBe("The estimator is $\\hat{\\lambda}$.");
+  expect(f("The lm function fits it.", "The lm function fits it.", "lm function => `lm`")).toBe("The `lm` function fits it.");
+  expect(f("We get theta hat equals, uh, two x bar.", "We get theta hat equals two x bar.", "theta hat equals two x bar => $\\hat{\\theta} = 2\\bar{x}$")).toBe("We get $\\hat{\\theta} = 2\\bar{x}$.");
+  // Each of two in its own place, and one that is said twice.
+  expect(f("Is x bar near mu hat, or is x bar far off?", "Is x bar near mu hat, or is x bar far off?", "x bar => $\\bar{x}$\nmu hat => $\\hat{\\mu}$\nx bar => $\\bar{x}$")).toBe("Is $\\bar{x}$ near $\\hat{\\mu}$, or is $\\bar{x}$ far off?");
+  for (const [heard, lines, near] of [
+    ["The single curved one.", "single curved => $\\bar{x}$", ""],
+    ["The load can be maximal.", "can be maximal => $C_{\\max}$", ""],
+    ["A repetitive strain injury.", "repetitive strain injury => `repetitive_strain_injury`", "# Health\n"],
+    ["What is the mean?", "What is the mean => $42 + \\sqrt{7}$", ""],
+    ["Send it to main.", "none", ""],
+    ["Send it to main.", "Sure! Here it is: send => it", ""],
+  ] as const) expect(f(heard, heard, lines, near), heard).toBe(heard);
+  // A correction reaches a formula that is there already, and only when it is all he said.
+  const was = "It is $\\frac{1}{n}\\sum x_i$.";
+  const fix = "one over n minus one => $\\frac{1}{n}\\sum x_i$ => $\\frac{1}{n-1}\\sum x_i$";
+  expect(withNotation(was, "No, wait, one over n minus one.", `${was} No, wait, one over n minus one.`, fix)).toBe("It is $\\frac{1}{n-1}\\sum x_i$.");
+  expect(withNotation(was, "Bob says one over n minus one.", `${was} Bob says one over n minus one.`, fix)).toContain(was);
+});
+
+test("prose is cleaned by the same call as ever; looking for formulas never holds it up for long or fails it", async () => {
+  const both = (clean: typeof fetch, look: typeof fetch) => ((u: string, o: RequestInit) => (looks(o) ? look : clean)(u, o)) as typeof fetch;
+  const heard = "Um, x bar is two.";
+  const line = answers("x bar => $\\bar{x}$");
+  expect(await cleanDictation("", heard, "k", both(answers("x bar is two."), line))).toBe("$\\bar{x}$ is two.");
+  // The words were not cleaned: the formula in them is still one.
+  expect(await cleanDictation("", heard, "k", both(answers("Paris."), line))).toBe("Um, $\\bar{x}$ is two.");
+  expect(await cleanDictation("", heard, "k", both(answers("x bar is two."), down))).toBe("x bar is two.");
+  const t = performance.now();
+  expect(await cleanDictation("", heard, "k", both(answers("x bar is two."), HANGS))).toBe("x bar is two.");
+  expect(performance.now() - t).toBeLessThan(900);
+});
+
+test("in code his words are typed as code, checked: no other name, nothing of its own, the line there kept", () => {
+  const near = "import numpy as np\nsales = load(path)\nmodel = fit(sales)\n";
+  const ok = (line: string, heard: string, answer: string) => codeAsSaid(line, "", heard, answer, near);
+  expect(ok("    ", "Sales equals sales dropna.", "    sales = sales.dropna()")).toEqual({ text: "sales = sales.dropna()", why: null });
+  expect(ok("    x = 1", "Print x.", "    x = 1\n    print(x)")).toEqual({ text: "\n    print(x)", why: null });
+  expect(ok("", "For i in range ten.", "```python\nfor i in range(10):\n```")).toEqual({ text: "for i in range(10):", why: null });
+  expect(ok("", "Comment, drop the empty rows because they break the plot.", "# drop the empty rows because they break the plot").why).toBeNull();
+  expect(ok("", "Drop the empty rows because they break the plot.", "# drop the empty rows").why).toBe("it dropped words");
+  expect(ok("    x = 1", "Print x.", "    x = 2\n    print(x)").why).toBe("it changed the line");
+  expect(ok("", "Head of sales at zero.", "head(sales[0]").text).toBe("head(sales[0])");
+  expect(ok("", "Print open paren quote a paren.", 'print("a)"').text).toBe('print("a)"');
+  expect(ok("", "Head of sales comma.", "head(sales,").text).toBe("head(sales,");
+  expect(ok("", "Sales two bracket two.", "sales(fit[2, 2)").why).toBe("its brackets do not match");
+  expect(ok("", "Big equals two.", "sales = 2").why).not.toBeNull();
+  expect(ok("", "Print x.", "import matplotlib.pyplot as plt\nplt.plot(x)\nplt.show()\nprint(x)").why).toBe("it added words");
+});
+
+test("code and formulas take one call, tried again when it does not fit; the document goes with it, only so much of it", async () => {
+  const at = spotOf({ kind: "code", of: 'a"<b>\n.py', left: `${"y".repeat(5000)}\n    `, right: "z".repeat(5000) });
+  expect([at.of, at.left!.length, at.right!.length]).toEqual(["ab.py", 3000, 800]);
+  expect(spotOf(undefined)).toMatchObject({ kind: "prose", left: "", right: "" });
+  expect(spotOf({ kind: "other", left: 5 })).toMatchObject({ kind: "prose", left: "" });
+  const post = inTurn(answers("    total = 1"), answers("    print(x)"));
+  expect(await cleanDictation("", "Print x.", "k", post, () => {}, 2000, at)).toBe("print(x)");
+  expect(post.calls()).toBe(2);
+  const math = spotOf({ kind: "math", of: "a.md", left: "so $\\alpha", right: "$" });
+  expect(await cleanDictation("", "X squared.", "k", answers("\\alpha x^2"), () => {}, 2000, math)).toBe(" x^2");
 });

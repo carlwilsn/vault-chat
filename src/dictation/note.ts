@@ -3,6 +3,8 @@
 import { StateEffect, StateField, Transaction, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { isolateHistory } from "@codemirror/commands";
+import { around } from "./around";
+import { leftText } from "./leftText";
 import { onlyPlace, registerPlace, spaced, type Heard, type Target } from "./target";
 
 /** `last`: where the last sentence is, and what was put there (he may have edited it since). */
@@ -50,24 +52,16 @@ type Gone = { fn: (() => void) | null };
 
 function noteTarget(view: EditorView, file: string | null, gone: Gone, on: Heard): Target {
   /** The editor went: the rest goes into the file itself, at the same place in the text as it was. */
-  let left: { doc: string; pos: number } | null = null;
+  let left: ReturnType<typeof leftText> | null = null;
   const spot = () => (left ? null : view.state.field(spotField));
   const set = (s: Spot | null) => view.dispatch({ effects: setSpot.of(s) });
   set({ pos: view.state.selection.main.head, grey: "", last: null });
   gone.fn = () => {
     const s = spot();
-    if (s) left = { doc: view.state.doc.toString(), pos: s.pos };
+    if (s) left = leftText(file, view.state.doc.toString(), s.pos);
     gone.fn = null;
     if (s) set(null);
     on.gone();
-  };
-  const putInFile = (text: string) => {
-    if (!left || !file) return;
-    const { doc, pos } = left;
-    const said = spaced(text, doc.slice(Math.max(0, pos - 1), pos), doc.slice(pos, pos + 1));
-    left = { doc: doc.slice(0, pos) + said + doc.slice(pos), pos: pos + said.length };
-    const next = left.doc;
-    void import("./closedNote").then((m) => m.saveClosed(file, doc, next));
   };
   const now = (s: Spot | null) => (s?.last ? view.state.doc.sliceString(s.last.from, s.last.to) : null);
   const write = (from: number, to: number, insert: string, said: string) => {
@@ -81,6 +75,11 @@ function noteTarget(view: EditorView, file: string | null, gone: Gone, on: Heard
       annotations: [isolateHistory.of("full"), Transaction.userEvent.of("input.dictate")],
     });
   };
+  /** Where the next words go. Over a selection they replace it, as typing does. */
+  const where = (s: Spot): [number, number] => {
+    const { from, to } = view.state.selection.main;
+    return !s.last && from !== to && (s.pos === from || s.pos === to) ? [from, to] : [s.pos, s.pos];
+  };
   return {
     grey(text) {
       const s = spot();
@@ -89,17 +88,20 @@ function noteTarget(view: EditorView, file: string | null, gone: Gone, on: Heard
       set({ ...s, grey: text && spaced(text, doc.sliceString(Math.max(0, s.pos - 1), s.pos), doc.sliceString(s.pos, s.pos + 1)) });
       if (text && view.state.selection.main.head === s.pos) view.dispatch({ effects: EditorView.scrollIntoView(s.pos) });
     },
-    put(text) {
-      if (left) return putInFile(text);
+    around() {
+      if (left) return left.around();
+      const s = spot();
+      const [a, b] = s ? where(s) : [0, 0];
+      const doc = view.state.doc.toString();
+      return around(doc.slice(0, a) + doc.slice(b), a, file);
+    },
+    put(text, exact) {
+      if (left) return left.put(text, exact);
       const s = spot();
       if (!s || !text) return;
-      const { from, to } = view.state.selection.main;
-      // Words over a selection replace it, as typing does.
-      const over = !s.last && from !== to && (s.pos === from || s.pos === to);
-      const a = over ? from : s.pos;
-      const b = over ? to : s.pos;
+      const [a, b] = where(s);
       const doc = view.state.doc;
-      write(a, b, spaced(text, doc.sliceString(Math.max(0, a - 1), a), doc.sliceString(b, b + 1)), text);
+      write(a, b, exact ? text : spaced(text, doc.sliceString(Math.max(0, a - 1), a), doc.sliceString(b, b + 1)), text);
     },
     last() {
       const s = spot();

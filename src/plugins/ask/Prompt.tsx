@@ -35,6 +35,10 @@ import { endDrawing, setDrawing } from "../../drawings";
 import { resolveImageSrc } from "../../livePreview";
 import { carried, carryOn, keepWords, keptWords, lately, type Said } from "./carry";
 import type { AskSurface } from "./surface";
+import { useDictatedBox, useDraftOf } from "../../dictation/composerText";
+import { GreyUnder } from "../../dictation/GreyUnder";
+import { dictatingIn, dropIn, finishIn } from "../../dictation/target";
+import { isMod } from "../../shortcuts";
 import { askChanged, emitAskEvent, nextAskId, registerAskBox, type InlineEditAnchor, type InlineEditRequest } from "./view";
 
 const POPOVER_WIDTH = 380;
@@ -207,6 +211,12 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   };
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const [boxId] = useState(nextAskId);
+  // What the field shows: what is typed, with the words being dictated in it (src/dictation).
+  const draft = useDraftOf(prompt, setPrompt);
+  const dictation = `ask:${boxId}`;
+  const { shown, grey, setShown, undo: undoDictated } = useDictatedBox(dictation, { kind: "ask", where: origin.currentFile }, draft, draft.write, prompt, inputRef);
+  useEffect(() => () => dropIn(dictation), []);
   const abortRef = useRef<AbortController | null>(null);
   const keepRef = useRef(() => {});
   // The popover's side thread on the box (its first request's id): a
@@ -265,7 +275,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     // One line to six.
     el.style.height = "26px";
     el.style.height = `${Math.min(124, el.scrollHeight)}px`;
-  }, [prompt]);
+  }, [shown]);
 
   const filterFilesForMention = (query: string) => {
     if (!vaultPath) return [] as Array<{ path: string; name: string; rel: string }>;
@@ -302,7 +312,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     setPrompt((p) => words(ask, next, p));
   };
   const onPromptChange = (v: string) => {
-    setPrompt(v);
+    setShown(v);
     const el = inputRef.current;
     const caret = el?.selectionStart ?? v.length;
     const upToCaret = v.slice(0, caret);
@@ -317,11 +327,11 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
 
   const pickMention = (hit: { rel: string; path: string; name: string }) => {
     if (!fileMention) return;
-    const before = prompt.slice(0, fileMention.start);
-    const after = prompt.slice(fileMention.start + 1 + fileMention.query.length);
+    const before = shown.slice(0, fileMention.start);
+    const after = shown.slice(fileMention.start + 1 + fileMention.query.length);
     const insertion = `@${hit.name} `;
     const next = `${before}${insertion}${after.replace(/^\s+/, "")}`;
-    setPrompt(next);
+    setShown(next);
     setAttachedMentions((prev) => {
       if (prev.some((m) => m.path === hit.path)) return prev;
       return [...prev, hit];
@@ -383,6 +393,13 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
 
   // He sees an edit, not the words that came with it; words with no edit he reads, over the last edit if one shows.
   const speaks = !!result && review?.turn !== turnRef.current;
+  /** Send it, once the words still being dictated are in it. */
+  const submitSaid = async () => {
+    if (!dictatingIn(dictation)) return live.current.submit();
+    await finishIn(dictation);
+    // (Closed meanwhile: nothing is sent.)
+    if (popupRef.current && draft.getState().input.trim()) return live.current.submit();
+  };
   /** Send what is typed, or `waiting`: words he sent before, whose turn it is. */
   const submit = async (waiting?: string) => {
     const currentPrompt = (waiting ?? prompt).trim();
@@ -1183,10 +1200,12 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       cancel();
       return;
     }
+    if (isMod(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && undoDictated()) return e.preventDefault();
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       e.stopPropagation();
-      if (closed && !full && !prompt.trim()) void openIt();
+      if (dictatingIn(dictation)) void submitSaid();
+      else if (closed && !full && !prompt.trim()) void openIt();
       else if (review && !full && !prompt.trim()) accept();
       else submit(); // data-offer="app/ask.submit"
       return;
@@ -1247,7 +1266,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       for (const p of parts.current.values()) p.visit.surface()?.clear();
       if (l.review) setReview({ ...l.review, held: true });
       // Nothing in it: nothing to keep.
-      else if (!l.streaming && !l.prompt.trim() && !l.result) cancelRef.current();
+      else if (!l.streaming && !l.shown.trim() && !l.result) cancelRef.current();
+      void finishIn(dictation);
       return;
     }
     if (!surface) {
@@ -1266,8 +1286,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       pick: (i) => goTo(i),
       // A click back into the text puts the box away, but never takes an ask on its way or words he has not sent.
       press: () => {
-        const { streaming, prompt } = live.current;
-        if (!streaming && !prompt.trim()) cancelRef.current();
+        const { streaming, shown } = live.current;
+        if (!streaming && !shown.trim()) cancelRef.current();
       },
       changed: () => follow(),
     }, docRef.current ? docNow(docRef.current, surface.text() ?? docRef.current.text) : { from: 0, to: 0 });
@@ -1334,9 +1354,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   };
 
   // The box on screen, for app/ask's offers (./view.ts): what it shows and its controls, the newest of each.
-  const [boxId] = useState(nextAskId);
-  const live = useRef({ prompt, moved, next, streaming, doing, result, tell, error, review, priorTurns, lastPrompt, extraImages, submit, accept, cancel, sendToChat, setPrompt, attachedMentions, capturing, answerHeight, captureRegion, removeExtraImage, closed, full, openIt, makeWay });
-  live.current = { prompt, moved, next, streaming, doing, result, tell, error, review, priorTurns, lastPrompt, extraImages, submit, accept, cancel, sendToChat, setPrompt, attachedMentions, capturing, answerHeight, captureRegion, removeExtraImage, closed, full, openIt, makeWay };
+  const live = useRef({ prompt, shown, moved, next, streaming, doing, result, tell, error, review, priorTurns, lastPrompt, extraImages, submit, accept, cancel, sendToChat, setPrompt, attachedMentions, capturing, answerHeight, captureRegion, removeExtraImage, closed, full, openIt, makeWay });
+  live.current = { prompt, shown, moved, next, streaming, doing, result, tell, error, review, priorTurns, lastPrompt, extraImages, submit, accept, cancel, sendToChat, setPrompt, attachedMentions, capturing, answerHeight, captureRegion, removeExtraImage, closed, full, openIt, makeWay };
   keepRef.current = keep;
   const cancelRef = useRef(cancel);
   cancelRef.current = cancel;
@@ -1420,10 +1439,10 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
           },
         },
         type: (text) => flushSync(() => setPrompt(text)),
-        submit: (text) => {
+        submit: async (text) => {
           if (typeof text === "string") flushSync(() => setPrompt(text));
-          if (!live.current.prompt.trim()) throw new Error("nothing typed to send");
-          return live.current.submit();
+          if (!live.current.shown.trim()) throw new Error("nothing typed to send");
+          return submitSaid();
         },
         accept: () => {
           if (!live.current.review || live.current.review.held || live.current.streaming) return false;
@@ -1451,7 +1470,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   const first = placed.current;
   // At the bottom left. While he types it goes, but keeps its place, so the box keeps its height.
   const toChat = !streaming && saidRef.current.length > moved && (
-    <button data-offer="app/ask.sendToChat" onClick={() => void sendToChat()} className={cn("vc-ask-btn vc-ask-word h-6 shrink-0 px-2 text-[11px] text-muted-foreground hover:text-foreground", prompt.trim() && "invisible")}>
+    <button data-offer="app/ask.sendToChat" onClick={() => void sendToChat()} className={cn("vc-ask-btn vc-ask-word h-6 shrink-0 px-2 text-[11px] text-muted-foreground hover:text-foreground", shown.trim() && "invisible")}>
       Continue in chat
     </button>
   );
@@ -1509,12 +1528,13 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
           ref={inputRef}
           rows={1}
           spellCheck={false}
-          value={prompt}
+          value={shown}
           onChange={(e) => onPromptChange(e.target.value)}
           onPaste={onPaste}
           placeholder="Ask or change…"
           className="block h-[26px] max-h-[124px] min-w-0 flex-1 resize-none bg-transparent px-0 py-1 text-[13px] leading-[1.5] text-foreground outline-none placeholder:text-muted-foreground/60"
         />
+        <GreyUnder box={inputRef} text={shown} grey={grey} />
         {!streaming && (
           <button data-offer="app/ask.capture" onClick={() => void captureRegion()} className={cn(ICON, "mt-[3px] h-6 w-6 text-muted-foreground/70")} aria-label="Capture region">
             <Camera className="h-3 w-3" />

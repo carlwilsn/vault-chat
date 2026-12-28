@@ -7,13 +7,13 @@ import { callTakesWords, callWordsFor } from "./call";
 import { noteDictation } from "./diary";
 import { Hearing } from "./hearing";
 import { Passage } from "./passage";
-import { placeWithCursor, type Place } from "./target";
+import { placeWithCursor, running, type Place } from "./target";
 
 export type DictationState = {
   on: boolean;
   /** listening; finishing: the mic is off, the last words are being cleaned. */
   phase: "listening" | "finishing" | null;
-  /** "note" (where: its path) or "composer" (where: its chat, null: the chat panel's). */
+  /** What it types into (./target.ts Place). */
   kind: Place["kind"] | null;
   where: string | null;
   error: string | null;
@@ -107,7 +107,7 @@ class Session {
     this.dead = true;
     this.words.close();
     noteDictation({ kind: this.place.kind, firstWordMs: this.firstWordMs, ...this.hearing.took, ms: Math.round(performance.now() - this.began), sentences: this.words.sentences, ended: this.how });
-    if (current === this) current = null;
+    if (current === this) running.now = current = null;
     changed();
     listeners.forEach((f) => f({ type: "ended", kind: this.place.kind, where: this.place.where }));
   }
@@ -129,7 +129,7 @@ export function dictationBlocked(): string | null {
   const s = useStore.getState();
   if (s.voiceMode || s.voiceConnecting) return "a voice call has the mic";
   if (current && !current.stopped) return "already dictating";
-  if (!placeWithCursor()) return "the cursor is not in a note being edited or a composer";
+  if (!placeWithCursor()) return "the cursor is in no text he can type in (a note being edited, a code or text file, a composer, the Ctrl+K box)";
   return null;
 }
 
@@ -140,7 +140,7 @@ export function startDictation(): DictationState {
   const place = placeWithCursor()!;
   if (error && useStore.getState().voiceError === error) useStore.setState({ voiceError: null });
   error = null;
-  current = new Session(place, current ? current.stop() : Promise.resolve());
+  running.now = current = new Session(place, current ? current.stop() : Promise.resolve());
   changed();
   listeners.forEach((f) => f({ type: "started", kind: place.kind, where: place.where }));
   return dictationState();
