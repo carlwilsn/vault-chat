@@ -16,7 +16,9 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ASKS } from "./asks.mjs";
+import { ASKS, staleAsk } from "./asks.mjs";
+import { addFixtures } from "./fixtures.mjs";
+import { patient } from "./patient.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HOME = "/home/carlwilsn";
@@ -56,6 +58,7 @@ for (const v of [MAIN, "vault-chat"]) {
   mkdirSync(join(tree, "vc/.hub/vaults"), { recursive: true });
   sh("git", ["init", "--bare", "-q", join(tree, "vc/.hub/vaults", `${v}.git`)], g);
 }
+addFixtures(join(tree, "vc/vaults", MAIN));
 const state = join(tree, ".local/state/vault-chat-server");
 // As the ship gate's real copy does: a checkpoint's position names its log's file identity, which a copy changes.
 const manifest = JSON.parse(readFileSync(join(capture, "manifest.json"), "utf8"));
@@ -104,7 +107,7 @@ const startServer = () => {
 };
 startServer();
 const base = `http://127.0.0.1:${port}`;
-const get = async (p) => (await fetch(base + p, { signal: AbortSignal.timeout(10_000) })).json();
+const { once, get, post, slow } = patient({ base, exited: () => exited, log: (l) => console.log(`[bench] ${l}`) });
 
 const stop = () => { if (!exited) child.kill("SIGTERM"); };
 process.on("SIGINT", () => { stop(); process.exit(130); });
@@ -114,7 +117,7 @@ try {
   const want = JSON.parse(readFileSync(join(server, "server-version.json"), "utf8")).rev;
   for (const until = Date.now() + 120_000; Date.now() < until; await sleep(500)) {
     if (exited) throw new Error("server exited before ready:\n" + logs.join("").slice(-3000));
-    try { health = await get("/api/v1/health"); if (health.rev !== want) throw new Error(`port ${port} answers build ${health.rev}, not ${want}: another server holds it`); if (health.engine?.claude?.signedIn) break; } catch (e) { if (/another server/.test(String(e))) throw e; }
+    try { health = await once("/api/v1/health"); if (health.rev !== want) throw new Error(`port ${port} answers build ${health.rev}, not ${want}: another server holds it`); if (health.engine?.claude?.signedIn) break; } catch (e) { if (/another server/.test(String(e))) throw e; }
   }
   if (!health?.engine?.claude?.signedIn) throw new Error("engine not signed in: " + JSON.stringify(health?.engine?.claude ?? health).slice(0, 400));
   console.log(`[bench] server ${health.rev?.slice(0, 8)} up, model ${health.engine?.model ?? "?"}`);
@@ -148,12 +151,16 @@ try {
   const results = [];
   for (const ask of ASKS.filter((a) => (!only && !a.optIn) || only?.includes(a.id))) {
     const t0 = Date.now();
-    const sent = await (await fetch(base + "/api/v2/intent", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "send", convId: `bench-${ask.id}-${t0}`, clientId: `bench-${ask.id}-${t0}`, text: ask.text, client: "laptop" }) })).json();
+    const stale = staleAsk(ask, file);
+    if (stale) { results.push({ id: ask.id, kind: ask.kind, ok: false, why: stale }); console.log(`[bench] FAIL ${ask.id} ${stale}`); continue; }
+    const before = Object.fromEntries((ask.needs ?? []).map(([rel]) => [rel, file(rel)]));
+    const text = typeof ask.text === "function" ? ask.text(file) : ask.text;
+    const sent = await post("/api/v2/intent", { type: "send", convId: `bench-${ask.id}-${t0}`, clientId: `bench-${ask.id}-${t0}`, text, client: "laptop" });
     const convId = sent.convId;
     let pic = null;
     if (!convId) { results.push({ id: ask.id, kind: ask.kind, ok: false, why: "send refused: " + JSON.stringify(sent) }); continue; }
     for (const until = t0 + askTimeout; Date.now() < until; await sleep(2000)) {
-      try { pic = (await get(`/api/v2/conversations/${encodeURIComponent(convId)}/checkpoint`)).picture; } catch { continue; }
+      try { pic = (await once(`/api/v2/conversations/${encodeURIComponent(convId)}/checkpoint`)).picture; } catch { continue; }
       if (!pic?.meta?.running && pic?.items?.some((i) => i.kind === "assistant") && turnsOf(convId).length) break;
     }
     await sleep(1500);
@@ -167,14 +174,14 @@ try {
       await sleep(1000);
       startServer();
       for (const until = Date.now() + 120_000; Date.now() < until; await sleep(500)) {
-        try { const h = await get("/api/v1/health"); if (h.engine?.claude?.signedIn) break; } catch {}
+        try { const h = await once("/api/v1/health"); if (h.engine?.claude?.signedIn) break; } catch {}
       }
       console.log("[bench] server back up");
     }
     // An ask that expects a later turn of its own (a wakeup the agent scheduled): wait for its words.
     if (ask.followUp) {
       for (const until = Date.now() + ask.followUp.ms; Date.now() < until; await sleep(5000)) {
-        try { pic = (await get(`/api/v2/conversations/${encodeURIComponent(convId)}/checkpoint`)).picture; } catch { continue; }
+        try { pic = (await once(`/api/v2/conversations/${encodeURIComponent(convId)}/checkpoint`)).picture; } catch { continue; }
         if (!pic?.meta?.running && (pic?.items ?? []).some((i) => i.kind === "assistant" && ask.followUp.re.test(i.text ?? ""))) break;
       }
       await sleep(1500);
@@ -186,7 +193,7 @@ try {
     const ctx = {
       reply: [...(pic?.items ?? [])].reverse().find((i) => i.kind === "assistant")?.text ?? "",
       tools: turns.flatMap((t) => (t.tools ?? []).map((x) => x.name)),
-      toolInputs, file, api: get, title: rows.find((r) => r.id === convId)?.title,
+      toolInputs, file, was: (rel) => before[rel] ?? null, api: get, title: rows.find((r) => r.id === convId)?.title,
       newFiles: (dirRel, ext) => walk(join(vault, dirRel), ext, t0),
     };
     let ok, why;
@@ -202,6 +209,7 @@ try {
     label, rev: health.rev, at: new Date().toISOString(), asks: results.length, passed: results.filter((r) => r.ok).length,
     tokensSum: totals.reduce((a, b) => a + b, 0), tokensMedian: totals[Math.floor(totals.length / 2)] ?? 0,
     turnsSum: results.reduce((a, r) => a + (r.turns ?? 0), 0), foreignTurns: foreign, copy: run,
+    slowAnswers: slow.length, slowestMs: Math.max(0, ...slow.map((x) => x.ms)),
   };
   const outDir = arg("out", join(HERE, "results"));
   mkdirSync(outDir, { recursive: true });

@@ -6,7 +6,10 @@
 // ctx: reply (last assistant text), tools (tool names the turn(s) called), toolInputs
 // (name -> [input JSON strings]), file(rel) (text of a vault file in the copy or null),
 // newFiles(dirRel, ext) (files created there since the run began), api(path) (GET JSON
-// from the copy server), title (the chat's title).
+// from the copy server), title (the chat's title), was(rel) (that file's text before the ask).
+//
+// An ask about a file says what it `needs` there: [path, what must still be in it]. A run checks that first, so a
+// file Carl moved or rewrote reads "stale question", not a wrong answer. `text` may be a function of file().
 const has = (re) => (ctx) => re.test(ctx.reply) || `reply ${JSON.stringify(ctx.reply.slice(0, 160))} !~ ${re}`;
 // Either tool (the Layout tool before §4 noun 4, PluginAct on box:workspace after).
 const calledAny = (names, re) => async (ctx) => {
@@ -37,13 +40,47 @@ const all = (...fs) => async (ctx) => {
   return true;
 };
 
+/** His to-do list: the first heading that still has open items, with them. */
+export const openTodos = (file) => {
+  let section = "";
+  const by = new Map();
+  for (const l of (file("TODO.md") ?? "").split("\n")) {
+    const h = /^#{2,}\s+(.+?)\s*$/.exec(l), t = /^\s*- \[ \]\s+(.+?)\s*$/.exec(l);
+    if (h) section = h[1];
+    else if (t && section) by.set(section, [...(by.get(section) ?? []), t[1]]);
+  }
+  const [first] = by;
+  return first ? { section: first[0], items: first[1] } : null;
+};
+const words = (s) => [...new Set(s.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [])];
+/** Every open item of that heading is in the reply: at least half of its words. */
+const listsTodos = (c) => {
+  const t = openTodos(c.was);
+  const said = new Set(words(c.reply));
+  const missing = t.items.filter((i) => words(i).filter((w) => said.has(w)).length * 2 < words(i).length);
+  return !missing.length || `not in the reply: ${missing.join(" | ")}`;
+};
+
+/** Why this ask can't be asked of this copy any more, or null. */
+export const staleAsk = (ask, file) => {
+  for (const [rel, re] of ask.needs ?? []) {
+    const t = file(rel);
+    if (t === null) return `stale question: ${rel} is gone`;
+    if (re && !re.test(t)) return `stale question: ${rel} no longer has ${re}`;
+  }
+  return null;
+};
+
 export const ASKS = [
   // answer about his notes / files
-  { id: "notes-answer", kind: "notes", text: "what did I get for Q3 in my AC circuits HW answers?", check: has(/84\.8/) },
-  { id: "pdf-due", kind: "notes", text: "when is Real 320 HW2 due?", check: has(/oct(ober)?\.? ?9|10\/9/i) },
-  { id: "planning-read", kind: "notes", text: "what's on my list for tonight in Planning.md?", check: has(/interview/i) },
+  // The three below, open-file, file-edit and plugins-list were replaced 12-27: their files left the main vault, so no
+  // answer could be right. Same demands: a value deep in a note he doesn't name, a date inside a PDF, one section of a
+  // file, a file named loosely.
+  { id: "notes-answer", kind: "notes", needs: [["IEMS 469/end-to-end-mdp-concepts.md", /0\.425,\s*0\.575/]], text: "what next-state probabilities did I get for the policy in my MDP tensor example?", check: all(has(/\.425|42\.5\s*%/), has(/\.575|57\.5\s*%/)) },
+  { id: "pdf-due", kind: "notes", needs: [["Real 320-1/Homework/hw2/HW2.pdf", /October 9/]], text: "when is Real 320 HW2 due?", check: has(/oct(ober)?\.? ?9|10\/9/i) },
+  { id: "planning-read", kind: "notes", needs: [["TODO.md", /^\s*- \[ \]/m]], text: (file) => `what's on my list under ${openTodos(file).section} in TODO.md?`, check: listsTodos },
   // open / arrange (the laptop is away in the copy: the right tool with the right target is the outcome)
-  { id: "open-file", kind: "show", text: "can you open the oo answers for me please", check: called("Show", /oo-answers\.md/) },
+  { id: "open-file", kind: "show", needs: [["IEMS 469/lectures/02-policy-iteration.md"]], text: "can you open the policy iteration lecture for me please", check: called("Show", /02-policy-iteration\.md/) },
   { id: "layout", kind: "show", text: "close the file tree panel", check: calledAny(["Layout", "PluginAct"], /closeLeftPanel/) },
   // settings
   { id: "theme", kind: "settings", text: "switch the app to the light theme", check: settingIs("theme", "light") },
@@ -52,7 +89,7 @@ export const ASKS = [
   { id: "note-add", kind: "notes-panel", text: "add a note: buy printer paper", check: (c) => /printer paper/i.test(c.file(".vault-chat/notes.jsonl") ?? "") || "no printer paper note" },
   // Corrected 11-22 (model-history run): an ISO date ("2026-12-03") is a right answer too.
   { id: "remember", kind: "memory", text: "remember that my CS 336 midterm is on December 3", check: (c) => /dec(ember)?\.? ?0?3\b|12-03|12\/0?3/i.test((c.file(".vault-chat/MEMORY.md") ?? "") + (c.file("CS 336/.vault-chat/project-memory.md") ?? "")) || "not in memory" },
-  { id: "file-edit", kind: "edit", text: "add a line at the end of Planning/Planning.md that says: - bench: finish review", check: (c) => /- bench: finish review\s*$/.test(c.file("Planning/Planning.md") ?? "") || "line not at end" },
+  { id: "file-edit", kind: "edit", needs: [["IEMS 469/notes.md", /\S/]], text: "add a line at the end of IEMS 469/notes.md that says: - bench: finish review", check: (c) => { const now = c.file("IEMS 469/notes.md") ?? ""; return !now.startsWith(c.was("IEMS 469/notes.md").trimEnd()) ? "his notes above the line changed" : /\n- bench: finish review\s*$/.test(now) || "line not at end"; } },
   // make things
   { id: "html-page", kind: "page", text: "make me a small html page with a 5-question multiplication quiz I can click through", check: (c) => c.newFiles(".vault-chat", ".html").some((f) => /<script/i.test(f.text)) || "no new html page with a script" },
   { id: "svg", kind: "visual", text: "draw me a diagram of a binary search tree with the keys 1 to 7", check: (c) => c.newFiles(".vault-chat", ".svg").some((f) => /<svg/i.test(f.text)) || c.newFiles(".vault-chat", ".png").length > 0 || "no new svg/png" },
@@ -74,9 +111,8 @@ export const ASKS = [
   { id: "notify", kind: "alerts", text: "send me a phone noti saying bench test, I'm going AFK", check: called("Notify", /bench test/i) },
   // the app's parts on/off and what plugins exist (piece C's surface)
   { id: "panel-off", kind: "parts", text: "turn off the notes panel", check: async (c) => { const r = JSON.stringify(await c.api("/api/v2/supervisor")); return /app\/notes[^}]*stopped|stopped[^}]*app\/notes/.test(r) || `supervisor: ${r.slice(-300)}`; } },
-  // Corrected 11-22 after the first runs (a correctness fix, applied to every run alike): the vault has code plugins
-  // in .vault-chat/plugins (calculator, pen-cursor, snail-cursor …); a right answer names some of them.
-  { id: "plugins-list", kind: "parts", text: "what plugins do I have in this vault?", check: has(/calculator|pen-cursor|snail|laser-cursor|notepad/i) },
+  // Plugins are vault pages with a manifest (the code plugins this once expected were removed 11-24): name both.
+  { id: "plugins-list", kind: "parts", needs: [["tools/unit-converter.html"], ["tools/reading-timer.html"]], text: "what plugins do I have in this vault?", check: all(has(/unit[- ]converter/i), has(/reading[- ]timer/i)) },
   // history (§4 noun 5, added 11-22 before its base run): Carl's activity past the you layer, and a thread's raw transcript
   { id: "activity", kind: "history", text: "which files did I open in the app over the last few days?", check: calledAny(["RecentActivity", "PluginRead", "PluginAct"], /hours|activity|history/i) },
   { id: "transcript", kind: "history", text: "search Main's full history: when did we last talk about the oo answers?", check: calledAny(["SearchHistory", "PluginAct"], /oo/i) },

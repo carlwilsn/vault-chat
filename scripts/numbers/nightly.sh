@@ -58,7 +58,8 @@ EOF
     bench=$(python3 - "$OUT/bench/$label.json" <<'EOF'
 import json, sys
 s = json.load(open(sys.argv[1]))["summary"]
-print(f"{s['passed']}/{s['asks']} passed, {s['tokensSum']} tokens (median {s['tokensMedian']}) on main {s['main'][:8]}")
+slow = f", {s['slowAnswers']} slow answers (longest {round(s['slowestMs'] / 1000)} s)" if s.get("slowAnswers") else ""
+print(f"{s['passed']}/{s['asks']} passed, {s['tokensSum']} tokens (median {s['tokensMedian']}) on main {s['main'][:8]}{slow}")
 EOF
 )
   else
