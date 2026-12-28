@@ -366,6 +366,29 @@ const PROSE = /(?:\$\$[^$]+\$\$|\$[^$\n]+\$|\S)+/g;
 const CODE = /[\p{L}\p{N}_.]+|[^\s]/gu;
 const toks = (t: string, re: RegExp): Tok[] => [...t.matchAll(re)].map((m) => ({ s: m.index, e: m.index + m[0].length, t: m[0], m: 0 as const }));
 
+const PAIR = /(\*\*\*|\*\*|\*|___|__|_|~~|==)(?![\s*_])([^]*?[^\s])\1|<(\w+)\b[^>]*>[^]*?<\/\3>|\[[^\]]*\]\([^)\s]*\)/g;
+
+/** Words inside bold, a link, … (written only at its first and last word) carry it, so putting it on or off changes each of them. */
+function styled(text: string, W: Tok[]): Tok[] {
+  const walk = (from: number, to: number) => {
+    for (const m of text.slice(from, to).matchAll(PAIR)) {
+      const s = from + m.index;
+      const e = s + m[0].length;
+      const by = m[1] ?? (m[3] ? m[0].slice(0, m[0].indexOf(">") + 1) : m[0].slice(m[0].lastIndexOf("](")));
+      // (A lone * or _ in or between words is no markup.)
+      if (m[1] && (/[\p{L}\p{N}]/u.test(text[s - 1] ?? "") || /[\p{L}\p{N}]/u.test(text[e] ?? ""))) continue;
+      for (const w of W) if (w.s >= s && w.e <= e) w.t += `\0${by}`;
+      const open = m[1]?.length ?? (m[3] ? by.length : 1);
+      walk(s + open, e - (m[1]?.length ?? (m[3] ? m[3].length + 3 : by.length)));
+    }
+  };
+  walk(0, text.length);
+  return W;
+}
+
+/** A word without its markup. */
+const bare = (t: string) => t.replace(/\0[^]*$/, "").replace(/<[^>]*>|\]\([^)]*\)|[*_~=[\]]/g, "");
+
 /** The markup a line starts with (its bullet, its #s): never tinted. */
 const LEAD = /^[ \t]*(?:>[ \t]?)*(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+)?(?:\[[ xX]\][ \t]+)?/;
 
@@ -414,8 +437,10 @@ export function diffMarks(other: string, text: string, prose: boolean): Mark[] {
     }
   }
   const re = prose ? PROSE : CODE;
-  const A = toks(other, re);
-  const W = toks(text, re);
+  const A = prose ? styled(other, toks(other, re)) : toks(other, re);
+  const W = prose ? styled(text, toks(text, re)) : toks(text, re);
+  // The same words, only their formatting changed: exactly those, however many.
+  const look = prose && A.length === W.length && A.every((a, i) => bare(a.t) === bare(W[i]!.t)) && W.some((w, i) => bare(w.t) && w.t !== A[i]!.t);
   if (A.length * W.length > 6_000_000) return wholeMarks(text, prose);
   const L = Array.from({ length: A.length + 1 }, () => new Uint16Array(W.length + 1));
   for (let x = A.length - 1; x >= 0; x--) for (let y = W.length - 1; y >= 0; y--) L[x]![y] = A[x]!.t === W[y]!.t ? L[x + 1]![y + 1]! + 1 : Math.max(L[x + 1]![y]!, L[x]![y + 1]!);
@@ -429,7 +454,8 @@ export function diffMarks(other: string, text: string, prose: boolean): Mark[] {
   };
   let x = 0;
   let y = 0;
-  while (x < A.length || y < W.length) {
+  if (look) W.forEach((w, i) => (w.m = w.t === A[i]!.t ? 0 : 1));
+  else while (x < A.length || y < W.length) {
     if (x < A.length && y < W.length && A[x]!.t === W[y]!.t) {
       flush(y);
       x++;
@@ -440,7 +466,7 @@ export function diffMarks(other: string, text: string, prose: boolean): Mark[] {
     } else gone.push(A[x++]!);
   }
   flush(y);
-  if (prose) {
+  if (prose && !look) {
     if (A.length > W.filter((w) => !w.m).length) {
       let p = -9;
       W.forEach((w, z) => {

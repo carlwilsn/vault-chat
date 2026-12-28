@@ -87,6 +87,23 @@ test("the words that changed are tinted: a reworded phrase in one piece, most of
   assert.deepEqual(diffMarks("same", "same", true), []);
 });
 
+test("only formatting changed: every word it is on is tinted, and no other", () => {
+  const words = (was: string, now: string) => diffMarks(was, now, true).map((m) => now.slice(m.from, m.to));
+  const was = "She knows roughly when the rushes come. What she can't tell is how many will be critical.";
+  const said = "She knows roughly when the rushes come.";
+  for (const [a, b] of [["**", "**"], ["*", "*"], ["_", "_"], ["***", "***"], ["~~", "~~"], ["==", "=="], ["<u>", "</u>"], ["[", "](a.md)"]]) {
+    const now = was.replace(said, a + said + b);
+    assert.deepEqual(words(was, now), [a + said + b]);
+    assert.deepEqual(words(now, was), [said], "and off again (Before)");
+  }
+  assert.deepEqual(words("one two three four five", "**one two three four** five"), ["**one two three four**"], "most of the line is not the line");
+  assert.deepEqual(words("one two three four", "**one** two **three** four"), ["**one**", "**three**"]);
+  assert.deepEqual(words("a **b c d** e", "a *b c d* e"), ["*b c d*"]);
+  assert.deepEqual(words("**one two three** four five six seven", "**one two three** four 5 six seven"), ["5"], "bold that stays is no change");
+  assert.deepEqual(words("so 2 * 3 is six and 4 * 5 is 20", "so 2 * 3 is six and 4 * 5 is twenty"), ["twenty"]);
+  assert.deepEqual(words("We saw the big red dog run home today.", "We saw **the big old dog** run home today."), ["**the big old dog**"], "bold and reworded");
+});
+
 test("the file changes underneath: elsewhere the changes move with it, inside one they are dropped", () => {
   const cs = whole(WAS, NOW);
   const above = "Added above.\n\n" + WAS;
