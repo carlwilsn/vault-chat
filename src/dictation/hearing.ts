@@ -164,6 +164,8 @@ export class Hearing {
 
   private async mic(given?: MediaStream): Promise<void> {
     if (!given && !navigator.mediaDevices?.getUserMedia) throw new Error("this device has no microphone");
+    // Once the key is dealt with: making it can hold the page for half a second, and a voice that is speaking stops first.
+    if (!given) await null;
     // What hears the sound is made ready while the microphone opens: what an open microphone gives before it is lost.
     const audio = (this.audio = new AudioContext({ sampleRate: RATE }));
     const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
