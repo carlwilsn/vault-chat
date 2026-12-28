@@ -9,7 +9,7 @@ import { useStore } from "./store";
 import { onZoomMoved } from "./plugins/viewer/zoom";
 import { PANE_SIDES, relToVault, sideOf } from "./paneLayout";
 import { isBoxPath, readForPane } from "./boxFiles";
-import { SPOTS, leaveApp, spotName, rectEq, zoomTile, setWebBar, webBarHidden, closeTile, ensureChatTile, ensureTilesStarted, fileTilesInPlace, fillTile, findLeaf, findSlot, focusTile, moveTile, newChatAt, openAt, openBeside, openFilling, placeTile, restoreTiles, restoredFrom, setSplit, takeMigration, tileAtSide, tilesFromLegacy, tileOfPane, tilesForLayout, useTiles, type Rect, type SavedTiles, type TileWhat } from "./tiles";
+import { SPOTS, leaveApp, spotName, rectEq, zoomTile, setWebBar, webBarHidden, closeTile, ensureChatTile, ensureTilesStarted, fileTilesInPlace, fillTile, findLeaf, findSlot, focusTile, moveTile, newChatAt, openAt, openBeside, openFilling, placeKeeping, restoreTiles, restoredFrom, setSplit, takeMigration, tileAtSide, tilesFromLegacy, tileOfPane, tilesForLayout, useTiles, type Rect, type SavedTiles, type TileWhat } from "./tiles";
 import type { HostLayout, LayoutOp, LayoutOpResult, LayoutResult, PaneSide, WebPageSeen } from "./layoutTypes";
 import { isPicking, isWebAddress, navigateWebPane, openWebInPane, paneKey, webPageAct } from "./webPane";
 import { signOutOfSites } from "./webProfile";
@@ -378,8 +378,7 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
         if (op.spot === "full") return openFilling(what), done();
         if (op.spot) return openAt(what, SPOTS[op.spot]) ? done() : no("it can't go there");
         if (op.tile) return openAt(what, op.tile) ? done() : no("it can't go there");
-        placeTile(what);
-        return done();
+        return placeKeeping(what) ? done() : no("no free place on screen: nothing was opened, nothing of his was closed. Give the tile it may replace (tile: a file he is done with, never a chat), or ask him which");
       }
       const path = (op as { path?: unknown }).path;
       if (typeof path !== "string" || !path) return no("openInPane needs a path (a vault file) or a url (a web page)");

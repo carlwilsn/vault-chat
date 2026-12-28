@@ -97,3 +97,17 @@ test("no room: nothing opens, nothing closes", async () => {
   if (was.length === 4) assert.equal(await openAppTile({ app: "Browser" }), false), assert.deepEqual(shown(), was);
   else assert.fail(`expected four tiles, got ${was.length}`);
 });
+
+test("openInPane with no place named: what he has stays, it takes a free place; none left, nothing opens and nothing closes", async () => {
+  const { applyLayoutOps } = await import("../../src/layoutOps.ts");
+  const open = (chat: string) => applyLayoutOps([{ op: "openInPane", chat } as any], { openInPane: async () => ({ ok: false }) });
+  const ids = () => T.useTiles.getState().slots.filter((s: any) => s.content).map((s: any) => s.id);
+  await open("main"); // a chat beside the note, neither closed
+  const two = ids();
+  assert.equal(two.length, 2);
+  for (const u of ["https://a.example/", "https://b.example/", "https://c.example/"]) T.openFree({ file: u, text: "" });
+  T.focusTile(two[1]!);
+  const was = ids();
+  T.placeKeeping({ file: "https://d.example/", text: "" });
+  for (const id of was) assert.ok(ids().includes(id));
+});

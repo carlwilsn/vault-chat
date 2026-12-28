@@ -483,6 +483,15 @@ export function placeTile(what: TileWhat): string {
   return id;
 }
 
+/** As placeTile, and nothing of his closes for it: where that would replace a tile it takes a free place (openFree).
+ *  Null: there is none, nothing changed. */
+export function placeKeeping(what: TileWhat): string | null {
+  if (existingTile(what)) return placeTile(what);
+  const all = slots();
+  const r = placeIn(all, useTiles.getState().focused, "file" in what ? { type: "file", paneId: null } : { type: "chat", chatId: what.chat });
+  return r.replaced.length ? openFree(what) : placeTile(what);
+}
+
 /**
  * Open something next to a tile, never in its place (a link clicked in a note, Carl 12-03: the note stays): the tile
  * alone, the viewer splits and it takes the other half; an empty spot, there; else in place of the tile Carl looked at
