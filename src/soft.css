@@ -101,7 +101,8 @@
 [data-look="soft"] [data-el="main-split"]:has(> div > [class*="sashContainer"] > :first-child:is([class*="hover"], [class*="active"])) [data-edge="files"],
 [data-look="soft"] [data-el="main-split"]:has(> div > [class*="sashContainer"] > :last-child:is([class*="hover"], [class*="active"])) [data-edge="chat"] { opacity: 1; }
 [data-look="soft"] [data-el="main-split"] > div > [class*="sashContainer"] > ::before { background: none !important; }
-[data-look="soft"] [data-el="main-split"] [class*="split-view-view"]:has(> [data-el="markdown-area"]) { overflow: clip; overflow-clip-margin: 10px; }
+/* By its class (src/App.tsx), never :has() on a split's pane: the docked chat's pane is one too, and each key typed in it restyled that pane, the whole chat with it (12-28). */
+[data-look="soft"] [data-el="main-split"] .split-view-view.tiles-pane { overflow: clip; overflow-clip-margin: 10px; }
 [data-look="soft"] :is([data-el="markdown-area"], [data-el="chat-dock"]) { background: none; }
 /* The chat over all of the tiles: theirs keep no line, it would show at the chat's corners. */
 [data-look="soft"] [data-tiles-gone] [data-el="markdown-area"] :is([data-tile], .h-full.bg-background) { box-shadow: none !important; }

@@ -768,7 +768,7 @@ export default function App() {
             </div>
           </Allotment.Pane>
           {/* The tiles: low enough that Files + tiles + Chats fit a narrow window side by side (the strip scrolls). */}
-          <Allotment.Pane minSize={tilesGone ? 0 : 200} priority={LayoutPriority.High}>
+          <Allotment.Pane className="tiles-pane" minSize={tilesGone ? 0 : 200} priority={LayoutPriority.High}>
             <MarkdownArea />
           </Allotment.Pane>
           {/* The docked chat panel (Ctrl+Shift+B), as before tiles: the active chat and its

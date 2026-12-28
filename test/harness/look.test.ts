@@ -80,3 +80,53 @@ test("Soft's lifted box is for a menu, never for the button that opens one", asy
   assert.equal(hit("vault-picker-menu"), true);
   assert.equal(hit("picker-row-menu"), false);
 });
+
+// A key in a chat's composer changes the page under every box around it. A rule whose own box is found by :has() and is
+// one of those has the browser restyle that box on each key, and with Windows' accessibility tree on, read the whole chat
+// again: 70 ms a key beside a long chat with math (12-28). Such a box is marked in the markup instead.
+test("typing in the docked chat restyles nothing around the chat: no :has() rule is about a box that holds it", async () => {
+  const { parseHTML } = await import("linkedom");
+  const pane = (cls: string, inner: string) => `<div class="split-view-view split-view-view-visible ${cls}">${inner}</div>`;
+  const { document } = parseHTML(
+    `<html data-look="soft" data-theme="light"><body><div id="root"><div class="flex-1 min-h-0" data-el="main-split"><div class="split-view"><div class="sashContainer"></div><div class="split-view-container">${pane("tiles-pane", '<div data-el="markdown-area"></div>')}${pane("", '<div data-el="chat-dock" class="h-full w-full"><div data-el="composer"></div></div>')}</div></div></div></div></body></html>`,
+  );
+  const around: Element[] = [];
+  for (let e = document.querySelector('[data-el="composer"]')!.parentElement; e; e = e.parentElement) around.push(e as unknown as Element);
+  /** `s` cut where `at` says, outside brackets. */
+  const cut = (s: string, at: RegExp) => {
+    const out = [""];
+    let deep = 0;
+    for (const c of s) {
+      if ("([".includes(c)) deep++;
+      if (")]".includes(c)) deep--;
+      if (!deep && at.test(c)) out.push("");
+      else out[out.length - 1] += c;
+    }
+    return out.map((x) => x.trim()).filter(Boolean);
+  };
+/** `s` without its :has(…), and without a ::before or a :not() or :is() that held nothing else. */
+  const bare = (s: string) => {
+    for (let i = s.indexOf(":has("); i >= 0; i = s.indexOf(":has(")) {
+      let end = i + 4;
+      for (let deep = 0; end < s.length; end++) if ((deep += s[end] === "(" ? 1 : s[end] === ")" ? -1 : 0) === 0) break;
+      s = s.slice(0, i) + s.slice(end + 1);
+    }
+    return s.replace(/::[\w-]+(\([^()]*\))?/g, "").replace(/:(not|is)\([\s,]*\)/g, "") || "*";
+  };
+  let seen = 0;
+  for (const file of ["src/soft.css", "src/App.css"]) {
+    const css = read(file).replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const [, all] of css.matchAll(/([^{};]*:has\([^{};]*)\{/g))
+      for (const one of cut(all!, /,/)) {
+        // The box the rule is about: the last part, without what it is asked to hold.
+        const own = cut(one, /[\s>+~]/).pop()!;
+        if (!own.includes(":has(")) continue;
+        seen++;
+        for (const box of around) assert.ok(!box.matches(bare(own)), `${file}: ${one}`);
+      }
+  }
+  assert.ok(seen > 5, "the rules were read");
+  // The tiles' pane keeps its shadows' room by its class, which App.tsx gives it.
+  assert.match(read("src/App.tsx"), /<Allotment\.Pane className="tiles-pane"[^>]*>\s*<MarkdownArea/);
+  assert.match(read("src/soft.css"), /\.split-view-view\.tiles-pane \{ overflow: clip;/);
+});
