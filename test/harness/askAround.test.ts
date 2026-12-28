@@ -306,6 +306,11 @@ test("the files his words may name, and the tile his answer names", () => {
   assert.equal(filesNamed("put the calculus pdf next to it", files)[0]!.name, "Calculus slides.pdf");
   assert.equal(filesNamed("put this in thoughts", files)[0]!.name, "Thoughts.md");
   assert.deepEqual(filesNamed("close the file tree", files), []);
+  // A folder's name too, under the vault only.
+  const deep = ["Math/Calculus notes.md", "Math/Calculus slides.pdf", "Math/Study notes.md", "Todo.md"].map((p) => ({ path: `/home/math/${p}`, name: p.split("/").pop()! }));
+  assert.deepEqual(filesNamed("open my math notes", deep, "/home/math").slice(0, 2).map((f) => f.name), ["Study notes.md", "Calculus notes.md"]);
+  assert.ok(!filesNamed("open my math notes", deep, "/home/math").some((f) => f.name === "Todo.md"));
+  assert.equal(filesNamed("open my math calculus notes", deep, "/home/math")[0]!.name, "Calculus notes.md");
   const ways = [{ tile: "a", spot: "left", name: "Calc notes" }, { tile: "b", spot: "top-right", name: "Main" }];
   assert.equal(wayNamed("calc", ways)?.tile, "a");
   assert.equal(wayNamed("top right", ways)?.tile, "b");

@@ -42,22 +42,25 @@ export function onScreenNow(vault: string | null): string {
   return [...tiles, `- file tree: ${s.leftCollapsed ? "closed" : "open"}; chat panel: ${s.rightCollapsed || s.popoutOpen ? "closed" : `open, on "${chat(s.activeConversationId)}"`}`].join("\n");
 }
 
-const wordsOf = (t: string) => t.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
+const wordsOf = (t: string): string[] => t.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
 const COMMON = new Set("the and for with that this from into open file show put next add beside make can you please what when where how why are was not but all any new page note notes todo list".split(" ").filter((w) => w !== "todo"));
 
-/** The files his words may name, best first: words of the name shared with the ask, rare ones counting most. */
-export function filesNamed<F extends { path: string; name: string; is_dir?: boolean; hidden?: boolean }>(ask: string, files: F[], most = 8): F[] {
-  const said = [...new Set(wordsOf(ask))].filter((w) => !COMMON.has(w));
+/** The files his words may name, best first: words of the name shared with the ask, rare ones counting most; then those of
+ *  its folders under `root` ("my math notes" for Math/Calculus notes.md), else he waits for a search. */
+export function filesNamed<F extends { path: string; name: string; is_dir?: boolean; hidden?: boolean }>(ask: string, files: F[], root = "", most = 8): F[] {
+  const all = wordsOf(ask);
+  const said = [...new Set(all)].filter((w) => !COMMON.has(w));
   if (!said.length) return [];
-  const list = files.filter((f) => !f.is_dir && !f.hidden).map((f) => ({ f, words: wordsOf(f.name.replace(/\.[^.]+$/, "")), ext: (/\.([^.]+)$/.exec(f.name)?.[1] ?? "").toLowerCase() }));
+  const list = files.filter((f) => !f.is_dir && !f.hidden).map((f) => ({ f, words: wordsOf(f.name.replace(/\.[^.]+$/, "")), dirs: wordsOf((root && inVault(root, f.path)?.replace(/[^/]*$/, "")) || ""), ext: (/\.([^.]+)$/.exec(f.name)?.[1] ?? "").toLowerCase() }));
   // "calc" is "calculus" too.
   const same = (a: string, b: string) => a === b || (a.length >= 3 && b.startsWith(a)) || (b.length >= 4 && a.startsWith(b));
-  const weight = new Map(said.map((w) => [w, Math.log(1 + list.length / (1 + list.filter((x) => x.words.some((n) => same(w, n))).length))]));
+  const weight = new Map(said.map((w) => [w, Math.log(1 + list.length / (1 + list.filter((x) => [...x.words, ...x.dirs].some((n) => same(w, n))).length))]));
   return list
-    .map(({ f, words, ext }) => {
+    .map(({ f, words, dirs, ext }) => {
       const hits = said.filter((w) => words.some((n) => same(w, n)));
-      const score = hits.reduce((n, w) => n + weight.get(w)!, 0);
-      return { f, score: hits.length ? score + (said.includes(ext) ? 1 : 0) - 0.05 * Math.max(0, words.length - hits.length) : 0 };
+      const under = said.filter((w) => !hits.includes(w) && dirs.some((n) => same(w, n)));
+      const score = hits.reduce((n, w) => n + weight.get(w)!, 0) + under.reduce((n, w) => n + 0.6 * weight.get(w)!, 0) + (all.some((w) => COMMON.has(w) && words.includes(w)) ? 0.1 : 0);
+      return { f, score: hits.length || under.length ? score + (said.includes(ext) ? 1 : 0) - 0.05 * Math.max(0, words.length - hits.length) : 0 };
     })
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score || a.f.path.length - b.f.path.length)
@@ -68,7 +71,7 @@ export function filesNamed<F extends { path: string; name: string; is_dir?: bool
 /** FILES HE MAY MEAN, with the headings of the likeliest notes. */
 export async function filesHeMayMean(ask: string, vault: string | null): Promise<string> {
   if (!vault) return "";
-  const hits = filesNamed(ask, useStore.getState().files);
+  const hits = filesNamed(ask, useStore.getState().files, vault);
   const lines = await Promise.all(
     hits.map(async (f, i) => {
       const rel = inVault(vault, f.path);
