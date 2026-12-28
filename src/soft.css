@@ -82,7 +82,7 @@
 [data-look="soft"] [data-el="tile-grid"] > [data-spot] { border-width: 0; padding: 1px calc(var(--s-gap) / 2) calc(var(--s-gap) - 1px); overflow: visible; } /* 1px: the sheet's top line, else cut off */
 [data-look="soft"] [data-tile] { border-radius: var(--s-r-sheet); overflow: hidden; box-shadow: var(--s-sheet); }
 /* Nothing open: the empty viewer is one sheet, where a lone tile would be. */
-[data-look="soft"] [data-el="markdown-area"]:not(:has(> [data-el="tile-grid"])) { padding: 1px var(--s-gap) calc(var(--s-gap) + 0.5px); }
+[data-look="soft"] [data-el="markdown-area"]:not(:has(> [data-el="tile-grid"])) { padding: 1px calc(var(--s-gap) / 2) calc(var(--s-gap) + 0.5px) var(--s-gap); }
 [data-look="soft"] [data-el="markdown-area"]:not(:has(> [data-el="tile-grid"])) .h-full.bg-background { border-radius: var(--s-r-sheet); box-shadow: var(--s-sheet); }
 /* Nothing there, a spot without a tile or the whole viewer: a slight dent in the desk where a tile would sit (Carl, 12-26). */
 [data-look="soft"] { --s-dent: 0 0% 7.6%; --s-dent-edge: inset 0 1px 2px rgb(0 0 0 / 0.23), 0 1px 0 rgb(255 255 255 / 0.03); }
@@ -90,7 +90,7 @@
 [data-look="soft"][data-theme="contrast"] { --s-dent: 0 0% 0%; --s-dent-edge: none; }
 [data-look="soft"] :is([data-tile][data-tile-empty], [data-el="markdown-area"]:not(:has(> [data-el="tile-grid"])) .h-full.bg-background:empty) { background: hsl(var(--s-dent)); box-shadow: var(--s-dent-edge); }
 /* The docked chat: round where it meets the tiles, square and flush at the window's edge (Carl, 12-26). */
-[data-look="soft"] [data-el="chat-dock"] { padding: 1px 0 calc(var(--s-gap) + 0.5px) 0; }
+[data-look="soft"] [data-el="chat-dock"] { padding: 1px 0 calc(var(--s-gap) + 0.5px) calc(var(--s-gap) / 2); } /* left: its half of the gap, else the sheet's line there is cut off */
 [data-look="soft"] [data-el="chat-dock"] :is([data-el="chat-transcript"], [data-el="no-box"]) { border-width: 0; border-radius: var(--s-r-sheet) 0 0 var(--s-r-sheet); overflow: hidden; box-shadow: var(--s-sheet); }
 [data-look="soft"] [data-tile] [data-tile-head] { border-bottom-color: transparent !important; }
 /* Dragging between tiles: the gap itself lights up, behind the tiles (<Glow>, src/TileArea.tsx). The files' and the chat's
@@ -103,6 +103,8 @@
 [data-look="soft"] [data-el="main-split"] > div > [class*="sashContainer"] > ::before { background: none !important; }
 [data-look="soft"] [data-el="main-split"] [class*="split-view-view"]:has(> [data-el="markdown-area"]) { overflow: clip; overflow-clip-margin: 10px; }
 [data-look="soft"] :is([data-el="markdown-area"], [data-el="chat-dock"]) { background: none; }
+/* The chat over all of the tiles: theirs keep no line, it would show at the chat's corners. */
+[data-look="soft"] [data-tiles-gone] [data-el="markdown-area"] :is([data-tile], .h-full.bg-background) { box-shadow: none !important; }
 
 /* The files' foot (src/App.tsx, Soft only): one row, Apps at the left when there are any, the + at the right, its menu opening up. */
 [data-look="soft"] [data-el="files-foot"] { padding: 3px 6px 5px; background: hsl(var(--s-ground)); }

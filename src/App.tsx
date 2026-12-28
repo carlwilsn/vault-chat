@@ -734,7 +734,7 @@ export default function App() {
     <>
     <div className="relative h-full w-full bg-background flex flex-col">
       <AutoHideTitlebar><Titlebar /></AutoHideTitlebar>
-      <div ref={outerRef} data-el="main-split" className="flex-1 min-h-0">
+      <div ref={outerRef} data-el="main-split" data-tiles-gone={tilesGone || undefined} className="flex-1 min-h-0">
         {/* Viewer navigation cannot replace the conversation's React owner.
             Refit file-tree widths through Allotment, not a React remount. A vault
             key here remounted ChatPane, discarded its draft and reader scroll,
