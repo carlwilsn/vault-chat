@@ -43,11 +43,11 @@ export async function markPlace(root: Element, t: ViewTarget | null, find: typeo
     st.box = null;
   };
   if (!t) return none(), (st.last = 0), (st.section = null), (st.away = false), null;
-  if (!d.getElementById("vc-voice-look")) {
-    const s = d.createElement("style");
-    s.id = "vc-voice-look";
-    s.textContent = "::highlight(vc-voice){text-decoration:underline 2px #5b8def;text-underline-offset:3px}.vc-voice-box{position:absolute;inset:0;pointer-events:none;z-index:5}.vc-voice-box>*{position:absolute;box-sizing:border-box}.vc-voice-area{border:2px solid #5b8def;border-radius:4px}.vc-voice-line{border-bottom:2px solid #5b8def}";
-    d.head.appendChild(s);
+  if (!st.look) {
+    // (Not a style element: a site may allow none but its own.)
+    st.look = new w.CSSStyleSheet();
+    st.look.replaceSync("::highlight(vc-voice){text-decoration:underline 2px #5b8def;text-underline-offset:3px}.vc-voice-box{position:absolute;inset:0;pointer-events:none;z-index:5}.vc-voice-box>*{position:absolute;box-sizing:border-box}.vc-voice-area{border:2px solid #5b8def;border-radius:4px}.vc-voice-line{border-bottom:2px solid #5b8def}");
+    d.adoptedStyleSheets = [...d.adoptedStyleSheets, st.look];
   }
   /** Drawn on a page of a PDF, in parts of it, so that it stays right as the page is zoomed. */
   const box = (on: Element, all: { left: number; top: number; width: number; height: number }[], line: boolean) => {
@@ -168,6 +168,12 @@ export function marksIn(path: string, m: Marker): () => void {
 /** Its viewer has nothing drawn yet. */
 export const NOT_YET = "it is not on screen";
 let marked: string | null = null;
+/** A web page marks through the script that drives it (./webDrive.ts). */
+export const markBy = (drive: (op: { op: "voice"; t?: ViewTarget | null; asked?: true }) => Promise<Record<string, unknown>>): Marker => async (t) => {
+  let a = await drive({ op: "voice", t });
+  for (let i = 0; i < 20 && !a.done && !a.error; i++) (await new Promise((r) => setTimeout(r, 100)), (a = await drive({ op: "voice", asked: true })));
+  return typeof (a.error ?? a.why) === "string" ? String(a.error ?? a.why) : null;
+};
 /** The voice is at `t` in the file (null: nowhere). Why nothing is marked, or null. `opening`: its viewer is still to come. */
 export async function voiceAt(path: string | null, t: ViewTarget | null = null, opening = false): Promise<string | null> {
   const all = (p: string | null) => [...((p && viewers.get(key(p))) || [])];

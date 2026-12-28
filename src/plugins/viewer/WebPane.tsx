@@ -12,6 +12,7 @@
 // Carl's own navigation in the page becomes the pane's address (the store), so the workspace noun's state and watch
 // follow it. Where no view can be made (not the desktop app, Linux, an address it refuses, an older shell for a dev
 // server), the pane says why and links to the page.
+import { markBy, marksIn } from "../../voiceMark";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -290,6 +291,7 @@ function FrameWebPane({ paneId, url }: { paneId?: string; url: string }) {
   }, [drive]);
   const { pick } = usePick(key, drive, viewUrl);
   useEffect(() => registerWebPane(key, { live: true, act, drive, read, pick, look: () => lookAt(frame.current) }), [key, act, drive, read, pick]);
+  useEffect(() => marksIn(url, markBy(drive)), [url, drive]);
 
   return (
     <PaneShell paneId={paneId} url={url} failed={null} loading={loading} note={null} act={act}>
@@ -589,6 +591,7 @@ function NativeWebPane({ paneId, url }: { paneId?: string; url: string }) {
     void inOrder(id, () => invoke("web_embed_place", { id, x: 0, y: 0, width: 1, height: 1, visible: false })).catch(() => undefined);
     return { id, url: viewUrl.current };
   }, [failed, id, setPicking]);
+  useEffect(() => marksIn(url, markBy(drive)), [url, drive]);
   useEffect(() => registerWebPane(key, { live: !failed, ...(failed ? { why: failed } : {}), act, drive, read, pick, detach, look: () => lookAtView(id) }), [id, key, failed, act, drive, read, pick, detach]);
 
   // The window's picture (src/screenCapture.ts) shows the page here while its view is over this place, as the screen does.

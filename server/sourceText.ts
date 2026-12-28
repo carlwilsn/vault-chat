@@ -92,6 +92,13 @@ async function ofHtml(html: string): Promise<Sentence[]> {
   return lines;
 }
 
+/** Of a web page's paragraphs (server/show.ts pageParts). */
+export function pageSentences(parts: string[]): Sentence[] {
+  const out = parts.flatMap(sentencesOf).map((text) => ({ text }));
+  if (!out.length) throw new Error("there is no text on it to say");
+  return out;
+}
+
 /** Every sentence of the file at `path`. */
 export async function sourceText(path: string): Promise<Sentence[]> {
   if (!existsSync(path)) throw new Error("there is no such file");

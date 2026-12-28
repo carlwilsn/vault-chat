@@ -33,14 +33,14 @@ import { holdBoxCopy } from "./liveReload";
 import { awaitScroll } from "./scrollTarget";
 import { encodeTarget, hasTarget, type ViewTarget } from "./viewTarget";
 import { layoutLine, placeInPane, PANE_SIDES, type PaneSide } from "./paneLayout";
-import { openWebInPane } from "./webPane";
+import { openWebInPane, paneKey, webPaneHandle } from "./webPane";
 import { findSlot, openFree, placeKeeping, useTiles } from "./tiles";
 import { noRoom, VIEWER_FULL, type NoRoom } from "./plugins/ask/room";
 
 /** `sha`: the sha256 (hex) of the box's copy of `path`. */
-export type ShowSignal = { type: "show"; id: string; to?: string; path?: string; vault?: string; url?: string; target?: ViewTarget; pane?: string; sha?: string; /** Beside what he has, which stays (Ctrl+K). */ beside?: boolean; /** At a word the voice says: marked there (./voiceMark.ts), the view moved only when it must. */ voice?: boolean };
+export type ShowSignal = { type: "show"; id: string; to?: string; path?: string; vault?: string; url?: string; target?: ViewTarget; pane?: string; sha?: string; /** Beside what he has, which stays (Ctrl+K). */ beside?: boolean; /** What is there to read on the page at `url`, open in a tile (box:voice say): in the ack's data. */ source?: boolean; /** At a word the voice says: marked there (./voiceMark.ts), the view moved only when it must. */ voice?: boolean };
 /** `pane`: the pane it was put in (only when one was asked for — an older app has none). `layout`: the split afterwards. */
-export type ShowAck = { ok: boolean; landed?: string; error?: string; pane?: PaneSide; layout?: string; vault?: string };
+export type ShowAck = { ok: boolean; landed?: string; error?: string; pane?: PaneSide; layout?: string; vault?: string; data?: unknown };
 
 export type ShowDeps = {
   /** Bring the box's latest files here now (a file the agent just made may not have synced yet). */
@@ -125,6 +125,17 @@ export async function showOnLaptop(sig: ShowSignal, deps: ShowDeps = {}): Promis
     if (sig.url) {
       // A web page opens in the viewer (src/webPane.ts): in the named pane, or in place of the active pane's.
       if (!/^https?:\/\//i.test(sig.url)) return { ok: false, error: "a url opens only when it is http(s)" };
+      if (sig.source) {
+        const s = useStore.getState();
+        const at = s.panes.length >= 2 ? s.panes.find((p) => p.file === sig.url) : s.currentFile === sig.url ? { id: null } : undefined;
+        const drive = at && webPaneHandle(paneKey(at.id))?.drive;
+        if (!drive) return { ok: false, error: "that page is not open in a tile (its address is in the layout's panes)" };
+        return { ok: true, data: await drive({ op: "source" }) };
+      }
+      if (sig.voice && sig.target?.text) {
+        const why = await voiceAt(sig.url, sig.target);
+        return why ? { ok: false, error: `nothing is marked in ${sig.url}: ${why}` } : { ok: true, landed: `marked in ${sig.url}` };
+      }
       const pane = PANE_SIDES.includes(sig.pane as PaneSide) ? (sig.pane as PaneSide) : undefined;
       if (sig.pane !== undefined && !pane) return { ok: false, error: `pane is "left" or "right", not "${sig.pane}"` };
       const beside = sig.beside && !pane;

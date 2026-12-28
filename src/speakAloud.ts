@@ -69,8 +69,16 @@ function fileAt(f: Said | null, left: boolean): void {
   const now = f ? `${f.path} ${f.page} ${f.text}` : "";
   if (now === spot) return;
   spot = now;
+  page = f && /^https?:/i.test(f.path) ? f.path : null;
+  gone();
   void voiceAt(f && openFile(f.path), f && { text: f.text, ...(f.page ? { page: f.page } : {}) });
 }
+/** The web page being said; he left it (a link, another page, its tile closed): it is not said on. */
+let page: string | null = null;
+function gone(): void {
+  if (page && !openFile(page)) (page = null), cutIn(state.chat, "page left");
+}
+useStore.subscribe((s, was) => page && (s.panes !== was.panes || s.currentFile !== was.currentFile) && gone());
 /** The file's own path in the viewer; null: it is not open there. */
 function openFile(rel: string): string | null {
   const s = useStore.getState();

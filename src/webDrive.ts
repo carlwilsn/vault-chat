@@ -31,6 +31,8 @@
 // (Select). Its answers are the page's word, so they are bounded again here (driven()), and the value of a password,
 // key or token field (src/pageInput.ts SECRET_FIELD_JS) is never read: the script only says whether one is filled.
 import type { WebPageSeen } from "./layoutTypes";
+import type { ViewTarget } from "./viewTarget";
+import { voiceMarkJs } from "./voiceMark";
 import { inputRecorderJs, SECRET_FIELD_JS } from "./pageInput";
 
 /** What the pane's view can be asked: one step of the drive script. */
@@ -69,6 +71,10 @@ export type DriveOp =
   /** Nothing, but the run goes on (a wait): Carl's input is heard, the sign stays. release: the run is over. */
   | { op: "keep" }
   | { op: "release" }
+  /** What there is to read on it, in paragraphs (its article, not what stands around it), to be said aloud. */
+  | { op: "source" }
+  /** Where a voice is in it (src/voiceMark.ts): marked; then asked again until it says how that went. */
+  | { op: "voice"; t?: ViewTarget | null; asked?: true }
   | { op: "describe"; ref: string }
   /** Where a picture of the page would show a key or token in plain text (a password's own field shows dots). */
   | { op: "secrets" }
@@ -869,6 +875,33 @@ function pickStart() {
   return { picking: true };
 }
 function pickPoll() { var p = st.pick; if (!p) return st.stop ? { picking: true } : { picking: false }; st.pick = null; return p.cancelled ? { cancelled: true } : { picked: p }; }
+// Its article: the part with the most text, or the article in it that has most of that; menus, asides, comments and forms
+// left out, a table, code and a figure named.
+var ASIDE = "nav,aside,footer,form,dialog,button,select,textarea,script,style,noscript,[role=navigation],[role=complementary],[role=dialog],[aria-hidden=true],[class*=comment i],[id*=comment i],[class*=cookie i],[class*=related i],[class*=share i],[class*=advert i]";
+function source() {
+  function most(all) { return all.filter(shown).sort(function (a, b) { return b.innerText.length - a.innerText.length; })[0]; }
+  var root = most([].slice.call(d.querySelectorAll("main,[role=main],article"))) || d.body, art = most([].slice.call(root.querySelectorAll("article")));
+  if (art && art.innerText.length > root.innerText.length * 0.6) root = art;
+  var parts = [], run = "", size = 0;
+  function flush() { var t = run.replace(/\s+/g, " ").trim(); run = ""; if (t && size < 100000) { parts.push(t); size += t.length; } }
+  function named(what) { flush(); parts.push("There is " + what + " here."); }
+  function visit(n) {
+    if (n.nodeType === 3) { run += n.data; return; }
+    if (n.nodeType !== 1 || (n !== root && n.matches(ASIDE))) return;
+    var tag = n.tagName.toLowerCase(), cs = getComputedStyle(n);
+    if (cs.display === "none" || cs.visibility === "hidden") return;
+    if (tag === "table") return named("a table");
+    if (tag === "pre") return named("a piece of code");
+    if (/^(img|svg|canvas|video|iframe)$/.test(tag)) { if (n.getBoundingClientRect().width > 120) named("a figure"); return; }
+    if (n.classList.contains("katex")) { var a = n.querySelector("annotation"); if (a) run += "$" + a.textContent + "$"; return; }
+    var block = !/^(inline|contents)/.test(cs.display);
+    if (block) flush();
+    [].forEach.call(n.childNodes, visit);
+    if (block) flush();
+  }
+  visit(root); flush();
+  return { url: location.href, title: d.title, parts: parts };
+}
 var out;
 try {
   var acts = /^(click|type|scroll|over|down|up|drag|key|keys|routine|tell|write|caretEnd|keep|has|point|where)$/.test(o.op);
@@ -899,6 +932,11 @@ try {
   else if (o.op === "over" || o.op === "drag") { var m = spot(o); over(m, o.op === "drag"); out = { did: said(m.el || m.hit) }; }
   else if (o.op === "caretEnd") { caretEnd(); out = { did: "caret at the end" }; }
   else if (o.op === "has") out = { has: sq(d.body ? d.body.innerText : "", 1e6).toLowerCase().indexOf(sq(o.text, 500).toLowerCase()) >= 0 };
+  else if (o.op === "source") out = source();
+  else if (o.op === "voice") {
+    if (!o.asked) { var mine = st.voice = { done: false }; __VOICE__(o.t || null).then(function (why) { mine.done = true; mine.why = why; }, function (e) { mine.done = true; mine.why = String(e && e.message || e); }); }
+    out = { done: st.voice && st.voice.done, why: st.voice && st.voice.why };
+  }
   else if (o.op === "keep") out = { ok: true };
   else if (o.op === "release") { if (!st.run) release(); out = { ok: true, still: !!st.run }; }
   else if (o.op === "scroll") out = scroll(o);
@@ -917,7 +955,7 @@ return JSON.stringify(out);
 /** The page script as a function expression: a step in, its answer as JSON text out. No "</script" in it: the box puts
  *  it in a dev server's page as inline script (server/devProxy.ts frameScript). */
 export function driverJs(): string {
-  return `function(o){${PAGE_JS.replace("__TEXT_MAX__", () => String(TEXT_MAX)).replace("__ELEMENTS_MAX__", () => String(ELEMENTS_MAX)).replace("__SECRET__", () => SECRET_FIELD_JS)}}`;
+  return `function(o){${PAGE_JS.replace("__TEXT_MAX__", () => String(TEXT_MAX)).replace("__ELEMENTS_MAX__", () => String(ELEMENTS_MAX)).replace("__SECRET__", () => SECRET_FIELD_JS).replace("__VOICE__", () => voiceMarkJs())}}`;
 }
 
 // The steps of a page with frames in it: the page's own go to D (the script above), one that lands in a frame goes to that

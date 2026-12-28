@@ -240,8 +240,8 @@ async function run(d: ShowDeps, a: Record<string, unknown>): Promise<ShowResult>
   if (!rawPath && !url) return fail("Error: Show needs a path (a vault file) or a url.");
   if (url) {
     if (!/^https?:\/\//i.test(url)) return fail("Error: url must start with http:// or https://.");
-    if (hasTarget(target)) return fail("Error: a web address takes no place in it (page, line, heading…); open it, then say where to look.");
-    return toClient(d, where, { url, ...(pane ? { pane } : {}) }, url, because);
+    if (hasTarget(target) && !(d.voice && target.text)) return fail("Error: a web address takes no place in it (page, line, heading…), but words (text) in what you attach to the voice; open it, then say where to look.");
+    return toClient(d, where, { url, ...(target.text ? { target } : {}), ...(pane ? { pane } : {}) }, url, because);
   }
 
   // A vault file: in this conversation's vault, or (vault, or an absolute path) another registered one.
@@ -266,6 +266,17 @@ async function run(d: ShowDeps, a: Record<string, unknown>): Promise<ShowResult>
     if (!vname) return fail(`The laptop has the vault ${vaultName(open)} open, and this file's vault (${vf.vault}) is not a registered vault it can switch to, so nothing was shown.`, where);
   }
   return toClient(d, where, { path: f.rel, ...(vname ? { vault: vname } : {}), ...(sha ? { sha } : {}), ...(hasTarget(t) ? { target: t } : {}), ...(pane ? { pane } : {}) }, `${name}${vname ? ` (vault ${vname})` : ""}${pane ? ` in the ${pane} pane` : ""}${hasTarget(t) ? ` at ${spotLabel(t)}` : ""}`, because);
+}
+
+/** The paragraphs of a web page that is open in a tile on his laptop, as it shows it now. */
+export async function pageParts(d: Pick<ShowDeps, "vault" | "emit">, url: string): Promise<string[]> {
+  const id = `show-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
+  const got = waitAck(id, 12_000);
+  d.emit({ type: "show", id, to: "laptop", url, source: true });
+  const a = await got;
+  const parts = (a?.data as { parts?: unknown } | undefined)?.parts;
+  if (!a?.ok || !Array.isArray(parts)) throw new Error(a?.error ?? (a ? "the page did not give its text" : "the laptop did not answer"));
+  return parts.filter((p): p is string => typeof p === "string");
 }
 
 /** A path (vault-relative or absolute) to an existing file inside the vault, by the same rule as every vault tool (server/vaultPath.ts: never .git), or why not. */
