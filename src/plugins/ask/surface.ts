@@ -7,6 +7,8 @@ import type { Change } from "./review";
 export type SurfaceEvents = {
   /** It scrolled or was resized. */
   moved(): void;
+  /** A picture in the edit got its size. */
+  grew(): void;
   /** The text under it changed (the file on disk, the agent's typing). */
   changed(): void;
   /** He clicked change `i`. */

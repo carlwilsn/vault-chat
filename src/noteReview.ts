@@ -316,6 +316,8 @@ export class NoteSurface implements AskSurface {
       true,
     );
     view.scrollDOM.addEventListener("scroll", () => this.on?.moved());
+    // (`load` does not bubble. After the image's own listener, so its height counts.)
+    el.addEventListener("load", (e) => (e.target as HTMLElement).closest?.(".vc-picture") && requestAnimationFrame(() => this.over?.el === el && this.on?.grew()), true);
     this.view.dom.parentElement!.append(el);
     // Out of sight; with the keyboard in it, it keeps it (what is hidden loses it, and his next letters).
     if (this.view.hasFocus) this.view.dom.style.opacity = "0";

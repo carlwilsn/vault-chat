@@ -198,6 +198,7 @@ const liveTheme = EditorView.theme({
     verticalAlign: "middle",
     maxWidth: "100%",
   },
+  ".cm-image-under": { display: "block", width: "fit-content", marginTop: "4px" },
   ".cm-image-widget img": {
     maxWidth: "100%",
     maxHeight: "60vh",

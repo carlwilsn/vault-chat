@@ -232,17 +232,28 @@ class ImageWidget extends WidgetType {
     readonly src: string,
     readonly alt: string,
     readonly baseFile: string | null,
+    /** Under its source, which the cursor is on. */
+    readonly under = false,
+    /** Of an edit under review. */
+    readonly tint: string | null = null,
   ) {
     super();
   }
   eq(other: ImageWidget) {
-    return other.src === this.src && other.alt === this.alt && other.baseFile === this.baseFile;
+    return other.src === this.src && other.alt === this.alt && other.baseFile === this.baseFile && other.under === this.under && other.tint === this.tint;
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const wrap = document.createElement("span");
-    wrap.className = "cm-image-widget";
+    wrap.className = `cm-image-widget${this.under ? " cm-image-under" : ""}${this.tint === null ? "" : ` vc-w vc-picture ${this.tint}`}`;
     const img = document.createElement("img");
     img.alt = this.alt;
+    // Its height is known only now. The editor looks at its lines again when the page's height changes, which a short
+    // note's does not (it is as tall as the window): told so, or clicks and the Ctrl+K box go by the old heights.
+    img.addEventListener("load", () => {
+      const seen = (view as unknown as { viewState?: { mustMeasureContent?: unknown } }).viewState;
+      if (seen) seen.mustMeasureContent ||= true;
+      view.requestMeasure();
+    });
     // The file it shows (LookAtScreen names the images in view by it).
     img.setAttribute("data-src", this.src);
     wrap.appendChild(img);
@@ -677,8 +688,14 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
     }
   }
 
-  // Image widgets — `![alt](src)` renders in place (the widget drops when
-  // the cursor is on its line). Not inside code, math or a rendered block.
+  // An image renders in place of its source; with the cursor on it, its source shows and the image stays, under it.
+  const drawImage = (s: number, e: number, src: string, alt: string) => {
+    const on = spanActive(s, e);
+    const t = tintOf(state, s, e);
+    const widget = new ImageWidget(src, alt, state.field(currentFileField, false) ?? null, on, t && !t.other?.includes(state.sliceDoc(s, e)) ? t.cls : null);
+    builder.push(on ? Decoration.widget({ widget, side: 1 }).range(e) : Decoration.replace({ widget }).range(s, e));
+  };
+  // `![alt](src)`: not inside code, math or a rendered block.
   if (text.indexOf("![") !== -1) {
     const baseFile = state.field(currentFileField, false) ?? null;
     const inCode = (pos: number) => code.some(([a, b]) => pos >= a && pos < b);
@@ -686,7 +703,6 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
     for (let ln = doc.lineAt(base).number, end = doc.lineAt(base + text.length).number; ln <= end; ln++) {
       const line = doc.line(ln);
       if (line.text.indexOf("![") === -1) continue;
-      if (lineActive(line.from)) continue;
       imageRe.lastIndex = 0;
       let m: RegExpExecArray | null;
       while ((m = imageRe.exec(line.text))) {
@@ -696,11 +712,11 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
         const target = m[2].trim().replace(/^<|>$/g, "");
         const raw = target.replace(/\s+"[^"]*"$/, "");
         // A page beside the note (not a web address): live, as in a chat; its title is a size (`"height=640"`).
-        const widget =
-          isHtmlSrc(raw) && baseFile && !/^(https?|data|blob):/i.test(raw)
-            ? new PageWidget(resolveImageSrc(baseFile, raw), m[1], /\s+"([^"]*)"$/.exec(target)?.[1])
-            : new ImageWidget(raw, m[1], baseFile);
-        builder.push(Decoration.replace({ widget }).range(s, e));
+        if (isHtmlSrc(raw) && baseFile && !/^(https?|data|blob):/i.test(raw)) {
+          if (!lineActive(line.from)) builder.push(Decoration.replace({ widget: new PageWidget(resolveImageSrc(baseFile, raw), m[1], /\s+"([^"]*)"$/.exec(target)?.[1]) }).range(s, e));
+          continue;
+        }
+        drawImage(s, e, raw, m[1]);
       }
     }
   }
@@ -721,10 +737,14 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
     WIKI.lastIndex = 0;
     for (let m = WIKI.exec(text); m; m = WIKI.exec(text)) {
       const s = base + m.index, e = s + m[0].length, target = m[2].trim();
-      if ((!target && !m[3]) || spanActive(s, e) || code.some(([a, b]) => s < b && e > a) || inMath(s, e) || widgetBlocks.some(([a, b]) => s >= a && e <= b)) continue;
-      const image = m[1] && /\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(target);
-      const widget = image ? new ImageWidget(target, m[4]?.trim() || target, state.field(currentFileField, false) ?? null) : new WordsWidget(m[4]?.trim() || target + (m[3] ? m[3].replace(/^#/, " › ") : "").trimEnd(), "cm-link");
-      builder.push(Decoration.replace({ widget }).range(s + (m[1] && !image ? 1 : 0), e));
+      const image = !!m[1] && /\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(target);
+      if ((!target && !m[3]) || (!image && spanActive(s, e)) || code.some(([a, b]) => s < b && e > a) || inMath(s, e) || widgetBlocks.some(([a, b]) => s >= a && e <= b)) continue;
+      if (image) {
+        drawImage(s, e, target, m[4]?.trim() || target);
+        continue;
+      }
+      const widget = new WordsWidget(m[4]?.trim() || target + (m[3] ? m[3].replace(/^#/, " › ") : "").trimEnd(), "cm-link");
+      builder.push(Decoration.replace({ widget }).range(s + (m[1] ? 1 : 0), e));
     }
   }
 

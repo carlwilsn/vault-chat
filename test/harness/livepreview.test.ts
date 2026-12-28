@@ -156,3 +156,12 @@ test("live editor: marks are hidden as the viewer hides them, and show while the
   assert.deepEqual(decorate("see [[A note#Part|this]] ok\n\nend", 31).filter((d) => d.widget).map((d) => [d.widget, d.text]), [["WordsWidget", "[[A note#Part|this]]"]]);
   assert.equal(decorate("---\ntitle: x\n---\n\n# A", 18).filter((d) => d.cls === "cm-front").length, 3);
 });
+
+test("live editor: the cursor on an image shows its source with the image still there, under it; elsewhere on the line, the image", () => {
+  for (const src of ["![a duck](.vault-chat/visuals/duck.svg)", "![[duck.svg]]"]) {
+    const doc = `See ${src} here.\n`;
+    const at = (p: number) => decorate(doc, p).filter((d) => d.widget === "ImageWidget");
+    for (const p of [4, 9, 4 + src.length]) assert.deepEqual(at(p).map((d) => [d.from, d.to]), [[4 + src.length, 4 + src.length]], `${src} at ${p}`);
+    assert.deepEqual(at(0).map((d) => d.text), [src]);
+  }
+});

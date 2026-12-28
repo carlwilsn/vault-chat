@@ -919,6 +919,7 @@ input[type="number"]::-webkit-outer-spin-button {
 .vc-w.vc-off { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .vc-w.vc-on, .vc-w.vc-off { box-shadow: 0 2px 0 var(--t), 0 -2px 0 var(--t), 0 3px 0 var(--e), 0 -3px 0 var(--e); }
 .vc-w.vc-formula { display: inline-block; padding: 0 8px; }
+.vc-w.vc-picture { box-shadow: 0 0 0 5px var(--t), 0 0 0 6px var(--e); }
 .vc-w.vc-formula .katex-display { margin: 0.4em 0; }
 .monaco-editor .vc-w { border-radius: 3px; box-shadow: 0 0 0 1px var(--t), 0 0 0 2px var(--e); }
 .vc-in { animation: vc-in 0.42s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; }

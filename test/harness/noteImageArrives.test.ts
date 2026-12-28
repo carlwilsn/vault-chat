@@ -49,7 +49,7 @@ function imageWidget(doc: string) {
 
 test("an image the note synced ahead of shows when the merge brings its file, and follows later changes", async () => {
   const w = imageWidget(fs.readFileSync(NOTE, "utf8"));
-  const dom: HTMLElement = w.toDOM();
+  const dom: HTMLElement = w.toDOM({ requestMeasure() {} } as any);
   await tick();
   assert.match(dom.textContent ?? "", /image not found/, "not there yet: the not-found mark");
 
@@ -72,7 +72,7 @@ test("an image the note synced ahead of shows when the merge brings its file, an
 
   // A rebuild (cursor move) draws from the cache: no read.
   const n = reads.length;
-  const again: HTMLElement = imageWidget(fs.readFileSync(NOTE, "utf8")).toDOM();
+  const again: HTMLElement = imageWidget(fs.readFileSync(NOTE, "utf8")).toDOM({ requestMeasure() {} } as any);
   await tick();
   assert.equal(reads.length, n, "cached");
   assert.equal(again.querySelector("img")?.getAttribute("src"), first);

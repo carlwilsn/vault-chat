@@ -861,6 +861,11 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     }
     const off = surface.open({
       moved: () => place({ hold: true }),
+      grew: () => {
+        const r = live.current.review;
+        if (r && !r.held) surf.current?.reveal(r.i, spot.current.end, false);
+        place({ hold: true });
+      },
       pick: (i) => goTo(i),
       // A click back into the text puts the box away, but never takes an ask on its way or words he has not sent.
       press: () => {
