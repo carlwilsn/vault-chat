@@ -6,6 +6,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { activeVoiceSessions, brainRoute, resetBrainForTests, type BrainDeps } from "../voiceBrain";
 import { AWAY_MS, DICTATING_MS, aloudNow } from "../speakAloud";
+import { pointsAt } from "../speakAloud";
 import { heardText } from "../engine/engine";
 import { speechReady } from "../speakMath";
 
@@ -418,4 +419,9 @@ it("what he is told of a cut: a question on the way goes on after it, Stop does 
   expect(heardText(cut, null, null, true)[0]).toMatch(/He stopped you: do not go on/);
   expect(heardText([], null, { ...read, begun: true }, false)[0]).toMatch(/go on reading by yourself/);
   expect(heardText([], null, { ...read, begun: true }, true)[0]).not.toMatch(/go on reading by yourself/);
+});
+
+it("\"highlight that sentence\": pointed at before the agent has read it; a question about one is not that", () => {
+  for (const t of ["Highlight that sentence for me, and keep it in the book.", "Can you highlight that?", "Mark this sentence please", "underline it"]) expect([t, pointsAt(t)]).toEqual([t, true]);
+  for (const t of ["Don't highlight that.", "Highlight the sentence about the bell", "Why is that marked?", "Mark that as done in my list", "highlight the next one", "What does that sentence mean?"]) expect([t, pointsAt(t)]).toEqual([t, false]);
 });

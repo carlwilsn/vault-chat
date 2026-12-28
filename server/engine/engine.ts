@@ -1019,7 +1019,7 @@ export class Engine {
       if (b.type === "send" || b.type === "steer" || b.type === "queue") {
         const p = this.picture(b.convId);
         const again = !!b.clientId && !!p && (p.items.some((x) => x.id === b.clientId) || pendingOf(p).some((x) => x.id === b.clientId) || this.live.get(b.convId)?.turnOpts.clientId === b.clientId);
-        if (!again) await this.cutIn(b.convId, "send");
+        if (!again) await this.cutIn(b.convId, "send", typeof b.text === "string" ? b.text : "");
         b = { ...b, type: "send" };
       }
     }
@@ -2159,9 +2159,9 @@ export class Engine {
   }
 
   /** The chats whose replies are read aloud (server/speakAloud.ts). */
-  private aloud = new Map<string, (by: CutBy) => void>();
+  private aloud = new Map<string, (by: CutBy, text?: string) => void>();
   /** `cut`: silences it and says what he heard (heardTo); null: off. */
-  setAloud(convId: string, cut: ((by: CutBy) => void) | null): void {
+  setAloud(convId: string, cut: ((by: CutBy, text?: string) => void) | null): void {
     if (cut) this.aloud.set(convId, cut);
     else this.aloud.delete(convId);
   }
@@ -2169,8 +2169,8 @@ export class Engine {
    * He cuts in on a chat that is read aloud (Stop or Esc, he starts to dictate, he sends a message): it is silent at once
    * and the turn ends. Its background workers and its wakes go on. Resolves once the turn is over (at most 5 s).
    */
-  async cutIn(convId: string, by: CutBy): Promise<void> {
-    this.aloud.get(convId)?.(by);
+  async cutIn(convId: string, by: CutBy, text?: string): Promise<void> {
+    this.aloud.get(convId)?.(by, text);
     const l = this.live.get(convId);
     if (!l || l.finished) return;
     const ended = this.turnEnd(convId);
@@ -2185,7 +2185,7 @@ export class Engine {
    * How far he heard the replies he cut (server/speakAloud.ts): the chat keeps that much of each, and the agent is told in
    * front of his next message. `missed`: what a turn he did not start wrote while nothing was to be said to him.
    */
-  heardTo(convId: string, cuts: { after: string | null; head: string; ink: number; text: string; whole: string }[], missed: string | null, read?: { path: string; sentence: string; begun: boolean } | null, stopped = false): Promise<void> {
+  heardTo(convId: string, cuts: { after: string | null; head: string; ink: number; text: string; whole: string }[], missed: string | null, read?: { path: string; sentence: string; begun: boolean } | null, stopped = false, marked?: string): Promise<void> {
     const prev = this.cutting.get(convId);
     const l = this.live.get(convId);
     const work = (async () => {
@@ -2194,6 +2194,7 @@ export class Engine {
       for (let i = 0; l?.started && !l.finished && i < 80; i++) await new Promise((r) => setTimeout(r, 100));
       if (cuts.length) await this.note(convId, cuts.map(({ after, head, ink, text }) => ({ kind: "heard" as const, after, head, ink, text })));
       const tell = heardText(cuts, missed, read, stopped);
+      if (marked) tell.push(`[The app has highlighted "${marked.slice(0, 600)}" on his screen already, at his words: say so, no call for that. Meant he another one, app/voice mark {text} moves it. To keep it: a worker, as always.]`);
       if (tell.length) this.handover.set(convId, [this.handover.get(convId), ...tell].filter(Boolean).join("\n"));
     })().catch((e) => this.log(`heard on ${convId}: ${(e as Error).message}`));
     this.cutting.set(convId, work);

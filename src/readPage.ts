@@ -80,6 +80,17 @@ export async function markInPage(a: { path?: string; text?: string }): Promise<R
   return { marked: r.marked, path: rel(p.file), note: "On his screen only. To keep it, a worker wraps the sentence in <mark>…</mark> in the file." };
 }
 
+export type Pointed = { path: string; text: string };
+let marks = "";
+/** The box's word on the sentence he cut in on ("that sentence"), and one to highlight now, at his words. */
+export function pointedAt(id: string, that: Pointed | null, mark: (Pointed & { n: number }) | null): void {
+  if (that) last = { path: that.path, text: that.text };
+  const key = mark ? `${id} ${mark.n}` : "";
+  if (!mark || key === marks) return;
+  marks = key;
+  void markInPage(mark).catch((e) => vlog("voice reads: not highlighted", { error: String(e) }));
+}
+
 /** The box's word, as each sentence is heard. */
 let shown = "";
 export function readingAt(r: Reading | null): void {

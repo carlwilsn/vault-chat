@@ -9,7 +9,7 @@ import { dictationState, watchDictation } from "./dictation/session";
 import { chatOnScreen, whenClosed } from "./chatOnScreen";
 import { vlog } from "./debugLog";
 import { checkVoice, reached, readAlong, saying, showAll, watchAlong, type Along } from "./readAlong";
-import { readingAt, readingNow, readingOff, readsThrough, watchReading, type Reading } from "./readPage";
+import { pointedAt, type Pointed, readingAt, readingNow, readingOff, readsThrough, watchReading, type Reading } from "./readPage";
 import { useStore } from "./store";
 import { isPopout, windowNo } from "./windowKind";
 
@@ -69,7 +69,7 @@ async function follow(id: string, chat: string, vault: string): Promise<void> {
     const link = await boxLinkFor(vault);
     const r = link && following === mine ? await boxGet(link, `/api/v1/brain/aloud/${id}/at?after=${v}`, 30_000).catch(() => null) : null;
     if (following !== mine) return;
-    const d = r as { v?: number; replies?: Along[]; reading?: Reading | null } | null;
+    const d = r as { v?: number; replies?: Along[]; reading?: Reading | null; that?: Pointed | null; mark?: (Pointed & { n: number }) | null } | null;
     if (typeof d?.v !== "number") {
       // How far it is is not known: nothing is held back for it.
       showAll();
@@ -77,6 +77,7 @@ async function follow(id: string, chat: string, vault: string): Promise<void> {
       continue;
     }
     const at = (v = d.v);
+    pointedAt(id, d.that ?? null, d.mark ?? null);
     setTimeout(() => {
       if (following !== mine || at < drawn) return;
       drawn = at;

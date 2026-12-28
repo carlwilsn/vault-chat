@@ -104,6 +104,10 @@ type Aloud = {
   raw: string;
   along: Along[];
   reading: Reading | null;
+  /** The sentence of a page he cut in on: "that sentence". `fresh`: his next message is the first since. */
+  that: { path: string; text: string; fresh: boolean } | null;
+  /** That sentence, to be highlighted on his screen now (`n`: which time). */
+  mark: { path: string; text: string; n: number } | null;
   /** One more at every change of `along`; who waits for the next. */
   v: number;
   waits: Set<() => void>;
@@ -134,7 +138,7 @@ export const aloudPages = (): { root: string; rel: string }[] => (now?.engine.sh
 function attach(a: Aloud): void {
   if (a.untap) return;
   a.silent = a.engine.isRunning(a.convId);
-  a.engine.setAloud?.(a.convId, (by) => cut(a, by));
+  a.engine.setAloud?.(a.convId, (by, text) => cut(a, by, text));
   a.untap = a.engine.tap(a.convId, (ev) => onEvent(a, ev));
 }
 
@@ -209,7 +213,7 @@ async function at(a: Aloud, after: number, res: ServerResponse): Promise<true> {
       a.waits.add(go);
       res.once("close", go);
     });
-  return json(res, 200, { v: a.v, replies: a.along.map((r) => ({ n: r.n, line: r.line, head: r.head, shown: r.shown, ...(r.cut ? { cut: true } : {}) })), reading: a.reading && { path: a.reading.path, i: a.reading.i, n: a.reading.lines.length, text: a.reading.lines[a.reading.i] } });
+  return json(res, 200, { v: a.v, replies: a.along.map((r) => ({ n: r.n, line: r.line, head: r.head, shown: r.shown, ...(r.cut ? { cut: true } : {}) })), reading: a.reading && { path: a.reading.path, i: a.reading.i, n: a.reading.lines.length, text: a.reading.lines[a.reading.i] }, that: a.that && { path: a.that.path, text: a.that.text }, mark: a.mark });
 }
 
 /** Silence now. */
@@ -249,8 +253,12 @@ const KEPT_MS = 1_500;
 
 const cutIn = (a: Aloud, by: "stop" | "dictation" | "send"): Promise<void> => Promise.resolve(a.engine.cutIn?.(a.convId, by));
 
+/** "Highlight that sentence", said of the page he was being read. */
+export const pointsAt = (text: string): boolean =>
+  text.length < 200 && /\b(highlight|mark|underline)\s+(that|this|it|the last|the)\b(?!\s+(as|word|page|chapter|paragraph|whole|section|title|heading)\b)/i.test(text) && !/\b(don'?t|do not|not|never|stop|remove|un-?highlight|previous|before|next|first|about|where|with)\b/i.test(text);
+
 /** He cuts in (the engine asks): silence, and what he heard of each reply is what stays of it. */
-function cut(a: Aloud, by: "stop" | "dictation" | "send"): void {
+function cut(a: Aloud, by: "stop" | "dictation" | "send", text = ""): void {
   const dead = !a.channel || (a.played < a.total && Date.now() - a.movedAt > DEAD_MS);
   const cuts = dead ? [] : a.along.filter((r) => !r.cut && r.head);
   const running = a.engine.isRunning(a.convId);
@@ -262,6 +270,11 @@ function cut(a: Aloud, by: "stop" | "dictation" | "send"): void {
   const i = a.reading ? a.reading.i - (a.reading.i > 0 && at && a.played - at.from < 4 ? 1 : 0) : 0;
   const read = a.reading && a.reading.i < a.reading.lines.length ? { path: a.reading.path, sentence: a.reading.lines[Math.max(0, i)]!, begun: i >= 0 } : null;
   a.reading = null;
+  if (read?.begun) a.that = { path: read.path, text: read.sentence, fresh: true };
+  // He points at it: it is highlighted before the agent has read a word of his message.
+  const points = by === "send" && a.that?.fresh && pointsAt(text) ? a.that : null;
+  if (points) a.mark = { path: points.path, text: points.text, n: (a.mark?.n ?? 0) + 1 };
+  if (by === "send" && a.that) a.that.fresh = false;
   changed(a);
   a.silent = running;
   a.speakable.flush();
@@ -272,8 +285,8 @@ function cut(a: Aloud, by: "stop" | "dictation" | "send"): void {
   a.quiet = { cut: cuts.length > 0 || running || !!read || !!a.quiet?.cut };
   const missed = by === "send" ? a.missed : null;
   if (by === "send") a.missed = null;
-  if (!cuts.length && missed === null && !read) return;
-  const told = a.engine.heardTo?.(a.convId, cuts.map((r) => ({ after: r.line, head: r.head, ink: r.shown, text: cutText(r.text, r.shown), whole: r.text })), missed, read, by === "stop");
+  if (!cuts.length && missed === null && !read && !points) return;
+  const told = a.engine.heardTo?.(a.convId, cuts.map((r) => ({ after: r.line, head: r.head, ink: r.shown, text: cutText(r.text, r.shown), whole: r.text })), missed, read, by === "stop", points?.text);
   void Promise.resolve(told).then(() => setTimeout(() => free(a, (r) => cuts.includes(r)), KEPT_MS).unref?.());
 }
 
@@ -307,7 +320,7 @@ export async function startAloud(d: BrainDeps, b: { convId?: unknown; resume?: u
   const a: Aloud = {
     id: `aloud-${randomBytes(9).toString("hex")}`, deps: d, engine, convId, token: null, channel: null, untap: null,
     utt: 0, speakable: new Speakable(false), wrote: false, reply: 0, line: null, silent: false, pieces: [], total: 0, played: 0, base: 0, given: 0,
-    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], reading: null, v: 0, waits: new Set(),
+    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], reading: null, that: null, mark: null, v: 0, waits: new Set(),
   };
   now = a;
   attach(a);
