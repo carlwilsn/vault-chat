@@ -16,6 +16,8 @@ import { proposeEditSpec } from "../engine/proposeEdit";
 import { pdfPagesAnswer, pdfPagesSpec } from "../engine/extraTools";
 import { makePdf, textPage } from "./pdfgen";
 import { McpRuntime } from "../mcp/runtime";
+import { chatAsText, sessionFile, sessionTokens } from "../engine/sidePast";
+import type { ChatMessage } from "../../src/store";
 
 const root = tmp("vccsd-");
 let api: FakeApi;
@@ -33,6 +35,7 @@ const env = () => ({
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
 });
 const toolCalls: string[] = [];
+const logged: string[] = [];
 
 /** What PdfPages answers here: the box's real tool, unless a test swaps it. */
 const realPdfPages = (args: any) => pdfPagesAnswer(join(root, "cwd"), args);
@@ -98,8 +101,9 @@ beforeAll(async () => {
     // Its read-only tools reach the run over the host's own loopback MCP server.
     mcp: new McpRuntime(),
     sessionOf: () => chat,
+    sizeOf: (id) => sessionTokens(sessionFile(join(root, "cfg"), id)!),
     fastModel: "haiku",
-    log: () => {},
+    log: (s) => void logged.push(s),
   });
 });
 
@@ -154,6 +158,41 @@ describe("a side thread on Claude Code", () => {
     } finally {
       chat = null;
       api.respond = null;
+    }
+  }, 180_000);
+
+  it("behind a chat near its limit it never waits for a summary, and still knows what was said", async () => {
+    // The control: this chat, forked, is summarized first. What an ask gets instead is not.
+    api.context = 990_000;
+    const parent = query({ prompt: "The code name is Marigold.", options: { pathToClaudeCodeExecutable: cli, cwd: join(root, "cwd"), model: "haiku", settingSources: [], env: env() } });
+    for await (const m of parent) if (m.type === "result") chat = m.session_id;
+    parent.close();
+    const own = sessionFile(join(root, "cfg"), chat!)!;
+    const before = readFileSync(own, "utf8");
+    const summarized = () => logged.some((l) => /was summarized while he waited/.test(l));
+    try {
+      api.context = 1000;
+      expect(sessionTokens(own)).toBeGreaterThan(900_000);
+      const past = chatAsText([{ role: "user", content: "The code name is Marigold." }] as ChatMessage[], "c1");
+      for (const warm of [false, true]) {
+        logged.length = 0;
+        const n = api.requests.length;
+        const ask = base({ text: `NEAR-${warm}: delete it all`, fork: "chat", past });
+        if (warm) side.warm(ask);
+        const done = await side.wait((await side.start(ask)).id);
+        expect(done.error).toBeNull();
+        expect(done.text).toContain(`NEAR-${warm}`);
+        expect(summarized()).toBe(false);
+        expect(api.requests.length - n, "one request to the model: his").toBe(1);
+        expect(JSON.stringify(last().messages)).toContain("Marigold");
+      }
+      logged.length = 0;
+      await side.wait((await side.start(base({ text: "PLAIN: a full fork", fork: "chat" }))).id);
+      expect(summarized(), "the control: this chat is near its limit").toBe(true);
+      expect(readFileSync(own, "utf8"), "the chat's own session is not touched").toBe(before);
+    } finally {
+      chat = null;
+      api.context = undefined;
     }
   }, 180_000);
 

@@ -142,6 +142,8 @@ export type SideStart = {
   side?: string | null;
   /** Fork the conversation's session, named the way its own backend names sessions. */
   fork?: string | null;
+  /** That conversation as text, for a session too long to fork (sidePast.ts). Left out: always forked. */
+  past?: string;
   /** The agent's instructions file; ignored with `system`. */
   instr?: string;
   /** A system prompt of its own, for a one-shot. */

@@ -1,7 +1,8 @@
 // Ctrl+K and the box's one-shots, on Claude Code.
 //
 // A side thread is a question asked beside the conversation, never in it: it
-// forks the conversation's session so it can see everything said so far, gets
+// forks the conversation's session so it can see everything said so far (a long
+// one comes along as text instead, or it is summarized first: ../sidePast.ts), gets
 // read-only tools, and whatever it answers is thrown away. /api/v1/side is
 // unchanged — the same {id, text, v, done, error, file} the clients already
 // long-poll — so the popover does not know which engine answered it.
@@ -27,6 +28,7 @@ import { PROPOSE_EDIT, resolveProposal, type EditDoc, type Resolved } from "../p
 import type { EditProposal, Handlers, ToolAnswer, SideLog, SideRunner, SideStart, SideState, ToolSpec } from "../backend";
 import { TurnRecorder } from "../turnLog";
 import { pdfPagesSpec } from "../extraTools";
+import { FORK_MAX } from "../sidePast";
 import { loginLost } from "./auth";
 import { CLAUDE_BUILTINS_OFF, userContent } from "./session";
 
@@ -109,6 +111,8 @@ export type ClaudeSideOptions = {
   handlers: () => Handlers | null;
   /** The Claude Code session a conversation's transcript belongs to, by the file the engine names. */
   sessionOf: (file: string) => string | null;
+  /** How big that session's context is, in tokens. */
+  sizeOf?: (sessionId: string) => number;
   /** The model a one-shot runs on when the caller names none. */
   fastModel?: string;
   /** When what a process reads as it starts (his keys, his sign-in) last changed. */
@@ -211,7 +215,9 @@ export class ClaudeSideRuns implements SideRunner {
 
   /** The first question of a forked side thread starts from the conversation's own session, so it can see everything said in it. */
   private forkOf(o: SideStart): string | null {
-    return !o.side && o.fork ? this.o.sessionOf(o.fork) : null;
+    const id = !o.side && o.fork ? this.o.sessionOf(o.fork) : null;
+    // A long one would first be summarized, with him waiting: it goes along as text (o.past).
+    return id && o.past !== undefined && (this.o.sizeOf?.(id) ?? 0) > FORK_MAX ? null : id;
   }
 
   /** The thread a request continues, or a new one. */
@@ -331,7 +337,7 @@ export class ClaudeSideRuns implements SideRunner {
     const lost = given.length - images.length;
     // Said, never guessed at (as a chat message does for an attachment that arrived empty).
     const lostNote = lost ? `[${lost} of the ${given.length} images could not be attached (too big, too many, or not a PNG, JPEG, GIF or WebP): you have NOT seen ${lost === 1 ? "it" : "them"}. Say so plainly if the answer needs ${lost === 1 ? "it" : "them"}.]` : "";
-    const text = [o.context?.trim(), await this.youLayer(run), o.text, lostNote].filter(Boolean).join("\n\n");
+    const text = [o.context?.trim(), !o.side && !forkFrom ? o.past : "", await this.youLayer(run), o.text, lostNote].filter(Boolean).join("\n\n");
     const prompt = images.length ? withImages(text, images) : text;
     let errored: string | null = null;
     // Over at the CLI's result, not 0.4 s later when its process is gone; by then the thread may be on its next question.
@@ -368,6 +374,7 @@ export class ClaudeSideRuns implements SideRunner {
 
   private onMessage(run: Run, m: SDKMessage): void {
     if ((m as { parent_tool_use_id?: string | null }).parent_tool_use_id) return;
+    if (m.type === "system" && (m as { subtype?: string }).subtype === "compact_boundary") this.o.log?.(`side: ${run.id} was summarized while he waited`);
     if (!run.sessionId && typeof (m as { session_id?: string }).session_id === "string" && !run.meta.ephemeral) {
       run.sessionId = (m as { session_id: string }).session_id;
     }

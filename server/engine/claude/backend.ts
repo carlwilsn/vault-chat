@@ -52,6 +52,7 @@ import { CLAUDE_BUILTINS_OFF, askModels, ClaudeSession, type SessionSend } from 
 import { authRefused, loginChangedAt, loginLost, SIGN_IN_AGAIN } from "./auth";
 import { ruleOnToolUse, onCallStep, externalPath as rulePath } from "./filePolicy";
 import { ClaudeSideRuns } from "./side";
+import { sessionFile, sessionTokens } from "../sidePast";
 import { memoryUpdate, writeClaudeMd, type MemoryMark } from "./memory";
 import { ClaudeTranslator, type Emit, type TranslatorSnapshot } from "./translate";
 import type { EndedCommand, RelayHost } from "./relay";
@@ -369,6 +370,10 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       sessionOf: (file) => {
         const id = Object.values(this.threads).find((t) => t.file === file)?.sessionId;
         return id && sessionKept(this.cliConfigDir(), id) ? id : null;
+      },
+      sizeOf: (id) => {
+        const file = sessionFile(this.cliConfigDir(), id);
+        return file ? sessionTokens(file) : 0;
       },
       ...(o.fastModel ? { fastModel: o.fastModel } : {}),
       changedAt: () => Math.max(o.keysChangedAt?.() ?? 0, loginChangedAt()),

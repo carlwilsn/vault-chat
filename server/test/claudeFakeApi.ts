@@ -47,6 +47,8 @@ export type FakeApi = {
    * a turn (it was the fake provider's `script`).
    */
   script: ScriptStep[];
+  /** What the model says a request held, in tokens (default 1000). */
+  context?: number;
   /**
    * Text to answer with when the script is empty, for a test that only wants a
    * turn to say one fixed thing. Left null, the reply instead names the message
@@ -188,7 +190,7 @@ export async function fakeAnthropic(opts: string | { delayMs?: number; reply?: s
   const requests: any[] = [];
   const calls: any[] = [];
   const script: ScriptStep[] = [];
-  const state: { reply: string | null; drop: boolean; slow: boolean; respond: FakeApi["respond"] } = { reply: o.reply ?? null, drop: false, slow: false, respond: null };
+  const state: { reply: string | null; drop: boolean; slow: boolean; respond: FakeApi["respond"]; context?: number } = { reply: o.reply ?? null, drop: false, slow: false, respond: null };
   let n = 0;
   const srv: Server = createServer((req, res) => {
     let raw = "";
@@ -234,7 +236,7 @@ export async function fakeAnthropic(opts: string | { delayMs?: number; reply?: s
           : state.reply !== null
             ? { text: state.reply }
             : decide(body);
-      const usage = { input_tokens: 1000, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
+      const usage = { input_tokens: state.context ?? 1000, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
       res.writeHead(200, { "content-type": "text/event-stream", "request-id": `req_fake${id}` });
       const ev = (type: string, data: any) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
       ev("message_start", { message: { id: `msg_fake${id}`, type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, stop_sequence: null, usage } });
@@ -275,6 +277,12 @@ export async function fakeAnthropic(opts: string | { delayMs?: number; reply?: s
     },
     set reply(v: string | null) {
       state.reply = v;
+    },
+    get context() {
+      return state.context;
+    },
+    set context(v: number | undefined) {
+      state.context = v;
     },
     get respond() {
       return state.respond;

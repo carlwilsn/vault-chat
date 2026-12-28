@@ -41,6 +41,7 @@ import {
 import { heardSoFar, WORDS_PER_S, type Saying } from "./saying";
 import { patchMeta, readConv, allConvs, createConv, newMessageId, emitTo, pictureOf, logOf, writeNotes, appendNotes, setNoteWriter, ensureMain, ensureProjectThread, type NoteData } from "./convs";
 import { workerWorktree } from "../workerWorktree";
+import { chatAsText } from "./sidePast";
 import type { JobsCtl } from "../model/jobs";
 import { MAIN_ID, projectOfThread, projectThreadId, threadKindOf } from "../../src/threads";
 import { addWake, readWakes, removeWakes, nextWakeFor, parseDelay, type ShipWait, type Wake } from "./wakes";
@@ -1687,7 +1688,7 @@ export class Engine {
         const context = viewerRoot !== this.d.vault
           ? `<file-context conversation=${JSON.stringify(conv?.id ?? null)}>Viewer/file-context vault root: ${viewerRoot}/. Conversation owner: ${this.d.vault}/. Resolve viewer-relative file references under that viewer root; relative tools still use the thread/project cwd. This is the captured side-request file context, not later viewer state.</file-context>`
           : undefined;
-        s = await start({ kind, context, fork: src?.file ?? null, instr, ...(system ? { system } : {}), cwd: src?.cwd || this.d.vault, model, effort, tools, hostTools, hostLoadout, sessionDir: dir(conv?.id ?? "none"), text, images, ...(doc ? { doc } : {}), you: { convId: conv?.id ?? null }, log: this.sideLog(conv?.id ?? null, page ? `page:${page}` : String(b.kind ?? kind).slice(0, 40), tools) });
+        s = await start({ kind, context, fork: src?.file ?? null, ...(kind === "inline" && conv ? { past: chatAsText(conv.messages, conv.id) } : {}), instr, ...(system ? { system } : {}), cwd: src?.cwd || this.d.vault, model, effort, tools, hostTools, hostLoadout, sessionDir: dir(conv?.id ?? "none"), text, images, ...(doc ? { doc } : {}), you: { convId: conv?.id ?? null }, log: this.sideLog(conv?.id ?? null, page ? `page:${page}` : String(b.kind ?? kind).slice(0, 40), tools) });
       }
       if (ahead) return { ok: true };
       this.log(`side ${kind} ${s.id}${conv ? ` (forked from ${conv.id})` : ""} on ${model}${s.file ? `: ${s.file}` : ""}`);
