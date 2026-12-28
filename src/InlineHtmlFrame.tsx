@@ -11,6 +11,7 @@ import { Maximize2, Minimize2, PanelRight } from "lucide-react";
 import { useStore } from "./store";
 import { readChatImage } from "./chatImage";
 import { localPathFromUrl } from "./mdPipeline";
+import { aloud, watchAloud } from "./speakAloud";
 import { boxLinkFor, fetchBoxFile } from "./boxChat";
 import { insideVault, LIVE_CONV_ATTR, pageIsLive, parseLiveMount, vaultRelative } from "./liveBridge";
 import { useChatScope } from "./chatScope";
@@ -264,6 +265,7 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
   const doc = useMemo(() => (live?.html != null ? inlineHtmlDocument(live.html, { css: live.css, theme: themeNow(), pageTheme: appPageTheme(), live: pagePath !== null }) : null), [live, pagePath]);
   const name = src.split(/[\\/]/).pop()?.split(/[?#]/)[0] ?? src;
   const title = alt || name;
+  const making = useSyncExternalStore(watchAloud, () => aloud().chat !== null && aloud().chat === convId);
   // A vault page is a plugin: stopped by the supervisor (src/pluginSupervisorApp.ts), its copy here is taken down too.
   const desired = usePluginDesired(pagePath);
   // What it shows and its buttons, for app/chat-rows' inline state and action (src/inlineFrames.ts).
@@ -303,6 +305,8 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
   }
 
   if (!live || (pagePath !== null && desired === null)) return <span className="block text-[11.5px] text-muted-foreground italic" data-el="chat-html-loading">Loading {name}…</span>;
+  // Read aloud, the page is shown before its worker has written it: it appears here by itself (changedRev).
+  if (doc === null && making) return <span className="block text-[11.5px] text-muted-foreground italic" data-el="chat-html-making">Making {title}…</span>;
   if (doc === null) {
     return (
       <span className="text-muted-foreground italic text-[11.5px] border border-dashed border-border/60 rounded px-1.5 py-0.5 inline-block">
