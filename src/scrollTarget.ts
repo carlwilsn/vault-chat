@@ -86,6 +86,17 @@ export function notFound(query: string, file: string, sections: Section[]): stri
 
 // ---------------------------------------------------------------- the viewer's answer
 
+/** Take a scroll request once this viewer is the one that stays: opening a file can replace its tile a moment later, and
+ *  the new one takes it then. `ready`: it is drawn (waited for up to a second). Returns the effect's cleanup. */
+export function whenSettled(land: () => void, ready: () => boolean = () => true): () => void {
+  let n = 0;
+  let raf = requestAnimationFrame(function step() {
+    if (++n < 3 || (n < 60 && !ready())) raf = requestAnimationFrame(step);
+    else land();
+  });
+  return () => cancelAnimationFrame(raf);
+}
+
 type Waiter = { anchor: string; resolve: (outcome: string) => void };
 const waiters = new Map<string, Waiter>();
 const key = (p: string) => p.replace(/\\/g, "/").toLowerCase();
@@ -233,13 +244,11 @@ export async function scrollHtmlWith(ask: FrameAsk, t: ViewTarget, path: string,
 
 /**
  * A markdown viewer's answer to a request (MarkdownView): in reading view a source line becomes the heading on it
- * or its first words on the rendered page; while editing only a line can be reached (LiveEditor takes those, so
- * the caller never passes one here with `editing`).
+ * or its first words on the rendered page. (While editing the editor takes the request: landSource.)
  */
-export function landMarkdown(root: HTMLElement | null, content: string, anchor: string, file: string, editing: boolean): string {
+export function landMarkdown(root: HTMLElement | null, content: string, anchor: string, file: string): string {
   const name = file.split(/[\/]/).pop() ?? file;
   const t = decodeTarget(anchor);
-  if (editing) return `Error: ${name} is open for editing, so it has no reading view to move. Pass line (the editor goes to a source line), or ask to switch it to view.`;
   if (!root) return `Error: ${file} is not on screen.`;
   if (t.line === undefined) return scrollToTarget(root, t, file);
   const q = mdLineQuery(content, t.line);
@@ -248,4 +257,26 @@ export function landMarkdown(root: HTMLElement | null, content: string, anchor: 
     return `Error: ${name} has ${total} lines; nothing on the page is at or after line ${t.line}. Lines are 1–${total}.`;
   }
   return scrollToTarget(root, q, file, `line ${t.line}${q.heading ? ` (heading "${q.heading.slice(0, 80)}")` : ""}`);
+}
+
+/** A note open for editing: the source line a heading, its slug or a phrase is on, or the error with the headings it has. */
+export function landSource(source: string, t: ViewTarget, file: string): { line: number; said: string } | { error: string } {
+  const name = file.split(/[\\/]/).pop() ?? file;
+  const lines = source.split(/\r?\n/);
+  const heads: (Section & { line: number })[] = [];
+  let fence = "";
+  lines.forEach((l, i) => {
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(l)?.[1];
+    if (f && (!fence || f.startsWith(fence))) return void (fence = fence ? "" : f);
+    const h = !fence && /^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(l);
+    if (h) heads.push({ text: h[1]!.replace(/[*_`]/g, ""), line: i + 1 });
+  });
+  const q = t.anchor ?? t.heading ?? t.query ?? "";
+  const i = q ? matchSection(heads, q) : null;
+  if (i !== null) return { line: heads[i]!.line, said: `Scrolled to heading "${heads[i]!.text.slice(0, 80)}" in ${name}` };
+  const phrase = t.text ?? t.query;
+  const flat = (x: string) => norm(x.replace(/[*_`]/g, ""));
+  const at = phrase && flat(phrase) ? lines.findIndex((l) => flat(l).includes(flat(phrase))) : -1;
+  if (at >= 0) return { line: at + 1, said: `Scrolled to the text "${squash(phrase!).slice(0, 80)}" in ${name}` };
+  return { error: notFound(q || phrase || "", file, heads) };
 }

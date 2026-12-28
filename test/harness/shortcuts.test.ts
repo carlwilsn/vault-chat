@@ -151,7 +151,7 @@ test("on a Mac every app shortcut is Cmd: Ctrl+letter stays the Mac's own text k
 test("one key asks everywhere: Ctrl+K in the editors and the viewers, and nothing answers to Ctrl+L", () => {
   const ask = SHORTCUTS.filter((s) => s.label === "Ask or edit");
   assert.deepEqual(ask.map((s) => s.keys), [["Mod+K"]]);
-  assert.deepEqual([...ask[0]!.files], ["src/LiveEditor.tsx", "src/MonacoEditor.tsx", "src/plugins/viewer/Pane.tsx"]);
+  assert.deepEqual([...ask[0]!.files], ["src/InlineEditPrompt.tsx", "src/LiveEditor.tsx", "src/MonacoEditor.tsx", "src/plugins/viewer/Pane.tsx"]);
   assert.deepEqual(SHORTCUTS.filter((s) => (s.keys as readonly string[]).some((k) => /^(Mod|Ctrl)\+L$/.test(k))), []);
 });
 

@@ -23,8 +23,7 @@ import { openAsks } from "../../openAsks";
 import { fileKind } from "../../fileKind";
 import { placeInView, showInView } from "../../modePlace";
 import type { EditorPlace } from "../../LiveEditor";
-import { landMarkdown, reportScroll } from "../../scrollTarget";
-import { decodeTarget } from "../../viewTarget";
+import { landMarkdown, reportScroll, whenSettled } from "../../scrollTarget";
 import { findVaultFileByTail, tryOpenLink } from "../../linkNav";
 import { noteEditedFile } from "../../commit-controller";
 import { CHANGE_LABEL, applyDiskContent, changedRev, noteOwnWrite, pendingBoxText, registerDirty, setDiskChanged, settleOpenFile, useChangedFiles, useLiveFiles } from "../../liveReload";
@@ -672,16 +671,16 @@ function FilePane({ paneId }: Props) {
     // A plugin's viewer of markdown takes the request itself (src/plugins/viewer/builtins.tsx DomViewer).
     if (!editing && top?.id !== "builtin:markdown") return;
     if (paneId && !isActive && panes.some((p) => p.id === activePaneId && p.file === file)) return; // the active pane shows it too: that one moves
-    const t = decodeTarget(req.anchor);
-    // A source line while editing: the editor itself goes there (LiveEditor takes the request).
-    if (editing && t.line !== undefined) return;
-    useStore.getState().clearScrollAnchor();
-    if (editing) {
-      reportScroll(file, landMarkdown(null, content, req.anchor, file, true));
-      return;
-    }
-    // After a render (a file just opened by this request has not drawn yet). A source line: the heading on it, else its first words.
-    requestAnimationFrame(() => reportScroll(file, landMarkdown(viewScrollRef.current, content, req.anchor, file, false)));
+    // While editing the editor itself goes there (LiveEditor takes the request).
+    if (editing) return;
+    // A source line: the heading on it, else its first words.
+    return whenSettled(
+      () => {
+        useStore.getState().clearScrollAnchor();
+        reportScroll(file, landMarkdown(viewScrollRef.current, content, req.anchor, file));
+      },
+      () => !!viewScrollRef.current,
+    );
   }, [pendingScrollAnchor, file, editing, top, paneId, isActive, panes, activePaneId, content]);
 
   if (!file) {

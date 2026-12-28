@@ -82,7 +82,7 @@ W("pics/plot.png", Buffer.from([0x89, 0x50, 0x4e, 0x47]));
 const { useStore } = await import("../../src/store.ts");
 const bc = await import("../../src/boxChat.ts");
 const { show, resetPresence } = await import("../../server/show.ts");
-const { reportScroll, landMarkdown, scrollHtmlWith } = await import("../../src/scrollTarget.ts");
+const { reportScroll, landMarkdown, landSource, scrollHtmlWith } = await import("../../src/scrollTarget.ts");
 const { decodeTarget, landPdf, landLines, landCell } = await import("../../src/viewTarget.ts");
 const { fileKind } = await import("../../src/fileKind.ts");
 const S = () => useStore.getState();
@@ -152,7 +152,7 @@ function viewers(): () => void {
       case "pdf":
         return answer(landPdf(t, PDF_PAGES.length, PDF_PAGES, path));
       case "markdown":
-        return reportScroll(path, landMarkdown(fakeRoot(content), content, anchor, path, false));
+        return reportScroll(path, landMarkdown(fakeRoot(content), content, anchor, path));
       case "html":
         return void scrollHtmlWith(fakeFrame(HTML_SECTIONS), t, path, 1).then((o) => reportScroll(path, o));
       case "notebook":
@@ -407,4 +407,13 @@ test("the laptop offline: nothing is sent and the result says so", async () => {
   assert.equal(r.ok, false);
   assert.match(r.text, /The laptop isn't online .* nothing was shown\. Put it in your reply instead/);
   assert.equal(sent.length, n);
+});
+
+test("a note open for editing goes to a heading, a slug or a phrase, by its source line", () => {
+  const src = "# Notes\n\n```sh\n# Limits\n```\n\n## **Limits**\n\nThe value at $a$ does not *matter*.\n";
+  const at = (t: object) => landSource(src, t as never, "/v/Calc.md") as { line?: number; error?: string };
+  assert.equal(at({ heading: "limits" }).line, 7);
+  assert.equal(at({ query: "#limits" }).line, 7);
+  assert.equal(at({ text: "does not matter" }).line, 9);
+  assert.match(at({ heading: "Integrals" }).error!, /not in Calc\.md.*Limits/);
 });

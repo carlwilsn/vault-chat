@@ -20,7 +20,7 @@ import { openAsks } from "./openAsks";
 import { focusAskBox } from "./plugins/ask/view";
 import { useStore } from "./store";
 import { NoteSurface, reviewMarks } from "./noteReview";
-import { reportScroll } from "./scrollTarget";
+import { landSource, reportScroll, whenSettled } from "./scrollTarget";
 import { cmKey } from "./shortcuts";
 import { decodeTarget, landLines } from "./viewTarget";
 // The in-place preview (math, tables, images, rules, …) lives in livePreview.ts.
@@ -467,27 +467,6 @@ export function LiveEditor({
     };
   }, [extensions]);
 
-  // Show / ScrollTo with a source line while the markdown is being edited: the editor goes there and selects the range.
-  const pendingScrollAnchor = useStore((s) => s.pendingScrollAnchor);
-  useEffect(() => {
-    const req = pendingScrollAnchor;
-    const view = viewRef.current;
-    if (!req || !file || !view || req.path !== file) return;
-    const t = decodeTarget(req.anchor);
-    if (t.line === undefined) return;
-    useStore.getState().clearScrollAnchor();
-    const doc = view.state.doc;
-    const r = landLines(t, doc.lines, file);
-    if ("error" in r) {
-      reportScroll(file, r.error);
-      return;
-    }
-    const from = doc.line(r.line).from;
-    const to = doc.line(r.endLine).to;
-    view.dispatch({ selection: EditorSelection.range(from, to), effects: EditorView.scrollIntoView(from, { y: "center" }) });
-    reportScroll(file, r.said);
-  }, [pendingScrollAnchor, file]);
-
   // File switch within the same editor instance — push the new path
   // through the StateEffect so livePreviewField rebuilds, getting
   // image widgets re-anchored against the new base directory.
@@ -519,6 +498,39 @@ export function LiveEditor({
       });
     }
   }, [value]);
+
+  // Show / ScrollTo while the markdown is being edited: the editor goes to the heading or phrase, or to the lines, which it selects.
+  // (After the text above: a file that takes another's place is in the editor by now.)
+  const pendingScrollAnchor = useStore((s) => s.pendingScrollAnchor);
+  useEffect(() => {
+    const req = pendingScrollAnchor;
+    if (!req || !file || req.path !== file) return;
+    return whenSettled(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      const t = decodeTarget(req.anchor);
+      useStore.getState().clearScrollAnchor();
+      const doc = view.state.doc;
+      if (t.line === undefined) {
+        const at = landSource(doc.toString(), t, file);
+        if (!("error" in at)) {
+          const { from } = doc.line(at.line);
+          view.dispatch({ selection: { anchor: from }, effects: EditorView.scrollIntoView(from, { y: "start", yMargin: 48 }) });
+        }
+        reportScroll(file, "error" in at ? at.error : at.said);
+        return;
+      }
+      const r = landLines(t, doc.lines, file);
+      if ("error" in r) {
+        reportScroll(file, r.error);
+        return;
+      }
+      const from = doc.line(r.line).from;
+      const to = doc.line(r.endLine).to;
+      view.dispatch({ selection: EditorSelection.range(from, to), effects: EditorView.scrollIntoView(from, { y: "center" }) });
+      reportScroll(file, r.said);
+    });
+  }, [pendingScrollAnchor, file]);
 
   // (After the file's text is in, above.)
   useEffect(() => {
