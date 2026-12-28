@@ -619,7 +619,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     setClosed(null);
     const front = useStore.getState().currentFile;
     if (out.acted === "app" && front !== frontRef.current) openAsks.goTo(front);
-    if (!out.acted || out.proposals?.length || (out.acted === "app" && (out.text.length > 160 || /[?\n]/.test(out.text.trim())))) return;
+    if (!out.acted || out.proposals?.length || ((out.acted === "app" || out.acted === "shown") && (out.text.length > 160 || /[?\n]/.test(out.text.trim())))) return;
     goneRef.current = setTimeout(() => {
       const l = live.current;
       if (!l.streaming && !l.prompt.trim() && !l.next && !l.review) cancelRef.current();

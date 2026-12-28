@@ -25,6 +25,7 @@ import { broughtText, sideDoc, voiceSideToolSpecs } from "../server/engine/engin
 import type { SideFrom, ToolAnswer } from "../server/engine/backend";
 import { pdfPagesAnswer, pdfRead, webFetch } from "../server/engine/extraTools";
 import { lookupAll } from "../server/engine/lookup";
+import { chatAsText } from "../server/engine/sidePast";
 import type { ChatsCtl } from "../server/model/chats";
 import { pluginOfferTool } from "../server/pluginOffersTool";
 import { ackShow, feedOpened, show } from "../server/show";
@@ -149,6 +150,7 @@ const sideTool = async (_c: string | null, name: string, a: any, signal?: AbortS
     if (name === "PdfRead") return said1(await pdfRead(VAULT, a));
     if (name === "PdfPages") return { ok: true, ...(await pdfPagesAnswer(VAULT, a)) };
     if (name === "WebFetch") return said1(await webFetch(a, signal));
+    if (CHAT && a?.plugin === "box:history" && a.action === "transcript") return said1(searchChat(String(a.args?.query ?? "")));
     if (name === "PluginRead" || name === "PluginAct") {
       const start = async (text: string, p?: string) => (emit({ type: "preview_chat", text: from?.about ? `${text}\n\n${from.about}` : text, project: place(p) }), said1(`Started a new chat${place(p) ? ` in ${p}` : ""}.`));
       const chats = new Proxy({ self: "main", start } as Record<string, unknown>, { get: (t, k) => t[k as string] ?? (async () => said1("not in this mockup", false)) }) as unknown as ChatsCtl;
@@ -159,8 +161,10 @@ const sideTool = async (_c: string | null, name: string, a: any, signal?: AbortS
     return said1(String((e as Error)?.message ?? e), false);
   }
 };
-/** --past <file>: the words of a long chat behind every box, as a chat too long to fork is told (server/engine/sidePast.ts). */
-const PAST = arg("past") ? readFileSync(arg("past")!, "utf8") : undefined;
+/** --chat <file>: the messages of a long chat behind every box, told as one too long to fork is (server/engine/sidePast.ts). */
+const CHAT: { role: string; content: string }[] | null = arg("chat") ? JSON.parse(readFileSync(arg("chat")!, "utf8")) : null;
+const PAST = CHAT ? chatAsText(CHAT as never, "main") : undefined;
+const searchChat = (q: string) => CHAT!.filter((m) => q.toLowerCase().split(/\s+/).every((w) => m.content.toLowerCase().includes(w))).slice(-12).reverse().map((m) => `${m.role === "user" ? "Carl" : "You"}: ${m.content.slice(0, 360)}`).join("\n") || `No match for "${q}"`;
 const sides = new ClaudeSideRuns({ cli: () => CLI!, env, mcp: new McpRuntime(), handlers: () => ({ sideTool }) as never, sessionOf: () => null, log: console.error });
 async function sideStart(b: Record<string, any>) {
   const images = (Array.isArray(b.images) ? b.images : []).filter((u: unknown) => typeof u === "string" && u.startsWith("data:image/"));

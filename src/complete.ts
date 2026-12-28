@@ -57,7 +57,7 @@ export type EditProposal = {
   /** The text now in that range (shown struck). */
   removed?: string;
 };
-export type SideResult = { text: string; side: string; proposals?: EditProposal[]; /** It did something in the app; "chat": handed to a new one; "full": no free spot for the file he asked for. */ acted?: "app" | "chat" | "full"; /** The file he asked to change, which is not open. */ closed?: string };
+export type SideResult = { text: string; side: string; proposals?: EditProposal[]; /** It did something in the app; "shown": opened a file to look at beside where he is; "chat": handed to a new one; "full": no free spot for the file he asked for. */ acted?: "app" | "shown" | "chat" | "full"; /** The file he asked to change, which is not open. */ closed?: string };
 export type SideOpts = { onText?: (text: string, proposals?: EditProposal[], drawing?: { link: string; svg: string; file?: string }, doing?: { name: string; input?: unknown }) => void; signal?: AbortSignal; /** Captured file workspace, independent of conversation owner. */ vaultPath?: string | null };
 
 let impl: Complete | null = null;

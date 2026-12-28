@@ -446,7 +446,7 @@ export class ClaudeSideRuns implements SideRunner {
         call: async (name, args, context) => {
           // ProposeEdit changes nothing here: the proposal goes to the popover, where Carl accepts or rejects it.
           if (name === PROPOSE_EDIT) return this.propose(run, args);
-          const { more: _, ...rest } = (args ?? {}) as Record<string, unknown>;
+          const { more: _, stay: __, ...rest } = (args ?? {}) as Record<string, unknown>;
           const answer = await h.sideTool!(convId, name, ACTS.test(name) ? rest : args, context.signal, run.from ?? undefined);
           if (run.from) this.did(run, name, args, answer);
           return name === pdfPagesSpec.name ? this.keepPages(run, answer) : answer;
@@ -506,7 +506,7 @@ export class ClaudeSideRuns implements SideRunner {
         const name = c.tool_name.replace("mcp__vault_chat__", "");
         return (name === PROPOSE_EDIT || (!!run.from && acts(name, c.tool_input))) && (c.tool_input as { more?: unknown } | null)?.more !== true;
       });
-      if (over && run.acted === "app") {
+      if (over && (run.acted === "app" || run.acted === "shown")) {
         // In a word or two: he sees it on his screen.
         if (!run.proposals.length) run.text = run.shown ? `${run.shown} is open.` : "Done.";
         this.bump(run);
@@ -618,7 +618,8 @@ export class ClaudeSideRuns implements SideRunner {
       run.acted = "chat";
       const place = String(a.args?.place ?? "").trim();
       run.text = `Handed to a new chat${place && place.toLowerCase() !== "main" ? ` in ${place}` : ""}.`;
-    } else run.acted ??= "app";
+    } else if (name === "Show") run.acted = (args as { stay?: unknown } | null)?.stay === true ? "shown" : "app";
+    else run.acted ??= "app";
     this.bump(run);
   }
 
@@ -694,7 +695,7 @@ const acts = (name: string, args: unknown): boolean => name === "Show" || (name 
 /** As ProposeEdit's `more`: without it a thing done in the app ends the turn. */
 const withMore = (t: ToolSpec): ToolSpec => {
   const s = t.inputSchema as { properties?: Record<string, unknown> } | undefined;
-  return !ACTS.test(t.name) || !s?.properties ? t : { ...t, inputSchema: { ...s, properties: { ...s.properties, more: { type: "boolean", description: "Only when another step he asked for must come after this one, or you need what it answers. Left out, a thing done ends your turn." } } } };
+  return !ACTS.test(t.name) || !s?.properties ? t : { ...t, inputSchema: { ...s, properties: { ...s.properties, more: { type: "boolean", description: "Only when another step he asked for must come after this one, or you need what it answers. Left out, a thing done ends your turn." }, ...(t.name === "Show" ? { stay: { type: "boolean", description: "He wants it in view beside what he is working in (\"put the slides next to it\", \"show me ...\"): his cursor stays where it is. Left out, he goes to what he asked to open." } } : {}) } } };
 };
 /** The mark of an edit in another open file than the one he asked from. */
 const inFile = (run: Run, doc: EditDoc | null): { file?: string } => (doc && doc !== run.doc && doc.rel ? { file: doc.rel } : {});

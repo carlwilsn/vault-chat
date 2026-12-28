@@ -271,7 +271,7 @@ export async function boxSideAhead(req: Record<string, unknown>, vaultPath: stri
 export async function boxSide(
   req: Record<string, unknown>,
   o: { onText?: (text: string, proposals?: EditProposal[], drawing?: { link: string; svg: string; file?: string }, doing?: { name: string; input?: unknown }) => void; signal?: AbortSignal; vaultPath?: string | null } = {},
-): Promise<{ text: string; side: string; proposals?: EditProposal[]; acted?: "app" | "chat" | "full"; closed?: string }> {
+): Promise<{ text: string; side: string; proposals?: EditProposal[]; acted?: "app" | "shown" | "chat" | "full"; closed?: string }> {
   // Capture before the first await: changing the viewer or active project must
   // not move a running side thread (or its abort) to another conversation.
   const convId = typeof req.convId === "string" ? req.convId : null;
@@ -289,7 +289,7 @@ export async function boxSide(
   if (o.signal?.aborted) stop();
   try {
     for (;;) {
-      let s: { text?: string; v?: number; done?: boolean; error?: string | null; proposals?: EditProposal[]; drawing?: { link: string; svg: string; file?: string }; doing?: { name: string; input?: unknown }; acted?: "app" | "chat" | "full"; closed?: string };
+      let s: { text?: string; v?: number; done?: boolean; error?: string | null; proposals?: EditProposal[]; drawing?: { link: string; svg: string; file?: string }; doing?: { name: string; input?: unknown }; acted?: "app" | "shown" | "chat" | "full"; closed?: string };
       try {
         s = await httpGet(link, `${sidePath()}?after=${v}&wait=20000${context ? `&${context}` : ""}`, 35_000);
       } catch (e) {

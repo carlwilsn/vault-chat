@@ -204,7 +204,7 @@ export type EditProposal = {
   removed?: string;
 };
 
-export type SideState = { id: string; text: string; v: number; done: boolean; error: string | null; file: string | null; proposals?: EditProposal[]; /** The last picture of the proposals, as far as it is drawn: what `link` in them shows until its file is there. */ drawing?: { link: string; svg: string; file?: string }; /** It did something in the app he can see (opened, closed, changed); "chat": it was handed to a new chat; "full": the file he asked for has no free spot, the box asks him which tile makes way. */ acted?: "app" | "chat" | "full"; /** He asked to change this file (its path in the vault), and it is not open. */ closed?: string; /** The tool call it is on now (none: it thinks or writes). */ doing?: { name: string; input?: unknown } };
+export type SideState = { id: string; text: string; v: number; done: boolean; error: string | null; file: string | null; proposals?: EditProposal[]; /** The last picture of the proposals, as far as it is drawn: what `link` in them shows until its file is there. */ drawing?: { link: string; svg: string; file?: string }; /** It did something in the app he can see (opened, closed, changed); "chat": it was handed to a new chat; "full": the file he asked for has no free spot, the box asks him which tile makes way. */ acted?: "app" | "shown" | "chat" | "full"; /** He asked to change this file (its path in the vault), and it is not open. */ closed?: string; /** The tool call it is on now (none: it thinks or writes). */ doing?: { name: string; input?: unknown } };
 
 /** The side-thread runs of one backend, as /api/v1/side drives them. */
 export type SideRunner = {
