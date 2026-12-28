@@ -217,7 +217,14 @@ async function httpGet(link: Link, path: string, timeoutMs = 20_000): Promise<an
  * the backend resolves its existing log owner independently of the viewed vault. */
 export async function fetchBoxFile(link: Link, rel: string, convId?: string): Promise<Uint8Array | null> {
   const chat = convId ? `&convId=${encodeURIComponent(convId)}` : "";
-  const r = await httpGet(link, `/api/v1/vault/file?path=${encodeURIComponent(rel)}${chat}`, 10_000);
+  return fileBytes(await httpGet(link, `/api/v1/vault/file?path=${encodeURIComponent(rel)}${chat}`, 10_000));
+}
+/** The box's copy of an open file, or null when it is no news to a disk that has the text `have` (server/fileNews.ts). */
+export async function fetchBoxNews(link: Link, rel: string, have: string | null): Promise<Uint8Array | null> {
+  const r = await httpGet(link, `/api/v1/vault/file?path=${encodeURIComponent(rel)}${have ? `&have=${have}` : ""}`, 10_000);
+  return r?.news === false ? null : fileBytes(r);
+}
+function fileBytes(r: any): Uint8Array | null {
   if (typeof r?.base64 !== "string") return null;
   const bin = atob(r.base64);
   const out = new Uint8Array(bin.length);
@@ -830,7 +837,7 @@ class BoxChatSession {
         return;
       case "file_changed":
         // The agent on the box just wrote this file: a pane showing it shows the box's bytes now.
-        if (typeof e.path === "string") boxFileChanged({ vault: this.vault, rel: e.path, fetch: (rel) => fetchBoxFile(this.link, rel) });
+        if (typeof e.path === "string") boxFileChanged({ vault: this.vault, rel: e.path, fetch: (rel, have) => fetchBoxNews(this.link, rel, have) });
         return;
       case "show": {
         // pi's Show: open it here (the file tree's way, scrolled to its target) and tell the box what happened.

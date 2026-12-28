@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { join } from "node:path";
 import { mkdirSync, writeFileSync, symlinkSync, chmodSync } from "node:fs";
-import { tmp, cleanup, makeVault, makeKeyStore, startServer, type Running } from "./helpers";
+import { tmp, cleanup, git, makeVault, makeKeyStore, startServer, type Running } from "./helpers";
 
 const TOKEN = "canary-phone-token-1111";
 
@@ -80,6 +80,20 @@ describe("auth", () => {
     expect((await get(".git/config")).status).toBe(403);
     expect((await get("notes/missing.md")).status).toBe(404);
     expect((await get("notes/ideas.md", viaServe)).status).toBe(401);
+  });
+  it("/api/v1/vault/file?have=: whether the box's copy is news to a disk with that text (server/fileNews.ts)", async () => {
+    const vault = join(home, "vault"), at = "news.md";
+    const ask = async (have?: string) => (await (await fetch(`${srv.base}/api/v1/vault/file?path=${at}${have ? `&have=${have}` : ""}`)).json()).news;
+    const put = (text: string) => (writeFileSync(join(vault, at), text), git(vault, "add", at), git(vault, "commit", "-q", "-m", text), git(vault, "rev-parse", `HEAD:${at}`).trim());
+    const older = put("- one\n"), sent = put("- one\n- two\n"), typedSince = "1".repeat(40);
+    expect(await ask(sent)).toBe(true); // the same text
+    git(vault, "update-ref", "refs/remotes/hub/master", "HEAD");
+    expect(await ask()).toBeUndefined();
+    expect(await ask(typedSince)).toBe(false); // his own save, come round
+    expect(await ask(older)).toBe(false);
+    put("- one\n- two\n- the agent's\n");
+    expect(await ask(sent)).toBe(true);
+    expect(await ask(typedSince)).toBe(false);
   });
   it("/api/v1/vault/file keeps denial/not-found status without host paths or filesystem errors", async () => {
     const vault = join(home, "vault");

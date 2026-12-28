@@ -16,7 +16,10 @@
 // Box mode goes one step ahead of the sync: the box announces each write at
 // once (/poll "file_changed"), and a pane showing that file fetches the box's
 // bytes and shows them (boxFileChanged) — display only, nothing is written to
-// this disk; the merge catches the disk up behind it and then matches.
+// this disk; the merge catches the disk up behind it and then matches. Only
+// while the box is ahead: when this disk has typing the box has not got yet (his
+// own save coming back seconds later, or the agent's edit of an older text), the
+// box's copy would take that typing back, so it waits for the merge.
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore } from "./store";
@@ -195,7 +198,22 @@ export function pendingBoxText(path: string): string | null {
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
 const bumpRev = (k: string) => useLiveFiles.setState((s) => ({ revs: { ...s.revs, [k]: (s.revs[k] ?? 0) + 1 } }));
 
-export type BoxFileFetch = (rel: string) => Promise<Uint8Array | null>;
+/** The box's bytes, or null when they are no news to a disk that has the text `have` (its git blob id; null: not said). */
+export type BoxFileFetch = (rel: string, have: string | null) => Promise<Uint8Array | null>;
+
+/** The git blob id of a text file on this disk, its line ends as git keeps them; null when it can't be read. */
+async function diskId(path: string): Promise<string | null> {
+  try {
+    const text = new TextEncoder().encode((await invoke<string>("read_text_file", { path })).replace(/\r\n/g, "\n"));
+    const head = new TextEncoder().encode(`blob ${text.length}\0`);
+    const all = new Uint8Array(head.length + text.length);
+    all.set(head);
+    all.set(text, head.length);
+    return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-1", all)), (b) => b.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The box wrote `rel` (vault-relative) in the open vault: every pane showing
@@ -223,9 +241,11 @@ export function boxFileChanged(o: { vault: string; rel: string; fetch: BoxFileFe
 }
 
 async function showBoxFile(vaultPath: string, k: string, rel: string, fetch: BoxFileFetch): Promise<void> {
+  const shows = openFiles().find((f) => norm(f) === k);
+  const have = shows && !isUnreadableAsText(shows) ? await diskId(shows) : null;
   let bytes: Uint8Array | null;
   try {
-    bytes = await fetch(rel);
+    bytes = await fetch(rel, have);
   } catch (e) {
     console.warn("[live] box file fetch failed:", rel, e);
     return;
@@ -242,6 +262,7 @@ async function showBoxFile(vaultPath: string, k: string, rel: string, fetch: Box
     bumpRev(k);
     return;
   }
+  if (have && (await diskId(file)) !== have) return; // he saved while the box answered: the merge brings it
   const text = new TextDecoder().decode(bytes);
   const shown = shownContent(file);
   if (!shown.length || shown.every((c) => c === text)) return;

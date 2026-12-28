@@ -10,7 +10,7 @@ import { dedupeIntent } from "./intentDedupe";
 // the relay_request pattern the Rust server used.
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, sep } from "node:path";
+import { dirname, isAbsolute, join, sep } from "node:path";
 import { inProjectFolder } from "./projectFolders";
 import { loadConfig, SERVER_VERSION, SERVER_REV } from "./config";
 import { legacyPushEnabled } from "./pushPreferences";
@@ -60,6 +60,7 @@ import { hostBuildHistory, lastHostBuild, recordHostBuild } from "./hostBuild";
 import { noteAttention, pushGate } from "./pushGate";
 import { boxDiag, clientLogPost } from "./diag";
 import { noteUserLine } from "./signal";
+import { isNews } from "./fileNews";
 import { deliveryChallenge, deliveryRepos, laptopTransportIdentity, reportLaptopHealth } from "./changeDelivery";
 import { recordLaptopPerf, readLaptopPerf } from "./laptopPerf";
 import { ATTACH_BODY_LIMIT, ATTACH_MAX_BYTES, mb, saveAttachment } from "./attachments";
@@ -582,7 +583,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
       // `here`: the owner is the vault the client has open. stat=1: where the file is, without its bytes (a chat's link).
       return vaultFileRoute(res, owner.path, url.searchParams.get("path"), { here: owner.path === open.path, stat: url.searchParams.get("stat") === "1" });
     }
-    return vaultFileRoute(res, folderVault(url.searchParams.get("path")), url.searchParams.get("path"));
+    const have = url.searchParams.get("have");
+    return vaultFileRoute(res, folderVault(url.searchParams.get("path")), url.searchParams.get("path"), undefined, have && /^[0-9a-f]{40}$/.test(have) ? have : undefined);
   }
   // A project's folder on the box (server/projectFolders.ts): the app's file tree lists it, opens its files
   // through the route above and writes Carl's edits back here. Only inside a folder he chose for a project.
@@ -989,9 +991,10 @@ async function pollLog(res: ServerResponse, url: URL, vault: string): Promise<vo
 }
 
 /** GET /api/v1/vault/file?path= → {path, size, mtimeMs, base64}: one file's
- * bytes, inside the vault only (realpath; never .git). */
+ * bytes, inside the vault only (realpath; never .git). `have`: the text the laptop's disk has, answered with
+ * `news` (server/fileNews.ts). */
 const VAULT_FILE_CAP = 25 * 1024 * 1024;
-function vaultFileRoute(res: ServerResponse, vault: string, p: string | null, chat?: { here: boolean; stat: boolean }): void {
+async function vaultFileRoute(res: ServerResponse, vault: string, p: string | null, chat?: { here: boolean; stat: boolean }, have?: string): Promise<void> {
   const at = chat ? { here: chat.here } : {};
   if (!p || !p.trim()) return json(res, 400, { error: "missing path" });
   let abs: string;
@@ -1010,7 +1013,9 @@ function vaultFileRoute(res: ServerResponse, vault: string, p: string | null, ch
     if (!st.isFile()) return json(res, 404, { error: "not a file", ...at });
     if (chat?.stat) return json(res, 200, { path: rel, size: st.size, mtimeMs: st.mtimeMs, ...at });
     if (st.size > VAULT_FILE_CAP) return json(res, 413, { error: "file too large", ...at });
-    return json(res, 200, { path: rel, size: st.size, mtimeMs: st.mtimeMs, base64: readFileSync(abs).toString("base64"), ...at });
+    const bytes = readFileSync(abs);
+    const news = have && !isAbsolute(rel) ? await isNews(vault, rel, bytes, have).catch(() => undefined) : undefined;
+    return json(res, 200, { path: rel, size: st.size, mtimeMs: st.mtimeMs, base64: bytes.toString("base64"), ...(news === undefined ? {} : { news }), ...at });
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === "EACCES" || code === "EPERM") return json(res, 403, { error: "File access denied. Check its permissions." });
