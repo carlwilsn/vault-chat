@@ -441,6 +441,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     const doc = docRef.current;
     // The other open files, the draft's parts in them.
     const askedFile = origin.currentFile;
+    frontRef.current = useStore.getState().currentFile;
     const askedRel = (askedFile && vaultPath && inVault(vaultPath, askedFile)) || "";
     const hadParts = [...parts.current.values()].map((p) => ({ ...p }));
     sentTo.current = new Map(
@@ -603,6 +604,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   };
 
   const sentTo = useRef(new Map<string, Sent>());
+  /** The file in front when he asked. */
+  const frontRef = useRef<string | null>(null);
   const goneRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(goneRef.current), []);
   /** What it did beside answering: the file he named is not open, or something in the app is done and the box goes. */
@@ -614,6 +617,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     // The one he was asked about is open now: on to what he wanted there.
     if (closed && openFiles(vaultPath).some((f) => f.file === closed.file)) return goOn(closed);
     setClosed(null);
+    const front = useStore.getState().currentFile;
+    if (out.acted === "app" && front !== frontRef.current) openAsks.goTo(front);
     if (!out.acted || out.proposals?.length || (out.acted === "app" && (out.text.length > 160 || /[?\n]/.test(out.text.trim())))) return;
     goneRef.current = setTimeout(() => {
       const l = live.current;
@@ -657,6 +662,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     setFull(null);
     if (target) useStore.getState().requestScrollAnchor(file, target);
     setResult(`${noteName(file)} is open.`);
+    openAsks.goTo(file);
     goneRef.current = setTimeout(() => !live.current.prompt.trim() && !live.current.streaming && cancelRef.current(), GONE_AFTER);
   };
 

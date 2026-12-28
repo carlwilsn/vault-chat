@@ -31,6 +31,8 @@ export class OpenAsks {
   /** How each editor on screen gives a surface, and the boxes drawing in a file that is not theirs. */
   private makers = new Map<File, () => AskSurface>();
   private guests = new Map<File, Guest>();
+  /** What he opened from a box: the keyboard goes there when the box closes, not back to where he asked. */
+  private next: File = null;
   readonly all = () => this.list;
   readonly on = (fn: () => void) => (this.fns.add(fn), () => void this.fns.delete(fn));
   private set(list: readonly OpenAsk[]) {
@@ -97,13 +99,26 @@ export class OpenAsks {
     this.set(this.list.map((x) => (x === a ? { ...a, surface: undefined } : x)));
   }
 
+  goTo(file: File): void {
+    this.next = file;
+  }
+
   close(id: number): void {
     const a = this.list.find((x) => x.id === id);
     if (!a) return;
     const away = typingElsewhere();
     a.surface?.leave();
     this.set(this.list.filter((x) => x !== a));
-    if (!away) a.surface ? a.surface.focus() : a.back?.focus?.({ preventScroll: true });
+    const next = this.next;
+    this.next = null;
+    if (away) return;
+    if (next && next !== a.file) {
+      const s = this.makers.get(next)?.();
+      if (!s) return void (document.activeElement as HTMLElement | null)?.blur();
+      s.focus();
+      return s.leave();
+    }
+    a.surface ? a.surface.focus() : a.back?.focus?.({ preventScroll: true });
   }
 
   /** He closed the file. */

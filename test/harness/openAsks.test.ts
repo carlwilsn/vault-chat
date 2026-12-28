@@ -58,3 +58,16 @@ test("a new editor on the file takes the box; the old one going then leaves it t
   assert.deepEqual(log, ["leave a1"]);
   assert.ok(asks.all()[0]!.surface);
 });
+
+test("a file he opened from the box has the keyboard once the box goes", () => {
+  const log: string[] = [];
+  const asks = new OpenAsks();
+  asks.sit("b", () => surface(log, "b1"));
+  asks.open("a", ask, surface(log, "a1"));
+  asks.goTo("b");
+  asks.close(asks.all()[0]!.id);
+  assert.deepEqual(log, ["leave a1", "focus b1", "leave b1"]);
+  asks.open("a", ask, surface(log, "a2"));
+  asks.close(asks.all()[0]!.id);
+  assert.equal(log.at(-1), "focus a2", "once only");
+});
