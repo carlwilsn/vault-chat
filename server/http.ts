@@ -267,6 +267,7 @@ const CONVERSATION_ROUTES = new Set([
   "/api/v2/intent",
   "/api/v1/side",
   "/api/v1/brain/call",
+  "/api/v1/brain/aloud/start",
   "/api/v1/attention",
   "/api/v1/phone/view",
   "/api/v1/voice/tool",

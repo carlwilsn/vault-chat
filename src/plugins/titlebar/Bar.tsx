@@ -11,7 +11,6 @@ import { NOTES_PLUGIN_ID } from "../../appPlugins";
 import { usePluginDesired } from "../../pluginSupervisorApp";
 import { applyLayoutOps } from "../../layoutOps";
 import { isSecondWindow } from "../../windowKind";
-import { VoiceCockpit, VoiceMicGroup } from "../../voiceParts";
 import { VaultPicker } from "../../VaultPicker";
 import { WindowControls } from "../../WindowControls";
 import { subscribeBoxSync, type BoxSyncState } from "../../vaultSync";
@@ -47,8 +46,6 @@ export function Bar() {
     return () => window.removeEventListener("keydown", onKey);
   }, [hiddenOpen]);
 
-  // The mic button; Ctrl+D (App.tsx, so it works in fullscreen chat too) runs
-  // the same toggleVoice.
   return (
     <>
     <div
@@ -56,7 +53,6 @@ export function Bar() {
       data-el="titlebar"
       className="h-9 flex items-center bg-titlebar border-b border-titlebar-border select-none shrink-0 relative"
     >
-      <VoiceCockpit />
       <div className="flex items-center gap-1 px-2">
         <button data-offer="box:workspace.openLeftPanel"
           onClick={toggleLeft}
@@ -97,7 +93,6 @@ export function Bar() {
                 <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-primary" />
               )}
             </button>}
-            <VoiceMicGroup />
           </>
         )}
         <TitlebarItems side="left" />

@@ -105,7 +105,7 @@ export const builtinParts: Required<VoicePartSet> = {
   mic: builtin.VoiceMicGroup,
   mute: builtin.VoiceMuteButton,
   inlineWaves: builtin.InlineVoiceWaves,
-  chatVoice: builtin.ChatVoice,
+  chatVoice: builtin.SpeakSwitch,
 };
 
 function PlainMic() {

@@ -44,7 +44,8 @@ import { gitInitIfNeeded } from "./git";
 import { useGlobalAnchorClickHandler } from "./linkNav";
 import { LinkChoice } from "./LinkChoice";
 import { OpenAskBoxes } from "./InlineEditPrompt";
-import { toggleVoice, toggleVoiceMute } from "./voiceCall";
+import { toggleVoiceMute } from "./voiceCall";
+import { pressAloud, resumeAloud } from "./speakAloud";
 import { applyHljsTheme } from "./hljsTheme";
 import { showLook } from "./firstTheme";
 import { filesFootRef } from "./filesFoot";
@@ -673,14 +674,20 @@ export default function App() {
 
   useGlobalAnchorClickHandler();
 
-  // Ctrl+D — voice mode on/off. Here rather than in the titlebar so it works
+  // Speak out loud is on again after a load (an update too), where it was.
+  useEffect(() => {
+    if (vaultPath && conversationsLoaded) resumeAloud();
+  }, [vaultPath, conversationsLoaded]);
+
+  // Ctrl+D — the open chat spoken out loud, or not. Here rather than in the titlebar so it works
   // in fullscreen chat, which has no titlebar.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isSecondWindow) return;
       if (hit(e, "voice.toggle")) {
         e.preventDefault();
-        if (!e.repeat) toggleVoice("ctrl+d"); // held down is one press
+        const chat = useStore.getState().activeConversationId;
+        if (!e.repeat && chat) pressAloud(chat, "ctrl+d"); // held down is one press
       }
       // Ctrl+Shift+M: mute / unmute a live call (the composer's Mute button). No call: the key is left alone.
       if (hit(e, "voice.mute") && !e.repeat && toggleVoiceMute()) e.preventDefault();

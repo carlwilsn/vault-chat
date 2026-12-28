@@ -137,14 +137,14 @@ export const SETTINGS_PLUGIN: AppPluginInfo = {
 
 export const VOICE_PLUGIN_ID = "app/voice";
 
-/** Voice (src/plugins/voice): the mic, the waves, Mute and the voice text box. Off or failed, a plain mic and Mute stand in. */
+/** Voice (src/plugins/voice): Speak out loud, a switch on each chat. Off, the chats have no switch. */
 export const VOICE_PLUGIN: AppPluginInfo = {
   id: VOICE_PLUGIN_ID,
   name: "Voice",
   mount: "panel",
   description:
-    "Voice: the title bar's mic and waves, the composer's Mute and the box to type to the voice agent; the call's state (on, connecting, listening, speaking, muted, its error), start or end a call, mute, open the text box, say something to the voice agent in text.",
-  words: ["voice", "voice controls", "voice-controls", "mic", "microphone", "voice mode", "voice call", "call", "mute", "voice text"],
+    "Speak out loud: the switch on each chat that has its replies read aloud as they are written, the chat itself unchanged (one chat at a time); which chat has it, whether it is audible, its error; turn it on or off, or move it. No microphone: dictation is app/dictation.",
+  words: ["voice", "speak out loud", "read aloud", "voice controls", "voice-controls", "mic", "microphone", "voice mode", "voice call", "call", "mute", "voice text"],
 };
 
 export const CONTEXT_PLUGIN_ID = "app/context";

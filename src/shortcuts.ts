@@ -57,7 +57,7 @@ export const SHORTCUTS = [
   { id: "chat.chipOpen", keys: ["Enter"], label: "Open a file chip", group: "Chat & composer", where: "a file chip in a message, focused", files: ["src/fileChip.tsx"] },
 
   // ---- Voice
-  { id: "voice.toggle", keys: ["Ctrl+D"], label: "Voice on / off", group: "Voice", where: "anywhere", files: ["src/App.tsx", "src/ChatWindow.tsx"] },
+  { id: "voice.toggle", keys: ["Ctrl+D"], label: "Speak out loud", group: "Voice", where: "anywhere (the open chat)", files: ["src/App.tsx", "src/ChatWindow.tsx"] },
   { id: "voice.mute", keys: ["Ctrl+Shift+M"], label: "Mute / unmute", group: "Voice", where: "during a call", files: ["src/App.tsx"] },
 
   { id: "voice.dictate", keys: ["Win+Alt"], label: "Dictate", group: "Voice", where: "wherever he types: a note being edited, a code or text file, a chat's composer, the Ctrl+K box, a note in the Notes panel (hold, or tap on and off)", files: ["src/dictation/chord.ts"] },

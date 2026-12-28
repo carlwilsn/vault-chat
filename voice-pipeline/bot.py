@@ -1671,7 +1671,7 @@ async def run_call(connection, call: dict):
     user_params = await EARS.take()
     pair = LLMContextAggregatorPair(context, user_params=user_params)
     stats = CallStats((call.get("elKey"), call.get("token")))
-    rec = stats.tape = tape.start(call["id"])
+    rec = stats.tape = tape.start(call["id"]) if call.get("keep") is not False else None
     quiet = Quiet()
     speech_cut = SpeechCut()
     after_stt = AfterStt(quiet, stats, call["id"])

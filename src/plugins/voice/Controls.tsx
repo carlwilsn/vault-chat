@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useStore } from "../../store";
 import { isVoiceCallPending, pressVoice, voiceBarLevels } from "../../voiceCall";
+import { aloud, aloudLevels, pressAloud, watchAloud } from "../../speakAloud";
 import { MAIN_ID } from "../../threads";
 import { scopedState } from "../../chatScope";
 import { isPopout } from "../../windowKind";
@@ -96,7 +97,7 @@ export function bandLevels(bins: number[]): number[] {
 }
 /** Main relays 12 bands of 2 kHz to the popout. */
 const levelsNow = () => {
-  if (!isPopout) return bandLevels(voiceBarLevels(256));
+  if (!isPopout) return bandLevels(aloudLevels() ?? voiceBarLevels(256));
   const [low = 0, high = 0] = relayedVoiceLevels(2);
   return [high, low, low, high].map((v) => Math.max(0, Math.min(1, (v - LEVEL_FLOOR) / 0.5)));
 };
@@ -557,6 +558,41 @@ export function ChatVoice({ convId }: { convId: string | null }) {
       className="group flex items-center h-5 px-1.5 rounded-md hover:bg-accent/60 transition-colors duration-150 disabled:opacity-40"
     >
       <PlaceBars at={at} colorClass={at.here ? "bg-foreground" : "bg-muted-foreground/45 group-hover:bg-foreground"} />
+    </button>
+  );
+}
+
+/** Speak out loud, right of the chat's model and effort. The bars say only "this chat speaks" (Carl 12-28): dim and still
+ *  when it is off, bright when it is on, moving only while its sound plays. */
+export function SpeakSwitch({ convId }: { convId: string | null }) {
+  const s = useSyncExternalStore(watchAloud, aloud, aloud);
+  // Dictation's failure shows here too.
+  const failed = useStore((x) => x.voiceError) ?? s.error;
+  const vaultPath = useStore((x) => x.vaultPath);
+  if (isPopout || !convId) return null;
+  const on = s.chat === convId;
+  const tip = failed && !on ? `Voice failed: ${failed}` : on ? (s.speaking ? "Skip this reply" : "Speaking out loud") : "Speak out loud";
+  return (
+    <button
+      data-offer="app/voice.speak"
+      data-el="chat-voice"
+      data-here={on ? "1" : undefined}
+      data-live={on && s.speaking ? "1" : undefined}
+      data-error={failed && !on ? "1" : undefined}
+      type="button"
+      disabled={!vaultPath}
+      onClick={() => pressAloud(convId, "button")}
+      title={tip}
+      aria-label="Speak out loud"
+      aria-pressed={on}
+      aria-busy={(on && s.connecting) || undefined}
+      className="group flex items-center h-5 px-1.5 rounded-md hover:bg-accent/60 transition-colors duration-150 disabled:opacity-40"
+    >
+      {failed && !on ? (
+        <FlatBars colorClass="bg-destructive" />
+      ) : (
+        <VoiceBars colorClass={on ? "bg-foreground" : "bg-muted-foreground/45 group-hover:bg-foreground"} state={on && s.speaking ? "live" : "still"} />
+      )}
     </button>
   );
 }

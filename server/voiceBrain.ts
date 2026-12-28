@@ -34,6 +34,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { OPEN_MARK, PAGE_MARK, Speakable, isCuePiece, toSpeech } from "./speakable";
 import { isCommentary } from "../src/convlog/commentary";
 import { speechReady } from "./speakMath";
+import { aloudNow, aloudRoute, endAloud } from "./speakAloud";
 
 export type BrainEngine = {
   message(b: { convId?: string | null; text?: string; context?: string; source?: string; via?: string; client?: string; clientMsgId?: string; continues?: boolean; unqueue?: string }): Promise<Record<string, unknown> | null>;
@@ -51,6 +52,8 @@ export type BrainEngine = {
   voiceNote?(convId: string, patch: Record<string, unknown>): void;
   /** A voice is saying the reply: captions as it goes, its record when it ends (server/engine/engine.ts said). */
   said?(convId: string, b: { add?: string; ms?: number; end?: "done" | "cut"; text?: string; after?: string }): void;
+  /** This chat's replies are read aloud (server/speakAloud.ts): the agent is told how to write them. Nothing else changes. */
+  setAloud?(convId: string, on: boolean): void;
   /** He heard no word of the reply to this line of his: the chat drops it, the agent is told. */
   unheard?(convId: string, after: string): void;
   /** The reply points at a vault file (a link to it) and the voice has reached it: open it on his screen. */
@@ -414,7 +417,7 @@ export function voiceLiveIn(vault: string, now = Date.now(), device?: Device): b
 export function activeVoiceSessions(now = Date.now()): number {
   let n = 0;
   for (const c of calls.values()) if (now - c.lastActive < LIVE_IDLE_MS) n++;
-  return n;
+  return n + (aloudNow()?.saying ? 1 : 0);
 }
 
 /** Carl asked to work in another thread (box:chats openProject, server/projectRoutes.ts): the live call in `vault` follows him —
@@ -493,6 +496,7 @@ export function liveCalls(): Record<string, unknown>[] {
 /** [tests] */
 export function resetBrainForTests(): void {
   for (const id of [...calls.keys()]) endCall({ logDir: null }, id, "reset");
+  endAloud("reset");
 }
 
 function callOf(req: IncomingMessage, id?: string): Call | null {
@@ -1205,6 +1209,12 @@ function voiceDuck(d: Pick<BrainDeps, "logDir">, c: Call, on: boolean, resumed: 
 async function offer(d: BrainDeps, b: any): Promise<{ status: number; body: Record<string, unknown> }> {
   const c = calls.get(String(b?.callId ?? ""));
   if (!c) return { status: 404, body: { error: "no such call" } };
+  return connectPipeline(d, { id: c.id, token: c.token.toString("base64url"), ...(c.hears ? {} : { hears: false }) }, b);
+}
+
+/** The device's offer, answered by the pipeline, which then reaches this server with the call's token. `keep` false:
+ *  no recording of it. */
+export async function connectPipeline(d: BrainDeps, call: { id: string; token: string; hears?: false; keep?: false }, b: any): Promise<{ status: number; body: Record<string, unknown> }> {
   const state = d.pipelineState?.();
   if (state && !(await pipelineUp(d))) return { status: 503, body: { error: state.error ?? "This instance’s voice pipeline is not ready", failure: state.failure ?? null } };
   const key = d.elKey();
@@ -1213,7 +1223,7 @@ async function offer(d: BrainDeps, b: any): Promise<{ status: number; body: Reco
     const local = d.localVoiceReady?.() ?? { ready: true, error: null };
     if (!local.ready) return { status: 503, body: { error: local.error ?? "Setting up the local voice (the first time takes a few minutes)" } };
   }
-  log(d, { ev: "call.provider", call: c.id, provider });
+  log(d, { ev: "call.provider", call: call.id, provider });
   try {
     const r = await fetch(`${d.botUrl}/offer`, {
       method: "POST",
@@ -1222,7 +1232,7 @@ async function offer(d: BrainDeps, b: any): Promise<{ status: number; body: Reco
         sdp: b.sdp,
         type: b.type,
         pc_id: b.pc_id ?? null,
-        call: { id: c.id, token: c.token.toString("base64url"), base: d.selfUrl, provider, ...(c.hears ? {} : { hears: false }), ...(provider === "elevenlabs" ? { elKey: key, voiceId: d.voiceId() } : {}) },
+        call: { ...call, base: d.selfUrl, provider, ...(provider === "elevenlabs" ? { elKey: key, voiceId: d.voiceId() } : {}) },
       }),
     });
     const out = (await r.json().catch(() => ({}))) as Record<string, unknown>;
@@ -1346,6 +1356,7 @@ export async function brainRoute(
   loopback: boolean,
   readJson: () => Promise<any>,
 ): Promise<boolean> {
+  if (await aloudRoute(d, req, res, path, method, loopback, readJson)) return true;
   if (path === "/v1/chat/completions" && method === "POST") {
     if (!loopback) return json(res, 403, { error: { message: "loopback only" } }), true;
     await completions(d, req, res, await readJson());

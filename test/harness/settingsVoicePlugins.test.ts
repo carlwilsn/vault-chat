@@ -92,7 +92,8 @@ test("Settings and voice are registered app plugins that load live, mounted only
   }
   assert.match(fs.readFileSync("src/App.tsx", "utf8"), /<VoiceSlot \/>/);
   assert.ok(!fs.existsSync("src/VoiceCockpit.tsx") && !fs.existsSync("src/VoiceTextPanel.tsx"), "the voice controls moved into the plugin");
-  for (const f of ["src/plugins/titlebar/Bar.tsx", "src/plugins/composer/Composer.tsx"]) {
+  assert.doesNotMatch(fs.readFileSync("src/plugins/titlebar/Bar.tsx", "utf8"), /[Vv]oice/, "the title bar has no voice of its own (Carl 12-28)");
+  for (const f of ["src/plugins/composer/Composer.tsx"]) {
     const src = fs.readFileSync(f, "utf8");
     assert.match(src, /from "\.\.\/\.\.\/voiceParts"/, `${f} draws the voice plugin's controls`);
     assert.doesNotMatch(src, /plugins\/voice|VoiceCockpit"/, f);
@@ -183,7 +184,7 @@ test("SettingsPane: unknown, the pane itself; running, the plugin; off, a plain 
 
 // ---------------------------------------------------------------- Voice
 
-test("voice: mounted, it registers its controls (drawn by the title bar and composer) and offers the call", async () => {
+test("voice: mounted, it registers its controls and offers Speak out loud, never the old conversation", async () => {
   _resetOffers();
   useStore.setState({ vaultPath: vault, voiceMode: false, voiceConnecting: false, voiceMicMuted: false, voiceTextPanelOpen: false, voiceError: null } as any);
   assert.equal(parts.voicePartsSource({ state: "running" }), "builtin", "not drawn yet: the built-in controls");
@@ -195,21 +196,12 @@ test("voice: mounted, it registers its controls (drawn by the title bar and comp
   assert.equal(parts.voicePartsSource({ state: "running" }), "plugin");
   assert.equal(parts.voicePartsSource({ state: "stopped" }), "plain", "turned off: plain controls");
   const d = listOffers().find((p: any) => p.id === "app/voice")!;
-  assert.deepEqual(d.state.map((s: any) => s.name), ["call", "textPanel"]);
-  assert.deepEqual(d.actions.map((a: any) => a.name), ["start", "end", "move", "mute", "openTextPanel", "removeImage", "say"]);
-  assert.deepEqual(d.events.map((e: any) => e.name), ["started", "ended", "muted", "moved", "failed", "stateChanged"]);
-  let r = await readOffers("app/voice");
+  assert.deepEqual(d.state.map((s: any) => s.name), ["aloud"]);
+  assert.deepEqual(d.actions.map((a: any) => a.name), ["speak"]);
+  assert.deepEqual(d.events.map((e: any) => e.name), ["started", "ended", "speaking", "failed", "stateChanged"]);
+  const r = await readOffers("app/voice");
   assert.equal(r.ok, true, r.error);
-  assert.equal(r.state.call.on, false);
-  assert.deepEqual(r.state.textPanel, { open: false });
-  for (const [a, args, why] of [["mute", {}, /no voice call is live/], ["say", { text: "hi" }, /no voice call is live/], ["openTextPanel", { open: true }, /voice is off/]] as const) {
-    r = await actOffers("app/voice", a, args);
-    assert.equal(r.ok, false, a);
-    assert.match(r.error ?? "", why);
-  }
-  r = await actOffers("app/voice", "end", {});
-  assert.equal(r.ok, true, r.error);
-  assert.equal(r.result.note, "no call");
+  assert.deepEqual(r.state.aloud, { chat: null, connecting: false, speaking: false, error: null });
   // The mic, as the title bar draws it: the plugin's (the keyboard slides out of it).
   const bar = el();
   const br = createRoot(bar);

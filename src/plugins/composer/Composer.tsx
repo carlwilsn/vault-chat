@@ -6,17 +6,14 @@
 //
 // Its own React root: a keystroke redraws the composer alone, never the chat pane around it.
 import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Plus, Square, ArrowUp, X, Mic, Paperclip, Scan, AtSign, AlertCircle, FileText, SquareMousePointer } from "lucide-react";
+import { Plus, Square, ArrowUp, X, Paperclip, Scan, AtSign, AlertCircle, FileText, SquareMousePointer } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { attachBlob, sizeLabel } from "../../attachFiles";
 import { isExternalFileDrop } from "../../dnd";
 import { fileKind } from "../../fileKind";
 import { blobDataUrls, pastedParts } from "../../chatImage";
-import { dispatchChatAction, isPopout } from "../../sync";
 import { useStore } from "../../store";
-import { pressVoice } from "../../voiceCall";
-import { MAIN_ID } from "../../threads";
-import { ChatVoice, InlineVoiceWaves, VoiceMuteButton } from "../../voiceParts";
+import { ChatVoice } from "../../voiceParts";
 import { Button, Textarea } from "../../ui";
 import { cn } from "../../lib/utils";
 import { ATTACH_MAX_BYTES, BOX_UNREACHABLE, CONNECTING } from "../../boxChat";
@@ -27,7 +24,7 @@ import { useFittedPlaceholder } from "../../fitPlaceholder";
 import { useChatGate } from "../../chatGate";
 import { ChatFooterTools } from "../../ChatFooter";
 import { chatCaptureTarget, startCapture } from "../../capture";
-import { isMod, shortcutHint } from "../../shortcuts";
+import { isMod } from "../../shortcuts";
 import { draftFor, pickName, escapeRegExp, focusHandoff, noteRecentFile, recentFiles, scrollHold, type MentionHit } from "./draft";
 import { scopedState } from "../../chatScope";
 import { rankMentions, rankNames } from "./mentionMatch";
@@ -102,11 +99,6 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
     });
   });
   const chatPaneLastCapture = useStore((s) => s.chatPaneLastCapture);
-  const chatFullscreen = useStore((s) => isPopout || (s.chatFullscreen && !s.popoutOpen));
-  const voiceMode = useStore((s) => s.voiceMode);
-  const voiceInMain = useStore((s) => s.voiceChatId === MAIN_ID);
-  const voiceError = useStore((s) => s.voiceError);
-  const voiceNotice = useStore((s) => s.voiceNotice);
   const { ready, aiBlocked, archived, older, connecting, boxDown, downWhy, held, reason } = useChatGate(chatId);
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -617,7 +609,7 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
                   grey={grey}
                   className={cn(
                     "composer-backdrop text-[13px] leading-relaxed px-3 !py-2 !pl-11",
-                    (chatFullscreen && voiceMode) || (voiceNotice && !voiceMode) ? (chatFullscreen ? "!pr-52" : "!pr-40") : chatFullscreen && voiceError ? "!pr-32" : "!pr-20",
+                    "!pr-20",
                   )}
                 />
               )}
@@ -635,28 +627,13 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
                 rows={1}
                 className={cn(
                   "composer-input border-0 bg-transparent min-h-0 max-h-[200px] overflow-y-hidden focus-visible:ring-0 shadow-none !py-2",
-                  (chatFullscreen && voiceMode) || (voiceNotice && !voiceMode) ? (chatFullscreen ? "!pr-52" : "!pr-40") : chatFullscreen && voiceError ? "!pr-32" : "!pr-20",
+                  "!pr-20",
                   "!pl-11",
                   (chips.length > 0 || grey) && "composer-chipped",
                 )}
               />
             </div>
             <div className="absolute right-3 bottom-2 flex items-center gap-1">
-              {/* Where voice went, when it moved to another device. */}
-              <VoiceMuteButton />
-              {chatFullscreen && <InlineVoiceWaves />}
-              {chatFullscreen && (
-                <button data-offer="app/voice.start"
-                  // Voice runs in the main window (the popout's mic asks it).
-                  onClick={isPopout ? () => dispatchChatAction({ kind: "toggleVoice" }) : () => pressVoice(MAIN_ID, "mic button")}
-                  disabled={!vaultPath}
-                  data-el="composer-voice"
-                  className={cn("h-7 w-7 flex items-center justify-center rounded-lg hover:bg-accent/60 hover:text-foreground disabled:opacity-40", voiceMode ? "text-foreground" : "text-muted-foreground")}
-                  title={voiceMode && !isPopout && !voiceInMain ? "Move voice here" : voiceMode ? `Voice on — ${shortcutHint("voice.toggle")} to turn off` : `Voice (${shortcutHint("voice.toggle")})`}
-                >
-                  <Mic className="h-3.5 w-3.5" strokeWidth={voiceMode ? 2.5 : 2} />
-                </button>
-              )}
               {/* As in Claude Code: with something to send the button is Send (while the agent works too: it reads
                   the message at its next step); with nothing typed while it works, Stop. */}
               {(busy || held) && !hasDraft ? (
@@ -677,7 +654,7 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
           {/* What this chat runs on, and how hard it thinks (src/chatModels.ts). */}
           <div className="flex items-center gap-0.5">
             <ChatModelPicker convId={convId} />
-            {/* The voice: bright in the chat the call speaks, dim (moves voice here) in every other (the voice plugin's ChatVoice). */}
+            {/* Speak out loud: bright in the chat that has it (the voice plugin's SpeakSwitch). */}
             <ChatVoice convId={convId} />
           </div>
           {/* A failed attempt within the grace: calm, muted, the transport's words only in the tooltip. */}

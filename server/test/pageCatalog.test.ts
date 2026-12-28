@@ -82,7 +82,7 @@ describe("the catalog", () => {
       { id: "app/viewer", name: "Viewer", mount: "panel", description: expect.stringContaining("viewer") },
       { id: "app/chat", name: "Chat pane", mount: "panel", description: expect.stringContaining("⋯ menu") },
       { id: "app/settings", name: "Settings", mount: "panel", description: expect.stringContaining("Settings pane") },
-      { id: "app/voice", name: "Voice", mount: "panel", description: expect.stringContaining("mic") },
+      { id: "app/voice", name: "Voice", mount: "panel", description: expect.stringContaining("Speak out loud") },
       { id: "app/context", name: "Context", mount: "panel", description: expect.stringContaining("shared context") },
       { id: "app/ask", name: "Ctrl+K box", mount: "panel", description: expect.stringContaining("Ctrl+K box") },
       { id: "app/elevenlabs-voice", name: "ElevenLabs voice", mount: "panel", description: expect.stringContaining("free local voice") },

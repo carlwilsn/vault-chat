@@ -133,7 +133,7 @@ const foldPiece = (p: string): string => (isCuePiece(p) ? p : fold(p));
  * Lines → speech, block by block. `final`: the text is complete (an open code block or table ends here);
  * otherwise the trailing block that may still grow is left unread and its first line index returned.
  */
-function blocks(lines: string[], final: boolean): { out: string[]; rest: number } {
+function blocks(lines: string[], final: boolean, equations = true): { out: string[]; rest: number } {
   const out: string[] = [];
   let i = 0;
   while (i < lines.length) {
@@ -164,11 +164,12 @@ function blocks(lines: string[], final: boolean): { out: string[]; rest: number 
       let j = i + 1;
       while (j < lines.length && !close.test(lines[j]!)) j++;
       if (j >= lines.length && !final) return { out, rest: i };
-      out.push(speakMath(lines.slice(i, j + 1).join("\n")));
+      out.push(equations ? speakMath(lines.slice(i, j + 1).join("\n")) : PAGE_MARK + lines.slice(i, j + 1).join("\n"));
       i = j + 1;
       continue;
     }
-    out.push(...line(l));
+    if (!equations && /^\s*(?:\$\$.*\$\$|\\\[.*\\\])[.,;]?\s*$/.test(l)) out.push(PAGE_MARK + l);
+    else out.push(...line(l));
     i++;
   }
   return { out, rest: lines.length };
@@ -210,6 +211,9 @@ export class Speakable {
   /** Something of this reply was said already (only the first piece may end at a clause). */
   private said = false;
 
+  /** `equations` false: one on lines of its own is shown, not said (as a table is). */
+  constructor(private readonly equations = true) {}
+
   push(delta: string): string[] {
     this.buf = this.buf + delta.replace(/\r\n?/g, "\n");
     const out: string[] = [];
@@ -219,7 +223,7 @@ export class Speakable {
       // The first line was partly spoken already (mid-line): only the rest of it now.
       const tail = this.spokenInLine && isProse(lines[0]!) ? lineTail(lines[0]!, this.spokenInLine) : null;
       const from = tail ? 1 : 0;
-      const { out: said, rest } = blocks(lines.slice(from), false);
+      const { out: said, rest } = blocks(lines.slice(from), false, this.equations);
       if (tail || rest > 0) {
         out.push(...(tail ?? []), ...said);
         this.buf = (from + rest < lines.length ? lines.slice(from + rest).join("\n") + "\n" : "") + this.buf.slice(nl + 1);
@@ -261,7 +265,7 @@ export class Speakable {
     this.spokenInLine = 0;
     if (!rest.trim()) return [];
     const lines = rest.split("\n");
-    if (skip && isProse(lines[0]!)) return [...lineTail(lines[0]!, skip), ...blocks(lines.slice(1), true).out].map(foldPiece).filter(Boolean);
-    return blocks(lines, true).out.map(foldPiece).filter(Boolean);
+    if (skip && isProse(lines[0]!)) return [...lineTail(lines[0]!, skip), ...blocks(lines.slice(1), true, this.equations).out].map(foldPiece).filter(Boolean);
+    return blocks(lines, true, this.equations).out.map(foldPiece).filter(Boolean);
   }
 }

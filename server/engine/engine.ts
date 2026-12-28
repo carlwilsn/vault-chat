@@ -488,6 +488,8 @@ export const SPOKEN_SESSION_MS = 30 * 60_000;
 /** A voice that said nothing for this long has ended (its page went away). */
 export const SAYING_IDLE_MS = 90_000;
 
+/** Speak out loud is on in a chat (server/speakAloud.ts): the form of what is written to him, and nothing else. */
+export const ALOUD_NOTE = `[Speak out loud is on in this chat: what you write to Carl is read aloud to him as you write it, also a line before a tool call. This changes only the form of what you write. How you work stays exactly as it is: the same tools, care, checking and depth of thought. Write as you would say it to him: the point first, in plain spoken sentences, no headings or bullet lists, and say a formula, a path or a symbol in words. Short by default: one paragraph of two to four sentences, about fifty words, then stop. No second example, recap or related case he did not ask about: he asks when he wants more. As long as it needs when he asks for depth, a full explanation or something long. What is better seen than heard (a table, code, an image, a list of details, a derivation, exact numbers or paths) goes on the screen as a table, a code block or an equation on its own line, which are not read aloud: say in a sentence what it shows.]`;
 export const SPOKEN_NOTE = "[This chat is read aloud as you write: begin your reply with its first words at once, then think as you go.]";
 
 /** What the agent is told when Carl asks something from inside an app. */
@@ -2119,6 +2121,20 @@ export class Engine {
     })().catch((e) => this.log(`voice open on ${convId}: ${(e as Error).message}`));
   }
 
+  /** The chats whose replies are read aloud (server/speakAloud.ts). */
+  private aloud = new Set<string>();
+  setAloud(convId: string, on: boolean): void {
+    if (on) this.aloud.add(convId);
+    else this.aloud.delete(convId);
+  }
+  /** How to write while a chat is read aloud, and once that it no longer is (kept on the chat, for a restart in between). */
+  private aloudSection(convId: string): { key: string; text: string } {
+    const on = this.aloud.has(convId);
+    const told = this.picture(convId)?.meta.aloudTold === true;
+    if (on !== told) this.emit(convId, { type: "meta", patch: { aloudTold: on || null } });
+    return { key: "aloud", text: on ? ALOUD_NOTE : told ? "[Speak out loud is off in this chat now: write as you normally do.]" : "" };
+  }
+
   /** The reply a voice is saying now, per chat (said()). */
   private saying = new Map<string, Saying<Live>>();
   /** A cut reply's record being made: his next turn starts after it. */
@@ -2692,7 +2708,7 @@ export class Engine {
     // A runtime that is given the vault's memory by its own means (Claude Code
     // imports it in the session) must not be told it again in front of the turn.
     const ownMemory = !!this.d.backend.carriesMemory?.(threadId);
-    for (const x of [...turnSections(conv as any, { folder: this.folderOf(conv) }), files, { key: "apps", text: appsSection(appsAt(this.d.vault)) }]) {
+    for (const x of [...turnSections(conv as any, { folder: this.folderOf(conv) }), files, { key: "apps", text: appsSection(appsAt(this.d.vault)) }, this.aloudSection(conv.id)]) {
       if (!x.text) continue;
       if (ownMemory && x.key === "memory") continue;
       if (sent.get(x.key) === x.text) continue;

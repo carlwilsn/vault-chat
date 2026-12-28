@@ -5,7 +5,10 @@
 // runs there). The call itself is core (src/voiceCall.ts): turned off or failing, plain controls stand in (a mic, Mute)
 // and voice still works; while the records are unknown the built-in controls are drawn.
 //
-// It declares what it offers (api.offer, src/pluginOffers.ts): the call (on, connecting, listening, speaking, thinking,
+// Since 2026-12-28 the app reaches only Speak out loud (each chat's switch: Controls.tsx SpeakSwitch, ./offers.ts,
+// src/speakAloud.ts). The conversation below (voiceOffers, the other controls) has no way in and goes once Carl has tried it.
+//
+// It declared what it offers (api.offer, src/pluginOffers.ts): the call (on, connecting, listening, speaking, thinking,
 // muted, the tool it runs, its error, where voice went, the chat it speaks) and the text box as state; start, end, move
 // to a chat, mute / unmute, open or close the text box and say a line in text as actions; the call starting, ending,
 // moving, muting and failing as events.
@@ -16,7 +19,10 @@ import { callWords } from "../../dictation/call";
 import { onVoicePanelChanged, voicePanel } from "./panel";
 import { endVoiceCall, isVoiceCallPending, isVoiceSessionActive, moveVoiceTo, sendVoiceUserText, toggleVoiceMute, toggleVoice } from "../../voiceCall";
 import { registerVoiceParts } from "../../voiceParts";
-import { ChatVoice, InlineVoiceWaves, VoiceCockpit, VoiceMicGroup, VoiceMuteButton } from "./Controls";
+import { InlineVoiceWaves, VoiceCockpit, VoiceMicGroup, VoiceMuteButton, SpeakSwitch } from "./Controls";
+import { speakOffers } from "./offers";
+export { speakOffers };
+import { aloud, watchAloud } from "../../speakAloud";
 import { VoiceTextPanel } from "./TextPanel";
 
 type S = ReturnType<typeof useStore.getState>;
@@ -34,7 +40,7 @@ const callOf = (s: S) => ({
   words: callWords(),
 });
 
-/** The plugin's offers (exported for tests). */
+/** The conversation's offers (not mounted; tests). */
 export function voiceOffers() {
   const S = () => useStore.getState();
   const needCall = () => {
@@ -140,17 +146,15 @@ export function voiceOffers() {
 
 export function mount(el: HTMLElement, api: PluginApi): () => void {
   let alive = true;
-  const offers = api.offer(voiceOffers());
-  // The call's changes, as events.
-  let was = callOf(useStore.getState());
+  const offers = api.offer(speakOffers());
+  let was = aloud();
   api.effect(
-    useStore.subscribe((s) => {
-      const now = callOf(s);
-      if (now.on && !now.connecting && !(was.on && !was.connecting)) offers.emit("started");
-      if (!now.on && was.on) offers.emit("ended");
-      if (now.on && now.muted !== was.muted) offers.emit("muted", { muted: now.muted });
+    watchAloud(() => {
+      const now = aloud();
+      if (now.chat && now.chat !== was.chat) offers.emit("started", { chat: now.chat });
+      if (!now.chat && was.chat) offers.emit("ended");
+      if (now.speaking !== was.speaking) offers.emit("speaking", { on: now.speaking });
       if (now.error && now.error !== was.error) offers.emit("failed", { error: now.error });
-      if (now.on && was.on && now.chat && now.chat !== was.chat) offers.emit("moved", { chat: now.chat });
       was = now;
     }),
   );
@@ -167,7 +171,7 @@ export function mount(el: HTMLElement, api: PluginApi): () => void {
     }),
   );
   // The controls the title bar and the composer draw (a throw in one is this plugin's failure).
-  api.effect(registerVoiceParts({ cockpit: VoiceCockpit, mic: VoiceMicGroup, mute: VoiceMuteButton, inlineWaves: InlineVoiceWaves, chatVoice: ChatVoice }, (e) => api.error(e)));
+  api.effect(registerVoiceParts({ cockpit: VoiceCockpit, mic: VoiceMicGroup, mute: VoiceMuteButton, inlineWaves: InlineVoiceWaves, chatVoice: SpeakSwitch }, (e) => api.error(e)));
   const root = createRoot(el, { onUncaughtError: (e) => api.error(e) });
   queueMicrotask(() => alive && root.render(<VoiceTextPanel />));
   return () => {

@@ -5,7 +5,8 @@ import { sendMessage, stopAgent, stopChat, interruptAndSend, sendNow, takeBack }
 import type { Conversation } from "./conversations";
 import { newConversationId } from "./conversations";
 import { listProjects, openProjectNotes, openThread, routeProjectChangesTo, routeProjectNotesTo, setConversationProject } from "./projects";
-import { toggleVoice, voiceBarLevels } from "./voiceCall";
+import { voiceBarLevels } from "./voiceCall";
+import { pressAloud } from "./speakAloud";
 import { isPopout } from "./windowKind";
 
 const POPOUT_LABEL = "chat-popout";
@@ -155,7 +156,10 @@ function applyActionLocal(a: ChatAction) {
   else if (a.kind === "selectConversation") openThread(a.id);
   else if (a.kind === "deleteConversation") void useStore.getState().deleteConversation(a.id);
   else if (a.kind === "markAllRead") useStore.getState().markAllRead();
-  else if (a.kind === "toggleVoice") toggleVoice("popout");
+  else if (a.kind === "toggleVoice") {
+    const chat = useStore.getState().activeConversationId;
+    if (chat) pressAloud(chat, "popout");
+  }
   else if (a.kind === "openProjectNotes") {
     // From the popout: main has the viewer, so it opens here and comes forward.
     void openProjectNotes(a.slug, a.name).then(() => WebviewWindow.getByLabel(MAIN_LABEL).then((w) => w?.setFocus()).catch(() => {}));
