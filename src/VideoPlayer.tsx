@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Play, Pause, Volume2, VolumeX, Maximize2, Minimize2 } from "lucide-react";
 import { cn } from "./lib/utils";
 import { hit } from "./shortcuts";
@@ -122,7 +122,6 @@ export function VideoPlayer({
   className,
   dataEl,
   onError,
-  extra,
   idleMs = VIDEO_IDLE_MS,
   stateId,
 }: {
@@ -136,8 +135,6 @@ export function VideoPlayer({
   /** `data-el` of the <video> itself (tests and RecordUI find it by this). */
   dataEl?: string;
   onError?: () => void;
-  /** More controls at the right of the bar (the viewer's "system player"). */
-  extra?: ReactNode;
   /** How long a resting pointer keeps the bar (tests shorten it). */
   idleMs?: number;
 }) {
@@ -409,7 +406,6 @@ export function VideoPlayer({
         <button data-offer="app/viewer.video" type="button" className={barButton} onClick={toggleMute} title={muted ? "Unmute" : "Mute"} aria-label={muted ? "Unmute" : "Mute"} data-el="video-mute">
           {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
         </button>
-        {extra}
         <button data-offer="app/viewer.video" type="button" className={barButton} onClick={toggleFull} title={full ? "Exit full screen" : "Full screen"} aria-label={full ? "Exit full screen" : "Full screen"} data-el="video-full">
           {full ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
         </button>

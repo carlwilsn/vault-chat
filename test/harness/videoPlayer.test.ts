@@ -36,12 +36,11 @@ test("the player draws its own bar and never the browser's controls or autoplay"
   assert.doesNotMatch(html, /<div\b/);
 });
 
-test("the viewer's player fills its pane and takes more controls on its bar", () => {
+test("the viewer's player fills its pane", () => {
   const html = renderToStaticMarkup(
-    createElement(VideoPlayer, { src: "asset://v.mp4", fill: true, dataEl: "viewer-video", extra: createElement("button", { "data-el": "system-player" }, "x") }),
+    createElement(VideoPlayer, { src: "asset://v.mp4", fill: true, dataEl: "viewer-video" }),
   );
   assert.match(html, /data-el="viewer-video"/);
-  assert.match(html, /data-el="system-player"/);
   assert.match(html, /object-contain/);
 });
 

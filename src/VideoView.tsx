@@ -101,19 +101,6 @@ export function VideoView({ path }: { path: string }) {
         fill
         dataEl="viewer-video"
         onError={() => setCodecError(true)}
-        extra={
-          // Escape hatch even when the video loads: open it in VLC and the like
-          // without navigating away from the vault.
-          <button data-offer="app/viewer.openOutside"
-            type="button"
-            onClick={openWith}
-            title="Open with system player"
-            aria-label="Open with system player"
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground/80 transition-colors hover:bg-accent hover:text-accent-foreground"
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-          </button>
-        }
       />
     </div>
   );
