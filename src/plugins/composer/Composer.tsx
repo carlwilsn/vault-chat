@@ -11,7 +11,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { attachBlob, sizeLabel } from "../../attachFiles";
 import { isExternalFileDrop } from "../../dnd";
 import { fileKind } from "../../fileKind";
-import { clipboardImageDataUrls } from "../../chatImage";
+import { blobDataUrls, pastedParts } from "../../chatImage";
 import { dispatchChatAction, isPopout } from "../../sync";
 import { useStore } from "../../store";
 import { pressVoice } from "../../voiceCall";
@@ -206,48 +206,14 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
   const hasDraft = !!input.trim() || pendingImages.length > 0 || pendingFiles.length > 0 || picks.length > 0;
 
   const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    // Snapshot items synchronously — clipboardData is invalidated as
-    // soon as the handler returns, so we can't read items inside
-    // FileReader callbacks. Collect blobs first, then promote them
-    // to data URLs and batch-append in one setState to avoid losing
-    // a paste-then-Enter race (if the user hits send before all
-    // readers fire, only the resolved ones land).
-    const blobs: File[] = [];
-    const others: File[] = [];
-    for (const item of Array.from(e.clipboardData.items)) {
-      if (item.kind !== "file") continue;
-      const file = item.getAsFile();
-      if (!file) continue;
-      if (item.type.startsWith("image/")) blobs.push(file);
-      else others.push(file);
-    }
-    // Some native webviews expose copied browser images as HTML, not Files.
-    // Parse only to extract inline pixels; no clipboard markup/URLs are rendered.
-    const html = blobs.length || others.length ? "" : e.clipboardData.getData("text/html");
-    // A detached template stays inert (including remote img/iframe resources).
-    const clipboard = document.createElement("template");
-    if (html.length <= 20 * 1024 * 1024) clipboard.innerHTML = html;
-    const inline = clipboardImageDataUrls(Array.from(clipboard.content.querySelectorAll("img"), (img) => img.getAttribute("src") ?? ""));
+    const { blobs, inline, others } = pastedParts(e.clipboardData);
     if (blobs.length === 0 && others.length === 0 && inline.length === 0) return;
     e.preventDefault();
     scrollHold.hold();
     if (inline.length) attachImages(inline.map((imageDataUrl) => ({ imageDataUrl })));
     // A file copied in Explorer and pasted here: attached like a dropped one.
     if (others.length) void Promise.all(others.map((f) => attachBlob(f.name, f))).then(addAttached);
-    Promise.all(
-      blobs.map(
-        (b) =>
-          new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(reader.result as string);
-            reader.onerror = () => reject(reader.error);
-            reader.readAsDataURL(b);
-          }),
-      ),
-    ).then((urls) => {
-      const additions = urls.filter(Boolean).map((u) => ({ imageDataUrl: u }));
-      attachImages(additions);
-    });
+    void blobDataUrls(blobs).then((urls) => attachImages(urls.map((imageDataUrl) => ({ imageDataUrl }))));
   };
 
   const skillQuery = skillMention?.query ?? null;

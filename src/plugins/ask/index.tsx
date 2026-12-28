@@ -60,7 +60,7 @@ export function askOffers(): Offers {
     state: {
       open: {
         description:
-          "The Ctrl+K boxes open now (usually one): id, file (vault-relative), editable (Ctrl+K in an editor: it may propose an edit), selection, where (a page or line), prompt (typed, not sent), waiting (sent while it was answering: goes next), asked (the question it last sent), answer (so far; a follow-up answered in words leaves the draft as it is), streaming, doing (while it works: what, in the words he sees), moved (how many exchanges are in the chat), error, tell (what the agent says he must know about the edit, or empty), changes (the draft as it shows in the text, change by change: before, after, showing: which of the two shows, the same for all; Accept takes them all), change (the index of the one he is on, or null), turns, images, references (@-mentioned files), captured (pictures captured in it), capturing, position (moved, left, top, answerHeight).",
+          "The Ctrl+K boxes open now (usually one): id, file (vault-relative), editable (Ctrl+K in an editor: it may propose an edit), selection, where (a page or line), prompt (typed, not sent), waiting (sent while it was answering: goes next), asked (the question it last sent), answer (so far; a follow-up answered in words leaves the draft as it is), streaming, doing (while it works: what, in the words he sees), moved (how many exchanges are in the chat), error, tell (what the agent says he must know about the edit, or empty), changes (the draft as it shows in the text, change by change: before, after, showing: which of the two shows, the same for all; Accept takes them all), change (the index of the one he is on, or null), turns, images, references (@-mentioned files), captured (the pictures on it, for the next question: captured, pasted (no source) or attached), capturing, position (moved, left, top, answerHeight).",
         read: () => askBoxes().map(([, b]) => b.read()),
       },
     },
@@ -102,8 +102,18 @@ export function askOffers(): Offers {
         args: { type: "object", properties: { ...BOX, tile: { type: "string", description: "Its id in makeWay." } }, required: ["tile"], additionalProperties: false },
         run: (a) => more(a.id, "makeWay", { tile: a.tile }),
       },
+      attach: {
+        description: "Put a vault image on a box, as Carl pasting a picture does: it goes with the next question.",
+        args: { type: "object", properties: { ...BOX, path: { type: "string", description: "vault-relative" } }, required: ["path"], additionalProperties: false },
+        run: async (a) => {
+          const [bid, b] = askBox(a.id);
+          if (!b.more?.attach) throw new Error(`box ${bid} can't attach (an older box)`);
+          await b.more.attach({ path: a.path });
+          return b.read();
+        },
+      },
       removeImage: {
-        description: "Take a captured picture off a box (its ×): index in captured.",
+        description: "Take a picture off a box (its ×): index in captured.",
         args: { type: "object", properties: { ...BOX, index: { type: "integer", minimum: 0 } }, required: ["index"], additionalProperties: false },
         run: (a) => more(a.id, "removeImage", { index: a.index }),
       },

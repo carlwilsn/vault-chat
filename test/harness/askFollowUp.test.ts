@@ -442,3 +442,101 @@ test("Continue in chat with a draft open: the thread, the selection and the draf
   assert.equal(e.text, TEXT.replace("the the mat", "the mat"));
   (await import("../../src/boxChat.ts"))._boxChatSession()?.stop();
 });
+
+// ---- pictures pasted in the box
+const PNG = "data:image/png;base64,iVBORw0KGgo=";
+const PNG2 = "data:image/png;base64,iVBORw0KGgoAAAA=";
+G.FileReader ??= class {
+  result: string | null = null;
+  onload?: () => void;
+  readAsDataURL(b: Blob) {
+    void b.arrayBuffer().then((a) => setTimeout(() => ((this.result = `data:${b.type};base64,${Buffer.from(a).toString("base64")}`), this.onload?.()), 20));
+  }
+};
+const picture = (url: string) => new File([Buffer.from(url.split(",")[1]!, "base64")], "image.png", { type: "image/png" });
+/** A paste in the box's field, as the browser fires it. True: the text box does its own (plain text goes in). */
+const paste = (c: { files?: File[]; text?: string; html?: string }) => {
+  const items = [
+    ...(c.text != null ? [{ kind: "string", type: "text/plain", getAsFile: () => null }] : []),
+    ...(c.files ?? []).map((f) => ({ kind: "file", type: f.type, getAsFile: () => f })),
+  ];
+  const ev = new (lw as any).Event("paste", { bubbles: true, cancelable: true });
+  ev.clipboardData = { items, getData: (t: string) => (t === "text/html" ? (c.html ?? "") : t === "text/plain" ? (c.text ?? "") : "") };
+  (document as any).querySelector("[data-el=ask-box] textarea").dispatchEvent(ev);
+  return !ev.defaultPrevented;
+};
+const thumbs = () => [...(document as any).querySelectorAll("[data-el=ask-box] img")].map((i: any) => i.getAttribute("src"));
+
+test("a pasted picture shows in the box, goes with the question sent right after it, and once", async () => {
+  const { open } = editor(TEXT);
+  const b = await open(AT, END);
+  assert.equal(paste({ files: [picture(PNG)] }), false);
+  // (Enter before the picture is read.)
+  const q = await b.ask("what is this?");
+  assert.deepEqual(q.images, [PNG]);
+  assert.match(q.text, /Image 1: a picture he pasted/);
+  await until("the thumbnail gone", () => thumbs().length === 0);
+  assert.equal((await b.ask("and now?")).images, undefined);
+  // A follow-up in the same box, two at once.
+  paste({ files: [picture(PNG), picture(PNG2)] });
+  await until("both", () => thumbs().length === 2);
+  assert.deepEqual((await b.ask("these?")).images, [PNG, PNG2]);
+  await b.close();
+});
+
+test("the x takes a pasted picture off; the agent sees it and can do the same, and attach one", async () => {
+  const { open } = editor(TEXT);
+  const b = await open(AT, END);
+  paste({ files: [picture(PNG)] });
+  paste({ files: [picture(PNG2)] });
+  await until("both", () => thumbs().length === 2);
+  assert.equal(b.read().images, 2);
+  assert.deepEqual(b.read().captured, [{ source: null, anchor: null }, { source: null, anchor: null }]);
+  (document as any).querySelector('[data-offer="app/ask.removeImage"]').dispatchEvent(new (lw as any).Event("click", { bubbles: true }));
+  await until("one", () => thumbs().length === 1);
+  assert.deepEqual(thumbs(), [PNG2]);
+  const { askOffers } = await import("../../src/plugins/ask/index.tsx");
+  const { setLookDrawForTests } = await import("../../src/screenLook.ts");
+  const act = askOffers().actions! as any;
+  await act.removeImage.run({ index: 0 });
+  await until("none", () => thumbs().length === 0);
+  fs.writeFileSync(`${vault}/fig.png`, "x");
+  fake.setHandler("read_binary_file", () => [1]);
+  setLookDrawForTests(async () => PNG);
+  await act.attach.run({ path: "fig.png" });
+  setLookDrawForTests(null);
+  assert.deepEqual(b.read().captured, [{ source: "fig.png", anchor: null }]);
+  await assert.rejects(async () => act.attach.run({ path: "../out.png" }), /not an image in the vault/);
+  await assert.rejects(async () => act.attach.run({ path: "n.md" }), /not an image in the vault/);
+  assert.deepEqual((await b.ask("this?")).images, [PNG]);
+  await b.close();
+});
+
+test("text pastes as text; a picture beside text is the picture, as in the composer; a copied web picture comes inline", async () => {
+  const { open } = editor(TEXT);
+  const b = await open(AT, END);
+  assert.equal(paste({ text: "plain words" }), true);
+  assert.equal(paste({ text: "bold", html: "<b>bold</b><img src='https://example.test/a.png'>" }), true);
+  assert.deepEqual(thumbs(), []);
+  assert.equal(paste({ text: "a cell", files: [picture(PNG)] }), false);
+  await until("the picture", () => thumbs().length === 1);
+  assert.equal(b.read().prompt, "");
+  assert.equal(paste({ html: `<img src="${PNG2}">` }), false);
+  await until("the inline one", () => thumbs().length === 2);
+  assert.deepEqual(thumbs(), [PNG, PNG2]);
+  await b.close();
+});
+
+test("a picture pasted while it answers waits for the next question", async () => {
+  const { open } = editor(TEXT);
+  const b = await open(AT, END);
+  await b.send("first", { done: false });
+  const first = `s${made}`;
+  paste({ files: [picture(PNG)] });
+  await until("shown", () => thumbs().length === 1);
+  threads.set(first, { text: "ok" });
+  await until("answered", () => !b.read().streaming);
+  assert.deepEqual(thumbs(), [PNG]);
+  assert.deepEqual((await b.ask("and this?")).images, [PNG]);
+  await b.close();
+});

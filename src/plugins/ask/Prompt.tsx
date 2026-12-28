@@ -16,7 +16,8 @@ import { useStore } from "../../store";
 import { fileKind, isUnreadableAsText } from "../../fileKind";
 import { cn } from "../../lib/utils";
 import { readyInline, runInline, stripCodeFence, type InlineTurn } from "./request";
-import { askImages } from "./images";
+import { askImages, vaultPicture } from "./images";
+import { blobDataUrls, pastedParts } from "../../chatImage";
 import type { EditProposal, SideResult } from "../../complete";
 import { openAsks, type AskVisit } from "../../openAsks";
 import { openFree, openInstead } from "../../tiles";
@@ -144,8 +145,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   const [attachedMentions, setAttachedMentions] = useState<
     Array<{ rel: string; path: string; name: string }>
   >([]);
-  // Capture: the box hides while he drags a region anywhere in the window (src/regionCapture.ts); its picture goes with
-  // the next question.
+  // The pictures that go with the next question: captured (the box hides while he drags a region anywhere in the window,
+  // src/regionCapture.ts) or pasted.
   type CapturedImage = {
     imageDataUrl: string;
     sourcePath?: string;
@@ -186,6 +187,21 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     }
   };
   useEffect(() => () => picking.current?.abort(), [away]);
+  // A pasted picture still being read: a question sent right after it waits for it.
+  const pasting = useRef<Promise<void>>(Promise.resolve());
+  const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const { blobs, inline } = pastedParts(e.clipboardData);
+    if (!blobs.length && !inline.length) return;
+    e.preventDefault();
+    const read = Promise.all([pasting.current, blobDataUrls(blobs)]);
+    pasting.current = read.then(
+      ([, urls]) => flushSync(() => setExtraImages((prev) => [...prev, ...[...inline, ...urls].map((imageDataUrl) => ({ imageDataUrl, caption: "a picture he pasted" }))])),
+      (err) => {
+        console.error("[ask] paste failed:", err);
+        setError("The picture could not be pasted.");
+      },
+    );
+  };
   const removeExtraImage = (idx: number) => {
     setExtraImages((prev) => prev.filter((_, i) => i !== idx));
   };
@@ -494,7 +510,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     // "This figure", "what I circled": the latest capture itself, when the
     // request is about it and carries no image of its own (one, capped, once
     // per popover). With a selection, "this" is the selection, not an image.
-    const captured = extraImages;
+    await pasting.current;
+    const captured = live.current.extraImages;
     let turnImages = await Promise.all(captured.map(async (x) => ({ ...x, imageDataUrl: await fitCapture(x.imageDataUrl) })));
     if (captured.length === 0 && !request.imageDataUrl) {
       const img = await contextImageFor(vaultPath, currentPrompt, { deictic: !selection?.trim(), exclude: imagesGivenRef.current });
@@ -1386,6 +1403,10 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
             if (live.current.streaming) throw new Error("the box is still answering");
             void live.current.captureRegion();
           },
+          attach: async (a) => {
+            const pic = await vaultPicture(vaultPath ?? "", String(a.path));
+            flushSync(() => setExtraImages((prev) => [...prev, pic]));
+          },
           removeImage: (a) => live.current.removeExtraImage(Number(a.index)),
           move: (a) => {
             const b = popupRef.current!.getBoundingClientRect();
@@ -1490,6 +1511,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
           spellCheck={false}
           value={prompt}
           onChange={(e) => onPromptChange(e.target.value)}
+          onPaste={onPaste}
           placeholder="Ask or change…"
           className="block h-[26px] max-h-[124px] min-w-0 flex-1 resize-none bg-transparent px-0 py-1 text-[13px] leading-[1.5] text-foreground outline-none placeholder:text-muted-foreground/60"
         />

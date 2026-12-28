@@ -92,7 +92,7 @@ export type AskBoxState = {
   change: number | null;
   turns: number;
   images: number;
-  /** The vault files @-mentioned in it (name, path), the pictures captured in it (source, anchor), a capture under way. */
+  /** The vault files @-mentioned in it (name, path), the pictures on it (source, anchor), a capture under way. */
   references?: { name: string; path: string }[];
   captured?: { source: string | null; anchor: string | null }[];
   capturing?: boolean;

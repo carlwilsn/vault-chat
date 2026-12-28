@@ -42,6 +42,14 @@ async function readPicture(path: string): Promise<string> {
   return drawPicture(img as unknown as LookEl);
 }
 
+/** A vault image as a picture on the box (the agent's way to what Carl pastes). */
+export async function vaultPicture(vault: string, path: string): Promise<CapturedExtra> {
+  const abs = path.replace(/\\/g, "/").startsWith(`${vault}/`) ? path : `${vault}/${path.replace(/^\.?\//, "")}`;
+  const rel = inVault(vault, abs);
+  if (!rel || !IMAGE_FILE.test(rel)) throw new Error(`${path} is not an image in the vault`);
+  return { imageDataUrl: await readPicture(abs), sourcePath: rel, caption: rel };
+}
+
 export type AskImagesFrom = {
   vault: string;
   file: string | null;

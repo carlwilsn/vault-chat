@@ -6,6 +6,44 @@ export function clipboardImageDataUrls(sources: readonly string[]): string[] {
   ))].slice(0, 8);
 }
 
+/** What a paste carries beside plain text: pictures (as files, or inline in copied HTML) and other files. Empty: plain text,
+ * left to the text box. Read at once: clipboardData is invalid as soon as the paste handler returns. */
+export function pastedParts(data: DataTransfer): { blobs: File[]; inline: string[]; others: File[] } {
+  const blobs: File[] = [];
+  const others: File[] = [];
+  for (const item of Array.from(data.items)) {
+    if (item.kind !== "file") continue;
+    const file = item.getAsFile();
+    if (!file) continue;
+    if (item.type.startsWith("image/")) blobs.push(file);
+    else others.push(file);
+  }
+  // Some native webviews expose copied browser images as HTML, not Files.
+  // Parse only to extract inline pixels; no clipboard markup/URLs are rendered.
+  const html = blobs.length || others.length ? "" : data.getData("text/html");
+  // A detached template stays inert (including remote img/iframe resources).
+  const clipboard = document.createElement("template");
+  if (html.length <= 20 * 1024 * 1024) clipboard.innerHTML = html;
+  const inline = clipboardImageDataUrls(Array.from(clipboard.content.querySelectorAll("img"), (img) => img.getAttribute("src") ?? ""));
+  return { blobs, inline, others };
+}
+
+/** Pasted picture files as data URLs. */
+export async function blobDataUrls(blobs: readonly Blob[]): Promise<string[]> {
+  const urls = await Promise.all(
+    blobs.map(
+      (b) =>
+        new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result as string);
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(b);
+        }),
+    ),
+  );
+  return urls.filter(Boolean);
+}
+
 /** File-backed chat media. The supplied box reader is bound to this conversation's log owner;
  * proof paths already contain their original proof/call identity. */
 export async function readChatImage(
