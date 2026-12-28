@@ -333,6 +333,12 @@ export class ClaudeSideRuns implements SideRunner {
       const q = ahead ? ahead.query(prompt) : query({ prompt, options: this.options(run, tools, forkFrom) });
       run.q = q;
       for await (const m of q) {
+        // Forked from a chat whose background work is unfinished, the CLI first takes a notice of that as a turn of its
+        // own, over at once with nothing said. His question is the next one: ending here lost it (12-27: he sent twice).
+        if (m.type === "result" && m.origin && m.origin.kind !== "human") {
+          if (!over) run.text = "";
+          continue;
+        }
         this.onMessage(run, m);
         if (m.type === "result") end(null);
       }

@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { deflateSync, crc32 } from "node:zlib";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { query } from "@anthropic-ai/claude-agent-sdk";
 import { tmp, cleanup } from "./helpers";
 import { fakeAnthropic, type FakeApi } from "./claudeFakeApi";
 import { findClaude } from "../engine/claude/install";
@@ -20,6 +21,17 @@ const root = tmp("vccsd-");
 let api: FakeApi;
 let side: ClaudeSideRuns;
 let handlers: Handlers | null = null;
+/** The conversation's own Claude Code session, for a side thread that forks it. */
+let chat: string | null = null;
+let cli = "";
+const env = () => ({
+  PATH: process.env.PATH ?? "",
+  HOME: join(root, "cfg"),
+  CLAUDE_CONFIG_DIR: join(root, "cfg"),
+  ANTHROPIC_BASE_URL: api.url,
+  ANTHROPIC_API_KEY: "sk-ant-not-a-real-key",
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+});
 const toolCalls: string[] = [];
 
 /** What PdfPages answers here: the box's real tool, unless a test swaps it. */
@@ -66,6 +78,7 @@ beforeAll(async () => {
   const found = findClaude({ stateDir: root, env: {} });
   if ("error" in found) throw new Error(`${found.error}: ${found.tried.join("; ")}`);
   api = await fakeAnthropic();
+  cli = found.install.cli;
   mkdirSync(join(root, "cwd"), { recursive: true });
   mkdirSync(join(root, "cfg"), { recursive: true });
   handlers = {
@@ -80,18 +93,11 @@ beforeAll(async () => {
   };
   side = new ClaudeSideRuns({
     cli: () => found.install.cli,
-    env: () => ({
-      PATH: process.env.PATH ?? "",
-      HOME: join(root, "cfg"),
-      CLAUDE_CONFIG_DIR: join(root, "cfg"),
-      ANTHROPIC_BASE_URL: api.url,
-      ANTHROPIC_API_KEY: "sk-ant-not-a-real-key",
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    }),
+    env,
     handlers: () => handlers,
     // Its read-only tools reach the run over the host's own loopback MCP server.
     mcp: new McpRuntime(),
-    sessionOf: () => null,
+    sessionOf: () => chat,
     fastModel: "haiku",
     log: () => {},
   });
@@ -125,6 +131,30 @@ describe("a side thread on Claude Code", () => {
     expect(done.text).toContain("SIDE-ONE");
     // Nothing of the conversation's own transcript: a side thread keeps no file.
     expect(done.file).toBeNull();
+  }, 180_000);
+
+  it("forked from a chat whose workers never finished: the notice of that is not the answer to his question", async () => {
+    api.respond = (body) => (JSON.stringify(body.messages).includes("WORKER-JOB: wait") && !JSON.stringify(body.messages).includes("start a worker") ? { text: "late", delayMs: 20_000 } : null);
+    api.script.push({ toolCall: { name: "Agent", args: { description: "worker", prompt: "WORKER-JOB: wait", subagent_type: "general-purpose", run_in_background: true } } });
+    const parent = query({ prompt: "start a worker", options: { pathToClaudeCodeExecutable: cli, cwd: join(root, "cwd"), model: "haiku", settingSources: [], env: env() } });
+    for await (const m of parent) {
+      if (m.type !== "result") continue;
+      chat = m.session_id;
+      break;
+    }
+    parent.close();
+    try {
+      for (const warm of [false, true]) {
+        const ask = base({ text: `FORKED-${warm}: what does this say?`, fork: "chat" });
+        if (warm) side.warm(ask);
+        const done = await side.wait((await side.start(ask)).id);
+        expect(done.error).toBeNull();
+        expect(done.text).toContain(`FORKED-${warm}`);
+      }
+    } finally {
+      chat = null;
+      api.respond = null;
+    }
   }, 180_000);
 
   it("its next question remembers what it just said", async () => {
