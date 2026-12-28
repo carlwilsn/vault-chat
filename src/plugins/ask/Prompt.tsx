@@ -629,6 +629,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
   const goOn = (c: { file: string; ask: string }) => {
     setClosed(null);
     setFull(null);
+    setResult("");
     editing(c.file);
     sinceRef.current = [sinceRef.current, `${noteName(c.file)} is open now.`].filter(Boolean).join(" ");
     setTimeout(() => void live.current.submit(c.ask), 0);
