@@ -16,6 +16,7 @@ mod app_windows;
 mod self_test;
 mod core_loader;
 mod safety;
+mod laptop_run;
 #[cfg(any(windows, test))]
 mod terminal_command;
 
@@ -5872,6 +5873,10 @@ pub fn run() {
             git_bridge::repo_release,
             git_bridge::file_sizes,
             git_bridge::git_dir_write,
+            laptop_run::laptop_start,
+            laptop_run::laptop_poll,
+            laptop_run::laptop_write,
+            laptop_run::laptop_stop,
             server_tool
     ];
     let mut context = tauri::generate_context!();
@@ -6129,6 +6134,7 @@ pub fn run() {
             // would hold the vault after the window is gone (local_server.rs).
             if matches!(event, tauri::RunEvent::Exit) {
                 local_server::stop_all();
+                laptop_run::stop_all();
                 // A finished self-test ends the process with its own code (0 passed, 1 failed).
                 if let Some(code) = self_test::exit_code() {
                     std::process::exit(code);

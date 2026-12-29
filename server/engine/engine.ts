@@ -80,6 +80,7 @@ import { appendActivity, contextImage, youLayer } from "../activity";
 import { CAPTURE_FRESH_MS, chatPointerEntry } from "../../src/activityCore";
 import type { EventBody, ItemImage, PendingInput } from "../../src/convlog/protocol";
 import { isOpen, pendingOf, type Picture } from "../../src/convlog/reduce";
+import { saveLaptopImage } from "../laptopRun";
 import { toolName } from "../../src/convlog/view";
 import { lookupAll } from "./lookup";
 import { attachmentAt, attachmentsNote } from "../attachments";
@@ -693,6 +694,11 @@ export class Engine {
           : cwd !== undefined ? resolve(parentCwd, cwd) : parentCwd;
       }),
       fileWrite: async (threadId) => !this.talkers.has(this.byThread.get(threadId) ?? ""),
+      // (`aloud`: Speak out loud's chats, where that is built in.)
+      speaking: (threadId) => {
+        const id = this.byThread.get(threadId) ?? "";
+        return this.talkers.has(id) || !!(this as unknown as { aloud?: Map<string, unknown> }).aloud?.has(id);
+      },
       notifyScope: (threadId) => {
         const l = this.live.get(this.byThread.get(threadId) ?? "");
         return l ? Object.freeze({ workId: l.turnOpts.pushWorkId ?? l.turnId, byCarl: l.byCarl, interaction: this.interaction(l.convId) }) : null;
@@ -1475,6 +1481,7 @@ export class Engine {
       status: (id, tail) => this.agentWorker(threadId, id) ?? this.workerStatus(convId, id) ?? this.withExposed(id, jobStatus(this.d.jobEnv, { id, tail })),
       control: (id, op, text) => this.jobControl(convId, id, op, text),
       claude: (a) => this.claudeJob(convId, a),
+      laptop: { emit: (ev) => this.d.broadcast?.(ev), stateDir: loadConfig().stateDir, conv: convId, save: (im) => saveLaptopImage(this.d.vault, im) },
       watch: (fn) => {
         const f = folded(fn);
         const offs = [f.stop, watchDir(this.d.jobEnv.logDir, f.call), ...(threadId ? (this.d.backend.workerDirs?.(threadId) ?? []).map((d) => watchDir(d, f.call)) : [])];

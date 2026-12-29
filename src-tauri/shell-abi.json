@@ -183,6 +183,22 @@
   "sig": "keystore_encrypt(passphrase:String,plaintext:String)->Result<String,String>",
   "v": "577eae54"
  },
+ "laptop_poll": {
+  "sig": "laptop_poll(id:String,wait_ms:u64)->Result<Piece,String>",
+  "v": "161d0ad8"
+ },
+ "laptop_start": {
+  "sig": "laptop_start(id:String,program:String,args:Vec<String>,cwd:Option<String>,stdin:bool,limit_ms:Option<u64>)->Result<u32,String>",
+  "v": "40b47d0a"
+ },
+ "laptop_stop": {
+  "sig": "laptop_stop(id:String)->Result<(),String>",
+  "v": "2587ef21"
+ },
+ "laptop_write": {
+  "sig": "laptop_write(id:String,data:String,close:bool)->Result<(),String>",
+  "v": "6875d556"
+ },
  "list_dir": {
   "sig": "list_dir(path:String)->Result<Vec<FileEntry>,String>",
   "v": "b579c2ab"

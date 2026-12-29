@@ -61,6 +61,7 @@ import { noteAttention, pushGate } from "./pushGate";
 import { boxDiag, clientLogPost } from "./diag";
 import { noteUserLine } from "./signal";
 import { isNews } from "./fileNews";
+import { laptopRunRoute } from "./laptopRun";
 import { deliveryChallenge, deliveryRepos, laptopTransportIdentity, reportLaptopHealth } from "./changeDelivery";
 import { recordLaptopPerf, readLaptopPerf } from "./laptopPerf";
 import { typingBefore } from "./perfLog";
@@ -630,6 +631,16 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
     const b = await jsonBody(req);
     if (!noteAttention(vault, b.device, b.looking === true, b.convId)) return json(res, 400, { error: "device: laptop or phone" });
     return json(res, 200, { ok: true });
+  }
+
+  // A program the agent runs on the laptop (server/laptopRun.ts): the signed-in laptop app fetches it, posts its output and
+  // takes its input. Only a request Tailscale names as Carl's: the Mockup and
+  // anything else on the box come by loopback. Nothing here starts a program: a run is made only by a turn (box:jobs).
+  const lapRun = /^\/api\/v1\/laptop-run\/(laptop-[0-9a-f]{18})$/.exec(path);
+  if (lapRun && method === "POST") {
+    if (!tailnetIdentity(req)) return json(res, 403, { error: "only the signed-in laptop app" });
+    const out = await laptopRunRoute(lapRun[1]!, await jsonBody(req));
+    return out ? json(res, 200, out) : json(res, 404, { error: "no such run" });
   }
 
   // The shared context stream (server/activity.ts): this vault's log only.

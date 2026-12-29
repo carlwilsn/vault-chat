@@ -105,6 +105,12 @@ jobs:
         shell: bash
         run: node preview/tools/windows-app.mjs --exe src-tauri/target/debug/vault-chat.exe --out "$PROOF/app"
 
+      # Programs the agent runs on the laptop: started hidden, read, written to, limited and ended with their children.
+      - name: Hidden programs (src-tauri/src/laptop_run.rs)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib laptop_run -- --test-threads=1
+
       - name: The vault-chat terminal command
         if: ${{ !cancelled() }}
         timeout-minutes: 10

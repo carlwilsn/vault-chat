@@ -119,6 +119,8 @@ export type Handlers = {
   wrote?: (paths: string[]) => void;
   /** Enforced private service, never an agent-callable MCP tool. */
   fileWrite?: (threadId: string) => Promise<boolean>;
+  /** The thread's chat is on a voice call, or read aloud. */
+  speaking?: (threadId: string) => boolean;
   /** A worker (a parent thread's child) wrote a file: its write/edit input (the screens showing it refresh). */
   childWrote?: (parentThreadId: string, input: Record<string, unknown>) => void;
   /**

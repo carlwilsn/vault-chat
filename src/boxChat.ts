@@ -895,6 +895,27 @@ class BoxChatSession {
           .catch((err) => console.warn("[box-chat] build failed:", err));
         return;
       }
+      case "laptopRun": {
+        // A program the agent runs on this laptop (server/laptopRun.ts): the box holds what to run, src/laptopRun.ts carries it.
+        const id = typeof e.id === "string" ? e.id : "";
+        if (e.to !== "laptop" || !/^laptop-[0-9a-f]{18}$/.test(id)) return;
+        const link = this.link;
+        void import("./laptopRun")
+          .then((m) =>
+            m.runOnLaptop(id, {
+              post: async (b) => {
+                const r = await httpPost(link, `/api/v1/laptop-run/${id}`, b, []);
+                if (r.ok) return r.data ?? {};
+                if (r.status === 404) return null;
+                throw new Error(r.error);
+              },
+              native: (cmd, args) => invoke(cmd, args),
+              able: () => invoke<{ commands?: unknown }>("core_status").then((s) => Array.isArray(s?.commands) && s.commands.includes("laptop_start"), () => false),
+            }),
+          )
+          .catch((err) => console.warn("[box-chat] laptop run failed:", err));
+        return;
+      }
       case "follow": {
         // Carl asked to work in another thread (box:chats openProject, server/projectRoutes.ts): this screen follows.
         if (typeof e.convId !== "string" || !e.convId) return;
@@ -1229,7 +1250,7 @@ class BoxChatSession {
 }
 
 /** The feed's signals that act on one window's screen (src/boxChat.ts signal). */
-const SCREEN_SIGNALS = new Set(["show", "layout", "plugin", "capture", "build", "follow"]);
+const SCREEN_SIGNALS = new Set(["show", "layout", "plugin", "capture", "build", "follow", "laptopRun"]);
 
 let session: BoxChatSession | null = null;
 

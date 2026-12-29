@@ -50,7 +50,7 @@ import { appendEntries, newSessionFile, readEntries } from "../../convlog/piSess
 import { McpRuntime, type ProcessBootstrap, type ProcessServices } from "../../mcp/runtime";
 import { CLAUDE_BUILTINS_OFF, askModels, ClaudeSession, type SessionSend } from "./session";
 import { authRefused, loginChangedAt, loginLost, SIGN_IN_AGAIN } from "./auth";
-import { ruleOnToolUse, onCallStep, externalPath as rulePath } from "./filePolicy";
+import { ruleOnToolUse, onCallStep, laptopByVoice, externalPath as rulePath } from "./filePolicy";
 import { ClaudeSideRuns } from "./side";
 import { sessionFile, sessionTokens } from "../sidePast";
 import { memoryUpdate, writeClaudeMd, type MemoryMark } from "./memory";
@@ -1322,6 +1322,8 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
               }
               // A live call: the talker's own foreground shell step is held to a few seconds (the voice never goes
               // quiet behind it); writing and background work run as always (filePolicy.ts onCallStep).
+              const spoken = laptopByVoice(tool, input, from.agentId);
+              if (spoken && this.h?.speaking?.(threadId)) return spoken;
               const capped = onCallStep(tool, input, from.agentId);
               if (capped && !(await this.h?.fileWrite?.(threadId))) return { input: capped };
               return null;
