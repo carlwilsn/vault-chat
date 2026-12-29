@@ -2,7 +2,7 @@
 // stand-in for its four commands (src-tauri/src/laptop_run.rs, tested there and on Windows) starts real programs here.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runOnLaptop, type LaptopRunDeps } from "../../src/laptopRun";
@@ -194,6 +194,18 @@ describe("in the engine", () => {
   beforeAll(async () => void (rig = await makeRig({ deps: { broadcast: (e: Record<string, unknown>) => (signal(rig.vault, e), e.type === "laptopRun" && d.emit(e)) } })));
   afterAll(() => (rig?.engine.stop(), cleanup(rig?.root)));
 
+  // Speak out loud (server/speakAloud.ts) is not on main yet: from the ship that brings it, it is switched on here.
+  it.runIf(existsSync(join(import.meta.dirname, "../speakAloud.ts")))("a chat with Speak out loud on is spoken, until it is off", async () => {
+    const at = "../speakAloud";
+    const { startAloud, endAloud } = await import(/* @vite-ignore */ at);
+    const { convId, tid } = await rig.start("read this to me");
+    expect(rig.backend.h.speaking(tid)).toBe(false);
+    const r = await startAloud({ vault: rig.vault, engine: async () => rig.engine, elKey: () => "k", voiceId: () => "v", botUrl: "http://127.0.0.1:1", selfUrl: "", logDir: null }, { convId });
+    expect(r.status).toBe(200);
+    expect(rig.backend.h.speaking(tid)).toBe(true);
+    endAloud("test");
+    expect(rig.backend.h.speaking(tid)).toBe(false);
+  });
   it("knows when a chat is spoken, whatever voice it is: a call, a reply being said, a page reading it, or anything that listens to it", async () => {
     const { convId, tid } = await rig.start("hello");
     const speaking = () => rig.backend.h.speaking(tid);
