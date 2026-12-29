@@ -13,7 +13,7 @@ import { parseHTML } from "linkedom";
 import { installFakeTauri, makeTempVault } from "./fakes.ts";
 
 const vault = makeTempVault("vc-viewerplugin-");
-installFakeTauri(vault);
+installFakeTauri(vault).setHandler("path_exists", ({ path: p }: any) => fs.existsSync(p));
 after(() => fs.rmSync(vault, { recursive: true, force: true }));
 (globalThis as any).React = React;
 const G = globalThis as any;
@@ -157,6 +157,8 @@ test("mounted through the host, app/viewer declares its offers and reads what is
   assert.deepEqual({ pane: o[0].pane, path: o[0].path, type: o[0].type, viewer: o[0].viewer, mode: o[0].mode, editable: o[0].editable, active: o[0].active }, { pane: "main", path: "notes/hello.md", type: "markdown", viewer: "builtin:markdown", mode: "view", editable: true, active: true });
   assert.deepEqual(o[0].targets, ["line", "heading", "text"]);
   assert.equal(contextNow().file, abs("notes/hello.md"), "the open file is the shared context's");
+  // A file that is not on the laptop: the action fails saying so, never "done" (openOutside.test.ts has the rest).
+  await fails("openOutside", { path: "gone.cmd", how: "default" }, /gone\.cmd is not on this laptop/);
   const v = await read("viewers");
   assert.equal(v.find((k: any) => k.key === "pdf").active, "builtin:pdf");
   assert.deepEqual(v.find((k: any) => k.key === "code").viewers.map((x: any) => x.id), ["builtin:code", "app:code:highlight"]);

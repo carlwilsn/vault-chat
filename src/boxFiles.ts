@@ -80,6 +80,37 @@ const onDisk = async (path: string): Promise<boolean> => {
   }
 };
 
+/** The vault-relative path of a file in the open vault, or null. */
+function relInVault(path: string, vault: string | null): string | null {
+  const root = (vault ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+  const p = path.replace(/\\/g, "/");
+  return root && p.toLowerCase().startsWith(root.toLowerCase() + "/") ? p.slice(root.length + 1) : null;
+}
+
+/**
+ * A vault file that has to be on this disk (a program outside the app opens it) and is not: when the box has it, the
+ * sync is kicked until it lands, at most `ms` (an action has 10 s to answer, src/pluginOffers.ts). "late": the box has
+ * it and it is still not here; "none": nothing is known to be on its way (no such file there, no answer, or never synced).
+ */
+export async function awaitFromBox(path: string, ms = 8_000): Promise<"here" | "late" | "none"> {
+  const vault = useStore.getState().vaultPath;
+  const rel = relInVault(path, vault);
+  const l = rel && !LOCAL_ONLY.test(rel) ? await boxLinkFor(vault) : null;
+  if (!rel || !vault || !l) return "none";
+  const box = { has: null as boolean | null };
+  // 413: too big for this route, so it is there.
+  void fetchBoxFile(l, rel).then((b) => (box.has = !!b), (e) => (box.has = e?.status === 413));
+  const end = Date.now() + ms;
+  for (let i = 0; Date.now() < end; i++) {
+    // Again every 2 s: the box may commit the file only after the first pull.
+    if (i % 4 === 0) void boxSyncNow(vault, { pull: true }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 500));
+    if (await onDisk(path)) return "here";
+    if (box.has === false) return "none";
+  }
+  return box.has ? "late" : "none";
+}
+
 /**
  * A vault file for a tile, whoever opens it (a drop, the agent's openInPane, a restart or core swap putting tiles
  * back): this disk's copy, else the box's, as a page in a chat gets it (src/InlineHtmlFrame.tsx). The box's copy is
@@ -91,9 +122,7 @@ export async function readForPane(path: string): Promise<string> {
   // What the viewer draws from bytes (a PDF, an image) is held for it (liveReload.readShownBytes).
   if (isBoxPath(path)) return isUnreadableAsText(path) ? (holdBoxCopy(path, await boxBytesOf(path)) ?? "") : readTextAt(path);
   const vault = useStore.getState().vaultPath;
-  const root = (vault ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
-  const p = path.replace(/\\/g, "/");
-  const rel = root && p.toLowerCase().startsWith(root.toLowerCase() + "/") ? p.slice(root.length + 1) : null;
+  const rel = relInVault(path, vault);
   const here = await onDisk(path);
   if (rel === null && !here) throw new Error(`${path} is not on this laptop`);
   if (rel === null || here) return isUnreadableAsText(path) ? "" : invoke<string>("read_text_file", { path });

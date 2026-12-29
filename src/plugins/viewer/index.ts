@@ -456,7 +456,7 @@ export function viewerOffers(): Offers {
         },
       },
       openOutside: {
-        description: "Open a vault file outside the app, as the viewer's buttons do: how default (its default app), explorer (show it in File Explorer) or video (the system video player). Only when Carl asks.",
+        description: "Open a vault file outside the app, as the viewer's buttons do: how default (its default app), explorer (show it in File Explorer) or video (the system video player). Only when Carl asks; to run a script or command use box:jobs laptopRun, never a file put in a vault.",
         args: { type: "object", properties: { path: { type: "string" }, how: { type: "string", enum: ["default", "explorer", "video"] } }, required: ["path", "how"], additionalProperties: false },
         run: async (a) => {
           const vault = (S().vaultPath ?? "").replace(/\\/g, "/").replace(/\/+$/, "");

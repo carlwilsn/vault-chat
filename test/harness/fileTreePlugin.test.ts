@@ -309,6 +309,9 @@ test("laptop files: list, read, write and copy out reach only the user profile, 
   assert.equal((await ok("laptopRead", { path: "~/OneDrive - Northwestern/IEMS 303/big.txt", offset: 16_000 })).text.length, 4000);
   assert.equal((await ok("laptopRead", { path: "~/OneDrive - Northwestern/IEMS 303/tiny.bin" })).base64, "AAEC");
   await fails("laptopRead", { path: "~/OneDrive - Northwestern" }, /not a file/);
+  // Nothing there: said as that, not as a folder.
+  await fails("laptopRead", { path: "~/Documents/gone.zip" }, /there is nothing at .*Documents\/gone\.zip/);
+  await fails("laptopList", { path: "~/Documents/gone" }, /there is nothing at .*Documents\/gone/);
   // Write: a new file only.
   const w = await ok("laptopWrite", { path: "~/OneDrive - Northwestern/IEMS 303/new/todo.txt", text: "do it" });
   assert.equal(fs.readFileSync(path.join(home, "OneDrive - Northwestern/IEMS 303/new/todo.txt"), "utf8"), "do it");

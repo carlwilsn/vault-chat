@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import {
   openUrl as pluginOpenUrl,
   openPath as pluginOpenPath,
@@ -34,8 +35,14 @@ const opened: Opened[] = [];
 const openedFns = new Set<(o: Opened | null) => void>();
 
 /** Open `path` outside the app: its default app, File Explorer at it, or the system video player (its default app).
- *  app/viewer's openOutside action and every such button call this; what happens in that program is the OS's. */
+ *  app/viewer's openOutside action and every such button call this; what happens in that program is the OS's.
+ *  A path with nothing at it is never handed to Windows (it answers with its own dialog, and the caller hears "done"):
+ *  a file the sync is still bringing is waited for, anything else throws. */
 export async function openOutside(path: string, how: OutsideHow): Promise<void> {
+  if (!(await invoke<boolean>("path_exists", { path }).catch(() => true))) {
+    const got = await (await import("./boxFiles")).awaitFromBox(path);
+    if (got !== "here") throw new Error(`${path} is not on this laptop${got === "late" ? " yet: the box has it and the sync has not brought it, so try again in a moment" : ""}. Nothing was opened`);
+  }
   let id: string | null = null;
   if (how === "explorer") await revealInFileExplorer(path);
   else {

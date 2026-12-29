@@ -91,10 +91,16 @@ const sizeOf = async (dir: string, names: string[]): Promise<(number | null)[] |
 const parentOf = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/";
 const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
+/** Nothing at the path is said as that, never as a wrong kind of thing. */
+async function mustExist(p: string): Promise<void> {
+  if (!(await invoke<boolean>("path_exists", { path: p }).catch(() => true))) throw new Error(`there is nothing at ${p} on this laptop`);
+}
+
 /** A laptop folder's entries (dirs first, as list_dir sorts), file sizes, and what was left out. */
 export async function listLaptop(raw: unknown) {
   const home = await laptopHome();
   const dir = guardLaptop(raw ?? "", home);
+  await mustExist(dir);
   const all = await invoke<Entry[]>("list_dir", { path: dir });
   const kept = all.filter((e) => !withheld(inProfile(fwd(e.path), home) ?? ""));
   const shown = kept.slice(0, LIST_MAX);
@@ -114,6 +120,7 @@ export async function listLaptop(raw: unknown) {
 export async function readLaptop(raw: unknown, offset = 0) {
   const home = await laptopHome();
   const p = guardLaptop(raw, home);
+  await mustExist(p);
   const size = (await sizeOf(parentOf(p), [nameOf(p)]))?.[0];
   if (size === null) throw new Error(`${p} is not a file (a folder: laptopList it)`);
   if (size !== undefined && size > READ_MAX) throw new Error(`${p} is ${size} bytes, too big to read here: upload it into the vault and read it on the box`);
