@@ -15,8 +15,6 @@ export type Along = { n: number; line: string | null; head: string; shown: numbe
 /** Text may wait this long with no sound: more than the pause after every two sentences (voice-pipeline/bot.py PAUSE_TAG)
  *  and the speech service's own delay, about 2 s together. */
 const FAIL_MS = 3_000;
-/** And with sound, but no word of where the voice is. */
-const LOST_MS = 4_000;
 
 let chat: string | null = null;
 let told: Along[] = [];
@@ -54,11 +52,10 @@ export function showAll(): void {
   for (const r of told) freed.add(r.n);
   draw();
 }
-/** Looked at a few times a second: `soundedAt`, when the voice was last audible (performance.now()); `inFile`: it says a file
- *  aloud, sentence by sentence, and what is written after that waits for its end. True: it had failed. */
-export function checkVoice(soundedAt: number, inFile = false): boolean {
-  const quiet = performance.now() - Math.max(movedAt, heldAt, inFile ? soundedAt : 0);
-  if (!held.length || (quiet < LOST_MS && (quiet < FAIL_MS || performance.now() - soundedAt < FAIL_MS))) return false;
+/** Looked at a few times a second: `soundedAt`, when the voice was last audible (performance.now()). While it sounds the text
+ *  waits, also when what it says is not in it (a file, a line beside the steps). True: it had failed. */
+export function checkVoice(soundedAt: number): boolean {
+  if (!held.length || performance.now() - Math.max(movedAt, heldAt, soundedAt) < FAIL_MS) return false;
   for (const n of held) freed.add(n);
   held = [];
   draw();

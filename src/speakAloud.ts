@@ -386,7 +386,7 @@ function watchSound(): void {
   const buf = new Float32Array(512);
   timer ??= setInterval(() => {
     if (!state.chat) return void (clearInterval(timer!), (timer = null));
-    const failed = (): void => void (checkVoice(soundedAt, more || !!spot) && vlog("voice aloud silent: text shown", {}));
+    const failed = (): void => void (checkVoice(soundedAt) && vlog("voice aloud silent: text shown", {}));
     if (!sound) return failed();
     if (++ticks % 10 === 0) void askLater(sound.pc).catch(() => {});
     if (!sound.an || sound.el.volume === 0) return failed();
