@@ -694,11 +694,7 @@ export class Engine {
           : cwd !== undefined ? resolve(parentCwd, cwd) : parentCwd;
       }),
       fileWrite: async (threadId) => !this.talkers.has(this.byThread.get(threadId) ?? ""),
-      // (`aloud`: Speak out loud's chats, where that is built in.)
-      speaking: (threadId) => {
-        const id = this.byThread.get(threadId) ?? "";
-        return this.talkers.has(id) || !!(this as unknown as { aloud?: Map<string, unknown> }).aloud?.has(id);
-      },
+      speaking: (threadId) => this.speaking(this.byThread.get(threadId)),
       notifyScope: (threadId) => {
         const l = this.live.get(this.byThread.get(threadId) ?? "");
         return l ? Object.freeze({ workId: l.turnOpts.pushWorkId ?? l.turnId, byCarl: l.byCarl, interaction: this.interaction(l.convId) }) : null;
@@ -2035,6 +2031,12 @@ export class Engine {
     else this.talkers.delete(convId);
   }
 
+  /** Whether a voice has this chat: a call, a chat read aloud (each hears the reply through tap(), whatever it is), or a
+   *  page saying it. Null: no telling which chat, and who asks takes that for yes. */
+  speaking(convId: string | undefined): boolean | null {
+    if (!convId) return null;
+    return this.taps.has(convId) || this.talkers.has(convId) || this.saying.has(convId) || this.spokenNow(convId);
+  }
   /** Chats read aloud by a page (vc.speak.follow): until when. Their turns answer without thinking first, as a call's do
    *  (a silence before the first word is what he hears), on the chat's own model, files and tools as always. */
   private spoken = new Map<string, number>();

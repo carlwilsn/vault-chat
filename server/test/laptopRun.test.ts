@@ -1,8 +1,8 @@
 // Programs on the laptop (server/laptopRun.ts with the app's half, src/laptopRun.ts), end to end but for the shell: a
 // stand-in for its four commands (src-tauri/src/laptop_run.rs, tested there and on Windows) starts real programs here.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runOnLaptop, type LaptopRunDeps } from "../../src/laptopRun";
@@ -10,6 +10,9 @@ import { laptopByVoice } from "../engine/claude/filePolicy";
 import { _resetLaptopRuns, forRecord, laptopIo, laptopLog, laptopMcp, laptopRun, laptopRunRoute, laptopRuns, powershell, secretReach, stopLaptopRun, type LaptopDeps } from "../laptopRun";
 import { jobsNoun, type JobsCtl } from "../model/jobs";
 import { feedOpened, resetPresence } from "../show";
+import { signal } from "../convlog/log";
+import { cleanup } from "./helpers";
+import { makeRig, type Rig } from "./longRig";
 
 let dir = "";
 let d: LaptopDeps;
@@ -171,14 +174,70 @@ describe("its limits", () => {
     expect(started).toHaveLength(0);
     expect((await jobsNoun(ctl(true)).actions.laptopRun!.run({ program: "true" }, "")).ok).toBe(true);
     const call = ["mcp__vault_chat__PluginAct", { plugin: "box:jobs", action: "laptopRun" }] as const;
-    expect(laptopByVoice(...call)).toMatch(/Not while you are speaking/);
-    expect(laptopByVoice(...call, "agent-1")).toBeNull();
-    expect(laptopByVoice("mcp__vault_chat__PluginAct", { plugin: "box:jobs", action: "list" })).toBeNull();
+    expect(laptopByVoice(...call, undefined, true)).toMatch(/Not while you are speaking/);
+    // No telling is a no.
+    for (const unsure of [null, undefined]) expect(laptopByVoice(...call, undefined, unsure)).toMatch(/Not while you are speaking/);
+    expect(laptopByVoice(...call, undefined, false)).toBeNull();
+    expect(laptopByVoice(...call, "agent-1", true)).toBeNull();
+    expect(laptopByVoice("mcp__vault_chat__PluginAct", { plugin: "box:jobs", action: "list" }, undefined, true)).toBeNull();
   });
   it("a PowerShell line keeps its words and its exit code", () => {
     const p = powershell('Write-Output "a b"');
     expect(p.program).toBe("powershell.exe");
     expect(p.args.at(-1)).toContain('Write-Output "a b"');
     expect(p.args.at(-1)).toContain("exit $LASTEXITCODE");
+  });
+});
+
+describe("in the engine", () => {
+  let rig: Rig;
+  beforeAll(async () => void (rig = await makeRig({ deps: { broadcast: (e: Record<string, unknown>) => (signal(rig.vault, e), e.type === "laptopRun" && d.emit(e)) } })));
+  afterAll(() => (rig?.engine.stop(), cleanup(rig?.root)));
+
+  it("knows when a chat is spoken, whatever voice it is: a call, a reply being said, a page reading it, or anything that listens to it", async () => {
+    const { convId, tid } = await rig.start("hello");
+    const speaking = () => rig.backend.h.speaking(tid);
+    expect(speaking()).toBe(false);
+    const untap = rig.engine.tap(convId, () => {});
+    expect(speaking()).toBe(true);
+    untap();
+    rig.engine.setTalker(convId, { model: "opus", rules: "" });
+    expect(speaking()).toBe(true);
+    rig.engine.setTalker(convId, null);
+    rig.engine.setSpoken(convId, 60_000);
+    expect(speaking()).toBe(true);
+    rig.engine.setSpoken(convId, 0);
+    rig.engine.said(convId, { add: "one" });
+    expect(speaking()).toBe(true);
+    expect(rig.backend.h.speaking("no-such-thread")).toBeNull();
+  });
+  it("every module that voices a chat hears it through tap(), which is what the refusal asks", () => {
+    const dir = join(import.meta.dirname, "..");
+    const voices = readdirSync(dir).filter((f) => f.endsWith(".ts")).map((f) => [f, readFileSync(join(dir, f), "utf8")] as const).filter(([f, t]) => f !== "main.ts" && /from "\.\/voiceProvider"/.test(t) && /\bengine\b[^\n]*\bisRunning\(/.test(t));
+    expect(voices.map(([f]) => f)).toContain("voiceBrain.ts");
+    for (const [f, t] of voices) expect(t, f).toMatch(/engine\.tap\(/);
+  });
+  it("a secret in a command or typed into a program is in no file of the box: its logs, its records", async () => {
+    const { tid } = await rig.start("run it");
+    const lines: string[] = [];
+    const was = (["log", "warn", "error"] as const).map((k) => [k, console[k]] as const);
+    for (const [k] of was) console[k] = (...a: unknown[]) => void lines.push(a.map(String).join(" "));
+    try {
+      const act = (action: string, args: unknown) => rig.backend.h.toolCall(tid, "PluginAct", { plugin: "box:jobs", action, args });
+      const leaveRig = feedOpened(rig.vault, "laptop");
+      await act("laptopRun", { program: "sh", args: ["-c", "true", "x", "--password", "canaryARG77"] });
+      await act("laptopRun", { program: "no-such-x", args: ["--token=canaryBAD77"] });
+      const id = /laptop-[0-9a-f]+/.exec((await act("laptopRun", { program: "cat", keep: true, wait: 0.05 })).text)![0];
+      expect((await act("laptopIo", { id, send: "canaryTYPED77", wait: 5 })).text).toMatch(/output:\ncanaryTYPED77/);
+      await act("laptopIo", { id, close: true, wait: 5 });
+      leaveRig();
+    } finally {
+      for (const [k, f] of was) console[k] = f;
+    }
+    expect(started.join("\n")).toMatch(/canaryARG77/);
+    const files = readdirSync(rig.root, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name));
+    expect(files.some((f) => f.endsWith("laptop.jsonl"))).toBe(true);
+    for (const f of files) expect(readFileSync(f, "utf8"), f).not.toMatch(/canary/);
+    expect(lines.join("\n")).not.toMatch(/canary/);
   });
 });

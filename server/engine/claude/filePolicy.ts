@@ -177,9 +177,9 @@ export function onCallStep(tool: string, input: Record<string, unknown>, agentId
 }
 
 /** A program on Carl's laptop (box:jobs laptopRun …) is never a voice's to run: refused while the chat is on a call or read
- *  aloud. A worker's own call (`agentId`) is the work it was given, not the voice. */
-export function laptopByVoice(tool: string, input: Record<string, unknown>, agentId?: string): string | null {
-  if (agentId || !/PluginAct$/.test(tool) || !/laptop/i.test(String(input?.action ?? "")) || !/^(box:)?jobs$/i.test(String(input?.plugin ?? "").trim())) return null;
+ *  aloud, and when there is no telling (anything but a plain false). A worker's own call (`agentId`) is the work it was given, not the voice. */
+export function laptopByVoice(tool: string, input: Record<string, unknown>, agentId: string | undefined, speaking: boolean | null | undefined): string | null {
+  if (agentId || speaking === false || !/PluginAct$/.test(tool) || !/laptop/i.test(String(input?.action ?? "")) || !/^(box:)?jobs$/i.test(String(input?.plugin ?? "").trim())) return null;
   return "Not while you are speaking to Carl: programs on his laptop are run by a chat he reads, or by a background worker. Nothing was run.";
 }
 

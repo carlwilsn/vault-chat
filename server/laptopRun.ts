@@ -87,6 +87,8 @@ export const forRecord = (s: string, n = 600): string => {
     .replace(/(\$env:\w*(?:token|secret|key|pass)\w*\s*=\s*)(?:"[^"]*"|'[^']*'|\S+)/gi, "$1[redacted]");
   return t.length > n ? `${t.slice(0, n)}…[+${t.length - n}]` : t;
 };
+/** A line typed into a program: one word alone may answer a password prompt, and nothing marks it as one. */
+const typed = (s: string) => (/\s/.test(s.trim()) ? forRecord(s) : `(one word, ${s.trim().length} characters)`);
 const logs = new Map<string, RotatingLog>();
 const logOf = (stateDir: string) => {
   const p = join(stateDir, "logs", "laptop.jsonl");
@@ -132,7 +134,7 @@ export async function startLaptopRun(d: LaptopDeps, spec: LaptopSpec, what: stri
   const r: Run = { id: `laptop-${randomBytes(9).toString("hex")}`, conv: d.conv, what: forRecord(what), spec, at: now, state: "asked", out: "", err: "", cut: 0, decode: { out: new TextDecoder(), err: new TextDecoder() }, n: 0, heard: now, code: null, why: null, input: [], from: 1, stop: false, ...(onOut ? { onOut } : {}), wake: new Set() };
   runs.set(r.id, r);
   record(d.stateDir, { ev: spec.limitMs ? "run" : "start", id: r.id, conv: d.conv, what: r.what });
-  ends.set(r.id, (x) => record(d.stateDir, { ev: "end", id: x.id, conv: d.conv, what: `${x.why ?? `exit ${x.code}`} after ${((Date.now() - x.at) / 1000).toFixed(1)} s` }));
+  ends.set(r.id, (x) => record(d.stateDir, { ev: "end", id: x.id, conv: d.conv, what: `${forRecord(x.why ?? `exit ${x.code}`)} after ${((Date.now() - x.at) / 1000).toFixed(1)} s` }));
   d.emit({ type: "laptopRun", id: r.id, to: "laptop" });
   const by = now + (d.takeMs ?? TAKE_MS);
   while ((r.state === "asked" || r.state === "taken") && Date.now() < by) await until(r, by - Date.now());
@@ -217,7 +219,7 @@ export async function laptopIo(d: LaptopDeps, a: Record<string, unknown>): Promi
     const bad = text && secretReach(text);
     if (bad) return { ok: false, text: `Not sent: ${bad}.` };
     if (!r.spec.stdin || r.state === "ended") return { ok: false, text: `Not sent: ${r.state === "ended" ? "it has ended" : "it takes no input (start it with keep: true)"}.\n${report(r).text}` };
-    record(d.stateDir, { ev: "send", id, conv: d.conv, what: text ? forRecord(text) : "(end of input)" });
+    record(d.stateDir, { ev: "send", id, conv: d.conv, what: text ? typed(text) : "(end of input)" });
     send(r, text ? (text.endsWith("\n") ? text : `${text}\n`) : "", a.close === true);
   }
   const by = Date.now() + num(a.wait, 2, 110) * 1000;
