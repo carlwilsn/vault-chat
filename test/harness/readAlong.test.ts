@@ -58,6 +58,12 @@ test("a voice that is silent shows the text within about two seconds; talking ov
   await new Promise((r) => setTimeout(r, 600));
   assert.equal(checkVoice(-Infinity), true);
   assert.equal(checkVoice(-Infinity), false, "once");
+  // A long sentence of a file: what is written after the file is not shown before its end.
+  reached([said("B", "", "The end of the chapter.", 2)]);
+  holds([2]);
+  await new Promise((r) => setTimeout(r, 4100));
+  assert.equal(checkVoice(performance.now(), true), false, "still in the file");
+  assert.equal(checkVoice(performance.now()), true);
   showAll();
   readAlong(null);
 });
