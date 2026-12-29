@@ -123,7 +123,7 @@ export function MonacoEditor({
     });
     const surfaceOn = () => {
       const asked = caretPathRef.current;
-      return (surfaceRef.current = new CodeSurface(monacoNs, editor, () => editorRef.current === editor && caretPathRef.current === asked));
+      return (surfaceRef.current = new CodeSurface(monacoNs, editor, () => editorRef.current === editor && caretPathRef.current === asked, asked));
     };
     sitRef.current = () => {
       sitOffRef.current();
@@ -164,7 +164,10 @@ export function MonacoEditor({
     };
 
     openInlineRef.current = openInline;
-    editor.addCommand(monacoKeys("edit.inline", monacoNs), () => openInline());
+    // (An action, not addCommand: its key is this editor's alone. A command's is every editor's on the page, and the last
+    // one drawn answered for the one he was in.)
+    const key = editor.addAction({ id: "vc.ask", label: "Ask", keybindings: [monacoKeys("edit.inline", monacoNs)], run: openInline });
+    editor.onDidDispose(() => key.dispose());
 
     // Push the Monaco selection into the store so Ctrl+N can pick it
     // up as the note's source_selection. window.getSelection() doesn't
@@ -172,7 +175,7 @@ export function MonacoEditor({
     const pushSelection = () => {
       const model = editor.getModel();
       const sel = editor.getSelection();
-      const path = useStore.getState().currentFile;
+      const path = caretPathRef.current;
       if (!model || !sel || !path) {
         useStore.getState().setEditorSelection(null);
         return;

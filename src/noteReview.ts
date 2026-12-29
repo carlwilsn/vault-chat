@@ -220,6 +220,7 @@ export class NoteSurface implements AskSurface {
     private readonly view: EditorView,
     private readonly look: () => Extension,
     private readonly sameFile: () => boolean,
+    readonly file?: string | null,
   ) {}
 
   text(): string | null {

@@ -122,6 +122,11 @@ export function PdfView({
 }) {
   // the file tile showing this PDF (its toolbar is then the tile's handle).
   const tile = useFileTile(paneId ?? undefined);
+  /** The file its tile has open: a .tex's own, whose compiled PDF is `path`. */
+  const fileHere = () => {
+    const s = useStore.getState();
+    return (paneId ? s.panes.find((p) => p.id === paneId)?.file : s.currentFile) ?? path;
+  };
   const closePane = useStore((s) => s.closePane);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -877,7 +882,7 @@ export function PdfView({
       if (!captured && !image) return;
       // What he marked is where he points: the shared context (app/context selection) and the agent's "you" layer
       // ("current selection") have it, so "what's this?" on a call answers about it (the live-agency bench, V5).
-      if (captured && captured.trim()) useStore.getState().setEditorSelection({ path: useStore.getState().currentFile || path, text: captured, lineStart: 0, lineEnd: 0 });
+      if (captured && captured.trim()) useStore.getState().setEditorSelection({ path: fileHere(), text: captured, lineStart: 0, lineEnd: 0 });
 
       setMarqueeOn(false);
       // Drag direction — popover opens on the side the mouse ended.
@@ -1198,6 +1203,7 @@ export function PdfView({
       {inlineAsk && (
         <InlineEditPrompt
           request={inlineAsk}
+          file={fileHere()}
           onCancel={() => setInlineAsk(null)}
         />
       )}

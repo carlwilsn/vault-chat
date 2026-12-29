@@ -35,7 +35,7 @@ import { AskFallback } from "./InlineEditPrompt";
 import { AskPrompt } from "./plugins/ask/Prompt";
 import { hostTheme, mountPlugin } from "./mountHost";
 import { VoiceTextPanel } from "./plugins/voice/TextPanel";
-const ask = (y) => ({ request: { anchor: { left: 300, top: y - 20, bottom: y }, selection: "", before: "", after: "" }, onAccept() {}, onCancel() {} });
+const ask = (y) => ({ request: { anchor: { left: 300, top: y - 20, bottom: y }, selection: "", before: "", after: "" }, file: null, onAccept() {}, onCancel() {} });
 const roots = [];
 const draw = (el) => { const at = document.body.appendChild(document.createElement("div")); at.style.cssText = roots.length ? "" : "position:absolute;inset:0"; const r = createRoot(at); r.render(el); roots.push([r, at]); };
 window.T = {

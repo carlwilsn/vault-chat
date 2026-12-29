@@ -57,7 +57,7 @@ const chat = await import("../../src/plugins/chat/index.tsx");
 const { FullscreenChat, FrameFallback } = await import("../../src/FullscreenChat.tsx");
 const S = () => useStore.getState();
 const THEME = { mode: "dark" as const, vars: {} };
-const SURFACE = { prose: true, text: () => "A line.", anchor: () => null, bounds: () => ({ left: 0, top: 0, right: 1000, bottom: 800 }), show() {}, reveal() {}, at: () => null, accept() {}, clear() {}, open: () => () => {} };
+const SURFACE = { get file() { return NOTE; }, prose: true, text: () => "A line.", anchor: () => null, bounds: () => ({ left: 0, top: 0, right: 1000, bottom: 800 }), show() {}, reveal() {}, at: () => null, accept() {}, clear() {}, open: () => () => {} };
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const el = () => document.createElement("div") as unknown as HTMLElement;
 const html = (e: any) => e.innerHTML as string;
@@ -170,7 +170,7 @@ test("the Ctrl+K box through the host: drawn from its props, its offers read and
   assert.match(nobox.error, /no Ctrl\+K/);
 
   let cancelled = 0;
-  const props = propsChannel<any>({ request, surface: SURFACE, onCancel: () => cancelled++ });
+  const props = propsChannel<any>({ request, file: NOTE, surface: SURFACE, onCancel: () => cancelled++ });
   const h = mountPlugin(el(), { name: "Ctrl+K box", module: ask.prompt }, { path: "app/ask", theme: () => THEME, host: appHostBackend, extend: () => ({ props: { get: props.get, on: props.on } }) });
   await h.ready;
   assert.equal(h.error, null);
@@ -186,7 +186,7 @@ test("the Ctrl+K box through the host: drawn from its props, its offers read and
   assert.equal(noEdit.ok, false, "nothing proposed yet");
   // The place's newest Cancel is the one called (a new function alone does not redraw the box).
   let newest = 0;
-  props.set({ request, surface: SURFACE, onCancel: () => newest++ });
+  props.set({ request, file: NOTE, surface: SURFACE, onCancel: () => newest++ });
   const closed = await actOffers("app/ask", "close", {});
   assert.equal(closed.ok, true, closed.error);
   assert.equal(newest, 1);
@@ -200,7 +200,7 @@ test("the box failing: a plain box with Reload and Close", async () => {
   let fail = true;
   const flaky = { mount(e: HTMLElement, api: any) { if (fail) throw new Error("box broke"); return ask.prompt.mount(e, api); } };
   let closed = 0;
-  const p = { request, onCancel: () => closed++ };
+  const p = { request, file: NOTE, onCancel: () => closed++ };
   const container = el();
   const r = createRoot(container);
   let retry: (() => void) | null = null;
@@ -220,7 +220,7 @@ test("InlineEditPrompt, as the viewers use it, mounts the box through app/ask", 
   _appReconciler(true);
   const container = el();
   const r = createRoot(container);
-  r.render(createElement(InlineEditPrompt, { request, onCancel: () => {} }));
+  r.render(createElement(InlineEditPrompt, { request, file: NOTE, onCancel: () => {} }));
   await waitFor("the box", () => !!document.querySelector('[data-perf-target="ctrl-k"]'));
   assert.match(html(container), /data-vc-plugin="app\/ask"/);
   assert.equal(askView.askBoxes().length, 1);

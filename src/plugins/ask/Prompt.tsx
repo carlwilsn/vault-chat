@@ -56,6 +56,8 @@ type Placed = { left: number; top?: number; bottom?: number; maxHeight?: number 
 
 export type AskPromptProps = {
   request: InlineEditRequest;
+  /** The file it was opened on, as its tile has it (null: none). Never the app's active file: with several tiles that can be another. */
+  file: string | null;
   /** The editor it was opened in, where an edit shows (none: a PDF, an image, a page, a rendered note: it only answers).
    *  Gone later: its file is off screen, and the box waits out of sight until it has one again (src/openAsks.ts). */
   surface?: AskSurface;
@@ -78,12 +80,12 @@ const THINKING = workingWords([]);
 /** Where the box is during a review: under change `end`, off by `by` after a Before / After that changed its height. */
 type Spot = { dock: boolean; end: number; by: number; tail: boolean };
 
-export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
+export function AskPrompt({ request, file, surface, onCancel }: AskPromptProps) {
   // The popover belongs to the file and conversation that opened it, not a
   // later viewer/project selection. File context and conversation owner differ.
   const [origin] = useState(() => {
     const s = useStore.getState();
-    return { vaultPath: s.vaultPath, currentFile: request.anywhere ? null : s.currentFile, convId: s.activeConversationId };
+    return { vaultPath: s.vaultPath, currentFile: file, convId: s.activeConversationId };
   });
   // Its draft is in another open file than it was opened on: the box goes there, and that file is the one it is on (moveTo).
   const host = useRef<AskVisit | null>(null);
@@ -1033,6 +1035,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     const others = [...parts.current.values()];
     const off = others.find((p) => p.visit.surface()?.text() == null);
     if (off) return setError(`${noteName(off.file)} is not on screen. Nothing was written.`);
+    // Each part goes in the editor of its own file, or nothing does.
+    if (surface?.file !== origin.currentFile || others.some((p) => p.visit.surface()!.file !== p.file)) return setError("The draft is not on its own file. Nothing was written.");
     if (others.some((p) => p.visit.surface()!.text() !== p.base) || surface?.text() !== baseRef.current) return others.forEach((p) => followPart(p.file)), follow(true);
     for (const p of others) {
       const s = p.visit.surface()!;

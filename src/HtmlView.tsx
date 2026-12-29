@@ -445,6 +445,7 @@ export function HtmlView({ content, path }: { content: string; path?: string | n
       {inlineAsk && (
         <InlineEditPrompt
           request={inlineAsk}
+          file={path ?? null}
           onCancel={() => setInlineAsk(null)}
         />
       )}

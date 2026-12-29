@@ -60,7 +60,7 @@ export function OpenAskBoxes() {
   return (
     <>
       {list.map((a) => (
-        <InlineEditPrompt key={a.id} request={a.request} surface={a.surface} onCancel={() => openAsks.close(a.id)} />
+        <InlineEditPrompt key={a.id} request={a.request} file={a.request.anywhere ? null : (a.file ?? null)} surface={a.surface} onCancel={() => openAsks.close(a.id)} />
       ))}
     </>
   );

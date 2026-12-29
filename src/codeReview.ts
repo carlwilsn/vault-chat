@@ -47,6 +47,7 @@ export class CodeSurface implements AskSurface {
     private readonly monaco: typeof Monaco,
     private readonly editor: Editor,
     private readonly sameFile: () => boolean,
+    readonly file?: string | null,
   ) {}
 
   private model(): Monaco.editor.ITextModel | null {

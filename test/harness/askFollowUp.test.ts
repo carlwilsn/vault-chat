@@ -96,6 +96,7 @@ function editor(text: string, file = `${vault}/n${Math.random()}.md`) {
   answers = [];
   const e = { text, drawn: [] as any[], on: null as any };
   const surface = {
+    file,
     prose: true, text: () => e.text, anchor: () => null, bounds: () => ({ left: 0, top: 0, right: 1000, bottom: 1000 }),
     show: (c: any[]) => void (e.drawn = c), reveal() {}, at: () => null, clear: () => void (e.drawn = []), idle: () => null,
     accept: () => void ((e.text = [...e.drawn].reverse().reduce((t, c) => t.slice(0, c.from) + shownText(c) + t.slice(c.to), e.text)), (e.drawn = [])),
@@ -103,7 +104,7 @@ function editor(text: string, file = `${vault}/n${Math.random()}.md`) {
   };
   const open = async (from: number, to = from) => {
     const root = createRoot(document.createElement("div") as any);
-    root.render(createElement(AskPrompt, { request: { anchor: { left: 1, top: 1, bottom: 2 }, selection: e.text.slice(from, to), before: "", after: "", language: "md", doc: { text: e.text, from, to } } as any, surface: surface as any, onCancel: () => setTimeout(() => root.unmount(), 0) }));
+    root.render(createElement(AskPrompt, { request: { anchor: { left: 1, top: 1, bottom: 2 }, selection: e.text.slice(from, to), before: "", after: "", language: "md", doc: { text: e.text, from, to } } as any, file, surface: surface as any, onCancel: () => setTimeout(() => root.unmount(), 0) }));
     await until("the box", () => askBoxes().length === 1);
     const b = askBoxes()[0]![1] as any;
     return {
@@ -133,7 +134,7 @@ function editor(text: string, file = `${vault}/n${Math.random()}.md`) {
       },
     };
   };
-  return { e, open };
+  return { e, open, surface };
 }
 /** The text as the editor draws it. */
 const shownDraft = (e: { text: string; drawn: any[] }) => [...e.drawn].reverse().reduce((t, c) => t.slice(0, c.from) + shownText(c) + t.slice(c.to), e.text);
@@ -160,6 +161,18 @@ test("a question about an edit that shows is answered over it, and the edit is s
   assert.match(b.read().changes[0].after, /dog sat on the mat/);
   await b.accept();
   assert.equal(e.text, TEXT.replace("The cat sat on the the mat.", "The dog sat on the mat."));
+});
+
+test("an editor of another file under the box: Accept says so and writes nothing", async () => {
+  const { e, open, surface } = editor(TEXT);
+  const b = await open(AT, END);
+  await b.ask("fix this", { proposals: [edit(TEXT, "the the", "the")] });
+  surface.file = `${vault}/another.md`;
+  askBoxes()[0]![1].accept();
+  await until("it says so", () => b.read().error);
+  assert.match(b.read().error, /Nothing was written/);
+  assert.equal(e.text, TEXT);
+  await b.close();
 });
 
 test("one draft: asks add to it, rework it and take parts out; a question leaves it alone; Accept takes it all, one step", async () => {

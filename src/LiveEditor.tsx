@@ -323,7 +323,7 @@ export function LiveEditor({
   const surfaceOn = (view: EditorView) => {
     const asked = currentFileRef.current;
     const look = () => [LOOK, currentFileField.init(() => asked ?? null)];
-    return (surfaceRef.current = new NoteSurface(view, look, () => currentFileRef.current === asked));
+    return (surfaceRef.current = new NoteSurface(view, look, () => currentFileRef.current === asked, asked));
   };
   const openInline = (view: EditorView) => openAsks.visited(currentFileRef.current) ? focusAskBox() : openAsks.open(currentFileRef.current, buildInlineEditContext(view, "md"), surfaceOn(view));
 

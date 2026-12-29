@@ -105,6 +105,7 @@ function screen(files: Record<string, string>, focused = 0) {
   const eds = panes.map((p): Ed => {
     const e: any = { file: p.file, text: p.content, drawn: [] };
     e.surface = {
+      file: p.file,
       prose: true, text: () => e.text, anchor: () => null, bounds: () => ({ left: 0, top: 0, right: 1000, bottom: 1000 }),
       show: (c: any[]) => void (e.drawn = c), reveal() {}, at: () => null, clear: () => void (e.drawn = []), idle: () => null, focus() {},
       accept: () => void ((e.text = [...e.drawn].reverse().reduce((t: string, c: any) => t.slice(0, c.from) + shownText(c) + t.slice(c.to), e.text)), (e.drawn = [])),
@@ -121,7 +122,7 @@ async function box(o: { on?: Ed; from?: number; to?: number; anywhere?: boolean 
   const root = createRoot(document.createElement("div") as any);
   let gone = false;
   const request = { anchor: { left: 1, top: 1, bottom: 2 }, selection: e ? e.text.slice(from, to) : "", before: "", after: "", language: "md", ...(o.anywhere ? { anywhere: true } : {}), ...(e ? { doc: { text: e.text, from, to } } : {}) } as any;
-  root.render(createElement(AskPrompt, { request, surface: e?.surface, onCancel: () => ((gone = true), queueMicrotask(() => root.unmount())) }));
+  root.render(createElement(AskPrompt, { request, file: o.anywhere ? null : useStore.getState().currentFile, surface: e?.surface, onCancel: () => ((gone = true), queueMicrotask(() => root.unmount())) }));
   await until("the box", () => askBoxes().length === 1);
   const b = askBoxes()[0]![1] as any;
   return {

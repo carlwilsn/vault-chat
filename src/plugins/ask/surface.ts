@@ -20,6 +20,8 @@ export type SurfaceEvents = {
 export type AskSurface = {
   /** Changes in prose (words, paragraphs) rather than code (lines). */
   prose: boolean;
+  /** The file its editor writes. */
+  file?: string | null;
   /** The text now, or null when the editor is gone or shows another file. */
   text(): string | null;
   /** Where he asked: his selection's lines on screen. */

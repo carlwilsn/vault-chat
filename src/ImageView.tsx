@@ -432,6 +432,7 @@ export function ImageView({ path, rev = 0 }: { path: string; rev?: number }) {
       {inlineAsk && (
         <InlineEditPrompt
           request={inlineAsk}
+          file={path}
           onCancel={() => setInlineAsk(null)}
         />
       )}
