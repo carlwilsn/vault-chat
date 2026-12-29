@@ -327,6 +327,16 @@ describe("in the engine", () => {
   beforeAll(async () => void (rig = await makeRig({ deps: { broadcast: (e: Record<string, unknown>) => (signal(rig.vault, e), e.type === "laptopRun" && d.emit(e)) } })));
   afterAll(() => (rig?.engine.stop(), cleanup(rig?.root)));
 
+  it("a chat with Speak out loud on is spoken, until it is off", async () => {
+    const { startAloud, endAloud } = await import("../speakAloud");
+    const { convId, tid } = await rig.start("read this to me");
+    expect(rig.backend.h.speaking(tid)).toBe(false);
+    const r = await startAloud({ vault: rig.vault, engine: async () => rig.engine, elKey: () => "k", voiceId: () => "v", botUrl: "http://127.0.0.1:1", selfUrl: "", logDir: null } as any, { convId });
+    expect(r.status).toBe(200);
+    expect(rig.backend.h.speaking(tid)).toBe(true);
+    endAloud("test");
+    expect(rig.backend.h.speaking(tid)).toBe(false);
+  });
   it("knows when a chat is spoken, whatever voice it is: a call, a reply being said, a page reading it, or anything that listens to it", async () => {
     const { convId, tid } = await rig.start("hello");
     const speaking = () => rig.backend.h.speaking(tid);
