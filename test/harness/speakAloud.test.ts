@@ -67,6 +67,10 @@ G.RTCPeerConnection = class {
     this.onconnectionstatechange?.();
   };
   addEventListener() {}
+  /** plays: false: the sound comes in, none of it is played. */
+  static plays = true;
+  private asked = 0;
+  getStats = async () => new Map([["a", { type: "inbound-rtp", packetsReceived: ++this.asked * 50, jitterBufferDelay: 0, jitterBufferEmittedCount: (G.RTCPeerConnection as any).plays ? this.asked * 48000 : 0 }]]);
   close = () => void (this.connectionState = "closed");
 };
 
@@ -129,6 +133,22 @@ test("a dictation that failed shows on the switch while it is on too: his words 
     useStore.setState({ voiceError: null });
     S.speakAloud("c1", false, "test");
     root.unmount();
+  }
+});
+
+test("sound that comes in and is not played: connected anew once, then off with a word, never silent for good", async () => {
+  (G.RTCPeerConnection as any).plays = false;
+  const starts = () => sent.filter((x) => x.startsWith("start")).length, n = starts();
+  try {
+    S.pressAloud("c1", "button");
+    for (let i = 0; i < 90 && starts() < n + 2; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(starts(), n + 2, "a new connection");
+    for (let i = 0; i < 90 && S.aloud().chat; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(S.aloud().chat, null);
+    assert.match(S.aloud().error!, /no sound/);
+  } finally {
+    (G.RTCPeerConnection as any).plays = true;
+    S.speakAloud("c1", false, "test");
   }
 });
 

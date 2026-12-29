@@ -218,6 +218,7 @@ async function connect(pressedAt: number | null, tries = 0): Promise<void> {
     if (quietFor) hush();
     pc.addTransceiver("audio", { direction: "recvonly" });
     was = { delay: 0, n: 0 };
+    deaf = { ...deaf, packets: 0, s: 0 };
     pc.ontrack = (ev) => {
       const stream = ev.streams[0] ?? new MediaStream([ev.track]);
       s.el.srcObject = stream;
@@ -352,13 +353,32 @@ let hears = false;
 const MARGIN_MS = 130;
 /** How long the sound takes here to be heard: the browser's buffer, then the speaker's. */
 let was = { delay: 0, n: 0 };
+/** The sound comes in and none of it is played here (his speaker, or the browser's sound, hangs): asked each second. Then
+ *  a new connection, which starts the sound anew; twice in a row, it is off and says so. */
+const DEAF_S = 5;
+let deaf = { packets: 0, s: 0, times: 0 };
+function playsNothing(packets: number, played: number): void {
+  const stuck = packets > deaf.packets && played === was.n;
+  if (played > was.n) deaf.times = 0;
+  deaf = { ...deaf, packets, s: stuck ? deaf.s + 1 : 0 };
+  if (deaf.s < DEAF_S) return;
+  deaf = { packets: 0, s: 0, times: deaf.times + 1 };
+  vlog("voice aloud plays nothing", { times: deaf.times });
+  if (deaf.times < 2) return void connect(null);
+  deaf.times = 0;
+  if (kept?.id) void post(`${kept.id}/end`);
+  off("no sound plays on this computer");
+}
 async function askLater(pc: RTCPeerConnection): Promise<void> {
-  for (const s of (await pc.getStats()).values())
-    if (s.type === "inbound-rtp" && s.jitterBufferEmittedCount > 0) {
+  for (const s of (await pc.getStats()).values()) {
+    if (s.type !== "inbound-rtp" || pc !== sound?.pc) continue;
+    playsNothing(s.packetsReceived as number, s.jitterBufferEmittedCount as number);
+    if (s.jitterBufferEmittedCount > 0) {
       const now = { delay: s.jitterBufferDelay as number, n: s.jitterBufferEmittedCount as number };
       if (now.n > was.n) later = MARGIN_MS + Math.min(600, Math.round(((now.delay - was.delay) / (now.n - was.n) + (ctx?.outputLatency || 0)) * 1000));
       was = now;
     }
+  }
 }
 let timer: ReturnType<typeof setInterval> | null = null;
 let ticks = 0;
