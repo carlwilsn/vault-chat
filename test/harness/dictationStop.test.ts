@@ -101,6 +101,15 @@ test("a transcriber that is behind is waited for while it still answers", async 
   assert.deepEqual(r.heard, ["it to the group."]);
 });
 
+test("stopped after a silence while its words so far are only the first few again: the end is asked for all the same", async () => {
+  const r = await hear((n, say) => {
+    if (n === 1) say({ message_type: "partial_transcript", text: "Help me see why 1 plus" }), setTimeout(() => say(said("Help me see why 1 plus 2 is 3.")), 100);
+    if (n === 2) setTimeout(() => say(said("")), 140);
+  });
+  assert.deepEqual(r.heard, ["Help me see why 1 plus 2 is 3."]);
+  assert.ok(r.ms < 400, `sent ${r.ms} ms after Enter`);
+});
+
 test("one that never answers is a failure he sees, not silence", async () => {
   const r = await hear(() => {});
   assert.equal(r.failed.length, 1);

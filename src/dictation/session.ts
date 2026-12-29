@@ -86,7 +86,7 @@ class Session {
     clearTimeout(this.quiet);
     changed();
     return (this.ended = (async () => {
-      await this.hearing.finish(within !== undefined);
+      await this.hearing.finish();
       await this.words.finish(within);
       this.end();
     })());
