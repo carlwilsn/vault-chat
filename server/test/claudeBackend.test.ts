@@ -619,7 +619,8 @@ describe("a conversation on Claude Code", () => {
     // While it works: no queue, the turn ends, no line about it; what a worker reported meanwhile goes with his message.
     api.script.push({ delayMs: 20_000 });
     await engine.intent({ type: "send", convId, clientId: "al3", text: "a slow one" });
-    await until(() => engine.live.get(convId)?.started);
+    // (Cut before Claude Code took it, it is taken back, and the scripted wait would be the next message's.)
+    await until(() => turnRequest("a slow one"));
     missed = "Your page is ready.";
     const t0 = Date.now();
     await engine.intent({ type: "steer", convId, clientId: "al4", text: "never mind that" });

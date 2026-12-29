@@ -6,7 +6,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runOnLaptop, type LaptopRunDeps } from "../../src/laptopRun";
-import { laptopByVoice } from "../engine/claude/filePolicy";
+import { laptopByVoice, talkOnly } from "../engine/claude/filePolicy";
 import { _resetLaptopRuns, forRecord, laptopIo, laptopLog, laptopMcp, laptopRun, laptopRunRoute, laptopRuns, powershell, secretReach, stopLaptopRun, type LaptopDeps } from "../laptopRun";
 import { jobsNoun, type JobsCtl } from "../model/jobs";
 import { feedOpened, resetPresence } from "../show";
@@ -334,6 +334,13 @@ describe("in the engine", () => {
     const r = await startAloud({ vault: rig.vault, engine: async () => rig.engine, elKey: () => "k", voiceId: () => "v", botUrl: "http://127.0.0.1:1", selfUrl: "", logDir: null } as any, { convId });
     expect(r.status).toBe(200);
     expect(rig.backend.h.speaking(tid)).toBe(true);
+    // The voice's own turn is refused; the worker it sent does the work there (both of a tool call's checks: backend.ts).
+    expect(rig.backend.h.readAloud(tid)).toBe(true);
+    for (const action of ["laptopRun", "laptopIo", "laptopMcp"]) {
+      const call = ["mcp__vault_chat__PluginAct", { plugin: "box:jobs", action }] as const;
+      expect(laptopByVoice(...call, undefined, rig.backend.h.speaking(tid))).toMatch(/Not while you are speaking/);
+      expect(laptopByVoice(...call, "agent-1", rig.backend.h.speaking(tid)) ?? talkOnly(...call, "agent-1")).toBeNull();
+    }
     endAloud("test");
     expect(rig.backend.h.speaking(tid)).toBe(false);
   });
