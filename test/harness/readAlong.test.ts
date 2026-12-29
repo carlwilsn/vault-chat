@@ -48,13 +48,13 @@ test("a turn he did not start is found by how it begins; an older reply is left 
   assert.deepEqual(texts(inTime(m, "", [said("Z", "", "Elsewhere.")])), ["Old reply.", "The worker is done."]);
 });
 
-test("a voice that is silent shows the text within about two seconds; talking over it does at once; the next reply is in time again", async () => {
+test("a voice that is silent shows the text within about three seconds, not in a pause between sentences; talking over it does at once; the next reply is in time again", async () => {
   readAlong("main");
   reached([said("A", "", "One two.")]);
   holds([1]);
   assert.equal(checkVoice(-Infinity), false);
-  await new Promise((r) => setTimeout(r, 1500));
-  assert.equal(checkVoice(performance.now()), false, "it sounds");
+  await new Promise((r) => setTimeout(r, 2500));
+  assert.equal(checkVoice(-Infinity), false, "a pause");
   await new Promise((r) => setTimeout(r, 600));
   assert.equal(checkVoice(-Infinity), true);
   assert.equal(checkVoice(-Infinity), false, "once");

@@ -386,14 +386,15 @@ function watchSound(): void {
   const buf = new Float32Array(512);
   timer ??= setInterval(() => {
     if (!state.chat) return void (clearInterval(timer!), (timer = null));
-    if (checkVoice(soundedAt, more || !!spot)) vlog("voice aloud silent: text shown", {});
-    if (!sound) return;
+    const failed = (): void => void (checkVoice(soundedAt, more || !!spot) && vlog("voice aloud silent: text shown", {}));
+    if (!sound) return failed();
     if (++ticks % 10 === 0) void askLater(sound.pc).catch(() => {});
-    if (!sound.an || sound.el.volume === 0) return;
+    if (!sound.an || sound.el.volume === 0) return failed();
     sound.an.getFloatTimeDomainData(buf);
     const now = performance.now();
     if (Math.sqrt(buf.reduce((a, v) => a + v * v, 0) / buf.length) > PLAYING_RMS) soundedAt = now;
     set({ speaking: now - soundedAt < QUIET_MS });
+    failed();
   }, 100);
 }
 /** The speech's spectrum now, for the button's bars (0..1); null: this is off. */

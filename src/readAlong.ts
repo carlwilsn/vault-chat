@@ -12,8 +12,9 @@ export { cutText };
  *  much of it shows, in characters that are not white space. `cut`: he cut in; no more of it comes. */
 export type Along = { n: number; line: string | null; head: string; shown: number; cut?: boolean };
 
-/** Text may wait this long with no sound. */
-const FAIL_MS = 2_000;
+/** Text may wait this long with no sound: more than the pause after every two sentences (voice-pipeline/bot.py PAUSE_TAG)
+ *  and the speech service's own delay, about 2 s together. */
+const FAIL_MS = 3_000;
 /** And with sound, but no word of where the voice is. */
 const LOST_MS = 4_000;
 
