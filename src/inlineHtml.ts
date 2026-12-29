@@ -132,10 +132,6 @@ export function inlineHtmlHeight(data: unknown): number | null {
 /** A page's report of itself: its content height, whether it is a full-height layout (100%/100vh: its height IS the
  *  frame's, so it must not shrink the frame to a strip), and the size it asked for (`<meta name="vc-frame">`). */
 export type FrameReport = { h: number; fill: boolean; hint: FrameHint | null };
-/** The page threw while it was starting (its first seconds): a first version that does not run yet. */
-export const HTML_THREW_MSG = "vc-inline-html-threw";
-export const inlineHtmlThrew = (data: unknown): boolean => (data as { type?: unknown } | null)?.type === HTML_THREW_MSG;
-
 export function inlineHtmlReport(data: unknown): FrameReport | null {
   const h = inlineHtmlHeight(data);
   if (h === null) return null;
@@ -195,7 +191,7 @@ const LINK_RE = /<link\b[^>]*\bhref\s*=\s*["']?(?:\.?\/)?app-styles\.css["']?[^>
 function sizeScript(theme: string | null): string {
   return `<script>(function(){var d=document.documentElement;${
     theme ? `if(!d.hasAttribute("data-theme"))d.setAttribute("data-theme",${JSON.stringify(theme)});` : ""
-  }addEventListener("pointerdown",function(){focus();});addEventListener("error",function(e){if(e.message&&!/ResizeObserver/.test(e.message)&&performance.now()<3000)parent.postMessage({type:${JSON.stringify(HTML_THREW_MSG)}},"*");});var last=0,fill=null,fr="";function h(){var b=document.body;if(!b)return 0;var m=b.getBoundingClientRect().bottom+(parseFloat(getComputedStyle(b).marginBottom)||0);var k=b.querySelectorAll("*");for(var i=0;i<k.length&&i<4000;i++){var r=k[i].getBoundingClientRect();if(r.bottom>m)m=r.bottom;}return Math.ceil(m+window.scrollY);}function send(){var v=h();if(v&&Math.abs(v-last)>1){last=v;if(fill===null){var H=innerHeight;fill=H>0&&(Math.abs(document.body.getBoundingClientRect().height-H)<=1||Math.abs(d.getBoundingClientRect().height-H)<=1);var mm=document.querySelector('meta[name="vc-frame"]');fr=mm&&mm.getAttribute("content")||"";}parent.postMessage({type:${JSON.stringify(HTML_SIZE_MSG)},h:v,fill:fill,frame:fr},"*");}}addEventListener("load",send);var q=0;function soon(){if(!q){q=1;requestAnimationFrame(function(){q=0;send();});}}addEventListener("DOMContentLoaded",function(){send();if(window.ResizeObserver){var ro=new ResizeObserver(soon);ro.observe(document.body,{box:"border-box"});ro.observe(d);}if(window.MutationObserver)new MutationObserver(soon).observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true});});setTimeout(send,300);})();</script>`;
+  }addEventListener("pointerdown",function(){focus();});var last=0,fill=null,fr="";function h(){var b=document.body;if(!b)return 0;var m=b.getBoundingClientRect().bottom+(parseFloat(getComputedStyle(b).marginBottom)||0);var k=b.querySelectorAll("*");for(var i=0;i<k.length&&i<4000;i++){var r=k[i].getBoundingClientRect();if(r.bottom>m)m=r.bottom;}return Math.ceil(m+window.scrollY);}function send(){var v=h();if(v&&Math.abs(v-last)>1){last=v;if(fill===null){var H=innerHeight;fill=H>0&&(Math.abs(document.body.getBoundingClientRect().height-H)<=1||Math.abs(d.getBoundingClientRect().height-H)<=1);var mm=document.querySelector('meta[name="vc-frame"]');fr=mm&&mm.getAttribute("content")||"";}parent.postMessage({type:${JSON.stringify(HTML_SIZE_MSG)},h:v,fill:fill,frame:fr},"*");}}addEventListener("load",send);var q=0;function soon(){if(!q){q=1;requestAnimationFrame(function(){q=0;send();});}}addEventListener("DOMContentLoaded",function(){send();if(window.ResizeObserver){var ro=new ResizeObserver(soon);ro.observe(document.body,{box:"border-box"});ro.observe(d);}if(window.MutationObserver)new MutationObserver(soon).observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true});});setTimeout(send,300);})();</script>`;
 }
 
 /** The page's HTML, made safe and fitted to the chat. `css`: the app's stylesheet (fonts inlined). */

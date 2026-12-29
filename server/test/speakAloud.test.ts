@@ -24,6 +24,7 @@ const own: Record<string, unknown> = {
   cutIn: async (c: string, by: string) => (aloud.get(c)?.(by), running.delete(c) && ev(c, { type: "vc_turn_end", status: "interrupted" })),
   heardTo: async (_c: string, cuts: any[], missed: string | null, read?: any) => void heard.push({ cuts, missed, ...(read ? { read } : {}) }),
   tellNext: (_c: string, t: string) => void told.push(t),
+  tellHim: async (_c: string, t: string) => void told.push(t),
   voiceLeft: (...a: any[]) => void left.push(a),
   isRunning: (c: string) => running.has(c),
   tap: (c: string, fn: (ev: any) => void) => (taps.set(c, fn), () => void taps.delete(c)),
@@ -183,6 +184,15 @@ it("a message sent when all is written and only the voice goes on takes its turn
   reply("main", "m2", A1);
   await until(() => p.text() === `${LONG} ${A1}`);
   expect(p.got.some((m) => m.interrupt)).toBe(false);
+});
+
+it("a dictation that broke off is one line in the chat, and the voice says nothing of it", async () => {
+  const id = await on();
+  const p = await pipeline(id);
+  told = [];
+  await post(`/aloud/${id}/missed`);
+  expect(told).toEqual([expect.stringContaining("say it again")]);
+  expect(p.text()).toBeFalsy();
 });
 
 /** His message: the engine cuts in, then its turn begins. */

@@ -112,8 +112,6 @@ test("a page can ask for its frame size: meta vc-frame or a markdown title, clam
   assert.ok(doc.includes('meta[name=\\"vc-frame\\"]') || doc.includes("meta[name=\"vc-frame\"]"), "the size script forwards the page's request");
   assert.deepEqual(m.inlineHtmlReport({ type: "vc-inline-html-size", h: 500, fill: true, frame: "height=640" }), { h: 500, fill: true, hint: { height: 640 } });
   assert.equal(m.inlineHtmlReport({ type: "x", h: 5 }), null);
-  assert.ok(m.inlineHtmlThrew({ type: m.HTML_THREW_MSG }) && !m.inlineHtmlThrew({ type: "x" }) && !m.inlineHtmlThrew(null));
-  assert.ok(doc.includes(m.HTML_THREW_MSG), "the page tells the chat it threw as it started");
 });
 
 test("frame height: 16:10 default capped at 85% of the window; a full-height page keeps it; a short content page shrinks", async () => {

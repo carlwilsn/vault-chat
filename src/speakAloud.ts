@@ -5,7 +5,7 @@
 // goes on where it was.
 import { useSyncExternalStore } from "react";
 import { boxGet, boxLinkFor, boxPost } from "./boxChat";
-import { dictationState, watchDictation } from "./dictation/session";
+import { dictationState, onDictation, watchDictation } from "./dictation/session";
 import { chatOnScreen, whenClosed } from "./chatOnScreen";
 import { vlog } from "./debugLog";
 import { checkVoice, reached, readAlong, saying, showAll, watchAlong, type Along } from "./readAlong";
@@ -186,8 +186,12 @@ async function connect(pressedAt: number | null, tries = 0): Promise<void> {
   const mine = attempt;
   const k = kept;
   if (!k) return;
-  if (!hears) watchDictation(dictates);
-  hears = true;
+  if (!hears) {
+    watchDictation(dictates);
+    // Words of his that were lost are a line in the chat, not only red bars.
+    onDictation((e) => e.type === "failed" && e.kind === "composer" && kept?.id && void post(`${kept.id}/missed`));
+    hears = true;
+  }
   const old = () => mine !== attempt;
   set({ connecting: true });
   const fail = (why: string, status?: number) => {

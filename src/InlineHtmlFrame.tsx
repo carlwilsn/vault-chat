@@ -11,11 +11,9 @@ import { Maximize2, Minimize2, PanelRight } from "lucide-react";
 import { useStore } from "./store";
 import { readChatImage } from "./chatImage";
 import { localPathFromUrl } from "./mdPipeline";
-import { aloud, watchAloud } from "./speakAloud";
 import { boxLinkFor, fetchBoxFile } from "./boxChat";
 import { insideVault, LIVE_CONV_ATTR, pageIsLive, parseLiveMount, vaultRelative } from "./liveBridge";
 import { useChatScope } from "./chatScope";
-import { taskState } from "./backgroundTasks";
 import { PluginMount } from "./PluginMount";
 import { PluginOff } from "./PluginOff";
 import { usePluginDesired } from "./pluginSupervisorApp";
@@ -24,7 +22,7 @@ import { changedRev, useChangedFiles } from "./liveReload";
 import { appPageTheme, PAGE_FRAME_ATTR, PAGE_FRAME_ALLOW } from "./pageTheme";
 import { isTheme } from "./firstTheme";
 import { useHeldDoc } from "./pageHold";
-import { embedRelativeImages, joinPagePath, relativeAssetRefs, planPageAssets, pageMediaRequest, assetMime, PAGE_MEDIA_MSG, frameHeight, inlineHtmlCollapses, inlineHtmlDocument, inlineHtmlReport, inlineHtmlThrew, parseFrameHint, parseFrameHintFromHtml, HTML_MAX_H, HTML_MIN_FRAME_H, type FrameHint, type FrameReport } from "./inlineHtml";
+import { embedRelativeImages, joinPagePath, relativeAssetRefs, planPageAssets, pageMediaRequest, assetMime, PAGE_MEDIA_MSG, frameHeight, inlineHtmlCollapses, inlineHtmlDocument, inlineHtmlReport, parseFrameHint, parseFrameHintFromHtml, HTML_MAX_H, HTML_MIN_FRAME_H, type FrameHint, type FrameReport } from "./inlineHtml";
 
 let appStyles: Promise<string> | null = null;
 
@@ -191,9 +189,6 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
   // The page changed under us (an edit saved in the viewer, the agent's write, a box sync): re-read it, once the
   // writes settle. The previous page stays on screen meanwhile and the frame keeps its height, so it is one quiet reload.
   const rev = useChangedFiles((s) => changedRev(s, viewerPath(src, vaultPath)));
-  // Read aloud, a page is in the chat before its worker has written it: looked for until it is there.
-  const making = useSyncExternalStore(watchAloud, () => aloud().chat !== null && aloud().chat === convId);
-  const [look, setLook] = useState(0);
   // The viewer's own copy of this page (an unsaved or just-saved edit there), the freshest there is.
   const shown = useStore((s) => {
     const path = viewerPath(src, s.vaultPath);
@@ -208,7 +203,7 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
 
   useEffect(() => {
     let cancelled = false;
-    const wait = rev && !look ? 300 : 0;
+    const wait = rev ? 300 : 0;
     const timer = setTimeout(() => void (async () => {
       const cleaned = localPathFromUrl(src);
       const io = inNote ? noteIo(vaultPath) : { local: (path: string) => invoke<number[]>("read_binary_file", { path }), box: async () => { const link = await boxLinkFor(vaultPath); return link ? (path: string) => (convId ? fetchBoxFile(link, path, convId) : Promise.resolve(null)) : null; } };
@@ -244,14 +239,7 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
     return () => { cancelled = true; clearTimeout(timer); };
     // `files` only helps a local chat find a moved file; a new index is not a new page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, rev, look]);
-  const missing = making && state?.key === key && state.html === null;
-  useEffect(() => {
-    if (!missing) return;
-    const t = setTimeout(() => setLook((n) => n + 1), 1_500);
-    return () => clearTimeout(t);
-  }, [missing, look]);
-
+  }, [key, rev]);
   // The frame's request for a handed-off video/audio file: a copy of its bytes, only to this page's own frame.
   const media = state?.key === key ? state.media : undefined;
   useEffect(() => {
@@ -276,19 +264,6 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
   const fresh = useMemo(() => (live?.html != null ? inlineHtmlDocument(live.html, { css: live.css, theme: themeNow(), pageTheme: appPageTheme(), live: pagePath !== null }) : null), [live, pagePath]);
   // Not swapped under him while he is using it (src/pageHold.ts).
   const doc = useHeldDoc(() => wrapRef.current?.querySelector("iframe"), fresh, key);
-  // Read aloud, a first version that throws as it starts stays "Making…" while a worker is still on it: the next one shows.
-  const [threw, setThrew] = useState<string | null>(null);
-  useEffect(() => {
-    if (!making || !doc) return;
-    const onMsg = (e: MessageEvent) => {
-      const frame = wrapRef.current?.querySelector("iframe");
-      if (frame && e.source === frame.contentWindow && inlineHtmlThrew(e.data)) setThrew(doc);
-    };
-    window.addEventListener("message", onMsg);
-    return () => window.removeEventListener("message", onMsg);
-  }, [making, doc]);
-  const working = useStore((s) => making && (s.conversations.find((c) => c.id === convId)?.subagents ?? []).some((t) => taskState(t) === "running"));
-  const unready = working && doc !== null && threw === doc;
   const name = src.split(/[\\/]/).pop()?.split(/[?#]/)[0] ?? src;
   const title = alt || name;
   // A vault page is a plugin: stopped by the supervisor (src/pluginSupervisorApp.ts), its copy here is taken down too.
@@ -330,8 +305,6 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
   }
 
   if (!live || (pagePath !== null && desired === null)) return <span className="block text-[11.5px] text-muted-foreground italic" data-el="chat-html-loading">Loading {name}…</span>;
-  // Read aloud, the page is shown before its worker has written it: it appears here by itself (changedRev).
-  if (doc === null && making) return <span className="block text-[11.5px] text-muted-foreground italic" data-el="chat-html-making">Making {title}…</span>;
   if (doc === null) {
     return (
       <span className="text-muted-foreground italic text-[11.5px] border border-dashed border-border/60 rounded px-1.5 py-0.5 inline-block">
@@ -362,9 +335,8 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
     const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); };
     el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
   };
-  return (<>
-    {unready && <span className="block text-[11.5px] text-muted-foreground italic" data-el="chat-html-making">Making {title}…</span>}
-    <span ref={wrapRef} style={unready ? { display: "none" } : undefined} className={big ? "fixed inset-3 top-12 z-[60] flex flex-col rounded-md border border-border bg-background shadow-2xl overflow-hidden" : "block my-2 rounded-md border border-border/60 overflow-hidden"} data-el="chat-html-wrap" data-big={big ? "" : undefined}>
+  return (
+    <span ref={wrapRef} className={big ? "fixed inset-3 top-12 z-[60] flex flex-col rounded-md border border-border bg-background shadow-2xl overflow-hidden" : "block my-2 rounded-md border border-border/60 overflow-hidden"} data-el="chat-html-wrap" data-big={big ? "" : undefined}>
       {/* The header bar drags the page into the tiles (src/tileDrag.ts startPageDrag), as the docked chat's header. */}
       <span className="flex items-center gap-2 px-2 py-1 border-b border-border/60 bg-muted/40 text-[11px] text-muted-foreground shrink-0 cursor-grab" data-el="chat-html-head" data-page={viewerPath(src, vaultPath)} data-title={title}>
         <span className="truncate flex-1" title={`${src} (drag into the viewer)`}>{title}</span>
@@ -382,7 +354,7 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
         <span className="block h-1.5 cursor-ns-resize bg-muted/40 hover:bg-muted border-t border-border/40 touch-none" data-el="chat-html-resize" title="Drag to resize" onPointerDown={startDrag} onDoubleClick={() => setDrag(null)} />
       )}
     </span>
-  </>);
+  );
 }
 
 /** One live copy of a file in the feed: the newest embed is live (follows edits and the theme); older embeds of the same

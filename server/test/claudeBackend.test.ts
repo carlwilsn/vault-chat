@@ -651,6 +651,14 @@ describe("a conversation on Claude Code", () => {
     engine.setAloud(convId, null);
   }, 120_000);
 
+  it("a line of the app's in a chat he has sent nothing in yet leaves it one he can go on with", async () => {
+    const convId = "cc-lost-words";
+    await engine.tellHim(convId, "say it again");
+    expect((engine.picture(convId) as any).meta.kind).toBe("separate");
+    await engine.intent({ type: "send", convId, clientId: "lw1", text: "here it is again" });
+    await answered(convId, "here it is again");
+  }, 60_000);
+
   it("a session Claude Code turns out not to have, or that ended while a message was on its way: the same turn, once, in a new one", async () => {
     // Its transcript is there but not a conversation: only the CLI can tell, a second into the turn.
     const convId = "cc-refused";

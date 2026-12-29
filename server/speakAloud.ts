@@ -16,7 +16,7 @@
 // is still ending changes nothing. A connection or a service that is lost ends what was being said (broke).
 //
 //   POST /api/v1/brain/aloud/start {convId, device, resume?}  -> {callId, convId}   (409 taken: another window has it now)
-//   POST /api/v1/brain/aloud/<id>/move {convId} | /offer {sdp, type} | /cut | /dictating {on} | /away | /end
+//   POST /api/v1/brain/aloud/<id>/move {convId} | /offer {sdp, type} | /cut | /dictating {on} | /missed | /away | /end
 //   GET  /api/v1/brain/aloud
 //   GET  /api/v1/brain/aloud/<id>/at?after=<v>  -> {v, replies, reading}   (waits for something newer than v)
 //
@@ -137,9 +137,6 @@ const tell = (a: Aloud, o: Record<string, unknown>) => void a.channel?.write(`da
 /** The chat that is spoken aloud now, and whether something is being said (the updater waits for that, not for the switch). */
 export const aloudNow = (): { id: string; convId: string; connected: boolean; saying: boolean } | null =>
   now && { id: now.id, convId: now.convId, connected: !!now.channel, saying: !!now.channel && now.played < now.total && Date.now() - now.movedAt < STALL_MS };
-
-/** The pages shown in that chat: a worker writes them while he looks (server/openFileWatch.ts). */
-export const aloudPages = (): { root: string; rel: string }[] => (now?.engine.shownPages?.(now.convId) ?? []).map((rel) => ({ root: now!.deps.vault, rel }));
 
 function attach(a: Aloud): void {
   if (a.untap) return;
@@ -593,7 +590,7 @@ export async function aloudRoute(d: BrainDeps, req: IncomingMessage, res: Server
   }
   const seen = /^\/api\/v1\/brain\/aloud\/(aloud-[0-9a-f]+)\/at$/.exec(path);
   if (seen && method === "GET") return now?.id === seen[1] ? at(now!, Number(new URL(req.url ?? "/", "http://x").searchParams.get("after") ?? -1), res) : json(res, 404, { error: "no such call" });
-  const m = /^\/api\/v1\/brain\/aloud\/(aloud-[0-9a-f]+)\/(move|offer|cut|dictating|away|end)$/.exec(path);
+  const m = /^\/api\/v1\/brain\/aloud\/(aloud-[0-9a-f]+)\/(move|offer|cut|dictating|missed|away|end)$/.exec(path);
   if (!m || method !== "POST") return false;
   const a = now?.id === m[1] ? now : null;
   if (!a) return json(res, 404, { error: "no such call", ...(now ? { taken: true } : {}) });
@@ -602,6 +599,7 @@ export async function aloudRoute(d: BrainDeps, req: IncomingMessage, res: Server
   else if (m[2] === "away") away(a);
   else if (m[2] === "cut") await cutIn(a, "stop");
   else if (m[2] === "dictating") dictating(a, b?.on === true);
+  else if (m[2] === "missed") void a.engine.tellHim?.(a.convId, "The dictation broke off, so some of what you said is missing. Please say it again.");
   else if (m[2] === "move") {
     const to = String(b?.convId ?? "");
     if (!okId(to)) return json(res, 400, { error: "convId required" });
