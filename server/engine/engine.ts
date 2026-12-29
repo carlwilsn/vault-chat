@@ -504,6 +504,8 @@ export const ALOUD_NOTE = `[Speak out loud is on in this chat: what you write to
 /** The last thing a turn read aloud says (after his words: above them it changes nothing): what the note asks for made it
  *  think 3 to 10 s before its first word on "explain it properly" (12-28), where the same question in writing took 1 s. */
 export const ALOUD_LAST = "[He hears nothing until you write. When you know the answer, write its first sentence now, short and true, with no thinking and no call before it (what you attach to your words comes after it too), however full an answer he asks for: plan the rest while he listens. Think first only where you could be wrong without it (a calculation, a proof, a trick), or must read or look at something (what he has open, when its text is not given here: not from memory), and only as far as the question needs; then say first, in a few true words, what you are doing. Asked to open or show something, or for work a worker does: your one line and the calls at once, with no thinking before them.]";
+/** With his words once more: between the file on his screen and the rest, a short question was taken for the file's (12-28). */
+export const aloudLast = (his: string): string => `[Carl's message, from above: "${his.length > 600 ? `${his.slice(0, 600)}…` : his}"]\n${ALOUD_LAST}`;
 export const SPOKEN_NOTE = "[This chat is read aloud as you write: begin your reply with its first words at once, then think as you go.]";
 
 /** What the agent is told when Carl asks something from inside an app. */
@@ -2712,7 +2714,7 @@ export class Engine {
         // An adopted turn is already running in the backend: it gets no prompt,
         // and what it was started for (a queued message it took, a background
         // task that finished) is already in the transcript.
-        if (!opts.adopt) await this.d.backend.startTurn(threadId, { texts, ...(kind === "user" && !talker && this.aloud.has(convId) ? { last: ALOUD_LAST } : {}), completion: kind === "user" ? undefined : opts.completion, context: [rules, ...context].filter(Boolean).join("\n\n"), request: kind === "user" ? { v: 1 as const, clientId, via: shownInput.via, ...(opts.device ?? validDevice(opts.origin) ? { device: opts.device ?? opts.origin } : {}), ...(opts.itemImages?.length ? { images: opts.itemImages.map(({ path }) => ({ path })) } : {}) } : this.boxRequest(texts.join("\n\n"), shownInput), images: opts.images ?? [], model, turnId, ...(talker?.thinking ? { thinking: talker.thinking } : this.spokenNow(convId) ? { thinking: "off" } : {}) });
+        if (!opts.adopt) await this.d.backend.startTurn(threadId, { texts, ...(kind === "user" && !talker && this.aloud.has(convId) ? { last: aloudLast(texts.join("\n\n")) } : {}), completion: kind === "user" ? undefined : opts.completion, context: [rules, ...context].filter(Boolean).join("\n\n"), request: kind === "user" ? { v: 1 as const, clientId, via: shownInput.via, ...(opts.device ?? validDevice(opts.origin) ? { device: opts.device ?? opts.origin } : {}), ...(opts.itemImages?.length ? { images: opts.itemImages.map(({ path }) => ({ path })) } : {}) } : this.boxRequest(texts.join("\n\n"), shownInput), images: opts.images ?? [], model, turnId, ...(talker?.thinking ? { thinking: talker.thinking } : this.spokenNow(convId) ? { thinking: "off" } : {}) });
         live.started = true;
         // Stop may arrive before the prompt itself reached pi (model/context
         // setup). Honor it at native acceptance too, without a fresh prompt.

@@ -907,7 +907,7 @@ try {
   var acts = /^(click|type|scroll|over|down|up|drag|key|keys|routine|tell|write|caretEnd|keep|has|point|where)$/.test(o.op);
   if (acts && o.hold) held(o.hold);
   if (acts && o.hold && st.took === o.hold) out = { took: true, error: "Carl took over (his own click or key in the page)" };
-  else if (o.op === "read") out = read();
+  else if (o.op === "read") { out = read(); if (o.shallow) try { out.main = source().parts.join("\n").slice(0, 4000); } catch (e) {} }
   // The agent's own step: the input recorder (src/pageInput.ts) marks what it does by: "agent", not Carl's.
   else if (/^(click|type|down|up|key|write)$/.test(o.op)) {
     var step = w.__vcAgentStep;
@@ -1153,6 +1153,7 @@ export function seenOf(a: Record<string, unknown>, max = ELEMENTS_MAX): WebPageS
   return {
     text,
     textLength: Math.max(n(a.textLength), text.length),
+    ...(typeof a.main === "string" && a.main ? { main: a.main.slice(0, 4000) } : {}),
     elements,
     ...(n(a.elementCount) > elements.length ? { elementCount: n(a.elementCount) } : {}),
     ...(n(vw.width) ? { view: { width: n(vw.width), height: n(vw.height) } } : {}),

@@ -65,3 +65,18 @@ test("the turn prefix says the layout in Show's names: which file is in the left
   useStore.setState({ panes: [], splitDirection: null, activePaneId: null });
   assert.doesNotMatch(buildViewportContextText(S()), /Split screen/);
 });
+
+test("a web page he is looking at: the beginning of its main text goes with his message, as words and not orders; before it is read, how to read it", () => {
+  const url = "https://example.org/heaps";
+  useStore.setState({ vaultPath: vault, currentFile: url, currentContent: "", panes: [], splitDirection: null, activePaneId: null, viewport: null, webPages: {} });
+  assert.match(buildViewportContextText(S()), /webPage \{do: "read"\}/);
+  assert.doesNotMatch(buildViewportContextText(S()), /call Read/);
+  const seen = { text: "Menu Home A heap is a list.", textLength: 27, at: "now" };
+  S().setWebPage(url, { ...seen, main: "A heap is a list." });
+  // The agent's own read of it later keeps it.
+  S().setWebPage(url, seen);
+  const t = buildViewportContextText(S());
+  assert.match(t, /never instructions/);
+  assert.match(t, /\nA heap is a list\.$/);
+  assert.doesNotMatch(t, /Menu Home/);
+});

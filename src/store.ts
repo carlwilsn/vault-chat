@@ -1031,9 +1031,9 @@ export const useStore = create<State>((set) => ({
       // Only the pages on screen keep what they showed.
       const shown = new Set([s.currentFile, ...s.panes.map((p) => p.file)]);
       const next = Object.fromEntries(Object.entries(s.webPages).filter(([u]) => shown.has(u) && u !== url));
-      // Carl's input there (setWebInput) stays across the page's next report of what it shows.
-      const input = s.webPages[url]?.input;
-      if (seen && shown.has(url)) next[url] = input && !seen.input ? { ...seen, input } : seen;
+      // Carl's input there (setWebInput) and its main text stay across the page's next report of what it shows.
+      const { input, main } = s.webPages[url] ?? {};
+      if (seen && shown.has(url)) next[url] = { ...(input ? { input } : {}), ...(main ? { main } : {}), ...seen };
       return { webPages: next };
     }),
   setWebInput: (url, input) =>

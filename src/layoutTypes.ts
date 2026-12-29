@@ -67,6 +67,8 @@ export type LayoutOp =
 export type WebPageSeen = {
   text: string;
   textLength: number;
+  /** The beginning of its main text (no menus, comments), as it was when it loaded: goes with his message (src/viewportContext.ts), not in the layout. */
+  main?: string;
   errors?: string[];
   failed?: { status: number; url: string; how?: string }[];
   elements?: string[];

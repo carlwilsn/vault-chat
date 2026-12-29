@@ -252,7 +252,7 @@ export function readLayout(measure: () => Pick<HostLayout, "viewport" | "sizes">
   // picking: its Select is on, waiting for Carl's click on the page.
   const content = (f: string, key: string) =>
     isWebAddress(f)
-      ? { url: f, ...(s.webTitles[f] ? { title: s.webTitles[f] } : {}), ...(s.webPages[f] ? { page: s.webPages[f] } : {}), ...(isPicking(key) ? { picking: true } : {}), ...(barHiddenOf(key) ? { barHidden: true } : {}) }
+      ? { url: f, ...(s.webTitles[f] ? { title: s.webTitles[f] } : {}), ...(s.webPages[f] ? { page: { ...s.webPages[f], main: undefined } } : {}), ...(isPicking(key) ? { picking: true } : {}), ...(barHiddenOf(key) ? { barHidden: true } : {}) }
       : { file: relToVault(vault, f), ...(s.webPages[f]?.elements ? { page: s.webPages[f] } : {}) };
   // Two or more files: in place order (the tiles'), "left" and "right" the first two (src/tiles.ts tileAtSide).
   const inPlace = fileTilesInPlace().map((l) => s.panes.find((p) => p.id === l.content.paneId)).filter((p): p is (typeof s.panes)[number] => !!p);

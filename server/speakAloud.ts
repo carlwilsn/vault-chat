@@ -371,8 +371,7 @@ function moveAloud(a: Aloud, convId: string): void {
   log(a.deps, { ev: "aloud.move", call: a.id, convId });
 }
 
-/** His page is gone (a reload, a lost connection). */
-/** `lost`: the voice's service is gone for good, also for what is still being written. */
+/** His page is gone (a reload, a lost connection). `lost`: the voice's service is, for good, also for what is still being written. */
 function away(a: Aloud, lost = false): void {
   a.token = null;
   if (a.channel) broke(a, lost ? "service" : "connection", lost);
