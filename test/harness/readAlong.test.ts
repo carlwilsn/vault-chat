@@ -1,7 +1,7 @@
 // Speak out loud, the text in time with the voice (src/readAlong.ts): what the chat draws of a reply not said to its end.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkVoice, cutText, holds, inTime, reached, readAlong, showAll, type Along } from "../../src/readAlong.ts";
+import { alongNow, checkVoice, cutText, holds, inTime, named, reached, readAlong, showAll, type Along } from "../../src/readAlong.ts";
 
 const ink = (t: string) => t.replace(/\s+/g, "").length;
 const said = (line: string | null, words: string, whole = words, n = 1): Along => ({ n, line, head: whole.replace(/\s+/g, "").slice(0, 80), shown: ink(words) });
@@ -46,6 +46,24 @@ test("a turn he did not start is found by how it begins; an older reply is left 
   const m = [you("A"), it("Old reply."), { role: "user", system: true, content: "Worker finished", mid: "w" }, it("The worker is done.")];
   assert.deepEqual(texts(inTime(m, "", [said(null, "The worker", "The worker is done.")])), ["Old reply.", "live:The worker"]);
   assert.deepEqual(texts(inTime(m, "", [said("Z", "", "Elsewhere.")])), ["Old reply.", "The worker is done."]);
+});
+
+test("a reply is held from its name on, before its sound is heard here; what shows of the others stays", () => {
+  readAlong("main");
+  reached([said("A", "One", "One two.")]);
+  named([said("A", "One two", "One two."), said(null, "Your page", "Your page is ready.", 2)]);
+  assert.deepEqual(alongNow()!.map((r) => [r.n, r.shown]), [[1, 3], [2, 0]]);
+  const m = [you("A"), it("One two."), { role: "user", system: true, content: "Worker finished", mid: "w" }];
+  assert.deepEqual(texts(inTime(m, "Your page is ready.", alongNow())), ["One"]);
+  // An earlier word of the box, heard only now, does not know the new one: it stays held.
+  reached([said("A", "One two", "One two.")]);
+  assert.deepEqual(alongNow()!.map((r) => [r.n, r.shown]), [[1, 6], [2, 0]]);
+  // Said to its end on the box and not yet here: it goes on as it was.
+  named([said(null, "Your", "Your page is ready.", 2)]);
+  assert.deepEqual(alongNow()!.map((r) => [r.n, r.shown]), [[1, 6], [2, 0]]);
+  reached([said(null, "Your", "Your page is ready.", 2)]);
+  assert.deepEqual(alongNow()!.map((r) => [r.n, r.shown]), [[2, 4]]);
+  readAlong(null);
 });
 
 test("a voice that is silent shows the text within about three seconds, not in a pause between sentences; talking over it does at once; the next reply is in time again", async () => {

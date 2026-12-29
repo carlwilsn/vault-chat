@@ -8,7 +8,7 @@ import { boxGet, boxLinkFor, boxPost } from "./boxChat";
 import { dictationState, onDictation, watchDictation } from "./dictation/session";
 import { chatOnScreen, whenClosed } from "./chatOnScreen";
 import { vlog } from "./debugLog";
-import { checkVoice, reached, readAlong, saying, showAll, watchAlong, type Along } from "./readAlong";
+import { checkVoice, named, reached, readAlong, saying, showAll, watchAlong, type Along } from "./readAlong";
 import { relToVault } from "./paneLayout";
 import { useStore } from "./store";
 import { voiceAt } from "./voiceMark";
@@ -107,6 +107,8 @@ async function follow(id: string, chat: string, vault: string): Promise<void> {
       await new Promise((f) => setTimeout(f, 400));
       continue;
     }
+    // (At a load there is no telling yet: what he saw stays.)
+    if (v >= 0) named(d.replies ?? []);
     const at = (v = d.v);
     // It broke off there: a new connection, for his next message.
     if (broken !== undefined && d.broken !== broken && sound) void connect(null);

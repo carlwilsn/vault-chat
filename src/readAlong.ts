@@ -18,6 +18,7 @@ const FAIL_MS = 3_000;
 
 let chat: string | null = null;
 let told: Along[] = [];
+let newest: Along[] = [];
 let replies: Along[] | null = null;
 let freed = new Set<number>();
 /** The replies with text that does not show yet, since when. */
@@ -35,15 +36,26 @@ function draw(): void {
 export function readAlong(c: string | null): void {
   if (!c && !chat) return;
   chat = c;
-  told = [];
+  told = newest = [];
   freed = new Set();
   held = [];
   draw();
 }
-/** The box's word on the replies of the chat. */
+/** Which replies there are and how they begin, before that much of them is heard here (`reached`): a new one is never shown
+ *  whole first. */
+export function named(list: Along[]): void {
+  newest = list;
+  merge();
+}
+/** The box's word on the replies of the chat, as it is heard here. */
 export function reached(list: Along[]): void {
   movedAt = performance.now();
   told = list;
+  merge();
+}
+function merge(): void {
+  const head = (r: Along) => newest.find((x) => x.n === r.n)?.head ?? r.head;
+  told = [...told.map((r) => ({ ...r, head: head(r) })), ...newest.filter((r) => !told.some((x) => x.n === r.n)).map((r) => ({ ...r, shown: 0 }))];
   draw();
 }
 /** Everything written until now is shown, and those replies go on at normal speed. */
@@ -67,6 +79,8 @@ export function holds(ns: number[]): void {
   held = ns;
 }
 
+/** What is drawn in time now. */
+export const alongNow = (): Along[] | null => replies;
 export const useAlong = (c: string | null): Along[] | null =>
   useSyncExternalStore(
     (f) => (subs.add(f), () => void subs.delete(f)),
