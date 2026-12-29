@@ -1363,7 +1363,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         const keys = this.keysNote(threadId, live);
         const update = memoryUpdate(this.o.vault, live.memory);
         if (update) live.memory = update.mark;
-        return [keys, update?.text ?? "", this.endedNote(threadId)].filter(Boolean).join("\n\n");
+        return [keys, update?.text ?? "", this.endedNote(threadId), (await this.h?.untold?.(threadId)) ?? ""].filter(Boolean).join("\n\n");
       },
       onMessage: (m) => {
         if (this.live.get(threadId)?.session === session) this.onMessage(threadId, m);

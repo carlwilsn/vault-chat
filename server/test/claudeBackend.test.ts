@@ -634,6 +634,23 @@ describe("a conversation on Claude Code", () => {
     engine.setAloud(convId, null);
   }, 240_000);
 
+  it("he cut in and wrote nothing since: a turn a finished job starts is told so, and his next message still is", async () => {
+    const convId = "cc-aloud-job";
+    engine.setAloud(convId, () => {});
+    api.script.push({ call: { name: "Bash", args: { command: "sleep 4; echo done", description: "A job", run_in_background: true } } });
+    await engine.intent({ type: "send", convId, clientId: "aj1", text: "start the job" });
+    await answered(convId, "start the job");
+    const whole = (await shown(convId))[1]![1]!;
+    await engine.heardTo(convId, [{ after: "aj1", head: whole.replace(/\s+/g, "").slice(0, 80), ink: 5, text: "REPLY", whole }], null);
+    const said = '[Carl cut in while you were read aloud. The last words he heard: "REPLY".';
+    await until(() => api.requests.some((r: any) => { const x = JSON.stringify(r); return x.includes("<task-notification>") && x.includes("He has written nothing since"); }));
+    await until(() => !engine.isRunning(convId));
+    await engine.intent({ type: "send", convId, clientId: "aj2", text: "and then" });
+    await answered(convId, "and then");
+    expect(sentText("and then")).toContain(said);
+    engine.setAloud(convId, null);
+  }, 120_000);
+
   it("a session Claude Code turns out not to have, or that ended while a message was on its way: the same turn, once, in a new one", async () => {
     // Its transcript is there but not a conversation: only the CLI can tell, a second into the turn.
     const convId = "cc-refused";

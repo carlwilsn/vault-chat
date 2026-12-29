@@ -705,6 +705,12 @@ export class Engine {
     setNoteWriter(this.d.vault, (convId, notes) => this.scoped(() => this.noteViaPi(convId, notes)));
     b.setHandlers({
       toolCatalog: (loadout, threadId) => this.scoped(() => this.hostToolCatalog(loadout, threadId ? this.byThread.get(threadId) ?? this.childOf.get(threadId) : undefined)),
+      untold: async (threadId) => {
+        const id = this.byThread.get(threadId) ?? "";
+        await this.cutting.get(id);
+        const tell = this.aloud.has(id) && this.handover.get(id);
+        return tell ? `${tell}\n[He has written nothing since, so nothing you write now is said aloud: after his next message you can tell him.]` : "";
+      },
       // Its session was summarised: everything the thread had been told, again,
       // for a runtime that can put it back into the compacted session.
       afterCompact: (threadId) => this.scoped(async () => {
