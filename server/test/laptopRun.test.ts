@@ -62,7 +62,7 @@ beforeEach(() => {
     conv: "chat-1",
     emit: (e) => {
       signals.push(e);
-      void runOnLaptop(String(e.id), { native: shell(), able: async () => able, post: (b) => laptopRunRoute(String(e.id), JSON.parse(JSON.stringify(b)), 300), pause: async () => {} });
+      void runOnLaptop(String(e.id), { native: shell(), able: async () => able, post: (b) => laptopRunRoute(String(e.id), JSON.parse(JSON.stringify(b)), 300), pause: (ms) => new Promise((r) => setTimeout(r, ms / 100)) });
     },
   };
 });
@@ -148,6 +148,138 @@ describe("an MCP server on the laptop", () => {
     const r = await laptopMcp(d, { program: "sh", args: ["-c", "echo nope >&2; exit 1"] });
     expect(r.ok).toBe(false);
     expect(r.text).toMatch(/did not answer as an MCP server/);
+  });
+});
+
+describe("a link that freezes while the app looks connected (times a tenth of the real ones)", () => {
+  type Link = { state: "up" | "frozen"; dropped: boolean; delay: number };
+  let link: Link;
+  let slowOut = 0;
+  let thaw: (() => void)[] = [];
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const pass = async () => {
+    await sleep(link.delay);
+    if (link.state === "up") return;
+    if (link.dropped) await new Promise(() => {});
+    await new Promise<void>((r) => thaw.push(r));
+  };
+  const back = () => ((link.state = "up"), thaw.splice(0).forEach((f) => f()));
+  const freeze = (dropped = false) => ((link.state = "frozen"), (link.dropped = dropped));
+  const over = (pings: boolean): LaptopDeps => ({
+    ...d,
+    takeMs: 1_000,
+    silentMs: 1_000,
+    emit: (e) => {
+      const id = String(e.id);
+      void runOnLaptop(id, {
+        native: shell(),
+        able: async () => true,
+        beatMs: 500,
+        pause: (ms) => sleep(ms / 10),
+        post: async (b) => {
+          if (!pings && b.op === "alive") return new Promise(() => {}); // (an app from before this)
+          await pass();
+          if (b.op === "out") await sleep(slowOut);
+          const { alive, ...old } = b;
+          const r = await laptopRunRoute(id, JSON.parse(JSON.stringify(pings ? b : old)), b.op === "alive" ? 300 : 2_500);
+          await pass();
+          return r;
+        },
+      });
+    },
+  });
+  beforeEach(() => ((link = { state: "up", dropped: false, delay: 0 }), (thaw = []), (slowOut = 0)));
+  const took = async <T>(p: Promise<T>) => {
+    const t = Date.now();
+    return [await p, Date.now() - t] as const;
+  };
+  const toy = `
+    const fs = require("node:fs");
+    const say = (id, result) => console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+    let buf = "";
+    process.stdin.on("data", (b) => { buf += b; let i; while ((i = buf.indexOf("\\n")) >= 0) { const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+      if (m.method === "initialize") say(m.id, { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "toy", version: "1" } });
+      if (m.method === "tools/call") { const a = m.params.arguments; fs.appendFileSync(process.argv[2], a.say + "\\n"); setTimeout(() => say(m.id, { content: [{ type: "text", text: "did " + a.say }] }), a.ms || 0); } } });`;
+  const mcp = () => {
+    writeFileSync(join(dir, "toy.cjs"), toy);
+    return { program: process.execPath, args: [join(dir, "toy.cjs"), join(dir, "did.txt")], tool: "x" };
+  };
+  const did = () => readFileSync(join(dir, "did.txt"), "utf8").trim().split("\n");
+
+  it("a long quiet command on a live link is never cut: several times the silence limit", async () => {
+    const at = mcp();
+    const [[r, ms], tool] = await Promise.all([took(laptopRun(over(true), { program: "sh", args: ["-c", "sleep 4; echo done"] })), laptopMcp(over(true), { ...at, input: { say: "long", ms: 4_000 } })]);
+    expect(r.text).toMatch(/exit code 0[\s\S]*done/);
+    expect(ms).toBeGreaterThan(3_900);
+    expect(tool.text).toMatch(/did long/);
+  }, 20_000);
+  it("nor on a slow link", async () => {
+    link.delay = 250; // (2.5 s each way)
+    const at = mcp();
+    const [r, tool] = await Promise.all([laptopRun(over(true), { program: "sh", args: ["-c", "sleep 3; echo done"] }), laptopMcp(over(true), { ...at, input: { say: "slow", ms: 2_000 } })]);
+    expect(r.text).toMatch(/exit code 0[\s\S]*done/);
+    expect(tool.text).toMatch(/did slow/);
+    expect(did()).toEqual(["slow"]);
+  }, 20_000);
+  it("an app from before this, which sends no sign of life, keeps the old rule", async () => {
+    expect((await laptopRun(over(false), { program: "sh", args: ["-c", "sleep 2.5; echo done"] })).text).toMatch(/exit code 0[\s\S]*done/);
+  }, 20_000);
+  it("frozen before the command is fetched: said soon, and it does not run when the link is back", async () => {
+    freeze();
+    const [r, ms] = await took(laptopRun(over(true), { program: "true" }));
+    expect(r).toMatchObject({ ok: false, text: expect.stringMatching(/isn't answering\. Nothing was run\. Don't try again at once/) });
+    expect(ms).toBeLessThan(3_000);
+    back();
+    await sleep(300);
+    expect(started).toHaveLength(0);
+  });
+  // `dropped`: what was on its way in the freeze never arrives, so the app must ask anew.
+  for (const dropped of [false, true])
+    it(`frozen during a command: said soon, that it may have run; the link back, its end is there to read${dropped ? " (requests lost)" : ""}`, async () => {
+      const p = took(laptopRun(over(true), { program: "sh", args: ["-c", "sleep 1; echo done"] }));
+      await sleep(500);
+      freeze(dropped);
+      const [r, ms] = await p;
+      expect(r.ok).toBe(false);
+      expect(r.text).toMatch(/isn't answering\. This was already handed to it, so it may have run/);
+      expect(ms).toBeLessThan(4_000);
+      back();
+      const id = /laptop-[0-9a-f]+/.exec(r.text)![0];
+      await sleep(1_000);
+      expect((await laptopIo(d, { id, wait: 3 })).text).toMatch(/exit code 0[\s\S]*done/);
+      expect(started).toHaveLength(1);
+    });
+  for (const dropped of [false, true])
+    it(`frozen under an MCP server: calls fail soon, none of them runs late, the same server goes on after${dropped ? " (requests lost)" : ""}`, async () => {
+      const [x, at] = [over(true), mcp()];
+      expect((await laptopMcp(x, { ...at, input: { say: "one" } })).text).toMatch(/did one/);
+      freeze(dropped);
+      const [a, aMs] = await took(laptopMcp(x, { ...at, input: { say: "two" } }));
+      expect(a.text).toMatch(/isn't answering\. This was already handed to it/);
+      expect(aMs).toBeLessThan(3_000);
+      const [b, bMs] = await took(laptopMcp(x, { ...at, input: { say: "three" } }));
+      expect(b.text).toMatch(/isn't answering\. Nothing was run/);
+      expect(bMs).toBeLessThan(900);
+      back();
+      await sleep(1_000);
+      const [c, cMs] = await took(laptopMcp(x, { ...at, input: { say: "four" } }));
+      expect(c.text).toMatch(/did four/);
+      expect(cMs).toBeLessThan(2_000);
+      expect(did().filter((l) => l !== "two")).toEqual(["one", "four"]);
+      if (dropped) expect(did()).not.toContain("two");
+      expect(started).toHaveLength(1);
+    }, 20_000);
+  it("a long output on its slow way up does not count as silence", async () => {
+    slowOut = 2_000;
+    expect((await laptopRun(over(true), { program: "echo", args: ["done"] })).text).toMatch(/exit code 0[\s\S]*done/);
+  });
+  it("a short stall is not noticed", async () => {
+    const p = laptopRun(over(true), { program: "sh", args: ["-c", "sleep 1.5; echo done"] });
+    await sleep(400);
+    freeze();
+    await sleep(500);
+    back();
+    expect((await p).text).toMatch(/exit code 0[\s\S]*done/);
   });
 });
 

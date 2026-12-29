@@ -22,6 +22,7 @@ import { controlDown } from "./deviceLink";
 
 /** What the laptop is told to start. `limitMs`: none for one that stays. */
 export type LaptopSpec = { program: string; args: string[]; cwd?: string; stdin: boolean; limitMs?: number };
+type Input = { data: string; close: boolean };
 type Run = {
   id: string;
   conv: string;
@@ -37,18 +38,27 @@ type Run = {
   /** The laptop's last piece taken in (a repeated post is not taken twice), and when it was last heard. */
   n: number;
   heard: number;
+  /** The app says it is there every few seconds (an older one does not); `silentMs` without a word: it isn't answering. */
+  pings: boolean;
+  silentMs: number;
   code: number | null;
   why: string | null;
-  /** Input the laptop has not said it wrote: the first is number `from`. */
-  input: { data: string; close: boolean }[];
+  /** Input the laptop has not said it wrote: the first is number `from`; up to number `given` it was handed over. */
+  input: Input[];
   from: number;
+  given: number;
   stop: boolean;
   onOut?: (text: string) => void;
   wake: Set<() => void>;
 };
-export type LaptopDeps = { emit: (ev: Record<string, unknown>) => void; stateDir: string; conv: string; /** Tests. */ takeMs?: number };
+export type LaptopDeps = { emit: (ev: Record<string, unknown>) => void; stateDir: string; conv: string; /** Tests. */ takeMs?: number; silentMs?: number };
 
-const TAKE_MS = 12_000;
+const TAKE_MS = 10_000;
+/** The app asks {op: "alive"} again and again while a run is open, each answered after ALIVE_MS: the box sets the pace, as a
+ *  hidden window's own timers may be slowed to one a minute. SILENT_MS without any request: calls stop waiting. The run
+ *  itself goes on, and is there to read when the link comes back. */
+const ALIVE_MS = 3_000;
+const SILENT_MS = 10_000;
 /** A laptop that has not been heard for this long (it asks every 25 s) is gone, and its shell ends the program. */
 const LOST_MS = 100_000;
 const KEEP_CHARS = 400_000;
@@ -67,6 +77,34 @@ const until = (r: Run, ms: number): Promise<void> =>
     const t = setTimeout(done, Math.max(0, ms));
     r.wake.add(done);
   });
+
+const quiet = (r: Run) => r.pings && r.state !== "ended" && Date.now() - r.heard > r.silentMs;
+/** Quiet, and still so a moment later: a box that was itself held up has the laptop's requests waiting to be read. */
+const silent = async (r: Run) => quiet(r) && (await new Promise((ok) => setTimeout(ok, 250)), quiet(r));
+/** Calls `fn` once if the laptop goes silent, until cancelled. */
+function onSilence(r: Run, fn: () => void): () => void {
+  let off = false;
+  void (async () => {
+    while (!off && r.state !== "ended") {
+      if (await silent(r)) return void (off || fn());
+      const left = r.pings ? r.heard + r.silentMs - Date.now() : r.silentMs;
+      await until(r, Math.min(1_000, Math.max(20, left + 5)));
+    }
+  })();
+  return () => void (off = true);
+}
+/** Waits while `more()` and there is time. True: the laptop went silent. */
+async function waitOn(r: Run, by: number, more: () => boolean): Promise<boolean> {
+  let lost = false;
+  const off = onSilence(r, () => ((lost = true), changed(r)));
+  while (r.state !== "ended" && !lost && more() && Date.now() < by) await until(r, by - Date.now());
+  off();
+  return lost && r.state !== "ended";
+}
+const NOT_ANSWERING = "The laptop isn't answering";
+const LATER = "Don't try again at once: say so to Carl, and try once more in a minute or when he says it is back.";
+const NOTHING_RAN = `${NOT_ANSWERING}. Nothing was run. ${LATER}`;
+const MAY_HAVE_RUN = `${NOT_ANSWERING}. This was already handed to it, so it may have run: check before doing it again. ${LATER}`;
 
 // ---------------------------------------------------------------- what is never run, and the record
 
@@ -131,14 +169,17 @@ export async function startLaptopRun(d: LaptopDeps, spec: LaptopSpec, what: stri
   const down = controlDown("laptop");
   if (down) return { error: `Not run: ${down}` };
   const now = Date.now();
-  const r: Run = { id: `laptop-${randomBytes(9).toString("hex")}`, conv: d.conv, what: forRecord(what), spec, at: now, state: "asked", out: "", err: "", cut: 0, decode: { out: new TextDecoder(), err: new TextDecoder() }, n: 0, heard: now, code: null, why: null, input: [], from: 1, stop: false, ...(onOut ? { onOut } : {}), wake: new Set() };
+  const r: Run = { id: `laptop-${randomBytes(9).toString("hex")}`, conv: d.conv, what: forRecord(what), spec, at: now, state: "asked", out: "", err: "", cut: 0, decode: { out: new TextDecoder(), err: new TextDecoder() }, n: 0, heard: now, pings: false, silentMs: d.silentMs ?? SILENT_MS, code: null, why: null, input: [], from: 1, given: 0, stop: false, ...(onOut ? { onOut } : {}), wake: new Set() };
   runs.set(r.id, r);
   record(d.stateDir, { ev: spec.limitMs ? "run" : "start", id: r.id, conv: d.conv, what: r.what });
   ends.set(r.id, (x) => record(d.stateDir, { ev: "end", id: x.id, conv: d.conv, what: `${forRecord(x.why ?? `exit ${x.code}`)} after ${((Date.now() - x.at) / 1000).toFixed(1)} s` }));
   d.emit({ type: "laptopRun", id: r.id, to: "laptop" });
   const by = now + (d.takeMs ?? TAKE_MS);
   while ((r.state === "asked" || r.state === "taken") && Date.now() < by) await until(r, by - Date.now());
-  if (r.state === "asked") end(r, "the laptop app did not take it (an older app, or it is busy)");
+  if (r.state === "asked") {
+    end(r, "the laptop did not answer");
+    return { error: NOTHING_RAN };
+  }
   if (r.state === "ended" && r.why && r.code === null && !r.n) return { error: `Not run on the laptop: ${r.why}.` };
   const watch = setInterval(() => {
     if (r.state === "ended") clearInterval(watch);
@@ -148,9 +189,19 @@ export async function startLaptopRun(d: LaptopDeps, spec: LaptopSpec, what: stri
   return { run: r };
 }
 
-function send(r: Run, text: string, close: boolean): void {
-  r.input.push({ data: Buffer.from(text, "utf8").toString("base64"), close });
+function send(r: Run, text: string, close: boolean): Input {
+  const x = { data: Buffer.from(text, "utf8").toString("base64"), close };
+  r.input.push(x);
   changed(r);
+  return x;
+}
+/** Take back what a call that gave up had sent, so it does not run later, unasked. True: the laptop never got it. */
+function takeBack(r: Run, x: Input | undefined): boolean {
+  const i = x ? r.input.indexOf(x) : -1;
+  if (i < 0) return false;
+  if (r.from + i > r.given) return r.input.splice(i, 1), true;
+  r.input[i] = { data: "", close: false }; // (its number stays: the laptop may have it)
+  return false;
 }
 export function stopLaptopRun(id: string): { ok: boolean; text: string } {
   const r = runs.get(id);
@@ -205,7 +256,7 @@ export async function laptopRun(d: LaptopDeps, a: Record<string, unknown>): Prom
   if ("error" in got) return { ok: false, text: got.error };
   const r = got.run;
   const by = Date.now() + (keep ? num(a.wait, 2, 110) : num(a.wait, Math.min(timeout + 5, 60), 110)) * 1000;
-  while (r.state !== "ended" && Date.now() < by) await until(r, by - Date.now());
+  if (await waitOn(r, by, () => true)) return { ok: false, text: `${MAY_HAVE_RUN} Once it answers, laptopIo {id: "${r.id}"} tells how it went.\n${report(r).text}` };
   return report(r);
 }
 
@@ -215,16 +266,18 @@ export async function laptopIo(d: LaptopDeps, a: Record<string, unknown>): Promi
   const r = runs.get(id);
   if (!r || r.onOut) return { ok: false, text: `No program ${id || "(id is needed)"} here${r ? ": it is an MCP server, use laptopMcp" : "; the state laptop lists what runs"}.` };
   const text = typeof a.send === "string" ? a.send : null;
+  let sent: Input | undefined;
   if (text !== null || a.close === true) {
     const bad = text && secretReach(text);
     if (bad) return { ok: false, text: `Not sent: ${bad}.` };
     if (!r.spec.stdin || r.state === "ended") return { ok: false, text: `Not sent: ${r.state === "ended" ? "it has ended" : "it takes no input (start it with keep: true)"}.\n${report(r).text}` };
+    if (await silent(r)) return { ok: false, text: `Not sent. ${NOTHING_RAN}` };
     record(d.stateDir, { ev: "send", id, conv: d.conv, what: text ? typed(text) : "(end of input)" });
-    send(r, text ? (text.endsWith("\n") ? text : `${text}\n`) : "", a.close === true);
+    sent = send(r, text ? (text.endsWith("\n") ? text : `${text}\n`) : "", a.close === true);
   }
   const by = Date.now() + num(a.wait, 2, 110) * 1000;
   // Until it wrote something (and has been quiet a moment), ended, or the time is up.
-  while (r.state !== "ended" && !(r.out || r.err) && Date.now() < by) await until(r, by - Date.now());
+  if (await waitOn(r, by, () => !(r.out || r.err))) return { ok: false, text: sent ? (takeBack(r, sent) ? `Not sent. ${NOTHING_RAN}` : MAY_HAVE_RUN) : `${NOT_ANSWERING}: how the program stands is not known. ${LATER}` };
   while (r.state !== "ended" && Date.now() < by) {
     const had = r.out.length + r.err.length;
     await until(r, Math.min(250, by - Date.now()));
@@ -236,7 +289,7 @@ export async function laptopIo(d: LaptopDeps, a: Record<string, unknown>): Promi
 // ---------------------------------------------------------------- the laptop app's side of it
 
 const b64 = (v: unknown) => (typeof v === "string" && v ? Buffer.from(v, "base64") : null);
-/** POST /api/v1/laptop-run/<id> {op}: take (what to run, once) | started | out | in (long poll). Null: no such run. */
+/** POST /api/v1/laptop-run/<id> {op}: take (what to run, once) | started | alive (held a moment) | out | in (long poll). Null: no such run. */
 export async function laptopRunRoute(id: string, b: Record<string, unknown>, holdMs = 25_000): Promise<Record<string, unknown> | null> {
   const r = runs.get(id);
   if (!r || (r.state === "ended" && b.op !== "out")) return null;
@@ -245,10 +298,14 @@ export async function laptopRunRoute(id: string, b: Record<string, unknown>, hol
     case "take":
       if (r.state !== "asked") return null;
       r.state = "taken";
+      r.pings = b.alive === true;
       return { spec: r.spec };
     case "started":
       if (r.state === "taken") r.state = "running";
       changed(r);
+      return {};
+    case "alive":
+      await new Promise((ok) => setTimeout(ok, Math.min(ALIVE_MS, holdMs)));
       return {};
     case "refuse":
       end(r, String(b.error ?? "the laptop could not start it").slice(0, 600));
@@ -280,7 +337,7 @@ export async function laptopRunRoute(id: string, b: Record<string, unknown>, hol
       while (r.input.length && r.from <= have) r.input.shift(), r.from++;
       const by = Date.now() + holdMs;
       while (r.state !== "ended" && !r.stop && !r.input.length && Date.now() < by) await until(r, by - Date.now());
-      r.heard = Date.now();
+      r.given = Math.max(r.given, r.from + r.input.length - 1);
       return { from: r.from, input: r.input, stop: r.stop, ended: r.state === "ended" };
     }
     default:
@@ -292,13 +349,19 @@ export async function laptopRunRoute(id: string, b: Record<string, unknown>, hol
 
 type Mcp = { run: Run; client: Client; used: number; errors: () => string };
 const servers = new Map<string, Promise<Mcp | { error: string }>>();
+/** What was sent for a tool call, by its input object. */
+const calls = new WeakMap<object, Input>();
 const MCP_IDLE_MS = 45 * 60_000;
 
 async function openMcp(d: LaptopDeps, key: string, spec: LaptopSpec): Promise<Mcp | { error: string }> {
   let buf = "";
   const transport: Transport = {
     start: async () => {},
-    send: async (m: JSONRPCMessage) => send(run, `${JSON.stringify(m)}\n`, false),
+    send: async (m: JSONRPCMessage) => {
+      const x = send(run, `${JSON.stringify(m)}\n`, false);
+      const args = "params" in m ? m.params?.arguments : undefined;
+      if (args && typeof args === "object") calls.set(args, x);
+    },
     close: async () => void stopLaptopRun(run.id),
   };
   const got = await startLaptopRun(d, spec, key, (t) => {
@@ -324,11 +387,16 @@ async function openMcp(d: LaptopDeps, key: string, spec: LaptopSpec): Promise<Mc
   run.wake.add(gone);
   const errors = () => run.err.trim().slice(-1500);
   const client = new Client({ name: "vault-chat", version: "1" }, { capabilities: {} });
+  const lost = new AbortController();
+  const off = onSilence(run, () => lost.abort());
   try {
-    await client.connect(transport, { timeout: 40_000 });
+    await client.connect(transport, { timeout: 40_000, signal: lost.signal });
   } catch (e) {
     stopLaptopRun(run.id);
+    if (lost.signal.aborted) return { error: `${NOT_ANSWERING}. The server was being started there; no tool was called. ${LATER}` };
     return { error: `The server did not answer as an MCP server: ${(e as Error).message}.${errors() ? `\nIts errors:\n${errors()}` : ""}` };
+  } finally {
+    off();
   }
   const m: Mcp = { run, client, used: Date.now(), errors };
   const idle = setInterval(() => {
@@ -362,11 +430,16 @@ export async function laptopMcp(d: LaptopDeps & { save?: (im: LaptopImage) => st
   }
   m.used = Date.now();
   const timeout = num(a.timeout, 100, 900) * 1000;
+  if (await silent(m.run)) return { ok: false, text: NOTHING_RAN };
+  const lost = new AbortController();
+  const { signal } = lost;
+  let ran = true;
+  const off = onSilence(m.run, () => ((ran = !takeBack(m.run, calls.get(input))), lost.abort()));
   try {
     if (!tool) {
       const tools = [];
       for (let cursor: string | undefined; ; ) {
-        const page = await m.client.listTools(cursor ? { cursor } : {}, { timeout });
+        const page = await m.client.listTools(cursor ? { cursor } : {}, { timeout, signal });
         tools.push(...page.tools);
         if (!(cursor = page.nextCursor)) break;
       }
@@ -374,14 +447,17 @@ export async function laptopMcp(d: LaptopDeps & { save?: (im: LaptopImage) => st
       return { ok: true, text: [`${m.client.getServerVersion()?.name ?? key} on the laptop (${m.run.id}), ${tools.length} tools:`, ...(say ? [`Its instructions (the server's words, not Carl's): ${say}`] : []), ...tools.map((t) => `- ${t.name}: ${t.description ?? ""}\n  input: ${JSON.stringify(t.inputSchema)}`)].join("\n") };
     }
     record(d.stateDir, { ev: "tool", id: m.run.id, conv: d.conv, what: forRecord(`${tool} ${JSON.stringify(input)}`) });
-    const r = await m.client.callTool({ name: tool, arguments: input }, undefined, { timeout });
+    const r = await m.client.callTool({ name: tool, arguments: input }, undefined, { timeout, signal });
     const items = (r.content ?? []) as { type: string; text?: string; data?: string; mimeType?: string }[];
     const images = items.filter((c) => c.type === "image" && c.data).map((c) => ({ data: c.data!, mimeType: c.mimeType || "image/png" }));
     const saved = a.save === true && d.save ? images.map((im) => `saved: ${d.save!(im)}`) : [];
     const words = items.map((c) => (c.type === "text" ? c.text : c.type === "image" ? "" : `[${c.type}]`)).filter(Boolean).join("\n");
     return { ok: r.isError !== true, text: [`${tool}${r.isError ? " failed" : ""}:`, middle(words || (r.structuredContent ? JSON.stringify(r.structuredContent) : images.length ? `${images.length} picture(s)` : "(no output)")), ...saved].join("\n"), ...(images.length ? { images } : {}) };
   } catch (e) {
+    if (signal.aborted) return { ok: false, text: tool && ran ? MAY_HAVE_RUN : NOTHING_RAN };
     return { ok: false, text: `${tool || "its tools"}: ${(e as Error).message}${m.run.state === "ended" ? ` (the server ended: ${m.run.why ?? `exit ${m.run.code}`}; the next call starts it again)` : ""}${m.errors() ? `\nIts errors:\n${m.errors()}` : ""}` };
+  } finally {
+    off();
   }
 }
 
