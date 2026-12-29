@@ -31,6 +31,7 @@ function shell(): LaptopRunDeps["native"] {
       const p = spawn(a.program, a.args, { cwd: a.cwd ?? dir, stdio: "pipe" });
       const r = { p, out: [] as Buffer[], err: [] as Buffer[], code: null as number | null, done: false, why: null as string | null };
       await new Promise<void>((ok, no) => (p.on("spawn", ok), p.on("error", (e) => no(new Error(`${a.program} could not start: ${e.message}`)))));
+      p.stdin!.on("error", () => {}); // (written to after it closed: the shell answers an error, nothing more)
       p.stdout!.on("data", (b) => r.out.push(b));
       p.stderr!.on("data", (b) => r.err.push(b));
       p.on("close", (c) => ((r.code = c), (r.done = true)));
