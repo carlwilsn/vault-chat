@@ -24,7 +24,7 @@ import { scanMath, texForRender, type MathSpan } from "./mdMath";
 import { SPACED_DEST_RE, localPathFromUrl, safeUrl } from "./mdPipeline";
 import { markdownHtml } from "./mdHtml";
 import { isHtmlSrc } from "./inlineHtml";
-import { reviewing, setShown, tintAt, tintOf, underReview } from "./noteReview";
+import { askedTurned, reviewing, setShown, tintAt, tintOf, underReview } from "./noteReview";
 import { tintBlock, tintTex, type BlockTint } from "./plugins/ask/tint";
 import { drawFence, fenceOf, languageOf, wrapFence, type Fence } from "./codeBlocks";
 import { insetOf, listLine } from "./liveLists";
@@ -863,7 +863,7 @@ const previewField = StateField.define<Preview>({
     if (tr.docChanged || syntaxTree(tr.state) !== syntaxTree(tr.startState)) return (tr.docChanged && within(was, tr)) || preview(tr.state, was.wraps, tr);
     // Rebuild when the underlying file changes — image widgets capture the
     // base path at construction to resolve relative srcs.
-    if (tr.effects.some((e) => e.is(setCurrentFileEffect) || e.is(setShown))) return preview(tr.state, was.wraps, tr);
+    if (tr.effects.some((e) => e.is(setCurrentFileEffect) || e.is(setShown)) || askedTurned(tr)) return preview(tr.state, was.wraps, tr);
     const down = tr.state.field(pressed), up = tr.startState.field(pressed) && !down;
     if (up || tr.state.field(caretSeen) !== tr.startState.field(caretSeen)) return down ? was : preview(tr.state, was.wraps, tr);
     if (tr.selection && !down && (!eqLineSet(activeLineSet(tr.startState), activeLineSet(tr.state)) || touched(was.spans, tr.startState) !== touched(was.spans, tr.state))) return preview(tr.state, was.wraps, tr);

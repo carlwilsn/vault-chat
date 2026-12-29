@@ -138,6 +138,36 @@ The mean is $\\bar x = \\frac{1}{n}\\sum x_i$ for each shift.
 - Return the library books
 `;
 
+// One line that becomes several, lists, a paragraph cut in two, a table row: what of it is tinted (his note of 12-28).
+export const RATES_NOTE = "notes/Case 1 student.md";
+const RATE = "We want an arrival rate that has its own baseline for each severity, changes over the hours of the day, and has two peaks, one at 8:00 and one at 19:00.";
+const RATE_LIST = "We want an arrival rate that:\n- has its own baseline for each severity\n- changes over the hours of the day\n- has two peaks, one at 8:00 and one at 19:00";
+const TWO = ["The rate goes up in the morning.", "It goes down at night, and nobody at the hospital knows why it does."];
+const STEPS = ["Write the log-likelihood.", "Find the score.", "Find the Fisher information."];
+export const ratesNote = `# Case 1
+
+Candace tells us that the morning rush peaks around 8:00.
+
+${RATE}
+
+Many equations have this shape. The shapes $u(t)$ and $v(t)$ are known.
+
+${TWO.join(" ")}
+
+1. ${STEPS[0]}
+2. ${STEPS[1]}
+3. ${STEPS[2]}
+
+| shift | pts | hrs |
+| --- | --- | --- |
+| day | 56 | 10 |
+| night | 56 | 24 |
+
+The mean is five.
+
+The end of it.
+`;
+
 const edit = (args: Record<string, unknown>) => ({ name: "ProposeEdit", args });
 const ask = (words: string, step: Step): Script => ({ id: `ctrl-k: ${words}`, match: new RegExp(`(^|INSTRUCTION:\\n)${words.replace(/[?().]/g, "\\$&")}(\\n|$)`, "i"), steps: [step] });
 const edits = (words: string, ...calls: Record<string, unknown>[]): Script => ask(words, { text: "Done.", tools: calls.map(edit) });
@@ -166,6 +196,12 @@ export const ctrlKScripts: Script[] = [
   edits("organize this file", { action: "replace", startLine: 1, endLine: weekNote.split("\n").length - 1, newText: week, wider: "organize this file" }),
   edits("correct the latex", replace("$\\bar x = \\sum x_i$", "$\\bar x = \\frac{1}{n}\\sum x_i$")),
   edits("most urgent first", replace(`${DUE.map((d) => `- ${d}\n`).join("")}- Budget sheet\n`, `**Nov 30**\n\n- Budget sheet\n\n**Dec 2**\n\n${[...DUE].reverse().map((d) => `- ${d}\n`).join("")}`)),
+  edits("bullet it out please", replace(RATE, RATE_LIST)),
+  edits("two paragraphs", replace(TWO.join(" "), TWO.join("\n\n"))),
+  edits("a step before these", replace(`1. ${STEPS[0]}\n2. ${STEPS[1]}\n3. ${STEPS[2]}`, ["Load the data.", ...STEPS].map((l, i) => `${i + 1}. ${l}`).join("\n"))),
+  edits("add the evening", replace("| day | 56 | 10 |\n", "| day | 56 | 10 |\n| evening | 56 | 24 |\n")),
+  edits("say the variance too", replace("The mean is five.", "The mean is five. The variance is five as well, so the two match.")),
+  edits("fix both ends", { ...replace("Candace tells us", "Candace told us"), wider: "both ends" }, { ...replace("The end of it.", "The end."), wider: "both ends" }),
   ask("what is this formula?", { text: "The **sample mean**, once you divide by $n$:\n\n$$\\bar x = \\frac{1}{n}\\sum_{i=1}^{n} x_i$$\n\n- $x_i$ is one count\n- $n$ is how many there are\n\nIn R it is `mean(x)`:\n\n```r\nsum(x) / length(x)\n```" }),
   edits("use the MLE", replace("    rate = sum(counts) / (n - 1)\n", "    rate = np.mean(counts)  # the MLE\n"), replace("1.96 *", "norm.ppf(0.975) *")),
   ask("why divide by n?", { text: "Each hourly count has variance λ. Averaging n of them divides it by n, so the variance of λ̂ is λ/n." }),

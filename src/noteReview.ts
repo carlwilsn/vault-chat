@@ -2,12 +2,12 @@
 // read-only editor over the first, with the same extensions, holding the text with the changes in it: rendered as the
 // note is, tinted by decorations. It has no way to save. The note's own editor stays as it was underneath and takes the
 // edit, as one step, only on accept.
-import { StateEffect, StateField, Facet, Prec, ChangeSet, EditorSelection, EditorState, type Text, type Extension, type Range } from "@codemirror/state";
+import { StateEffect, StateField, Facet, Prec, ChangeSet, EditorSelection, EditorState, type Text, type Transaction, type Extension, type Range } from "@codemirror/state";
 import { Decoration, EditorView, RectangleMarker, WidgetType, layer, type DecorationSet } from "@codemirror/view";
 import { isolateHistory } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
 import type { SyntaxNode } from "@lezer/common";
-import { blockPairs, diffMarks, otherText, shownAt, shownText, type Change } from "./plugins/ask/review";
+import { blockPairs, diffMarks, LEAD, otherText, shownAt, shownText, type Change } from "./plugins/ask/review";
 import type { BlockTint } from "./plugins/ask/tint";
 import type { AskSurface, SurfaceEvents } from "./plugins/ask/surface";
 
@@ -32,7 +32,7 @@ export const underReview = (state: EditorState): boolean => !!state.field(shownF
 /** How the rendered block at from..to is tinted, or null (src/livePreview.ts asks for each it draws). */
 export function tintOf(state: EditorState, from: number, to: number): BlockTint | null {
   const hit = (state.field(shownField, false) ?? []).filter((s) => s.from < to && s.to > from && state.sliceDoc(s.from, s.to).trim());
-  if (!hit.length) return null;
+  if (!hit.length) return covers(askedPast(state), from, to) ? { other: null, cls: "" } : null;
   const cls = hit[0]!.cls + (hit[0]!.fresh ? " vc-in" : "");
   let other = "";
   let at = from;
@@ -147,10 +147,37 @@ const askedField = StateField.define<Asked | null>({
   create: () => null,
   update(v, tr) {
     for (const e of tr.effects) if (e.is(setAsked)) return e.value;
-    return v && tr.docChanged ? { from: tr.changes.mapPos(v.from, 1), to: Math.max(tr.changes.mapPos(v.from, 1), tr.changes.mapPos(v.to, -1)) } : v;
+    // (With what replaces it, as the next question takes it along: ./plugins/ask/review.ts docNow. A cursor stays one.)
+    return v && tr.docChanged ? { from: tr.changes.mapPos(v.from, -1), to: tr.changes.mapPos(v.to, v.from < v.to ? 1 : -1) } : v;
   },
-  provide: (f) => EditorView.decorations.from(f, (v) => (v && v.from < v.to ? Decoration.set(Decoration.mark({ class: "vc-asked" }).range(v.from, v.to)) : Decoration.none)),
+  // Not on a line's bullet or number, as an edit's tint is not. Lowest: around the formulas in it too.
+  provide: (f) =>
+    Prec.lowest(
+      EditorView.decorations.compute([f, "doc"], (state) => {
+        const v = state.field(f);
+        const out: Range<Decoration>[] = [];
+        for (let at = v ? v.from : 0; v && at < v.to; ) {
+          const l = state.doc.lineAt(at);
+          const from = Math.max(at, l.from + LEAD.exec(l.text)![0].length);
+          const to = Math.min(v.to, l.to);
+          if (from < to) out.push(Decoration.mark({ class: "vc-asked" }).range(from, to));
+          at = l.to + 1;
+        }
+        return Decoration.set(out);
+      }),
+    ),
 });
+
+/** What he asked about, when it goes past his selection (the text he just accepted): the blocks in it are drawn, not
+ *  their source, and tinted as blocks. */
+function askedPast(state: EditorState): Asked | null {
+  const v = state.field(askedField, false);
+  const at = state.selection.main;
+  return v && v.from < v.to && (v.from < at.from || v.to > at.to) ? v : null;
+}
+const covers = (a: Asked | null, from: number, to: number) => !!a && a.from <= from && a.to >= to;
+/** That came or went: the blocks are drawn again (src/livePreview.ts). */
+export const askedTurned = (tr: Transaction): boolean => tr.effects.some((e) => e.is(setAsked)) && !!(askedPast(tr.state) ?? askedPast(tr.startState));
 
 /** His cursor, drawn in the review: the editor under it that has the keyboard is out of sight, and its cursor with it. */
 const setCursor = StateEffect.define<number | null>();
@@ -368,17 +395,19 @@ export class NoteSurface implements AskSurface {
     const r = o && shownAt(o.changes)[i];
     if (!o || !r) return null;
     measured(o.view);
-    const word = o.view.contentDOM.querySelector(".vc-w.now:not(.vc-cut)") ?? o.view.contentDOM.querySelector(".vc-w.now, .vc-gone.now");
     const c = o.view.contentDOM;
-    const left = word?.getClientRects()[0]?.left ?? c.getBoundingClientRect().left + parseFloat(getComputedStyle(c).paddingLeft || "0");
+    const lefts = (of: string) => [...c.querySelectorAll(of)].flatMap((e) => e.getClientRects()[0]?.left ?? []);
+    const words = lefts(".vc-w.now:not(.vc-cut)");
+    const tints = words.length ? words : lefts(".vc-w.now, .vc-gone.now");
+    const left = tints.length ? Math.min(...tints) : c.getBoundingClientRect().left + parseFloat(getComputedStyle(c).paddingLeft || "0");
     const gone = !shownText(o.changes[i]!).trim();
     const block = o.view.lineBlockAt(gone ? r.from : Math.max(r.from, r.to - 1));
     return { left, top: o.view.documentTop + o.view.lineBlockAt(r.from).top, bottom: o.view.documentTop + (gone ? block.top : block.bottom) };
   }
 
-  accept(): void {
+  accept(): number | null {
     const o = this.over;
-    if (!o || o.base !== this.view.state.doc) return;
+    if (!o || o.base !== this.view.state.doc) return null;
     const changes = this.set(o.changes);
     const spots = shownAt(o.changes);
     const kept = spots.flatMap((r, i) => (o.changes[i]!.off ? [] : [r.to]));
@@ -403,6 +432,7 @@ export class NoteSurface implements AskSurface {
     this.busy = false;
     const doc = this.view.state.doc;
     setTimeout(() => this.view.dom.isConnected && this.view.state.doc === doc && this.view.dispatch({ effects: setShown.of([]) }), 700);
+    return this.view.state.selection.main.head;
   }
 
   clear(): void {

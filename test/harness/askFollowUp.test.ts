@@ -246,6 +246,34 @@ test("right after Accept a new box goes on: the same thread, about the text he j
   await b.close();
 });
 
+test("accepted in two places with nothing selected: the next box goes on, and nothing between them is its selection", async () => {
+  const { e, open } = editor("# T\n\nThe cat satt.\n\nNobody touched this.\n\nThe dog rann.\n");
+  const T = e.text;
+  let b = await open(T.length);
+  await b.ask("fix the typos", { proposals: [edit(T, "satt", "sat", { wider: "the typos" }), edit(T, "rann", "ran", { wider: "the typos" })] });
+  const side = `s${made}`;
+  await b.accept();
+  b = await open(e.text.indexOf("ran.") + 4);
+  assert.equal(b.read().selection, "");
+  // The same thread, and what it changed is still its own to change, in both places.
+  const q = await b.ask("shorter", { proposals: [edit(e.text, "The cat sat.", "Cat sat.")] });
+  assert.equal(q.side, side);
+  assert.equal(q.doc.mine.length, 2);
+  assert.equal(b.read().changes.length, 1);
+  await b.close();
+});
+
+test("after Accept, a cursor further down the same list is somewhere else", async () => {
+  const { e, open } = editor("- one is slow\n- two\n- three\n");
+  let b = await open(2, 13);
+  await b.ask("shorten", { proposals: [edit(e.text, "one is slow", "one")] });
+  await b.accept();
+  b = await open(e.text.indexOf("three"));
+  assert.equal(b.read().selection, "");
+  assert.equal((await b.ask("what is this?")).side, undefined);
+  await b.close();
+});
+
 test("closed and opened again on the same words: \"ok fix it\" still has the answer; he wrote meanwhile: a new thread", async () => {
   const { e, open } = editor(TEXT);
   let b = await open(AT, END);

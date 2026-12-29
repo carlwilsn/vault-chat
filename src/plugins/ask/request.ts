@@ -93,6 +93,9 @@ function attachedBlock(attached?: Attached): string {
 
 const MAX_NUMBERED = 16000;
 
+/** The box on the server knows one list of what was its own. */
+const sentDoc = ({ took, ...d }: Doc) => (took?.length ? { ...d, mine: [...(d.mine ?? []), ...took] } : d);
+
 /** Where the selection (or cursor) is, in lines. */
 function caretWhere(d: { text: string; from: number; to: number }): string {
   const line = (off: number) => d.text.slice(0, off).split("\n").length;
@@ -238,7 +241,7 @@ export function buildInlineRequest(p: InlineParams): SideRequest {
   // The marquee's region first (with the first request), then images captured in the popover.
   const images: CapturedExtra[] = [...(p.imageDataUrl && !p.side ? [{ imageDataUrl: p.imageDataUrl }] : []), ...(p.extraImages ?? [])];
   const open = (p.open ?? []).map((f) => ({ path: f.rel, text: f.text, from: f.text.length, to: f.text.length, ...(f.mine?.length ? { mine: f.mine } : {}) }));
-  return { kind: "inline", editable: true, about: aboutText(p), ...(open.length ? { open } : {}), ...(p.doc ? { doc: { ...p.doc, ask: p.asks ?? p.prompt, ...(p.file ? { path: p.file } : {}) } } : {}), ...target(p), ...oneMessage(text, images) };
+  return { kind: "inline", editable: true, about: aboutText(p), ...(open.length ? { open } : {}), ...(p.doc ? { doc: { ...sentDoc(p.doc), ask: p.asks ?? p.prompt, ...(p.file ? { path: p.file } : {}) } } : {}), ...target(p), ...oneMessage(text, images) };
 }
 
 // Build the first request's content for a PDF marquee ask. Layout:

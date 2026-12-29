@@ -7,7 +7,7 @@
 /** One change: `old` (at from..to of the file) becomes `neu`; `off`: drawn as it was (Before). */
 export type Change = { from: number; to: number; old: string; neu: string; off?: boolean };
 /** The open file, his selection (from === to: the cursor), and what he asked (all he has asked in the box, a line each). */
-export type Doc = { text: string; from: number; to: number; ask?: string; /** What the draft changed in it (offsets of `text`): the box's own words, never his. */ mine?: { from: number; to: number }[]; /** Another file open in the viewer, that his words named: nothing is selected in it, and any of it may change. */ whole?: boolean };
+export type Doc = { text: string; from: number; to: number; ask?: string; /** What the draft changed in it (offsets of `text`): the box's own words, never his. */ mine?: { from: number; to: number }[]; /** The same of a draft he accepted, when the box goes on from it. */ took?: { from: number; to: number }[]; /** Another file open in the viewer, that his words named: nothing is selected in it, and any of it may change. */ whole?: boolean };
 export type Edit = { from: number; to: number; newText: string; wider?: string };
 
 export const SELECT_FIRST = "Select the text you want changed.";
@@ -38,7 +38,7 @@ export function fitScope(doc: Doc, e: Edit): Edit | null {
   const t = doc.text;
   if (doc.whole || asksWider(doc, e.wider)) return e;
   // (Its last line may be taken with its newline.)
-  if (doc.mine?.some((m) => e.from >= m.from && (e.to <= m.to || (e.to === m.to + 1 && t[m.to] === "\n" && (!e.newText || e.newText.endsWith("\n")))))) return e;
+  if ([...(doc.mine ?? []), ...(doc.took ?? [])].some((m) => e.from >= m.from && (e.to <= m.to || (e.to === m.to + 1 && t[m.to] === "\n" && (!e.newText || e.newText.endsWith("\n")))))) return e;
   if (doc.from !== doc.to && !t.slice(0, doc.from).trim() && !t.slice(doc.to).trim()) return e;
   const old = t.slice(e.from, e.to);
   if (doc.from === doc.to) {
@@ -135,8 +135,8 @@ const PICTURE = /^\s*(?:!\[[^\]]*\]\([^)]*\)|!\[\[[^\]]+\]\]|<img\b[^>]*>)\s*$/;
 type Run = { x0: number; x1: number; y0: number; y1: number; big: boolean };
 
 /** What lies between the blocks both have. A picture that went is a run of its own; two runs of unequal length with one
- *  unchanged block between them are one. */
-function runs(A: Block[], B: Block[]): Run[] {
+ *  unchanged block between them are one (not where blocks only went: that shows there, and nothing else is changed). */
+function runs(A: Block[], B: Block[], join = true): Run[] {
   let lo = 0;
   while (lo < A.length && lo < B.length && A[lo]!.c === B[lo]!.c) lo++;
   let ea = A.length;
@@ -171,7 +171,7 @@ function runs(A: Block[], B: Block[]): Run[] {
     }
     const p = out[out.length - 1];
     const big = x1 - x0 !== y1 - y0;
-    if (big && p?.big && x0 - p.x1 === 1 && y0 - p.y1 === 1) (p.x1 = x1), (p.y1 = y1);
+    if (join && big && p?.big && y0 < y1 && p.y0 < p.y1 && x0 - p.x1 === 1 && y0 - p.y1 === 1) (p.x1 = x1), (p.y1 = y1);
     else out.push({ x0, x1, y0, y1, big });
   };
   if (!small) add(lo, ea, lo, eb);
@@ -189,8 +189,8 @@ function runs(A: Block[], B: Block[]): Run[] {
   return out;
 }
 
-/** Old text to new, as changes at offsets of the old text. */
-function refine(old: string, neu: string, prose: boolean): Change[] {
+/** Old text to new, as changes at offsets of the old text (`join`: near ones as one, for him to look at). */
+function refine(old: string, neu: string, prose: boolean, join = true): Change[] {
   const A = blocksOf(old, prose);
   const B = blocksOf(neu, prose);
   const ops: Change[] = [];
@@ -204,7 +204,7 @@ function refine(old: string, neu: string, prose: boolean): Change[] {
     if (a.c !== b.c) ops.push({ from: a.s, to: a.s + a.c.length + (g ? a.gap.length : 0), old: a.c + (g ? a.gap : ""), neu: b.c + (g ? b.gap : "") });
     else if (g) ops.push({ from: a.s + a.c.length, to: a.s + a.c.length + a.gap.length, old: a.gap, neu: b.gap });
   };
-  for (const r of [...runs(A, B), { x0: A.length, x1: A.length, y0: B.length, y1: B.length, big: false }]) {
+  for (const r of [...runs(A, B, join), { x0: A.length, x1: A.length, y0: B.length, y1: B.length, big: false }]) {
     while (i < r.x0) pair(A[i++]!, B[j++]!);
     if (!r.big && r.x1 - r.x0 === r.y1 - r.y0) while (i < r.x1) pair(A[i++]!, B[j++]!);
     else ops.push({ from: at(r.x0), to: at(r.x1), old: old.slice(at(r.x0), at(r.x1)), neu: whole(B.slice(r.y0, r.y1)) });
@@ -272,11 +272,37 @@ function moved(was: string, now: string): { a: number; end: number; by: number }
   return { a, end: was.length - b, by: now.length - was.length };
 }
 
+/** Where from..to of `was` is in `now`, by the lines that changed: a change around it, or on both sides, is none of it;
+ *  what came in at its edges, or in the place of its words, is. */
+export function rangesNow(was: string, now: string, ranges: { from: number; to: number }[]): { from: number; to: number }[] {
+  if (was === now) return ranges;
+  const cs = refine(was, now, false, false);
+  // (What it leaves out: a blank line's spaces, the last newline.)
+  if (applied(was, cs) !== now) {
+    const { a, end, by } = moved(was, now);
+    cs.splice(0, cs.length, { from: a, to: end, old: was.slice(a, end), neu: now.slice(a, end + by) });
+  }
+  const at = (p: number, end: boolean): number => {
+    let by = 0;
+    for (const c of cs) {
+      const m = moved(c.old, c.neu);
+      const [a, z] = [c.from + m.a, c.from + m.end];
+      if (end ? p < a || (p === a && a < z) : p <= a) break;
+      if (p < z) return end ? z + by + m.by : a + by;
+      by += m.by;
+    }
+    return p + by;
+  };
+  return ranges.map((r) => {
+    const from = at(r.from, false);
+    return { from, to: Math.max(from, at(r.to, true)) };
+  });
+}
+
 /** What he asked about, in the file as it is now. */
 export function docNow(doc: Doc, now: string): Doc {
-  const { a, end, by } = moved(doc.text, now);
-  const from = doc.from <= a ? doc.from : doc.from >= end ? doc.from + by : a;
-  return { ...doc, text: now, from, to: Math.max(from, doc.to <= a && doc.to < end ? doc.to : doc.to >= end ? doc.to + by : end + by) };
+  const [at, ...took] = rangesNow(doc.text, now, [doc, ...(doc.took ?? [])]);
+  return { ...doc, text: now, from: at!.from, to: at!.to, ...(doc.took ? { took } : {}) };
 }
 
 /** Change `c` with the same edit made to its old and new text, at a..end of the file: he wrote in the paragraph, beside
@@ -361,10 +387,11 @@ export function shownAt(changes: Change[]): { from: number; to: number }[] {
 /** `cut`: nothing new here, words went from between these two (`ghost`: what went, at `at`). */
 export type Mark = { from: number; to: number; cut?: { at: number; ghost: string } };
 
-type Tok = { s: number; e: number; t: string; m: 0 | 1 | 2; ghost?: string };
+/** `l`: its line; `look`: what that line starts with (its bullet, its #s); `to`: the word it was, or -1. */
+type Tok = { s: number; e: number; t: string; m: 0 | 1 | 2; l: number; look: string; to: number; ghost?: string };
 const PROSE = /(?:\$\$[^$]+\$\$|\$[^$\n]+\$|\S)+/g;
-const CODE = /[\p{L}\p{N}_.]+|[^\s]/gu;
-const toks = (t: string, re: RegExp): Tok[] => [...t.matchAll(re)].map((m) => ({ s: m.index, e: m.index + m[0].length, t: m[0], m: 0 as const }));
+const CODE = /[\p{L}\p{N}_.]+|[^\s\x1f]/gu;
+const toks = (t: string, re: RegExp): Tok[] => [...t.matchAll(re)].map((m) => ({ s: m.index, e: m.index + m[0].length, t: m[0], m: 0 as const, l: 0, look: "", to: -1 }));
 
 const PAIR = /(\*\*\*|\*\*|\*|___|__|_|~~|==)(?![\s*_])([^]*?[^\s])\1|<(\w+)\b[^>]*>[^]*?<\/\3>|\[[^\]]*\]\([^)\s]*\)/g;
 
@@ -390,12 +417,12 @@ function styled(text: string, W: Tok[]): Tok[] {
 const bare = (t: string) => t.replace(/\0[^]*$/, "").replace(/<[^>]*>|\]\([^)]*\)|[*_~=[\]]/g, "");
 
 /** The markup a line starts with (its bullet, its #s): never tinted. */
-const LEAD = /^[ \t]*(?:>[ \t]?)*(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+)?(?:\[[ xX]\][ \t]+)?/;
+export const LEAD = /^[ \t]*(?:>[ \t]?)*(?:(?:[-*+]|\d+[.)]|#{1,6})[ \t]+)?(?:\[[ xX]\][ \t]+)?/;
 
 function wholeMarks(text: string, prose: boolean): Mark[] {
   const out: Mark[] = [];
   let at = 0;
-  for (const l of text.split("\n")) {
+  for (const l of text.split(prose ? "\n" : /[\n\x1f]/)) {
     const lead = (prose ? LEAD : /^\s*/).exec(l)![0].length;
     const body = l.slice(lead).trimEnd().length;
     if (body) out.push({ from: at + lead, to: at + lead + body });
@@ -404,78 +431,235 @@ function wholeMarks(text: string, prose: boolean): Mark[] {
   return out;
 }
 
-/** Each block of `text` and what it was in `other`: the one block for the one, else the one it reads most like (null: new). */
+/** Which blocks of the old text the blocks of the new one come from: the same text; else the one it reads most like; else
+ *  the one it is a piece of, or that is a piece of it (a paragraph cut in two, a sentence made a list, two joined). */
+function origins(A: Block[], B: Block[]): { a: number; b: number }[] {
+  if (A.length === 1 && B.length === 1) return [{ a: 0, b: 0 }];
+  const out: { a: number; b: number }[] = [];
+  const [freeA, freeB] = [new Set(A.keys()), new Set(B.keys())];
+  const link = (a: number, b: number) => (out.push({ a, b }), freeA.delete(a), freeB.delete(b));
+  for (const b of [...freeB]) {
+    const a = [...freeA].find((k) => A[k]!.c === B[b]!.c);
+    if (a !== undefined) link(a, b);
+  }
+  const text = (v: Block) => words(v.kind === "p" ? v.c.replace(LEAD, "") : v.c);
+  const [Wa, Wb] = [A.map(text), B.map(text)];
+  const like = [...freeB].flatMap((b) => [...freeA].map((a) => ({ a, b, v: alike(Wa[a]!, Wb[b]!) }))).filter((x) => x.v > 0.4);
+  for (const { a, b } of like.sort((x, y) => y.v - x.v || Math.abs(x.a - x.b) - Math.abs(y.a - y.b))) if (freeA.has(a) && freeB.has(b)) link(a, b);
+  /** The one of `all` that has most of `w`. */
+  const within = (w: Set<string>, all: Set<string>[]) => {
+    let [at, best] = [-1, 0.6];
+    all.forEach((o, k) => {
+      const v = [...w].filter((x) => o.has(x)).length / w.size;
+      if (v >= best && (at < 0 || v > best)) [at, best] = [k, v];
+    });
+    return at;
+  };
+  // (Not from a block that is still there as it was.)
+  const same = new Set(out.filter((o) => A[o.a]!.c === B[o.b]!.c).flatMap((o) => [`a${o.a}`, `b${o.b}`]));
+  const [fromA, fromB] = [Wa.map((w, k) => (same.has(`a${k}`) ? new Set<string>() : w)), Wb.map((w, k) => (same.has(`b${k}`) ? new Set<string>() : w))];
+  for (const b of [...freeB]) {
+    const a = within(Wb[b]!, fromA);
+    if (a >= 0) link(a, b);
+  }
+  for (const a of [...freeA]) {
+    const b = within(Wa[a]!, fromB);
+    if (b >= 0) link(a, b);
+  }
+  return out;
+}
+
+const filled = (t: string, prose: boolean) => blocksOf(t, prose).filter((b) => b.c.trim());
+
+/** Each block of `text` and what it was in `other` (null: new). */
 export function blockPairs(other: string, text: string): { from: number; to: number; other: string | null }[] {
-  const A = blocksOf(other, true).filter((a) => a.c.trim());
-  const B = blocksOf(text, true).filter((b) => b.c.trim());
-  const left = A.map((a) => ({ c: a.c, w: words(a.c) }));
-  return B.map((b) => {
-    let was: string | null = A.length === 1 && B.length === 1 ? A[0]!.c : null;
-    if (was === null && left.length) {
-      const w = words(b.c);
-      const s = left.map((a) => (a.c === b.c ? 2 : alike(a.w, w)));
-      const best = s.indexOf(Math.max(...s));
-      if (s[best]! > 0.4) was = left.splice(best, 1)[0]!.c;
-    }
-    return { from: b.s, to: b.s + b.c.length, other: was };
+  const A = filled(other, true);
+  const B = filled(text, true);
+  const from = origins(A, B);
+  return B.map((b, k) => {
+    const its = from.filter((o) => o.b === k).map((o) => A[o.a]!);
+    return { from: b.s, to: b.s + b.c.length, other: (its.find((a) => a.kind === b.kind) ?? its[0])?.c ?? null };
   });
 }
 
-/** The words of `text` to tint, given what it was (or becomes): the changed ones; a reworded phrase as one; the whole
- *  text when most of it changed; the words on either side of a cut. */
+/** The words of `text` to tint, given what it was (or becomes): the changed ones; a reworded phrase as one; a line when
+ *  most of it changed, or it became another kind of line; the words on either side of a cut. */
 export function diffMarks(other: string, text: string, prose: boolean): Mark[] {
   if (!other.trim()) return wholeMarks(text, prose);
-  if (prose) {
-    const P = blockPairs(other, text);
-    if (P.length > 1 || blocksOf(other, true).length > 1) {
-      const out = P.flatMap((b) => {
-        const t = text.slice(b.from, b.to);
-        return (b.other === t ? [] : diffMarks(b.other ?? "", t, true)).map((m) => ({ ...m, from: m.from + b.from, to: m.to + b.from, ...(m.cut ? { cut: { ...m.cut, at: m.cut.at + b.from } } : {}) }));
+  if (other === text) return [];
+  const out = prose ? proseMarks(other, text) : codeMarks(other, text);
+  // Only put in another order, or only blank lines and marks that draw nothing: all of it.
+  return out.length || other.trim() === text.trim() ? out : wholeMarks(text, prose);
+}
+
+/** What a line starts with, the same for every way to write it (2. and 3., - and *). */
+const lookOf = (l: string): string => (/^\s*\|/.test(l) ? "|" : (/[^\s]/.test(LEAD.exec(l)![0]) ? LEAD.exec(l)![0] : "").replace(/\d+[.)]/, "1.").replace(/[*+](?=[ \t])/, "-").replace(/\t/g, "    ").replace("X", "x").trimEnd());
+
+/** A block's words, each with its line; the marks a line starts with are none of them. */
+function wordsOf(b: Block, line: number): Tok[] {
+  const W = styled(b.c, toks(b.c, PROSE));
+  if (b.kind !== "p") return W.map((w) => ({ ...w, s: w.s + b.s, e: w.e + b.s, l: line, look: b.kind }));
+  const lines: { s: number; body: number; look: string }[] = [];
+  let at = 0;
+  for (const l of b.c.split("\n")) {
+    lines.push({ s: at, body: at + LEAD.exec(l)![0].length, look: lookOf(l) });
+    at += l.length + 1;
+  }
+  return W.flatMap((w) => {
+    let k = lines.length - 1;
+    while (lines[k]!.s > w.s) k--;
+    const { body, look } = lines[k]!;
+    return w.e <= body ? [] : [{ ...w, s: Math.max(w.s, body) + b.s, e: w.e + b.s, l: line + k, look }];
+  });
+}
+
+const shift = (m: Mark, by: number): Mark => ({ from: m.from + by, to: m.to + by, ...(m.cut ? { cut: { ...m.cut, at: m.cut.at + by } } : {}) });
+
+function proseMarks(other: string, text: string): Mark[] {
+  const A = filled(other, true);
+  const B = filled(text, true);
+  const links = origins(A, B);
+  const out: Mark[] = [];
+  const done = new Set<number>();
+  B.forEach((b, k) => {
+    if (done.has(k)) return;
+    // Everything the block shares its text with, there and here: compared as one, so a word that only came to stand in
+    // another line is no new word.
+    const [xs, ys] = [new Set<number>(), new Set([k])];
+    for (let n = 0; n !== xs.size + ys.size; ) {
+      n = xs.size + ys.size;
+      for (const o of links) if (xs.has(o.a) || ys.has(o.b)) xs.add(o.a), ys.add(o.b);
+    }
+    ys.forEach((y) => done.add(y));
+    if (!xs.size) return void out.push(...wholeMarks(b.c, true).map((m) => shift(m, b.s)));
+    const [was, now] = [[...xs].sort((x, y) => x - y).map((x) => A[x]!), [...ys].sort((x, y) => x - y).map((y) => B[y]!)];
+    if (was.length === 1 && now.length === 1 && was[0]!.c === now[0]!.c) return;
+    if (now.length === 1 && now[0]!.kind === "fence" && was.length === 1 && was[0]!.kind === "fence") return void out.push(...codeMarks(was[0]!.c, b.c).map((m) => shift(m, b.s)));
+    const all = (v: Block[]) => {
+      let line = 0;
+      return v.flatMap((x) => {
+        const W = wordsOf(x, line);
+        line += x.c.split("\n").length;
+        return W;
       });
-      // Only put in another order: all of it.
-      return out.length || other.trim() === text.trim() ? out : wholeMarks(text, true);
+    };
+    out.push(...tokMarks(other, text, all(was), all(now), true));
+  });
+  // Blocks went, and nothing else changed: the words on either side.
+  if (!out.length) {
+    const to = A.map((_, x) => links.find((o) => o.a === x)?.b);
+    to.forEach((y, x) => {
+      if (y !== undefined) return;
+      const [l, r] = [to[x - 1], to.slice(x).find((v) => v !== undefined)];
+      const ends = [l === undefined ? undefined : wordsOf(B[l]!, 0).pop(), r === undefined ? undefined : wordsOf(B[r]!, 0)[0]];
+      for (const w of ends) if (w && !out.some((m) => m.from === w.s)) out.push({ from: w.s, to: w.e, cut: { at: w.s, ghost: "" } });
+    });
+  }
+  return out.sort((a, b) => a.from - b.from);
+}
+
+/** Code, and the rows of a table: line by line, so the same word or sign in the next line is not taken for this one's. */
+function codeMarks(other: string, text: string): Mark[] {
+  const A = filled(other, false);
+  const B = filled(text, false);
+  const W = B.map((b) => words(b.c));
+  const out: Mark[] = [];
+  const line = (a: Block | undefined, b: Block) => {
+    if (a?.c === b.c) return;
+    const marks = a ? tokMarks(a.c, b.c, toks(a.c, CODE), toks(b.c, CODE), false) : [];
+    out.push(...(marks.length ? marks : wholeMarks(b.c, false)).map((m) => shift(m, b.s)));
+  };
+  const gaps: number[] = [];
+  for (const r of runs(A, B)) {
+    const [n, m] = [r.x1 - r.x0, r.y1 - r.y0];
+    if (!m) gaps.push(r.y0);
+    if (n === m) {
+      for (let k = 0; k < n; k++) line(A[r.x0 + k], B[r.y0 + k]!);
+      continue;
+    }
+    // Which of the old lines each new one was, in their order.
+    const small = n * m <= 40_000;
+    const V = A.slice(r.x0, r.x1).map((a) => words(a.c));
+    const v = (x: number, y: number) => (A[r.x0 + x]!.c === B[r.y0 + y]!.c ? 2 : Math.max(0, alike(V[x]!, W[r.y0 + y]!) - 0.4));
+    const L = Array.from({ length: small ? n + 1 : 0 }, () => new Float64Array(m + 1));
+    if (small) for (let x = n - 1; x >= 0; x--) for (let y = m - 1; y >= 0; y--) L[x]![y] = Math.max(L[x + 1]![y]!, L[x]![y + 1]!, v(x, y) && v(x, y) + L[x + 1]![y + 1]!);
+    let x = 0;
+    for (let y = 0; y < m; y++) {
+      if (small) while (x < n && L[x + 1]![y]! >= L[x]![y]!) x++;
+      line(small && x < n && L[x]![y]! > L[x]![y + 1]! ? A[r.x0 + x++] : undefined, B[r.y0 + y]!);
     }
   }
-  const re = prose ? PROSE : CODE;
-  const A = prose ? styled(other, toks(other, re)) : toks(other, re);
-  const W = prose ? styled(text, toks(text, re)) : toks(text, re);
+  // Lines went, and nothing else changed: the words on either side.
+  if (!out.length)
+    for (const y of gaps) {
+      const [l, r] = [B[y - 1], B[y]].map((b) => b && toks(b.c, CODE).map((w) => shift({ from: w.s, to: w.e, cut: { at: w.s, ghost: "" } }, b.s)));
+      for (const m of [l?.[l.length - 1], r?.[0]]) if (m && m.from !== out[out.length - 1]?.from) out.push(m);
+    }
+  return out;
+}
+
+/** The words `W` of `text`, set against the words `A` of `other`. */
+function tokMarks(other: string, text: string, A: Tok[], W: Tok[], prose: boolean): Mark[] {
   // The same words, only their formatting changed: exactly those, however many.
   const look = prose && A.length === W.length && A.every((a, i) => bare(a.t) === bare(W[i]!.t)) && W.some((w, i) => bare(w.t) && w.t !== A[i]!.t);
   if (A.length * W.length > 6_000_000) return wholeMarks(text, prose);
   const L = Array.from({ length: A.length + 1 }, () => new Uint16Array(W.length + 1));
   for (let x = A.length - 1; x >= 0; x--) for (let y = W.length - 1; y >= 0; y--) L[x]![y] = A[x]!.t === W[y]!.t ? L[x + 1]![y + 1]! + 1 : Math.max(L[x + 1]![y]!, L[x]![y + 1]!);
   const cuts: [number, string][] = [];
+  const starts = (a: Tok) => a.l !== A[A.indexOf(a) - 1]?.l;
+  const ends = (a: Tok) => a.l !== A[A.indexOf(a) + 1]?.l;
   let gone: Tok[] = [];
   let fresh = false;
   const flush = (y: number) => {
-    if (gone.length && !fresh) cuts.push([y, other.slice(gone[0]!.s, gone[gone.length - 1]!.e)]);
+    // (A whole line that went takes nothing from the lines around it.)
+    if (gone.length && !fresh && !(prose && gone.length < A.length && starts(gone[0]!) && ends(gone[gone.length - 1]!))) cuts.push([y, other.slice(gone[0]!.s, gone[gone.length - 1]!.e)]);
     gone = [];
     fresh = false;
   };
   let x = 0;
   let y = 0;
-  if (look) W.forEach((w, i) => (w.m = w.t === A[i]!.t ? 0 : 1));
+  if (look) W.forEach((w, i) => ((w.m = w.t === A[i]!.t ? 0 : 1), (w.to = i)));
   else while (x < A.length || y < W.length) {
     if (x < A.length && y < W.length && A[x]!.t === W[y]!.t) {
       flush(y);
-      x++;
-      y++;
+      W[y++]!.to = x++;
     } else if (y < W.length && (x >= A.length || L[x]![y + 1]! >= L[x + 1]![y]!)) {
       W[y++]!.m = 1;
       fresh = true;
     } else gone.push(A[x++]!);
   }
   flush(y);
-  if (prose && !look) {
-    if (A.length > W.filter((w) => !w.m).length) {
+  if (prose) {
+    // His words, in another kind of line now (a sentence made a bullet, a heading): changed, as bold is.
+    for (const w of W) if (w.to >= 0 && A[w.to]!.look !== w.look) w.m = 1;
+    const kept = new Map<number, number>();
+    for (const w of W) if (w.to >= 0) kept.set(A[w.to]!.l, (kept.get(A[w.to]!.l) ?? 0) + 1);
+    const had = new Map<number, number>();
+    for (const a of A) had.set(a.l, (had.get(a.l) ?? 0) + 1);
+    const taken = !look && A.length > W.filter((w) => w.to >= 0).length;
+    for (let z = 0; z < W.length; ) {
+      let e = z;
+      while (e < W.length && W[e]!.l === W[z]!.l) e++;
+      const line = W.slice(z, e);
+      z = e;
       let p = -9;
-      W.forEach((w, z) => {
-        if (!w.m) return;
-        if (z - p > 1 && z - p <= 4) for (let u = p + 1; u < z; u++) W[u]!.m = 1;
-        p = z;
-      });
+      if (taken)
+        line.forEach((w, k) => {
+          if (!w.m) return;
+          if (k - p > 1 && k - p <= 4) for (let u = p + 1; u < k; u++) line[u]!.m = 1;
+          p = k;
+        });
+      // Most of it: the line. Not where a line of his is all still there, with more beside it.
+      const whole = line.some((w) => w.to >= 0 && kept.get(A[w.to]!.l) === had.get(A[w.to]!.l));
+      if (!look && !whole && line.filter((w) => w.m).length > line.length * 0.5) for (const w of line) w.m = 1;
     }
-    if (W.filter((w) => w.m).length > W.length * 0.5) return wholeMarks(text, true);
+    // A paragraph cut in two, or two made one: the words on either side.
+    const parted = (t: string, a: Tok, b: Tok) => /\n[ \t]*\n/.test(t.slice(a.e, b.s));
+    for (let z = 1; z < W.length; z++) {
+      const [l, r] = [W[z - 1]!, W[z]!];
+      if (l.m === 1 || r.m === 1 || l.look || r.look || l.to < 0 || r.to !== l.to + 1) continue;
+      if (parted(text, l, r) !== parted(other, A[l.to]!, A[r.to]!)) l.m = r.m = 2;
+    }
   }
   for (const [p, ghost] of cuts) {
     const l = W[p - 1];
@@ -499,8 +683,8 @@ export function diffMarks(other: string, text: string, prose: boolean): Mark[] {
     if (!W[z]!.m) continue;
     let e = z;
     let cut: Mark["cut"];
-    const between = (k: number) => text.slice(W[k]!.e, W[k + 1]!.s);
-    while (e + 1 < W.length && W[e + 1]!.m && !between(e).includes("\n") && (W[e + 1]!.ghost || (W[e]!.m === 1 && W[e + 1]!.m === 1))) {
+    const between = (k: number) => text.slice(W[k]!.e, W[k + 1]!.s).replace("\x1f", "\n");
+    while (e + 1 < W.length && W[e + 1]!.m && !between(e).includes("\n") && (W[e + 1]!.ghost || W[e]!.m === W[e + 1]!.m)) {
       e++;
       if (W[e]!.ghost) cut = { at: W[e]!.s, ghost: W[e]!.ghost! };
     }
@@ -508,12 +692,5 @@ export function diffMarks(other: string, text: string, prose: boolean): Mark[] {
     out.push({ from: W[z]!.s, to: W[e]!.e, ...(onlyCut ? { cut: cut ?? { at: W[z]!.s, ghost: "" } } : {}) });
     z = e;
   }
-  if (!prose) return out.length || other === text ? out : wholeMarks(text, false);
-  // Not on a line's bullet or #s; when only those changed, the line.
-  const fit = out.flatMap((m) => {
-    const s = lineStart(text, m.from);
-    const from = Math.max(m.from, s + LEAD.exec(text.slice(s))![0].length);
-    return from < m.to ? [{ ...m, from }] : [];
-  });
-  return fit.length || other === text ? fit : wholeMarks(text, true);
+  return out;
 }

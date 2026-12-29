@@ -17,8 +17,9 @@ export type Carry = {
   doc?: Doc;
   /** His selection (or cursor) where that box was opened. */
   at?: { from: number; to: number };
-  /** He accepted its edit: where each change ends. The cursor there, as Accept leaves it, goes on from it. */
+  /** He accepted its edit: where each change ends, and where Accept left his cursor. The cursor there goes on from it. */
   ends?: number[];
+  cursor?: number | null;
   since: string;
   stale: boolean;
   /** Pictures the thread has. */
@@ -52,7 +53,7 @@ export function carried(place: Place, doc: Doc | undefined, now = Date.now()): C
   if (!samePlace(last.place, place) || c.doc?.text !== doc?.text) return null;
   if (!doc) return c;
   const same = doc.from === c.at?.from && doc.to === c.at.to;
-  // (After what changed, or just past the table or code it is in.)
-  const after = doc.from === doc.to && !!c.ends?.some((e) => doc.from >= e && !/\n[ \t]*\n/.test(doc.text.slice(e, doc.from)));
+  // (Right after what changed, or where Accept left it: just past the table or code that is in. Not a line further on.)
+  const after = doc.from === doc.to && !!c.ends?.some((e) => doc.from === c.cursor || (doc.from >= e && /^[ \t]*$/.test(doc.text.slice(e, doc.from))));
   return same || after ? c : null;
 }

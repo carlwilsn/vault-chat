@@ -195,25 +195,28 @@ export class CodeSurface implements AskSurface {
     if (!l) return null;
     const v = this.over!.view;
     const b = this.bounds();
-    const word = v.getContainerDomNode().querySelector(".vc-w.now:not(.vc-cut)") ?? v.getContainerDomNode().querySelector(".vc-w.now");
-    return { left: word?.getClientRects()[0]?.left ?? b.left + v.getLayoutInfo().contentLeft, top: b.top + l.top - v.getScrollTop(), bottom: b.top + l.bottom - v.getScrollTop() };
+    const lefts = (of: string) => [...v.getContainerDomNode().querySelectorAll(of)].flatMap((e) => e.getClientRects()[0]?.left ?? []);
+    const words = lefts(".vc-w.now:not(.vc-cut)");
+    const tints = words.length ? words : lefts(".vc-w.now");
+    return { left: tints.length ? Math.min(...tints) : b.left + v.getLayoutInfo().contentLeft, top: b.top + l.top - v.getScrollTop(), bottom: b.top + l.bottom - v.getScrollTop() };
   }
 
-  accept(): void {
+  accept(): number | null {
     const o = this.over;
     const base = this.text();
-    if (!o || base === null) return;
+    if (!o || base === null) return null;
     const at = places(base);
     const top = o.view.getScrollTop();
     const edits = o.changes.filter((c) => !c.off).map((c) => ({ range: this.range(at, c.from, c.to), text: c.neu, forceMoveMarkers: true }));
     this.drop();
-    if (!edits.length) return;
+    if (!edits.length) return null;
     this.busy = true;
     this.editor.pushUndoStop();
     this.editor.executeEdits("inline-edit", edits);
     this.editor.pushUndoStop();
     this.busy = false;
     this.editor.setScrollTop(top, this.monaco.editor.ScrollType.Immediate);
+    return this.selection().to;
   }
 
   clear(): void {

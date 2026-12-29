@@ -17,6 +17,7 @@ import { fileKind, isUnreadableAsText } from "../../fileKind";
 import { cn } from "../../lib/utils";
 import { readyInline, runInline, stripCodeFence, type InlineTurn } from "./request";
 import { askImages, vaultPicture } from "./images";
+import { tintSelection } from "./tint";
 import { blobDataUrls, pastedParts } from "../../chatImage";
 import type { EditProposal, SideResult } from "../../complete";
 import { openAsks, type AskVisit } from "../../openAsks";
@@ -247,6 +248,8 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
 
   // At once, so his first letter lands in the box and not over his selection; and again after the editor's own key handling.
   useLayoutEffect(() => {
+    // (On the rendered note there is no editor to tint what he asks about, and the field takes his selection from the page.)
+    const off = surface ? undefined : tintSelection(request.selection);
     inputRef.current?.focus();
     // The words he stopped in this file are back, once: Enter sends them, typing replaces them.
     if (back) {
@@ -254,7 +257,7 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
       keepWords(origin, "");
     }
     const t = setTimeout(() => inputRef.current?.focus(), 0);
-    return () => clearTimeout(t);
+    return () => (clearTimeout(t), off?.());
   }, []);
 
   // The box's agent starts while he types: now for his first ask, and as he begins a follow-up (or comes back to a box left open).
@@ -1040,13 +1043,16 @@ export function AskPrompt({ request, surface, onCancel }: AskPromptProps) {
     recordEdit("accepted", changes);
     emitAskEvent("accepted", { id: boxId });
     const asked = docRef.current;
-    surface?.accept();
+    const cursor = surface?.accept() ?? null;
     const now = surface?.text() ?? null;
     if (asked && now !== null && sideRef.current) {
-      // What he asked about, as it now reads; with nothing selected, what changed.
+      // What he asked about, as it now reads; with nothing selected, what changed: one place, or (never the text between
+      // several) his cursor.
       const at = shownAt(changes);
-      const doc = asked.from !== asked.to ? docNow(asked, now) : { ...asked, text: now, from: at[0]!.from, to: at[at.length - 1]!.to };
-      carryOn(origin, { ...bag(now), doc, ends: at.map((r) => r.to), stale: true, since: "He accepted your draft; it is in the file." });
+      const last = at[at.length - 1]!.to;
+      const [from, to] = runEnd(changes, baseRef.current, 0) === changes.length - 1 ? [at[0]!.from, last] : [cursor ?? last, cursor ?? last];
+      const doc = { ...(asked.from !== asked.to ? docNow(asked, now) : { ...asked, text: now, from, to }), mine: undefined, took: at };
+      carryOn(origin, { ...bag(now), doc, cursor, ends: at.map((r) => r.to), stale: true, since: "He accepted your draft; it is in the file." });
     }
     onCancel();
   };

@@ -29,10 +29,10 @@ export type AskSurface = {
   show(changes: Change[], now: number, fresh: number[]): void;
   /** Bring changes `i` to `end` into view, with `room` for the box under them; `tail`: of more than fits, its end. */
   reveal(i: number, end: number, smooth: boolean, room: number, tail: boolean): void;
-  /** Where change `i` is on screen; `left`: the first tinted word of the one he is on. */
+  /** Where change `i` is on screen; `left`: where the tint of the one he is on begins. */
   at(i: number): { left: number; top: number; bottom: number } | null;
-  /** Put in the changes, as one undo step. */
-  accept(): void;
+  /** Put in the changes, as one undo step. Where his cursor is then (null: nothing was put in). */
+  accept(): number | null;
   /** Back to the text as it is. */
   clear(): void;
   /** While the box is open: what he asked about (offsets of text()) stays tinted. The off takes everything away. */

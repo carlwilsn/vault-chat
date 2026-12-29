@@ -7,7 +7,7 @@ export type BlockTint = { other: string | null; cls: string };
 
 type Piece = { node: Text; at: number };
 
-/** The block's words, cells and lines apart, and the text node each is in. */
+/** The block's words, rows, cells and lines apart, and the text node each is in. */
 function textOf(el: Element): { text: string; pieces: Piece[] } {
   const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   const pieces: Piece[] = [];
@@ -18,7 +18,8 @@ function textOf(el: Element): { text: string; pieces: Piece[] } {
     if (p.closest(".katex") || !n.data) continue;
     const c = p.closest("td,th,li,p,pre,h1,h2,h3,h4,h5,h6");
     if (!c && !n.data.trim()) continue; // the space between tags
-    if (c !== cell && text) text += "\n";
+    // (A row is a line, its cells parted in it: the same number in another row is not this one's.)
+    if (c !== cell && text) text += c && cell && c.parentElement === cell.parentElement && /^T[DH]$/.test(c.tagName) ? "\x1f" : "\n";
     cell = c;
     pieces.push({ node: n, at: text.length });
     text += n.data;
@@ -47,6 +48,18 @@ export function tintBlock(el: Element, was: Element | null, cls: string): void {
       r.surroundContents(s);
     }
   }
+}
+
+/** What he selected in a rendered note stays tinted while the box is open (App.css ::highlight). Returns its off. */
+export function tintSelection(text: string): (() => void) | undefined {
+  const s = window.getSelection?.();
+  if (!text.trim() || !s?.rangeCount || s.isCollapsed || typeof Highlight === "undefined") return;
+  const r = s.getRangeAt(0).cloneRange();
+  const at = r.commonAncestorContainer;
+  if (!(at instanceof Element ? at : at.parentElement)?.closest(".prose-md")) return;
+  const h = new Highlight(r);
+  CSS.highlights.set("vc-asked", h);
+  return () => void (CSS.highlights.get("vc-asked") === h && CSS.highlights.delete("vc-asked"));
 }
 
 const TEX = /\\[A-Za-z]+|\\.|\s+|[^\s]/g;

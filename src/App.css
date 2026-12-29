@@ -937,6 +937,7 @@ textarea.dictated-into::selection { background: hsl(var(--foreground) / 0.2); co
 .vc-gone.vc-settle { display: none; }
 .vc-ghost { display: inline-block; overflow: hidden; white-space: pre; vertical-align: bottom; }
 .vc-asked, .live-editor .cm-line .vc-asked { background: var(--edit); }
+::highlight(vc-asked) { background-color: var(--edit); }
 /* Where a block is not there: a short dash, no height. */
 .vc-gone { position: relative; height: 0; }
 .vc-gone::before, .vc-gone-line::before { content: ""; position: absolute; left: 0; top: -1px; width: 22px; height: 2px; border-radius: 2px; background: hsl(var(--muted-foreground) / 0.5); }

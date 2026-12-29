@@ -18,7 +18,7 @@ import { liveEditScenarios } from "./liveEdit";
 import { backgroundScenarios } from "./background";
 import { projectFolderScenarios } from "./projectFolders";
 import { masterScenarios } from "./master";
-import { CASE_CODE, CASE_NOTE, caseCode, caseNote, ctrlKScripts, WEEK_NOTE, weekNote } from "./ctrlK";
+import { CASE_CODE, CASE_NOTE, caseCode, caseNote, ctrlKScripts, RATES_NOTE, ratesNote, WEEK_NOTE, weekNote } from "./ctrlK";
 import type { Script } from "../runtime/llm";
 import { homePlaces, expandHomeFolders } from "./homePlaces";
 
@@ -564,6 +564,18 @@ export const scenarios: Scenario[] = [
     },
     llm: { scripts: ctrlKScripts },
     open: [{ file: CASE_NOTE, mode: "edit" }, { chat: true }],
+  },
+  {
+    id: "inline-edit-lines",
+    title: "Ctrl+K: one line becomes several",
+    group: "Editing",
+    notes: "A case note in edit mode. Select the sentence, a list, the table …, Ctrl+K and one of the scripted asks (preview/scenarios/ctrlK.ts, ratesNote): “bullet it out please”, “two paragraphs”, “a step before these”, “add the evening”, “fix both ends” …",
+    build: (c) => {
+      world(c);
+      c.write(RATES_NOTE, ratesNote);
+    },
+    llm: { scripts: ctrlKScripts },
+    open: [{ file: RATES_NOTE, mode: "edit" }, { chat: true }],
   },
   {
     id: "ask-viewer",

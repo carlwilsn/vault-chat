@@ -104,6 +104,81 @@ test("only formatting changed: every word it is on is tinted, and no other", () 
   assert.deepEqual(words("We saw the big red dog run home today.", "We saw **the big old dog** run home today."), ["**the big old dog**"], "bold and reworded");
 });
 
+/** The tinted words of each change `was` → `now` makes, and of the same change as it was (Before). */
+const tints = (was: string, now: string, prose = true) => {
+  const of = (a: string, b: string) => diffMarks(a, b, prose).map((m) => b.slice(m.from, m.to));
+  const cs = whole(was, now, prose);
+  return { now: cs.flatMap((c) => of(c.old, c.neu)), was: cs.flatMap((c) => of(c.neu, c.old)) };
+};
+
+test("a sentence made a list (12-28, his): each bullet whole, not one word of the first", () => {
+  const was = "We want an arrival rate that has its own baseline for each severity, changes over the hours of the day, and has two peaks, one at 8:00 and one at 19:00.\n";
+  const items = ["has its own baseline for each severity", "changes over the hours of the day", "has two peaks, one at 8:00 and one at 19:00"];
+  for (const gap of ["\n", "\n\n"]) for (const mark of ["- ", "* ", "1. "]) assert.deepEqual(tints(was, `We want an arrival rate that:${gap}${items.map((x) => `${mark}${x}\n`).join("")}`).now, ["that:", ...items]);
+  // In the middle of a paragraph: what stood around it is still what it was.
+  const mid = diffMarks(`Before it. ${was.trim()} After it, more.`, `Before it. We want an arrival rate that:\n${items.map((x) => `- ${x}\n`).join("")}\nAfter it, more.`, true);
+  assert.equal(mid.length, 4);
+  assert.deepEqual(tints("alpha beta gamma\ndelta eps zeta\n", "- alpha beta gamma\n- delta eps zeta\n").now, ["alpha beta gamma", "delta eps zeta"]);
+  assert.deepEqual(tints("- one thing here\n- two things there\n", "One thing here, and two things there.\n").now, ["One thing here, and two things there."]);
+  assert.deepEqual(tints("Part two\n", "## Part two\n"), { now: ["Part two"], was: ["Part two"] });
+});
+
+test("a paragraph cut in two, or two made one: the words at the cut, both ways round", () => {
+  const [a, b] = ["The rate goes up in the morning.", "It goes down at night, and nobody knows why it does."];
+  assert.deepEqual(tints(`${a} ${b}\n`, `${a}\n\n${b}\n`), { now: ["morning.", "It"], was: ["morning. It"] });
+  assert.deepEqual(tints(`${a}\n\n${b}\n`, `${a} ${b}\n`).now, ["morning. It"]);
+});
+
+test("what came in beside his words is tinted, not his words", () => {
+  assert.deepEqual(tints("The mean is five.\n", "The mean is five. The variance is five too, so that they match.\n"), { now: ["The variance is five too, so that they match."], was: ["five."] });
+  // A step put in first: the others have a new number, and that is no change to them.
+  assert.deepEqual(tints("1. Write it down.\n2. Find the score.\n", "1. Load the data.\n2. Write it down.\n3. Find the score.\n"), { now: ["Load the data."], was: ["Write"] });
+  assert.deepEqual(tints("- one\n- two\n", "1. one\n2. two\n").now, ["one", "two"], "bullets made numbers are");
+});
+
+test("lines that went from a list: each its own place, nothing else tinted", () => {
+  const cs = whole("- a\n- b\n- c\n- d\n- e\n", "- a\n- c\n- e\n");
+  assert.deepEqual(cs.map((c) => [c.old, c.neu]), [["- b\n", ""], ["- d\n", ""]]);
+});
+
+test("code and tables, line by line and row by row", () => {
+  assert.deepEqual(tints("a = f(1)\nb = f(2)\n", "a = f(1)\nassert a\nb = f(3)\nassert b\n", false).now, ["assert a", "3", "assert b"]);
+  const rows = (...r: string[]) => r.map((x) => x.replaceAll("|", "\x1f")).join("\n");
+  const marks = (was: string, now: string) => diffMarks(was, now, false).map((m) => now.slice(m.from, m.to));
+  assert.deepEqual(marks(rows("s|p", "day|56", "night|56"), rows("s|p", "day|56", "evening|56", "night|56")), ["evening", "56"]);
+  assert.deepEqual(marks(rows("s|p", "day|56", "night|56"), rows("s|p|per hr", "day|56|1.5", "night|56|56")), ["per hr", "1.5", "56"]);
+  assert.deepEqual(marks(rows("s|p", "day|56", "night|56"), rows("s|p", "day|56")), ["56"], "a row went: the cell before it");
+});
+
+test("whatever changed, something is tinted, in order and in the text", () => {
+  const parts = ["# A one\n\n", "one two three. Four five six.\n\n", "one two three.\n\n", "- a one two\n", "- three four\n", "1. a one two\n", "| x | y |\n| - | - |\n| 1 | 2 |\n\n", "```r\nx <- 1\n```\n\n", "$$\na=b\n$$\n\n", "**one two** three\n", "> a one\n\n"];
+  let seed = 11;
+  const rnd = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  const text = () => Array.from({ length: 1 + rnd(7) }, () => parts[rnd(parts.length)]!).join("");
+  for (let i = 0; i < 600; i++) {
+    const [a, b] = [text(), text()];
+    for (const prose of [true, false]) {
+      const at = diffMarks(a, b, prose);
+      const why = JSON.stringify([a, b, prose]);
+      assert.equal(at.length > 0, a.trim() !== b.trim(), why);
+      at.forEach((m, k) => assert.ok(m.from < m.to && m.to <= b.length && (!k || at[k - 1]!.to <= m.from), why));
+    }
+  }
+});
+
+test("what he asked about stays that when the note changes on both sides of it", () => {
+  const was = "Top.\n\nHis line here.\n\nMore.\n\nEnd.\n";
+  const from = was.indexOf("His");
+  const at = (now: string, to = from + 14) => {
+    const d = docNow({ text: was, from, to }, now);
+    return now.slice(d.from, d.to);
+  };
+  assert.equal(at("The top.\n\nHis line here.\n\nMore.\n\nThe end.\n"), "His line here.");
+  assert.equal(at("New.\n\nTop.\n\n- His\n- line\n\nMore.\n\nThe end.\n"), "- His\n- line", "reworked, and the rest too");
+  assert.equal(at("Top.\n\nMore.\n\nThe end.\n"), "");
+  assert.equal(at("The top.\n\nHis line here.\n\nMore.\n\nThe end.\n", from), "", "a cursor stays one");
+});
+
 test("the file changes underneath: elsewhere the changes move with it, inside one they are dropped", () => {
   const cs = whole(WAS, NOW);
   const above = "Added above.\n\n" + WAS;

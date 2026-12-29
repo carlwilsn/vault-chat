@@ -80,6 +80,22 @@ test("accepted: the cursor is after the last change on screen, or the last one w
   below = Infinity;
 });
 
+test("what he asked about stays tinted when it is replaced whole under the box, and not on a bullet", () => {
+  const n = note(9);
+  const tinted = () => {
+    const out: string[] = [];
+    for (const d of n.view.state.facet(EditorView.decorations)) (typeof d === "function" ? d(n.view) : d).between(0, n.view.state.doc.length, (from: number, to: number, v: any) => void (v.spec.class === "vc-asked" && out.push(n.view.state.sliceDoc(from, to))));
+    return out;
+  };
+  const on = { moved() {}, grew() {}, changed() {}, pick() {}, press() {} };
+  const off = n.s.open(on, { from: 9, to: 19 });
+  assert.deepEqual(tinted(), ["three four"]);
+  n.view.dispatch({ changes: { from: 9, to: 19, insert: "- three\n- four" } });
+  assert.deepEqual(tinted(), ["three", "four"]);
+  off();
+  assert.deepEqual(tinted(), []);
+});
+
 test("a box that closes gives the note the keyboard, unless he types somewhere else", () => {
   const was = Object.getOwnPropertyDescriptor(document, "activeElement");
   const at = (html: string, sel: string) => {
