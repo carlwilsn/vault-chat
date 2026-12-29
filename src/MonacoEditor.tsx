@@ -234,6 +234,10 @@ export function MonacoEditor({
           cursorSmoothCaretAnimation: "on",
           renderLineHighlight: "line",
           padding: { top: 16, bottom: 16 },
+          // A narrow gutter: the numbers with one digit's space before them, then only the fold arrows' 16px.
+          glyphMargin: false,
+          lineNumbersMinChars: Math.max(3, String(value.split("\n").length).length + 1),
+          lineDecorationsWidth: 0,
           bracketPairColorization: { enabled: true },
           guides: { indentation: true, bracketPairs: true },
           stickyScroll: { enabled: true },
