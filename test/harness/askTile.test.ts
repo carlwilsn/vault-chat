@@ -35,14 +35,14 @@ import { docFor, resolveProposal } from "../server/engine/proposeEdit";
 const TEXT = ${JSON.stringify(TEXT)}, two = ${JSON.stringify([NOTE, TODO])};
 let root;
 window.T = {
-  asked: [], call: null, writes: [],
+  asked: [], call: null,
   /** The note and the template side by side; then the key opened beside them, as box:workspace openInPane does. */
   async open() {
     root?.unmount();
     // (A tile's part goes a moment after it.)
     while (Object.keys(TEXT).some(T.ready)) await new Promise((ok) => setTimeout(ok, 5));
     for (const a of openAsks.all()) openAsks.close(a.id);
-    T.asked = []; T.writes = [];
+    T.asked = []; window.DISK = { ...TEXT };
     useStore.setState({ vaultPath: "/v", panes: two.map((file, i) => ({ id: "p" + i, file, content: TEXT[file], mode: "edit" })), activePaneId: "p0", currentFile: two[0], currentContent: TEXT[two[0]], editorSelection: null });
     useTiles.setState({ slots: two.map((_, i) => ({ id: "t" + i, rect: { x: i, y: 0, w: 1, h: 2 }, content: { type: "file", paneId: "p" + i } })), focused: "t0" });
     root = createRoot(document.getElementById("app"));
@@ -112,7 +112,7 @@ before(async () => {
   await page.call("Runtime.enable");
   await page.call("Emulation.setDeviceMetricsOverride", { width: 1500, height: 700, deviceScaleFactor: 1, mobile: false });
   const shell = `window.isTauri=true;window.__TAURI_EVENT_PLUGIN_INTERNALS__={unregisterListener(){}};window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:"main"},currentWebview:{windowLabel:"main",label:"main"}},transformCallback:()=>1,unregisterCallback(){},convertFileSrc:s=>s,
-    invoke:async(c,a)=>{if(c.startsWith("write"))T.writes.push(a.path);return null}};`;
+    invoke:async(c,a)=>{if(c==="read_text_file")return DISK[a.path];if(c==="write_text_file")DISK[a.path]=a.contents??a.content;return null}};`;
   const files: Record<string, [string, string]> = {
     "/": ["text/html", `<!doctype html><html class="dark"><head><link rel="stylesheet" href="app.css"><script>${shell}</script></head><body><div id="app" style="position:absolute;inset:0"></div><script src="app.js"></script></body></html>`],
     "/app.css": ["text/css", css],
@@ -165,7 +165,11 @@ for (const [file, line, neu] of [[TODO, "# TODO", "# TODO: the mean"], [KEY, "la
     assert.equal(await ev("T.shownIn()"), await ev(`T.tileOf(${j(file)})`));
     await ev("T.accept()");
     await until("the box gone", "T.boxes()===0");
-    for (const f of [NOTE, TODO, KEY]) assert.equal(await ev(`T.text(${j(f)})`), f === file ? TEXT[f]!.replace(line, neu) : TEXT[f]);
+    // On the disk too, a moment later (the editor's autosave, which must not land in the next test).
+    const now = { ...TEXT, [file]: TEXT[file]!.replace(line, neu) };
+    await until("the save", `DISK[${j(file)}]!==${j(TEXT[file])}`);
+    assert.deepEqual(await ev("DISK"), now);
+    for (const f of [NOTE, TODO, KEY]) assert.equal(await ev(`T.text(${j(f)})`), now[f]);
   });
 
 test("the box is on the file he pressed it in, whichever tile the app has as the active one", async () => {
