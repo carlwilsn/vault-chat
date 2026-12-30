@@ -515,7 +515,27 @@ export async function addVault(name: string): Promise<{ name: string; created: b
   return { name, created };
 }
 
-export async function startBoxSync(alert: Alert): Promise<BoxSync | null> {
+const SETUP_RETRY_MS = 60_000;
+
+/** A repo whose sync could not start (on another branch, a config lock left by a cut-off git): tried again until it
+ * can, then `up`. A failure at boot was final before: that vault did not sync until the next server start. */
+function retrySetup(name: string, s: BoxSync, init: boolean, up: () => void, said: string, everyMs: number): void {
+  setTimeout(() => {
+    s.ensure(init).then(
+      () => {
+        console.log(`[sync] ${name}: set up on a retry; syncing`);
+        up();
+      },
+      (e) => {
+        const why = errText(e);
+        if (why !== said) console.error(`[sync] ${name}:`, why);
+        retrySetup(name, s, init, up, why, everyMs);
+      },
+    );
+  }, everyMs).unref();
+}
+
+export async function startBoxSync(alert: Alert, retryMs = SETUP_RETRY_MS): Promise<BoxSync | null> {
   alertFn = alert;
   const cfg = loadConfig();
   if (!cfg.syncEnabled) {
@@ -529,12 +549,20 @@ export async function startBoxSync(alert: Alert): Promise<BoxSync | null> {
     if (v.main) continue;
     const { vault, bare } = vaultPaths(v.name);
     const s = new BoxSync(vault, bare, cfg.syncIntervalMs, alert);
-    try {
-      await s.ensure(false);
+    const up = () => {
+      // Added again from Settings meanwhile: that one syncs it.
+      if (added.has(v.name)) return;
       added.set(v.name, s);
       s.start();
+    };
+    try {
+      await s.ensure(false);
+      up();
     } catch (e) {
-      console.error(`[sync] ${v.name}:`, errText(e));
+      const why = errText(e);
+      console.error(`[sync] ${v.name}:`, why);
+      void alert(`Box sync not running (${v.name})`, why.slice(0, 300), "vault-chat-sync").catch(() => {});
+      retrySetup(v.name, s, false, up, why, retryMs);
     }
   }
   const s = new BoxSync(cfg.vault, cfg.bareRepo, cfg.syncIntervalMs, alert);
@@ -544,6 +572,11 @@ export async function startBoxSync(alert: Alert): Promise<BoxSync | null> {
     setupError = errText(e);
     console.error("[sync]", setupError);
     void alert("Box sync not running", setupError.slice(0, 300), "vault-chat-sync").catch(() => {});
+    retrySetup(cfg.vaultName, s, cfg.init, () => {
+      instance = s;
+      setupError = null;
+      s.start();
+    }, setupError, retryMs);
     return null;
   }
   instance = s;

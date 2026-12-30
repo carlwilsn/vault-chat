@@ -44,9 +44,14 @@ export function runGit(
     const cleanup = () => opts.signal?.removeEventListener("abort", stop);
     let stdout = "";
     let stderr = "";
-    child.stdout!.on("data", (d) => (stdout += d));
-    child.stderr!.on("data", (d) => (stderr += d));
-    if (opts.input !== undefined) child.stdin!.end(opts.input);
+    // Decoded as streams: a character split between two reads stays whole (a file name with an accent in a long status).
+    child.stdout!.setEncoding("utf8").on("data", (d) => (stdout += d));
+    child.stderr!.setEncoding("utf8").on("data", (d) => (stderr += d));
+    if (opts.input !== undefined) {
+      // git may end before it reads all of it: its exit code says so, never an unhandled EPIPE that ends the server.
+      child.stdin!.on("error", () => {});
+      child.stdin!.end(opts.input);
+    }
     const t = opts.timeoutMs ?? GIT_TIMEOUT_MS;
     let timedOut = false;
     const timer = setTimeout(() => {

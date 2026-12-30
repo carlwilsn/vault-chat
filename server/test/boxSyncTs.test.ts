@@ -430,6 +430,65 @@ describe("box sync (TypeScript cycle) on real repos", { concurrent: true }, () =
     expect(read(r.laptop, ".vault-chat/supervisor/mind.md")).toBe("epoch 18\n");
   });
 
+  it("a conflict in a note with an accent names the real file, and one in the box's zone still takes the box's side", async () => {
+    const r = await rig("accents");
+    r.laptopCommit([["Café note.md", "base\n"], [".vault-chat/supervisor/é.md", "base\n"]], "base");
+    await r.cycle();
+    git(r.boxwc, ["fetch", "-q", "origin"]);
+    git(r.boxwc, ["merge", "-q", "--ff-only", "origin/master"]);
+    r.laptopCommit([[".vault-chat/supervisor/é.md", "laptop\n"]], "stale zone");
+    r.boxCommit([[".vault-chat/supervisor/é.md", "box\n"]], "zone");
+    let rep = await r.cycle();
+    expect(rep.conflict === null && rep.merged, JSON.stringify(rep)).toBe(true);
+    expect(rep.merged_paths).toEqual([".vault-chat/supervisor/é.md"]);
+    expect(read(r.laptop, ".vault-chat/supervisor/é.md")).toBe("box\n");
+    r.laptopCommit([["Café note.md", "laptop\n"]], "laptop note");
+    r.boxCommit([["Café note.md", "box\n"]], "box note");
+    rep = await r.cycle();
+    expect(rep.conflict?.files).toEqual(["Café note.md"]);
+  });
+
+  it("an ignored file with an accent leaves the index and stays on disk", async () => {
+    const r = await rig("ignored-accent");
+    write(r.laptop, "privé.log", "x\n");
+    git(r.laptop, ["add", "-f", "privé.log"]);
+    write(r.laptop, ".gitignore", `${read(r.laptop, ".gitignore")}\nprivé.log\n`);
+    git(r.laptop, ["add", "-A"]);
+    git(r.laptop, ["commit", "-q", "-m", "tracked, then ignored"]);
+    const rep = await r.cycle();
+    expect(rep.ok, JSON.stringify(rep)).toBe(true);
+    expect(git(r.laptop, ["ls-files", "-z"]).split("\0")).not.toContain("privé.log");
+    expect(read(r.laptop, "privé.log")).toBe("x\n");
+  });
+
+  it("the sync's own merge cut off half way is taken back and done again; a person's is left alone", async () => {
+    const r = await rig("cut-merge");
+    const zone = ".vault-chat/supervisor/mind.md";
+    r.laptopCommit([[zone, "laptop\n"]], "stale zone");
+    r.boxCommit([[zone, "box\n"], ["from-box.md", "hello\n"]], "box");
+    // As the app closing in the middle of the merge leaves it.
+    git(r.laptop, ["fetch", "-q", "box"]);
+    expect(gitCode(r.laptop, ["merge", "--no-edit", "-m", "vault-chat: merge box", BOX_REF])).toBe(1);
+    write(r.laptop, "typed-since.md", "mine\n");
+    let rep = await r.cycle();
+    expect(rep.ok && rep.merged, JSON.stringify(rep)).toBe(true);
+    expect([read(r.laptop, zone), read(r.laptop, "from-box.md"), read(r.laptop, "typed-since.md")]).toEqual(["box\n", "hello\n", "mine\n"]);
+    expect(existsSync(join(r.laptop, ".git/MERGE_HEAD"))).toBe(false);
+
+    // By hand (git's own message), or with a note unmerged under our message: never touched.
+    r.laptopCommit([["note.md", "laptop\n"]], "l");
+    r.boxCommit([["note.md", "box\n"]], "b");
+    git(r.laptop, ["fetch", "-q", "box"]);
+    for (const m of [[], ["-m", "vault-chat: merge box"]]) {
+      expect(gitCode(r.laptop, ["merge", "--no-edit", ...m, BOX_REF])).toBe(1);
+      write(r.laptop, "note.md", "half resolved\n");
+      rep = await r.cycle();
+      expect(rep.message).toMatch(/merge is in progress/);
+      expect(read(r.laptop, "note.md")).toBe("half resolved\n");
+      git(r.laptop, ["merge", "--abort"]);
+    }
+  });
+
   const bigBody = (seed: number, n: number) => {
     const b = Buffer.alloc(n, seed);
     for (let i = 0; i < n; i += 4096) b[i] = (i / 4096 + seed) & 0xff;

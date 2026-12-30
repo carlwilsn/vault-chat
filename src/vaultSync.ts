@@ -1082,7 +1082,9 @@ function startBoxSyncLoop(vault: string, cfg: BoxConfig): void {
         githubFailingSince: r.github_warning ? prev?.githubFailingSince ?? now : null,
       });
       // Durable log: one line per distinct incident (full stderr), one on recovery.
-      const sig = r.error ? `error|${r.error}` : r.conflict ? `conflict|${r.conflict.files.join(",")}` : null;
+      // A merge left open holds the box's changes back with no error: said too, or the log shows a clean sync.
+      const waiting = /^a merge is in progress/.test(r.message);
+      const sig = r.error ? `error|${r.error}` : r.conflict ? `conflict|${r.conflict.files.join(",")}` : waiting ? `waiting|${r.message}` : null;
       if (sig !== lastFailSig) {
         if (sig) {
           appendSyncLog(vault, "error", r.error ? "box-sync" : "box-gate", r.error ?? r.message, {

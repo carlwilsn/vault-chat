@@ -423,15 +423,14 @@ async function ensureVaultGitignore(repo: Repo): Promise<void> {
 async function untrackIgnoredFiles(repo: Repo): Promise<number> {
   let listed: GitOut;
   try {
-    listed = await repo.run(["ls-files", "-i", "-c", "--exclude-standard"]);
+    // -z: without it git quotes a name with an accent, and `rm` would look for the quoted one.
+    listed = await repo.run(["ls-files", "-z", "-i", "-c", "--exclude-standard"]);
   } catch {
     return 0;
   }
   if (listed.code !== 0) return 0;
-  const paths = lines(listed.out)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  for (let i = 0; i < paths.length; i += 64) await repo.mut(["rm", "--cached", "--quiet", "--ignore-unmatch", "--", ...paths.slice(i, i + 64)]).catch(() => null);
+  const paths = listed.out.split("\0").filter(Boolean);
+  for (let i = 0; i < paths.length; i += 64) await repo.mut(["--literal-pathspecs", "rm", "--cached", "--quiet", "--ignore-unmatch", "--", ...paths.slice(i, i + 64)]).catch(() => null);
   return paths.length;
 }
 
@@ -569,6 +568,22 @@ async function stageFromStatus(repo: Repo, st: WorkStatus, name: string, email: 
 
 const mergeInProgress = (repo: Repo) => repo.git.exists(repo.inGitDir("MERGE_HEAD"));
 
+/** The message of the merge this cycle makes: also how one it left behind is told from a person's. */
+const MERGE_MESSAGE = "vault-chat: merge box";
+
+/** A merge of ours that was cut off (the app closed or git timed out in the middle of it) is taken back, so the next
+ *  gate does it again. Without this it looked like someone resolving by hand, and the box's changes waited for ever.
+ *  Only ours by its message, and only when no file outside the box's own zone is unmerged: anything else may hold
+ *  a person's work and is left alone. Under the lock. Returns whether it is gone. */
+async function abortOwnMerge(repo: Repo): Promise<boolean> {
+  const first = ((await repo.readText(repo.inGitDir("MERGE_MSG"))) ?? "").split(/\r?\n/, 1)[0];
+  if (first !== MERGE_MESSAGE) return false;
+  const u = await repo.sg(["diff", "-z", "--name-only", "--diff-filter=U"]);
+  if (u.code !== 0 || !u.out.split("\0").filter(Boolean).every(isZonePath)) return false;
+  const a = await repo.sgMut(["merge", "--abort"]);
+  return a.code === 0 && !(await mergeInProgress(repo));
+}
+
 async function worktreeDirty(repo: Repo): Promise<boolean> {
   try {
     return (await repo.sg(["status", "--porcelain", "--ignore-submodules=dirty"])).out.trim() !== "";
@@ -634,20 +649,18 @@ async function mergeGate(repo: Repo, rc: RepoConfig, refs: Refs, project: boolea
   }
   const join = (await firstJoin(repo)) ? ["--allow-unrelated-histories"] : [];
   // Dry run first: merge-tree merges in memory and touches neither the index nor the working tree.
-  const dry = await repo.sg(["merge-tree", "--write-tree", ...join, "--name-only", "--no-messages", "HEAD", BOX_REF]);
+  const dry = await repo.sg(["merge-tree", "--write-tree", ...join, "-z", "--name-only", "--no-messages", "HEAD", BOX_REF]);
   let conflicted: string[] = [];
   if (dry.code === 1) {
-    for (const l of lines(dry.out).slice(1)) {
-      const t = l.trim();
-      if (t && conflicted[conflicted.length - 1] !== t) conflicted.push(t);
-    }
+    // "<tree>\0<file>\0<file>\0": the real names (unquoted), as the zone rule and the resolver need them.
+    conflicted = [...new Set(dry.out.split("\0").slice(1).filter(Boolean))];
   } else if (dry.code !== 0) throw new Error(fullErr(dry.out, dry.err, dry.code, "git merge-tree"));
   const zoneOnly = conflicted.length > 0 && !project && conflicted.every(isZonePath);
   if (conflicted.length && !zoneOnly) return { kind: "conflict", files: conflicted };
   // Clean (or only the box's own zone): merge for real, in place. A file edited since our commit would block it.
   if (await worktreeDirty(repo)) await commitLocal(repo, rc, project);
   const [hn, he] = rc.identity();
-  const mergeArgs = ["merge", ...join, "--no-edit", "--no-verify", "-m", "vault-chat: merge box", BOX_REF];
+  const mergeArgs = ["merge", ...join, "--no-edit", "--no-verify", "-m", MERGE_MESSAGE, BOX_REF];
   let m = (await lfsInUse(repo)) ? await repo.sgAsLong(hn, he, mergeArgs, LFS_MERGE_TIMEOUT_SECS) : await repo.sgAs(hn, he, mergeArgs);
   if (m.code !== 0 && !(await lfsInUse(repo)) && (await boxUsesLfs(repo))) {
     // The box's first file over 50 MB: its download may have outrun the short leash. Once more, long.
@@ -690,12 +703,8 @@ async function mergeGate(repo: Repo, rc: RepoConfig, refs: Refs, project: boolea
 /** What the merge just made changed: `git merge` left the pre-merge HEAD in ORIG_HEAD. */
 async function mergedPaths(repo: Repo): Promise<string[]> {
   try {
-    const r = await repo.run(["-c", "core.quotePath=false", "diff", "--name-only", "ORIG_HEAD", "HEAD"]);
-    return r.code === 0
-      ? lines(r.out)
-          .map((l) => l.trim())
-          .filter(Boolean)
-      : [];
+    const r = await repo.run(["diff", "-z", "--name-only", "ORIG_HEAD", "HEAD"]);
+    return r.code === 0 ? r.out.split("\0").filter(Boolean) : [];
   } catch {
     return [];
   }
@@ -958,7 +967,7 @@ async function cycle(git: Git, vault: string, push: boolean, force = false): Pro
       await ensureBoxRemote(repo, cfg, rc);
       await ensureLfsConfig(repo, cfg, rc);
       // Someone is resolving by hand: never abort their merge, never commit over it.
-      if (await mergeInProgress(repo)) return true;
+      if ((await mergeInProgress(repo)) && !(await abortOwnMerge(repo))) return true;
       await prepareBoxRepo(repo, rc, project);
       const [committed] = await commitLocal(repo, rc, project);
       // Our own `add -A` never stages an ignored file: the sweep that just ran still holds for this index.
