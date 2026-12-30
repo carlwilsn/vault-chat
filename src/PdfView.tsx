@@ -222,7 +222,10 @@ export function PdfView({
     }
     const wrap = t?.page && host.querySelector<HTMLElement>(`.pdf-page-wrap[data-page="${t.page}"]`);
     if (t?.text && wrap && !wrap.querySelector(".pdf-text-layer")?.firstChild) await markPlace(host, { page: t.page }, lettersIn);
-    return markPlace(host, t, lettersIn);
+    const why = await markPlace(host, t, lettersIn);
+    // Those words are not found on the page he was told of: the page is turned to all the same.
+    if (why && t?.text && wrap) await markPlace(host, { page: t.page }, lettersIn);
+    return why;
   })), [path, loading, pages]);
 
   const loadedPathRef = useRef<string | null>(null);

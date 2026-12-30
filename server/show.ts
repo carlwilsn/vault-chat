@@ -156,7 +156,7 @@ export const SHOW_DESCRIPTION =
   'A file in another of Carl\'s registered vaults: path (vault-relative) plus vault (its name), or an absolute path inside it; the laptop opens that vault as its workspace first (laptop only). Left out: the vault of this conversation. ' +
   'pane: "left" or "right" (laptop only) puts the file in that pane, turning split on when another file is open; without pane it replaces the file in the active pane. ' +
   'To set up or rebuild a layout (two files side by side), call Show twice: one file with pane "left", the other with pane "right". The result says which pane holds what. Only show what he asked to see, or work you made for him: never to do a task in a web page for him (reading a list, clicking through a site): that runs out of sight, box:workspace background {do: "open", url, play: false} then webPage {id}. ' +
-  "The place, by file type (one of them): PDF: page (1-based, as PdfRead/PdfPages count) or text (the first page with that phrase); area with page: a part of it, [left, top, width, height] in fractions of the page. " +
+  "The place, by file type (one of them): PDF: page (1-based, as PdfRead/PdfPages count) or text (the first page with that phrase; with page, on that page); area with page: a part of it, [left, top, width, height] in fractions of the page. " +
   "Markdown: line (a source line, as read numbers them), heading (its text or slug) or text. Code/plain text: line, or line + endLine (the range is highlighted). " +
   "HTML: anchor (an element id), heading or text. Notebook (.ipynb): cell (1-based) or text. Image: none. " +
   'A web page opens in his laptop\'s viewer (in a pane with pane; its title row has Back, Forward, Reload, Open in browser): url "https://…" a public site, or url "http://localhost:5173" (or port: 5173) a dev server you started with StartJob, through the box (only ports a StartJob job listens on; hot reload works). ' +
@@ -194,13 +194,21 @@ export async function show(d: ShowDeps, args: Record<string, unknown>): Promise<
   }
 }
 
-async function run(d: ShowDeps, a: Record<string, unknown>): Promise<ShowResult> {
+/** What is wrong with what Show is given, by itself (null: nothing): said at once, also for one that is attached to the voice. */
+export function showInputError(a: Record<string, unknown>): string | null {
   const unknownKeys = Object.keys(a).filter((k) => !SHOW_KEYS.includes(k));
-  if (unknownKeys.length) return fail(`Error: Show does not take ${unknownKeys.join(", ")}.`);
+  if (unknownKeys.length) return `Error: Show does not take ${unknownKeys.join(", ")}.`;
+  const path = typeof a.path === "string" ? a.path.trim() : "";
+  if (path && typeof a.url === "string" && a.url.trim()) return "Error: give path or url, not both.";
+  return path ? targetError(fileKind(path).kind, targetOf(a), basename(path)) : null;
+}
+
+async function run(d: ShowDeps, a: Record<string, unknown>): Promise<ShowResult> {
+  const wrong = showInputError(a);
+  if (wrong) return fail(wrong);
   const target = targetOf(a);
   const rawPath = typeof a.path === "string" ? a.path.trim() : "";
   const url = typeof a.url === "string" ? a.url.trim() : "";
-  if (rawPath && url) return fail("Error: give path or url, not both.");
   if (a.port !== undefined && (rawPath || url)) return fail("Error: port alone opens a dev server; with a url, put the port in it.");
 
   // Where: named, or the device he is on.
@@ -250,11 +258,8 @@ async function run(d: ShowDeps, a: Record<string, unknown>): Promise<ShowResult>
   if (vf.name && where !== "laptop") return fail(`Error: a file of another vault (${vf.name}) opens on the laptop only (it switches its workspace there); the ${DEVICE_NAME[where]}${because} shows this conversation's vault. Pass where: "laptop".`);
   const f = await vaultFile(vf.vault, vf.path);
   if (typeof f === "string") return fail(`Error: ${f}${vf.name ? ` (vault ${vf.name})` : ""}`);
-  const kind = fileKind(f.rel).kind;
   const name = basename(f.rel);
   const t: ViewTarget = { ...target };
-  const bad = targetError(kind, t, name);
-  if (bad) return fail(bad);
   // The laptop opens the box's copy whenever its own is missing or not this one (`sha`): a sync lag is never a failure.
   const sha = where === "laptop" ? createHash("sha256").update(readFileSync(f.abs)).digest("hex") : undefined;
   // The laptop has another vault open than the file's: name the file's vault, so the app opens it as its workspace

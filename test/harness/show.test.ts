@@ -230,6 +230,8 @@ test("PDF: opens at page N; an already-open PDF scrolls to another page without 
   assert.equal(opens.length, before, "the open PDF was not opened again");
   const phrase = await Show({ path: "papers/lec7.pdf", text: "policy iteration" });
   assert.match(phrase.text, /page 5 of 6 \(where "policy iteration" appears\)/);
+  assert.match((await Show({ path: "papers/lec7.pdf", page: 5, text: "policy iteration" })).text, /scrolled to page 5 of 6 in/);
+  assert.match((await Show({ path: "papers/lec7.pdf", page: 2, text: "policy iteration" })).text, /page 2 of 6 \("policy iteration" is not on it\)/);
   const out = await Show({ path: "papers/lec7.pdf", page: 40 });
   assert.equal(out.ok, false);
   assert.match(out.text, /there is no page 40\. Pages are 1–6/);

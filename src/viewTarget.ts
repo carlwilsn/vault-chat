@@ -6,7 +6,7 @@
 // reportScroll (src/scrollTarget.ts) with the spot it landed on — or, for a
 // target that is not there, the valid range or the nearest headings.
 //
-//   PDF       page (1-based) | text (the first page containing the phrase)
+//   PDF       page (1-based) | text (the first page containing the phrase; with page: on that page)
 //   Markdown  line (source line) | heading (text or slug) | text
 //   Code/text line, or line…endLine (the editor scrolls there and highlights the range)
 //   HTML      anchor (an element id) | heading | text (hash-routed pages follow their nav)
@@ -97,7 +97,7 @@ export function targetError(kind: FileKind, t: ViewTarget, name = "it"): string 
     return `Error: ${name} is ${KIND_NAME[kind]}, which ${takes} — not ${bad.join(", ")}.`;
   }
   // One place at a time (endLine only with line).
-  const main = keys.filter((k) => k !== "endLine" && k !== "area");
+  const main = keys.filter((k) => k !== "endLine" && k !== "area" && !(k === "text" && kind === "pdf" && t.page !== undefined));
   if (main.length > 1) return `Error: give one place in ${name}: ${main.join(" or ")}, not both.`;
   if (t.area && t.page === undefined) return "Error: area needs page (the page it is on).";
   if (t.endLine !== undefined && t.line === undefined) return `Error: endLine needs line (the first line of the range).`;
@@ -163,6 +163,7 @@ export function landPdf(t: ViewTarget, pages: number, pageTexts: string[], file:
     via = ` (where "${phrase}" appears)`;
   } else return { error: `Error: no page given for ${name}.` };
   if (page < 1 || page > pages) return { error: `Error: ${name} has ${pages} page${pages === 1 ? "" : "s"}; there is no page ${page}. Pages are 1–${pages}.` };
+  if (t.page !== undefined && phrase && pageTexts.length && !squash(pageTexts[page - 1] ?? "").includes(squash(phrase))) via = ` ("${phrase}" is not on it)`;
   return { page, said: `Scrolled to page ${page} of ${pages}${via} in ${name}` };
 }
 
