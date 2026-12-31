@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import { convertFileSrc } from "@tauri-apps/api/core";
 import { ExternalLink, FolderOpen, Film } from "lucide-react";
 import { openOutside } from "./opener";
 import { VideoPlayer } from "./VideoPlayer";
-import { isBoxPath } from "./boxFiles";
-import { readShownBytes } from "./liveReload";
+import { mediaUrlAt } from "./boxFiles";
+import { boxFileWhy } from "./boxChat";
+import { isAudio } from "./fileKind";
 
-// Streams the file via Tauri's asset:// protocol so the browser does
+// Streams the file (Tauri's asset:// protocol, or the box's /file) so the browser does
 // range-request seeking and buffered playback.
 //
 // Codec notes (cross-platform reality):
@@ -21,19 +21,17 @@ import { readShownBytes } from "./liveReload";
 // with an "open with default app" button — xdg-open (Linux) / Finder (macOS)
 // / Explorer (Windows) will hand it off to VLC/mpv/QuickTime/etc.
 export function VideoView({ path }: { path: string }) {
-  // A file on the box (another vault's, from a chat's link) has no address on this disk: its bytes, held when it opened.
-  const [held, setHeld] = useState("");
+  // This disk's file or, when it is only on the box, the box's: streamed either way (src/boxFiles.ts mediaUrlAt).
+  const [src, setSrc] = useState("");
+  const [missing, setMissing] = useState<string | null>(null);
   useEffect(() => {
-    if (!isBoxPath(path)) return;
-    let url = "";
     let gone = false;
-    void readShownBytes(path).then((b) => !gone && setHeld((url = URL.createObjectURL(new Blob([b.slice()], { type: /\.webm$/i.test(path) ? "video/webm" : "video/mp4" })))), () => {});
-    return () => {
-      gone = true;
-      if (url) URL.revokeObjectURL(url);
-    };
+    setSrc("");
+    setMissing(null);
+    setCodecError(false);
+    void mediaUrlAt(path).then((url) => !gone && setSrc(url), (e) => !gone && setMissing(boxFileWhy(e) ?? "It is not there: it may have moved or been removed."));
+    return () => void (gone = true);
   }, [path]);
-  const src = isBoxPath(path) ? held : convertFileSrc(path);
   const name = path.split("/").pop() ?? path;
   const ext = name.includes(".")
     ? name.slice(name.lastIndexOf(".") + 1).toLowerCase()
@@ -53,7 +51,9 @@ export function VideoView({ path }: { path: string }) {
   // H.264-family codecs that commonly fail on Linux without proprietary packs.
   const likelyH264 = ["mp4", "mov", "m4v", "mkv", "m4v"].includes(ext);
 
-  if (codecError) {
+  const audio = isAudio(path);
+
+  if (codecError || missing) {
     return (
       <div className="flex-1 flex items-center justify-center p-8 bg-muted/10">
         <div className="max-w-md w-full flex flex-col items-center gap-4 text-center">
@@ -64,16 +64,18 @@ export function VideoView({ path }: { path: string }) {
             <div className="text-[14px] font-medium text-foreground break-all">{name}</div>
             {ext && (
               <div className="text-[11px] text-muted-foreground font-mono uppercase">
-                {ext} video
+                {ext} {audio ? "audio" : "video"}
               </div>
             )}
             <div className="text-[12px] text-muted-foreground pt-1 leading-relaxed">
-              {likelyH264
+              {missing
+                ? `This can't be shown: ${missing}`
+                : likelyH264
                 ? "This machine's browser can't decode H.264 video. Install GStreamer codec packs or open with your system player."
-                : "This browser can't play this video format. Open it with your system player instead."}
+                : "This browser can't play this format. Open it with your system player instead."}
             </div>
           </div>
-          <div className="flex items-center gap-2 pt-2">
+          {!missing && <div className="flex items-center gap-2 pt-2">
             <button data-offer="app/viewer.openOutside"
               onClick={openWith}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-border bg-card hover:bg-accent/60 text-[12px] text-foreground"
@@ -86,16 +88,18 @@ export function VideoView({ path }: { path: string }) {
             >
               <FolderOpen className="h-3.5 w-3.5" /> Show in explorer
             </button>
-          </div>
+          </div>}
         </div>
       </div>
     );
   }
 
+  if (!src) return <div className="flex-1 bg-black" />;
   return (
-    <div className="flex-1 flex flex-col overflow-hidden bg-black">
+    <div className={audio ? "flex-1 flex items-center justify-center p-8" : "flex-1 flex flex-col overflow-hidden bg-black"}>
       <VideoPlayer
         key={path}
+        audio={audio}
         src={src}
         stateId={path}
         fill

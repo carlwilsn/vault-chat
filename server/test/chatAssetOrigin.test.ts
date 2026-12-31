@@ -138,10 +138,9 @@ describe("chat media follows its existing log owner, not the viewer or project n
     // A successful initial load grants no later unauthenticated range access.
     expect((await fetch(url, { headers: { range: "bytes=6-", "x-forwarded-for": "100.64.0.1" } })).status).toBe(401);
     rmSync(join(A.path, path));
-    // The raw route's existing realpath boundary rejects a missing target as
-    // 403; JSON reports 404. Both must fail closed, not serve VIEWER's copy.
-    expect((await fetch(url)).status).toBe(403);
-    expect((await fetch(url, { headers: { range: "bytes=6-" } })).status).toBe(403);
+    // Both routes say it is not there; neither serves VIEWER's copy.
+    expect((await fetch(url)).status).toBe(404);
+    expect((await fetch(url, { headers: { range: "bytes=6-" } })).status).toBe(404);
     expect((await get(path)).status).toBe(404);
   });
   it("project-cwd image is missing until written under the absolute conversation owner", async () => {

@@ -1,7 +1,7 @@
 // Auth, /poll continuity across a restart, and starting without a key.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { join } from "node:path";
-import { mkdirSync, writeFileSync, symlinkSync, chmodSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync, writeSync } from "node:fs";
 import { tmp, cleanup, git, makeVault, makeKeyStore, startServer, type Running } from "./helpers";
 
 const TOKEN = "canary-phone-token-1111";
@@ -80,6 +80,40 @@ describe("auth", () => {
     expect((await get(".git/config")).status).toBe(403);
     expect((await get("notes/missing.md")).status).toBe(404);
     expect((await get("notes/ideas.md", viaServe)).status).toBe(401);
+  });
+  it("/file streams a film far over the old limits: any part at once, open-ended ranges bounded, the box's memory flat", async () => {
+    const at = join(home, "vault", "clips", "film.mp4");
+    const size = 300 * 1024 * 1024;
+    writeFileSync(at, "HEAD");
+    truncateSync(at, size);
+    const fd = openSync(at, "r+");
+    writeSync(fd, "TAIL", size - 4);
+    closeSync(fd);
+    const url = `${srv.base}/file?path=clips/film.mp4`;
+    const part = async (range: string) => {
+      const r = await fetch(url, { headers: { range } });
+      return { status: r.status, range: r.headers.get("content-range"), bytes: Buffer.from(await r.arrayBuffer()) };
+    };
+    const rss = () => Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${srv.proc.pid}/status`, "utf8"))![1]) / 1024;
+    const before = rss();
+    const first = await part("bytes=0-");
+    expect([first.status, first.range, first.bytes.length, first.bytes.subarray(0, 4).toString()]).toEqual([206, `bytes 0-${8 * 1048576 - 1}/${size}`, 8 * 1048576, "HEAD"]);
+    expect((await part("bytes=-4")).bytes.toString()).toBe("TAIL");
+    expect((await part(`bytes=${size - 4}-`)).bytes.toString()).toBe("TAIL");
+    // Whole (a download): every byte, none of it kept.
+    let got = 0;
+    for await (const c of (await fetch(url)).body as unknown as AsyncIterable<Uint8Array>) got += c.length;
+    expect(got).toBe(size);
+    expect(rss() - before).toBeLessThan(150);
+    // Where it is, without its bytes; too large for the route that sends a file whole, which says so.
+    const json = async (q: string) => { const r = await fetch(`${srv.base}/api/v1/vault/file?path=${q}`); return { status: r.status, ...(await r.json()) }; };
+    expect(await json("clips/film.mp4&stat=1")).toMatchObject({ status: 200, size });
+    expect(await json("clips/film.mp4")).toMatchObject({ status: 413, error: "Too large to show: 300 MB, and the most is 25 MB." });
+    expect((await fetch(`${srv.base}/file?path=clips/none.mp4`)).status).toBe(404);
+    expect((await fetch(`${srv.base}/file?path=../secrets`)).status).toBe(403);
+    expect((await fetch(`${srv.base}/file?path=.git/config`)).status).toBe(403);
+    expect((await fetch(url, { headers: viaServe })).status).toBe(401);
+    rmSync(at);
   });
   it("/api/v1/vault/file?have=: whether the box's copy is news to a disk with that text (server/fileNews.ts)", async () => {
     const vault = join(home, "vault"), at = "news.md";

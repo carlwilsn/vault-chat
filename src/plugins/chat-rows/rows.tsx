@@ -6,7 +6,7 @@
 import { ChangeLine } from "../../ChangeLine";
 import { Component, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ComponentType, type ReactNode } from "react";
 import { ArrowUpRight, Check, ChevronDown, ChevronRight, Clock, Wrench, Mic, AlertCircle, Info, Loader2, FileText, Globe, X } from "lucide-react";
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { Markdown } from "../../Markdown";
 import { readChatImage } from "../../chatImage";
 import { InlineHtmlFrame } from "../../InlineHtmlFrame";
@@ -14,6 +14,7 @@ import { VideoPlayer } from "../../VideoPlayer";
 import { isHtmlSrc } from "../../inlineHtml";
 import { displayHost, soloWebImages } from "../../inlineWeb";
 import { localPathFromUrl } from "../../mdPipeline";
+import { fileKind, isAudio } from "../../fileKind";
 import { planDone } from "../../planPlace";
 import { splitFilesLine } from "../../filesLine";
 import { FileChip, relInVault, resolveVaultFile } from "../../fileChip";
@@ -25,7 +26,7 @@ import { noticeLook, type NoticeIcon } from "./notice";
 import { COMPACTION_DIVIDER_TEXT, isCompactionDivider, dividerSummary } from "../../chatContext";
 import { useStore, type ChatMessage, type LiveTool, type TodoItem } from "../../store";
 import { cn } from "../../lib/utils";
-import { boxLinkFor, fetchBoxFile } from "../../boxChat";
+import { boxFileWhy, boxLinkFor, boxMediaUrl, fetchBoxFile } from "../../boxChat";
 import { ReplyCost, Thought, isLegacySubagentRecord } from "../../chatExtras";
 import { chainFor, kindOf, noteRowFailure, registerBuiltin, registerRowOptions, rowChain, rowOption, rowsVersion, subscribeRows, toolChain, type RowData, type RowRenderer } from "../../chatRows";
 import { isReminderCall, stepsWords, toolPhrase, workingWords } from "./phrase";
@@ -58,6 +59,11 @@ export const ChatImage = memo(function ChatImage({
   const [media, setMedia] = useState<{ key: string; url: string } | null>(null);
   const url = media?.key === mediaKey ? media.url : null;
   const [failedPath, setFailedPath] = useState<string | null>(null);
+  /** Why it can't be shown, when it is there (or may be). */
+  const [why, setWhy] = useState<string | null>(null);
+  const plays = isPlayable(src);
+  /** The address the player on screen has. */
+  const streaming = useRef<string | null>(null);
 
   // Reuse the retained video-playback-1030 fix: a mount, not a file-index
   // snapshot, owns this URL. Still re-read bytes so replacements are visible.
@@ -68,6 +74,7 @@ export const ChatImage = memo(function ChatImage({
     return () => {
       if (loaded.current) URL.revokeObjectURL(loaded.current.url);
       loaded.current = null;
+      streaming.current = null;
     };
   }, [mediaKey]);
 
@@ -92,8 +99,8 @@ export const ChatImage = memo(function ChatImage({
       if (prev?.path === path && prev.bytes.length === data.length && prev.bytes.every((b, i) => b === data[i])) return;
       const dot = path.lastIndexOf(".");
       const ext = dot > 0 ? path.slice(dot + 1).toLowerCase() : "";
-      const mime = videoMime(path) ??
-        (ext === "svg"
+      const mime =
+        ext === "svg"
           ? "image/svg+xml"
           : ext === "jpg" || ext === "jpeg"
             ? "image/jpeg"
@@ -107,7 +114,7 @@ export const ChatImage = memo(function ChatImage({
                     ? "image/bmp"
                     : ext === "ico"
                       ? "image/x-icon"
-                      : `image/${ext || "png"}`);
+                      : `image/${ext || "png"}`;
       const blob = new Blob([data], { type: mime });
       const url = URL.createObjectURL(blob);
       loaded.current = { path, bytes: data, url };
@@ -119,20 +126,54 @@ export const ChatImage = memo(function ChatImage({
       // A box fetch can fail for a moment (link not up yet, 10 s timeout, conversation not
       // indexed yet): retry a few times before showing "image not found" for good.
       let image = null;
+      let gone: unknown = null;
+      const box = async <T,>(get: (link: NonNullable<Awaited<ReturnType<typeof boxLinkFor>>>, path: string, convId: string) => Promise<T | null>) => {
+        const link = await boxLinkFor(vaultPath);
+        // No local or viewer-root fallback once this is a box conversation.
+        // The existing backend log is the authority for convId's asset root.
+        return link ? (path: string) => (convId ? get(link, path, convId) : Promise.resolve(null)) : null;
+      };
       for (let attempt = 0; attempt < 4 && !image; attempt++) {
         if (attempt) await new Promise((r) => setTimeout(r, [0, 1000, 3000, 8000][attempt]));
         if (cancelled) return;
-        image = await readChatImage(cleaned, vaultPath, files, {
+        gone = null;
+        const failed = (e: unknown) => void (gone = e);
+        if (plays) {
+          // A video or a sound streams from where it is: its bytes never come here whole.
+          const at = await readChatImage<string>(cleaned, vaultPath, files, {
+            local: async (path) => {
+              if (!(await invoke<boolean>("path_exists", { path }))) throw new Error("missing");
+              return convertFileSrc(path);
+            },
+            box: () => box(boxMediaUrl),
+            failed,
+          });
+          if (cancelled) return;
+          if (at) {
+            streaming.current = at.bytes;
+            setFailedPath(null);
+            setMedia({ key: mediaKey, url: at.bytes });
+            return;
+          }
+          // One that plays is left alone while the box is away; else say why now, and keep trying.
+          const reason = gone ? boxFileWhy(gone) : null;
+          if (!(streaming.current && reason)) {
+            streaming.current = null;
+            setMedia(null);
+            setWhy(reason);
+            setFailedPath(primary);
+          }
+          continue;
+        }
+        image = await readChatImage<ArrayLike<number>>(cleaned, vaultPath, files, {
           local: (path) => invoke<number[]>("read_binary_file", { path }),
-          box: async () => {
-            const link = await boxLinkFor(vaultPath);
-            // No local or viewer-root fallback once this is a box conversation.
-            // The existing backend log is the authority for convId's asset root.
-            return link ? (path) => convId ? fetchBoxFile(link, path, convId) : Promise.resolve(null) : null;
-          },
+          box: () => box(fetchBoxFile),
+          failed,
         });
+        // Too large stays too large.
+        if ((gone as { status?: number } | null)?.status === 413) break;
       }
-      if (cancelled) return;
+      if (cancelled || plays) return;
       if (image) {
         show(image.path, image.bytes);
         return;
@@ -142,37 +183,49 @@ export const ChatImage = memo(function ChatImage({
         if (loaded.current) URL.revokeObjectURL(loaded.current.url);
         loaded.current = null;
         setMedia(null);
+        setWhy(gone ? boxFileWhy(gone) : null);
         setFailedPath(primary);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [src, vaultPath, files, convId, mediaKey]);
+  }, [src, vaultPath, files, convId, mediaKey, plays]);
 
   if (!url) {
+    if (plays && !failedPath) return null; // being found
     // Honest fallback: make it obvious this is a failed image load, not
     // intentional bracket text. The old `[alt]` rendering was visually
     // indistinguishable from a literal markdown footnote/reference and
     // gave no signal that anything went wrong.
     return (
       <span className="text-muted-foreground italic text-[11.5px] border border-dashed border-border/60 rounded px-1.5 py-0.5 inline-block">
-        ⚠ image not found: {failedPath ?? src}
+        {why ? `⚠ can't show ${failedPath ?? src}: ${why}` : `⚠ ${!plays ? "image" : isAudio(src!) ? "audio" : "video"} not found: ${failedPath ?? src}`}
         {alt ? ` (${alt})` : ""}
       </span>
     );
   }
   // No autoplay: Carl's own Play starts video AND audio. The app's player, not the webview's controls.
-  if (isVideoSrc(src)) return <VideoPlayer src={url ?? ""} title={alt} dataEl="chat-video" />;
+  if (plays)
+    return (
+      <VideoPlayer
+        src={url}
+        title={alt}
+        audio={isAudio(src!)}
+        dataEl="chat-video"
+        onError={() => {
+          streaming.current = null;
+          setMedia(null);
+          setWhy("this app can't play it (its format, or the connection to it)");
+          setFailedPath(localPathFromUrl(src!));
+        }}
+      />
+    );
   return <img src={url} alt={alt} {...rest} />;
 });
 
-const VIDEO_EXT: Record<string, string> = { webm: "video/webm", mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime" };
-function videoMime(src: string | undefined): string | null {
-  const m = /\.([a-z0-9]+)(?:[?#].*)?$/i.exec(src ?? "");
-  return m ? (VIDEO_EXT[m[1]!.toLowerCase()] ?? null) : null;
-}
-const isVideoSrc = (src: string | undefined) => !!videoMime(src);
+/** A video or a sound: the app's player, whatever its size. */
+const isPlayable = (src: string | undefined) => !!src && !/^data:/i.test(src) && fileKind(src.replace(/[?#].*$/, "")).kind === "video";
 
 /** A vault .html in image syntax renders live in the bubble (InlineHtmlFrame); everything else is ChatImage. */
 function ChatMedia(props: ComponentPropsWithoutRef<"img">) {

@@ -13,7 +13,7 @@ const IMAGE_EXTS = new Set([
   "png", "jpg", "jpeg", "gif", "bmp", "ico", "webp", "tif", "tiff", "heic", "svg",
 ]);
 
-// Played inline via the asset:// protocol in a <video> tag. WebView2
+// What the app's player plays (src/VideoPlayer.tsx), streamed, never read whole. WebView2
 // natively decodes H.264/AAC, so the common extensions Just Work; exotic
 // codecs (HEVC, AV1) may fail to decode and the player will show its
 // built-in error state.
@@ -23,9 +23,15 @@ const VIDEO_EXTS = new Set([
 
 // Binary formats we don't display inline. Falls through to
 // UnsupportedView + "open with default app".
+/** Sound alone: the same player, without a picture. */
+const AUDIO_EXTS = new Set(["mp3", "wav", "flac", "ogg", "oga", "opus", "m4a", "aac"]);
+export function isAudio(path: string): boolean {
+  return AUDIO_EXTS.has(/\.([a-z0-9]+)(?:[?#].*)?$/i.exec(path)?.[1]?.toLowerCase() ?? "");
+}
+
 const UNSUPPORTED_EXTS = new Set([
   "avi", "wmv", "flv",
-  "mp3", "wav", "flac", "ogg", "m4a", "aac", "wma",
+  "wma",
   "zip", "rar", "7z", "tar", "gz", "xz", "bz2", "tgz",
   "docx", "doc", "xlsx", "xls", "pptx", "ppt", "odt", "ods", "odp",
   "psd", "ai", "sketch", "fig",
@@ -42,7 +48,7 @@ export function fileKind(path: string): { kind: FileKind; ext: string } {
   if (ext === "tex") return { kind: "tex", ext };
   if (ext === "html" || ext === "htm") return { kind: "html", ext };
   if (IMAGE_EXTS.has(ext)) return { kind: "image", ext };
-  if (VIDEO_EXTS.has(ext)) return { kind: "video", ext };
+  if (VIDEO_EXTS.has(ext) || AUDIO_EXTS.has(ext)) return { kind: "video", ext };
   if (UNSUPPORTED_EXTS.has(ext)) return { kind: "unsupported", ext };
   return { kind: "code", ext };
 }

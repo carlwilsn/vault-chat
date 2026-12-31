@@ -276,7 +276,7 @@ export class FakeBox {
             const at = conv ? { here: !away } : {};
             const f = (away ?? this.files).get(u.searchParams.get("path") ?? "");
             if (!f) return send(404, { error: "no", ...at });
-            return send(200, { path: u.searchParams.get("path"), size: f.length, ...at, ...(conv && u.searchParams.get("stat") === "1" ? {} : { base64: f.toString("base64") }) });
+            return send(200, { path: u.searchParams.get("path"), size: f.length, ...at, mtimeMs: 1, ...(u.searchParams.get("stat") === "1" ? {} : { base64: f.toString("base64") }) });
           }
           // Carl's settings: the box's real route over this feed (server/settings.ts).
           if (u.pathname === "/api/v2/settings") {

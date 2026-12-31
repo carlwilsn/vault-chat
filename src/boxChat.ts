@@ -219,6 +219,22 @@ export async function fetchBoxFile(link: Link, rel: string, convId?: string): Pr
   const chat = convId ? `&convId=${encodeURIComponent(convId)}` : "";
   return fileBytes(await httpGet(link, `/api/v1/vault/file?path=${encodeURIComponent(rel)}${chat}`, 10_000));
 }
+/** Where a player streams a file on the box from, whatever its size (GET /file: byte ranges, the same login and path
+ *  checks as fetchBoxFile). The box is asked for it first, so a missing or refused file throws why (boxFileWhy). */
+export async function boxMediaUrl(link: Link, rel: string, convId?: string): Promise<string> {
+  const q = `path=${encodeURIComponent(rel)}${convId ? `&convId=${encodeURIComponent(convId)}` : ""}`;
+  const at = await httpGet(link, `/api/v1/vault/file?${q}&stat=1`, 10_000);
+  // `v`: a file written again is another address, so the player never mixes two of them.
+  return `${link.url}${vaultPath(link, `/file?${q}&v=${Math.round(at.mtimeMs)}-${at.size}`)}`;
+}
+/** Why a file on the box can't be shown, in plain words; null: it is not there. */
+export function boxFileWhy(e: unknown): string | null {
+  const status = (e as { status?: number } | null)?.status;
+  if (status === 404) return null;
+  if (status === 401 || status === 403) return "access denied";
+  if (status === 413) return /Too large[^"]*/.exec(String((e as Error).message))?.[0] ?? "too large to show";
+  return "the box did not answer";
+}
 /** The box's copy of an open file, or null when it is no news to a disk that has the text `have` (server/fileNews.ts). */
 export async function fetchBoxNews(link: Link, rel: string, have: string | null): Promise<Uint8Array | null> {
   const r = await httpGet(link, `/api/v1/vault/file?path=${encodeURIComponent(rel)}${have ? `&have=${have}` : ""}`, 10_000);
@@ -845,7 +861,7 @@ class BoxChatSession {
         if (e.to !== "laptop" || !id) return;
         const link = this.link;
         void import("./showOnLaptop")
-          .then((m) => m.showOnLaptop(e as unknown as import("./showOnLaptop").ShowSignal, { sync: () => boxSyncNow(this.vault, { pull: true }), boxFile: (rel, vault) => fetchBoxFile(vault ? { ...link, vault } : link, rel) }))
+          .then((m) => m.showOnLaptop(e as unknown as import("./showOnLaptop").ShowSignal, { sync: () => boxSyncNow(this.vault, { pull: true }), boxFile: (rel, vault) => fetchBoxFile(vault ? { ...link, vault } : link, rel), boxPlays: (rel, vault) => boxMediaUrl(vault ? { ...link, vault } : link, rel).then(() => true) }))
           .then((ack) => httpPost(link, `/api/v1/show/${encodeURIComponent(id)}/ack`, ack))
           .catch((err) => console.warn("[box-chat] show failed:", err));
         return;
