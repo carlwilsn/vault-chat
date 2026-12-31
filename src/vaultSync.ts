@@ -569,7 +569,7 @@ export type BoxSyncReport = {
   origin_warning?: string | null;
 };
 
-export type GithubProblem = "too_big" | "offline" | "auth" | "rejected" | "other";
+export type GithubProblem = "too_big" | "offline" | "auth" | "rejected" | "no_remote" | "other";
 
 /** The GitHub backup's trouble in plain words: one line for the chip, the story for its popover and
  *  Settings (git's own message stays available beside it). Null when it is fine. */
@@ -618,6 +618,14 @@ export function githubPlain(r: BoxSyncReport): { text: string; line: string; det
         detail:
           `GitHub's copy of the vault has commits this laptop doesn't have, so the backup won't overwrite them. ` +
           `Ask the agent to look at the GitHub remote and bring them in.${waiting}${safe}`,
+      };
+    case "no_remote":
+      return {
+        text: "No GitHub backup",
+        line: "off: no git remote named github (only origin)",
+        detail:
+          `This vault's GitHub copy is not being updated: the backup pushes only to a git remote named "github", and this vault has only "origin". ` +
+          `Add it (ask the agent, or \`git remote add github <origin's url>\` in the vault) and the backlog goes up by itself.${safe}`,
       };
     default:
       return {

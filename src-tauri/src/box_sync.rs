@@ -1593,6 +1593,31 @@ const GITHUB_UPLOAD_BRANCH: &str = "vault-chat-upload";
 /// An upload step may take this long (it runs off the sync's path).
 const GITHUB_STEP_TIMEOUT_SECS: u64 = 600;
 
+/// The words a vault with no `github` remote reports when its `origin` is on
+/// GitHub: a backup set up before the box (summer, 2026-09-13 to 2026-11-29:
+/// nothing was backed up and nothing said so). Twin of rules.ts
+/// githubNoRemoteWarning. The cycle never adds or renames a remote itself. A
+/// login in the address stays out of the words: they go to the log.
+pub fn github_no_remote_warning(origin: Option<&str>) -> Option<String> {
+    let o = origin?;
+    let l = o.to_ascii_lowercase();
+    if !(l.contains("github.com/") || l.contains("github.com:")) {
+        return None;
+    }
+    let shown = match o.split_once("://") {
+        Some((scheme, rest)) if scheme.to_ascii_lowercase().starts_with("http") => {
+            let host = rest.split('/').next().unwrap_or("");
+            let rest = host.rfind('@').map_or(rest, |i| &rest[i + 1..]);
+            format!("{scheme}://{rest}")
+        }
+        _ => o.to_string(),
+    };
+    let o = shown;
+    Some(format!(
+        "No GitHub backup: this vault has no git remote named \"github\", only origin ({o}). The box cycle backs up only to \"github\". To back up there: git remote add github {o}"
+    ))
+}
+
 /// What a failed push to GitHub means, for the plain-words status.
 pub fn github_problem(stderr: &str) -> &'static str {
     let e = stderr.to_ascii_lowercase();
@@ -1833,8 +1858,14 @@ fn github_upload(vault: &str, first: bool, budget: u64, pending: &mut Option<u32
 /// so no single upload is big enough for the connection to cut it off. Every
 /// cycle reports the last outcome, so a failure stays visible until a push
 /// succeeds; it is retried on its own.
-fn github_backup(vault: &str, rc: &RepoConfig, report: &mut BoxSyncReport) {
+fn github_backup(vault: &str, rc: &RepoConfig, report: &mut BoxSyncReport, project: bool) {
     if rc.get("remote.github.url").is_none() {
+        // A project's `origin` is where its changes go: no backup is missing there.
+        let origin = if project { None } else { rc.get("remote.origin.url") };
+        if let Some(w) = github_no_remote_warning(origin) {
+            report.github_warning = Some(w);
+            report.github_problem = Some("no_remote".to_string());
+        }
         return;
     }
     let (first, budget) = {
@@ -2138,7 +2169,7 @@ fn cycle(vault: &str, push: bool) -> BoxSyncReport {
     // 5. GitHub backup, after a good cycle only, in the background (pointers only: the hooks are off and
     // lfs.url names the box).
     if r.ok {
-        github_backup(vault, &rc, &mut r);
+        github_backup(vault, &rc, &mut r, cfg.project);
     }
     // 6. A project with its own remote: the box has no credentials, so after this laptop pulls a change from the
     // box (a kept change, a box edit) it pushes the branch to `origin` itself. Owed until it succeeds.
@@ -2269,3 +2300,20 @@ pub fn get_bytes(url: &str, token: Option<&str>, timeout_ms: u64) -> Result<(u16
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod github_no_remote_tests {
+    use super::github_no_remote_warning;
+
+    #[test]
+    fn origin_on_github_without_a_github_remote_is_reported() {
+        let w = github_no_remote_warning(Some("https://github.com/carlwilsn/summer.git")).unwrap();
+        assert!(w.contains("no git remote named \"github\""));
+        assert!(w.contains("git remote add github https://github.com/carlwilsn/summer.git"));
+        assert!(github_no_remote_warning(Some("git@github.com:carlwilsn/summer.git")).is_some());
+        let login = github_no_remote_warning(Some("https://me:s3cret@github.com/me/v.git")).unwrap();
+        assert!(!login.contains("s3cret") && login.contains("git remote add github https://github.com/me/v.git"));
+        assert!(github_no_remote_warning(Some("https://gitlab.com/me/v.git")).is_none());
+        assert!(github_no_remote_warning(None).is_none());
+    }
+}

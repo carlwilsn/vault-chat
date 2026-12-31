@@ -100,7 +100,17 @@ export function classifyError(stderr: string): "unreachable" | "git" {
   return NET_WORDS.some((n) => e.includes(n)) || /(?:returned error:|http) 50[234]\b/.test(e) ? "unreachable" : "git";
 }
 
-export type GithubProblem = "too_big" | "offline" | "auth" | "rejected" | "other";
+export type GithubProblem = "too_big" | "offline" | "auth" | "rejected" | "no_remote" | "other";
+
+/** The words a vault with no `github` remote reports when its `origin` is on GitHub: a backup set up before the box
+ *  (summer, 2026-09-13 to 2026-11-29: origin pointed at GitHub, nothing named `github`, so nothing was backed up and
+ *  nothing said so). The cycle never adds or renames a remote itself. A login in the address stays out of the words: they
+ *  go to the log. */
+export function githubNoRemoteWarning(origin: string | undefined): string | null {
+  if (!origin || !/github\.com[:/]/i.test(origin)) return null;
+  origin = origin.replace(/^(https?:\/\/)[^/@]*@/i, "$1");
+  return `No GitHub backup: this vault has no git remote named "github", only origin (${origin}). The box cycle backs up only to "github". To back up there: git remote add github ${origin}`;
+}
 
 /** What a failed push to GitHub means, for the plain-words status. */
 export function githubProblem(stderr: string): GithubProblem {

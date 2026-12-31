@@ -1066,6 +1066,23 @@ describe("box sync (TypeScript cycle) on real repos", { concurrent: true }, () =
     rep = await cycle(site);
     expect(rep.origin_push, String(rep.origin_warning)).toBe("pushed main to origin (the box has no credentials)");
     expect(git(gh, ["rev-parse", "main"])).toBe(git(site, ["rev-parse", "main"]));
+    // A project's origin on GitHub is where its changes go: never "no backup".
+    git(site, ["remote", "set-url", "origin", "https://github.com/x/site.git"]);
+    rep = await cycle(site);
+    expect(rep.ok, String(rep.error)).toBe(true);
+    expect(rep.github_warning).toBeNull();
+  });
+
+  it("a vault with its GitHub repo only as origin says its backup is off", async () => {
+    const r = await rig("noremote");
+    let rep = await r.cycle();
+    expect(rep.ok && rep.github_warning === null, "no GitHub repo at all: nothing to say").toBe(true);
+    git(r.laptop, ["remote", "add", "origin", "https://github.com/x/v.git"]);
+    rep = await r.cycle();
+    expect(rep.ok, String(rep.error)).toBe(true);
+    expect(rep.github_problem).toBe("no_remote");
+    expect(rep.github_warning).toContain("git remote add github https://github.com/x/v.git");
+    expect(git(r.laptop, ["remote"]).split("\n"), "no remote is added").not.toContain("github");
   });
 
   it("both real halves: a backlog on the box arrives in steps while the laptop keeps editing, and they end equal", async () => {
