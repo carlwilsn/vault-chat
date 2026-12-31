@@ -15,6 +15,7 @@
 import { BUILTIN_TOOL_NAMES, prewarm, query, type ModelInfo, type SpareProcess, type Options, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
 import type { Effort } from "../backend";
+import { PDF_TOOLS, showPdf } from "./pdfAnswer";
 import type { EndedCommand, RelayHost, RelayProcess } from "./relay";
 
 /** Ask a CLI what models it has, with no message sent and no session kept. Null: it did not answer. */
@@ -381,8 +382,9 @@ export class ClaudeSession {
         },
       ];
     }
+    out.PostToolUse = [{ matcher: PDF_TOOLS, hooks: [showPdf] }];
     if (this.o.onWrote || this.o.onToolDone) {
-      out.PostToolUse = [
+      out.PostToolUse.push(
         {
           matcher: "Bash|Write|Edit|MultiEdit|NotebookEdit",
           hooks: [
@@ -402,7 +404,7 @@ export class ClaudeSession {
             },
           ],
         },
-      ];
+      );
     }
     if (this.o.onToolFailed) {
       out.PostToolUseFailure = [

@@ -29,7 +29,7 @@ import { soFar } from "../partialJson";
 import { docFor, PROPOSE_EDIT, resolveProposal, type EditDoc, type Resolved } from "../proposeEdit";
 import type { EditProposal, Handlers, SideFrom, ToolAnswer, SideLog, SideRunner, SideStart, SideState, ToolSpec } from "../backend";
 import { TurnRecorder } from "../turnLog";
-import { pdfPagesSpec } from "../extraTools";
+import { keepPdf, PDF_TOOLS, showPdf } from "./pdfAnswer";
 import { FORK_MAX } from "../sidePast";
 import { loginLost } from "./auth";
 import { CLAUDE_BUILTINS_OFF, userContent } from "./session";
@@ -52,8 +52,6 @@ const IMAGE_URL = /^data:image\/(png|jpeg|gif|webp);base64,/;
 /** The most one image may weigh (base64, the API's own limit), and how many go with one request (as a chat message). */
 const IMAGE_MAX_CHARS = 5 * 1024 * 1024;
 const IMAGES_MAX = 8;
-/** The most a PdfPages slice may weigh (base64): the API refuses a request past 32 MB. */
-const PDF_MAX_CHARS = 20 * 1024 * 1024;
 
 type Run = {
   id: string;
@@ -89,8 +87,6 @@ type Run = {
   busy: boolean;
   endedAt: number;
   waiters: Set<() => void>;
-  /** The PDF each PdfPages answer of this request goes with, by the answer's text, until `showPages` hands it over. */
-  pages: Map<string, string>;
   /** What it was opened with, so its next question runs the same way. */
   meta: {
     cwd: string;
@@ -263,7 +259,6 @@ export class ClaudeSideRuns implements SideRunner {
       busy: false,
       endedAt: 0,
       waiters: new Set(),
-      pages: new Map(),
       meta: {
         cwd: o.cwd,
         model: o.model,
@@ -340,7 +335,7 @@ export class ClaudeSideRuns implements SideRunner {
           : {}),
       ...(tools ? { mcpServers: tools.servers as never, allowedTools: tools.allowed } : {}),
       ...(tools
-        ? { hooks: { PostToolUse: [{ matcher: `mcp__vault_chat__${pdfPagesSpec.name}`, hooks: [this.showPages(run)] }], PostToolBatch: [{ hooks: [this.endAtEdit(run)] }] } }
+        ? { hooks: { PostToolUse: [{ matcher: PDF_TOOLS, hooks: [showPdf] }], PostToolBatch: [{ hooks: [this.endAtEdit(run)] }] } }
         : {}),
       // Its own next question resumes it; a fork starts from the conversation's.
       ...(run.sessionId ? { resume: run.sessionId } : forkFrom ? { resume: forkFrom, forkSession: true } : {}),
@@ -367,7 +362,6 @@ export class ClaudeSideRuns implements SideRunner {
       if (over) return;
       over = true;
       run.q = null;
-      run.pages.clear();
       this.finish(run, error);
     };
     try {
@@ -449,7 +443,7 @@ export class ClaudeSideRuns implements SideRunner {
           const { more: _, stay: __, ...rest } = (args ?? {}) as Record<string, unknown>;
           const answer = await h.sideTool!(convId, name, ACTS.test(name) ? rest : args, context.signal, run.from ?? undefined);
           if (run.from) this.did(run, name, args, answer);
-          return name === pdfPagesSpec.name ? this.keepPages(run, answer) : answer;
+          return keepPdf(answer);
         },
       },
       services,
@@ -465,30 +459,6 @@ export class ClaudeSideRuns implements SideRunner {
       },
       allowed: ["mcp__vault_chat"],
       revoke: scope.revoke,
-    };
-  }
-
-  /**
-   * PdfPages answers with a PDF. Claude Code saves an MCP tool's PDF to a file and gives the model only its path: a chat
-   * opens that with its own Read, which a side thread does not have. So the PDF is kept here and `showPages` puts it in
-   * the tool's result, as the document block the model reads.
-   */
-  private keepPages(run: Run, answer: ToolAnswer): ToolAnswer {
-    const pdf = answer.resources?.find((r) => r.mimeType === "application/pdf");
-    if (!pdf) return answer;
-    if (pdf.blob.length > PDF_MAX_CHARS) return { ok: false, text: "Those pages are too big to show together. Ask for fewer pages." };
-    run.pages.set(answer.text, pdf.blob);
-    return { ok: answer.ok, text: answer.text };
-  }
-
-  private showPages(run: Run): HookCallback {
-    return async (input) => {
-      const said = (input as { tool_response?: unknown }).tool_response;
-      if (!Array.isArray(said)) return {};
-      const data = run.pages.get(String(said[0]?.text ?? ""));
-      if (!data) return {};
-      const document = { type: "document", source: { type: "base64", media_type: "application/pdf", data } };
-      return { hookSpecificOutput: { hookEventName: "PostToolUse" as const, updatedToolOutput: [...said, document] } };
     };
   }
 

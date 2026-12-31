@@ -24,6 +24,7 @@
 // is why `startTurn`'s tool list is not used here yet), side threads (phase 5)
 // and the sign-in token (phase 6). Path policy is vault-chat's one policy,
 // handed in rather than copied.
+import { keepPdf } from "./pdfAnswer";
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -1179,7 +1180,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
           files.specs.some((f) => f.name === name)
             ? files.call(name, args, context)
             : this.h
-              ? this.h.toolCall(threadId, name, args, context.signal, notify())
+              ? Promise.resolve(this.h.toolCall(threadId, name, args, context.signal, notify())).then(keepPdf)
               : Promise.resolve({ ok: false, text: "Engine not ready." }),
       },
       services,

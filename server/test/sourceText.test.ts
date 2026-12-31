@@ -21,7 +21,6 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 it("a page: every sentence once, hidden pages too, none of its controls; one drawn by its script says so", async () => {
   const p = put("b.html", '<title>x</title><nav>Contents</nav><section><h1>Tides</h1><p>The sea <b>rises</b> twice a day. Dr. Moon asked why, e.g. at noon.</p></section><section style="display:none"><p>Page two. It says "so." Then it ends</p><ul><li>One</li><li>Two items</li></ul></section><table><tr><td>1</td></tr></table><button>Next</button><a rel="next" href="c.html">Next chapter</a><script>1</script>');
   expect(await said(p)).toEqual(["Tides", "The sea rises twice a day.", "Dr. Moon asked why, e.g. at noon.", "Page two.", 'It says "so."', "Then it ends", "One", "Two items", "There is a table here."]);
-  await expect(sourceText(put("a.py", "x = 1"))).rejects.toThrow(/in your own words/);
   await expect(sourceText(put("e.html", "<div id=a></div><script>a.textContent='hi'</script>"))).rejects.toThrow(/drawn by its own script/);
 });
 

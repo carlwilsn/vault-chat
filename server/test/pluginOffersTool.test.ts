@@ -105,6 +105,7 @@ describe("the box's own state, with no device online", () => {
     expect(add.text).toMatch(/state read back:[\s\S]*buy chalk/);
     const read = await rig.backend.h.toolCall(tid, "PluginRead", { plugin: "box:notes" });
     expect(read.text).toMatch(/box:notes, read on the box now:[\s\S]*buy chalk/);
+    expect(read.text).toMatch(/offers \(PluginAct\):[\s\S]*action resolve/);
     const id = /"id": "([^"]+)"/.exec(read.text)![1]!;
     const watching = rig.backend.h.toolCall(tid, "PluginRead", { plugin: "box:notes", wait: 5 });
     await new Promise((r) => setTimeout(r, 300));

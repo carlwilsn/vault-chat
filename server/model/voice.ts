@@ -1,9 +1,10 @@
 // The voice noun (Speak out loud, server/speakAloud.ts): the asking chat's voice says a file's own words, and does what the
 // agent attached to words when it gets to them.
-import { isAbsolute, resolve, sep } from "node:path";
-import { isShown, pageSentences, placeIn, sourceText } from "../sourceText";
+import { existsSync } from "node:fs";
+import { relative, resolve, sep } from "node:path";
+import { readAloud } from "../reading";
 import { pageParts } from "../show";
-import { aloudNow, attachAt, sayFile, type Attached } from "../speakAloud";
+import { aloudNow, attachAt, type Attached } from "../speakAloud";
 import type { Noun } from "./index";
 
 export type VoiceCtx = {
@@ -40,22 +41,39 @@ export function voiceNoun(ctx: VoiceCtx): Noun {
     actions: {
       say: {
         readOnly: true,
-        description: "Say a file aloud in its own words, in this chat (Speak out loud is on): any page, PDF, note or text, open or not, or a web page open in a tile (path: its address), every sentence in order; a table, a figure or code in it is only named ('There is a table here.'): to tell him what it shows, say up to it, tell it, and say the rest. from, to: words of it, or a PDF's page number (left out: its start, its end). It begins once what you wrote before it is said; several are said one after the other. Open in the viewer, the file follows along, underlined. What you write after it is heard after its last sentence: nothing to add then, write nothing.",
-        args: { type: "object", properties: { path: { type: "string" }, from: { type: ["string", "number"] }, to: { type: ["string", "number"] }, do: DO }, required: ["path"], additionalProperties: false },
+        description: "Read a file aloud, in this chat (Speak out loud is on): any page, note, PDF, notebook or code, open or not, or a web page open in a tile (path: its address), every part of it in order, nothing passed over in silence. What is plain text is said by itself, in its own words. A PDF's page with more on it than text (pictures, formulas, handwriting), a notebook's code, code: the answer hands you those, and you give what he hears of them in told, while the voice is still saying what comes before; the answer to that has the next ones, to the end. from, to: words of it, or a PDF's page, a notebook's cell, a line of code (left out: its start, its end). To go on after he cut in: from the words he has not heard. It begins once what you wrote before it is said; several are said one after the other. Open in the viewer, the file follows along, marked. What you write after it is heard after its last words: one short line that fits there.",
+        args: {
+          type: "object",
+          properties: {
+            path: { type: "string" },
+            from: { type: ["string", "number"] },
+            to: { type: ["string", "number"] },
+            told: {
+              type: "array",
+              description: "what he hears of the parts you were handed (the answer says how), in their order",
+              items: {
+                type: "object",
+                properties: {
+                  part: { type: "number" },
+                  lines: { type: "array", items: { type: "object", properties: { text: { type: "string" }, area: { type: "array", items: { type: "number" } }, line: { type: "number" }, endLine: { type: "number" } }, required: ["text"], additionalProperties: false } },
+                  left_out: { type: "string" },
+                },
+                required: ["part", "lines"],
+                additionalProperties: false,
+              },
+            },
+            do: DO,
+          },
+          required: ["path"],
+          additionalProperties: false,
+        },
         run: async (a) => {
           const web = /^https?:\/\//i.test(String(a.path));
-          const path = web ? String(a.path) : resolve(ctx.vault, String(a.path));
-          const root = [ctx.vault, ...(ctx.vaults?.() ?? [])].find((v) => path.startsWith(resolve(v) + sep));
+          const file = web ? String(a.path) : resolve(ctx.vault, String(a.path));
+          const root = [ctx.vault, ...(ctx.vaults?.() ?? [])].find((v) => file.startsWith(resolve(v) + sep));
           if (!root && !web) throw new Error("that file is in none of his vaults");
-          const all = web ? pageSentences(ctx.emit ? await pageParts({ vault: ctx.vault, emit: ctx.emit }, path) : []) : await sourceText(path);
-          const from = a.from === undefined ? 0 : placeIn(all, a.from);
-          const to = a.to === undefined ? all.length - 1 : placeIn(all, a.to, true);
-          if (to < from) throw new Error(`"${a.to}" comes before "${a.from}" in it`);
-          const lines = all.slice(from, to + 1);
-          sayFile(ctx.conv ?? "", isAbsolute(String(a.path)) ? path : String(a.path), lines, attached(ctx, a.do));
-          const seen = lines.flatMap((l, i) => (isShown(l.text) ? [`"${l.text}" after "${lines[i - 1]?.text.slice(-80) ?? "its start"}"`] : []));
-          const turns = lines.slice(1).flatMap((l) => (l.turn ? [`"${l.text.slice(0, 80)}"`] : []));
-          return { ok: true, text: `it is said by itself: ${lines.length} sentences, from "${lines[0]!.text.slice(0, 160)}" to "${lines.at(-1)!.text.slice(-160)}"${turns.length ? `. The view follows by itself only on the page that is shown; the others are hidden until they are turned to. Turn them for him, now, in one call: box:voice at, do: one for each of ${turns.join(", ")}: {at: those words, tool: "PluginAct", input: {plugin: "box:workspace", action: "webPage", args: {do: "click", text: what its button says}}}` : ""}${seen.length ? `. Only named, not told: ${seen.join("; ")}` : ""}` };
+          if (!web && !existsSync(file)) throw new Error("there is no such file");
+          return readAloud({ vault: ctx.vault, conv: ctx.conv ?? "", name: root === ctx.vault ? relative(resolve(ctx.vault), file) : file, file, ...(web ? { web: ctx.emit ? await pageParts({ vault: ctx.vault, emit: ctx.emit }, file) : [] } : {}), from: a.from as string | undefined, to: a.to as string | undefined, told: a.told as never, attached: attached(ctx, a.do) });
         },
       },
       at: {

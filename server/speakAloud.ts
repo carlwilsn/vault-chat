@@ -45,7 +45,7 @@ export const DICTATING_MS = 5_000;
 const AHEAD_WORDS = 60;
 
 /** One sentence of reply number `reply`, at its place in all that was given to say: words `from` up to `to`. */
-type Piece = { text: string; reply: number; from: number; to: number; /** of a file said aloud */ src?: Sentence & { path: string } };
+type Piece = { text: string; reply: number; from: number; to: number; /** of a file said aloud */ src?: Sentence & { path: string }; line?: Sentence };
 /** What the agent attached to words: done as the voice gets to them. */
 export type Attached = { at: string; run: () => Promise<{ ok: boolean; text: string }> };
 /** A reply whose text is shown as it is said. */
@@ -110,6 +110,13 @@ type Aloud = {
   src: Piece | null;
   /** Attached and not done yet; word: where its words begin (null: not written yet). */
   attached: (Attached & { word: number | null })[];
+  /** What is said when the turn ends with a file not read to where it was to be (./reading.ts). */
+  unread: (() => string | null) | null;
+  /** The input of the tool call it writes, so far, and who follows it (a file read aloud). */
+  call: string;
+  written: ((json: string) => void) | null;
+  /** The words of the voice, and the seconds it took over them, while it spoke on. */
+  pace: { words: number; ms: number };
   /** How often it broke off: his page connects again (the service it had is of no more use). */
   broken: number;
   /** Its service is gone for good: tried again with his next message, not before. */
@@ -164,6 +171,7 @@ function drop(a: Aloud, lost: boolean): void {
 }
 /** Nothing is left to say. */
 function silence(a: Aloud): void {
+  a.unread = a.written = null;
   a.src = null;
   a.speakable.flush();
   a.raw = "";
@@ -187,7 +195,16 @@ function fileLeft(a: Aloud): { path: string; heard: string; next: string } | nul
   const p = a.pieces.find((x) => x.src && x.to > a.played);
   if (!p) return null;
   const heard = a.pieces.filter((x) => x.src?.path === p.src!.path && x.from < a.played).map((x) => (x.to <= a.played ? x.src!.text : spokenWords(x.text).slice(0, a.played - x.from).join(" ")));
+  left.set(a.convId, p.line!);
   return { path: p.src!.path, heard: heard.join(" "), next: p.src!.text };
+}
+/** Of each chat, the sentence of a file he did not hear the end of when it last fell silent. */
+const left = new Map<string, Sentence>();
+/** That sentence, once. */
+export function leftAt(convId: string): Sentence | undefined {
+  const at = left.get(convId);
+  left.delete(convId);
+  return at;
 }
 
 const HEAD = 80;
@@ -338,7 +355,7 @@ export async function startAloud(d: BrainDeps, b: { convId?: unknown; resume?: u
   const a: Aloud = {
     id: `aloud-${randomBytes(9).toString("hex")}`, deps: d, engine, convId, token: null, channel: null, untap: null,
     utt: 0, speakable: new Speakable(false), wrote: false, reply: 0, line: null, silent: false, pieces: [], total: 0, played: 0, base: 0, given: 0,
-    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], src: null, attached: [], broken: 0, gone: false, v: 0, waits: new Set(),
+    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], src: null, attached: [], unread: null, call: "", written: null, pace: { words: 0, ms: 0 }, broken: 0, gone: false, v: 0, waits: new Set(),
   };
   now = a;
   attach(a);
@@ -405,6 +422,9 @@ function onEvent(a: Aloud, ev: any): void {
     return;
   }
   if (ev?.type === "vc_turn_end") {
+    const stopped = a.silent ? null : a.unread?.();
+    a.unread = a.written = null;
+    if (stopped) say(a, stopped, true), say(a, null, true);
     written(a);
     notDone(a, a.attached.filter((x) => x.word === null), "those words were never said");
   }
@@ -416,7 +436,12 @@ function onEvent(a: Aloud, ev: any): void {
   else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "text_delta") {
     a.wrote = true;
     say(a, String(ev.assistantMessageEvent.delta ?? ""));
-  } else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "toolcall_start") say(a, null);
+  } else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "toolcall_start") say(a, null), (a.call = "");
+  else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "toolcall_delta") {
+    const more = String(ev.assistantMessageEvent.delta ?? "");
+    a.call += more;
+    if (more.includes("{")) a.written?.(a.call);
+  }
   // What it writes to him before a call can come as a thought (his chat shows it with the steps); a real one has no words.
   else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "thinking_delta" && ev.assistantMessageEvent.delta) say(a, String(ev.assistantMessageEvent.delta), true);
   else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "thinking_end") say(a, null, true);
@@ -486,6 +511,24 @@ function speaking(convId: string): Aloud {
   if (now.quiet) throw new Error("he has cut in: nothing is said until he has been answered");
   return now;
 }
+/** What it answers now: another number once his next message is taken up; null: he cut in, or it is off. */
+export function answering(convId: string): number | null {
+  return now?.convId === convId && !now.quiet && now.channel ? now.reply : null;
+}
+/** Seconds it still has to say, at the pace it has had (0: that is not known yet); null: he cut in, or it is off. */
+export function voiceLeftFor(convId: string): number | null {
+  const a = now;
+  if (a?.convId !== convId || a.quiet || !a.channel) return null;
+  return a.pace.words ? ((a.total - a.played) * a.pace.ms) / a.pace.words / 1000 : 0;
+}
+/** A file is being read: what is said if the turn ends before it is (null: it is read). */
+export function whenUnread(convId: string, f: (() => string | null) | null): void {
+  if (now?.convId === convId) now.unread = f;
+}
+/** Told the input of the call that is being written, as it grows. */
+export function whenWritten(convId: string, f: ((json: string) => void) | null): void {
+  if (now?.convId === convId) now.written = f;
+}
 /** Done when the voice gets to those words, now waiting or not written yet. */
 export function attachAt(convId: string, list: Attached[]): number {
   const a = speaking(convId);
@@ -493,8 +536,9 @@ export function attachAt(convId: string, list: Attached[]): number {
   place(a);
   return list.length;
 }
-/** Sentences of a file, after what is written so far; what is written next is said after them. */
-export function sayFile(convId: string, path: string, lines: Sentence[], list: Attached[]): void {
+/** Sentences of a file, after what is written so far; what is written next is said after them. `later`: more of the file
+ *  is to come, and with it words something is attached to. */
+export function sayFile(convId: string, path: string, lines: Sentence[], list: Attached[], later = false): void {
   const a = speaking(convId);
   const from = a.total;
   const pieces: Piece[] = [];
@@ -502,22 +546,22 @@ export function sayFile(convId: string, path: string, lines: Sentence[], list: A
   for (const l of lines) {
     const text = l.say ?? speakMath(l.text);
     const n = spokenWords(text).length;
-    if (n) pieces.push({ text, reply: a.reply, from: to, to: (to += n), src: { text: l.text, path, ...(l.page ? { page: l.page } : {}) } });
+    if (n) pieces.push({ text, reply: a.reply, from: to, to: (to += n), line: l, src: { text: l.text, path, at: l.at ?? { ...(l.page ? { page: l.page } : {}), ...(l.cell ? { cell: l.cell } : {}), text: l.text } } });
   }
   const put = list.map((x) => ({ ...x, word: null as number | null }));
   place({ ...a, pieces }, put, from);
   const lost = put.filter((x) => x.word === null);
-  if (lost.length) throw new Error(`these words are not in what would be said (nothing is begun): ${lost.map((x) => `"${x.at}"`).join(", ")}`);
+  if (lost.length && !later) throw new Error(`these words are not in what would be said (nothing is begun): ${lost.map((x) => `"${x.at}"`).join(", ")}`);
   // What is written so far comes first.
   say(a, null);
   const by = a.total - from;
   if (a.played >= a.total) a.movedAt = Date.now();
   a.pieces.push(...pieces.map((p) => ({ ...p, from: p.from + by, to: p.to + by })));
   a.total = to + by;
-  a.attached.push(...put.map((x) => ({ ...x, word: x.word! + by })));
+  a.attached.push(...put.map((x) => ({ ...x, word: x.word === null ? null : x.word + by })));
   place(a);
   feed(a);
-  log(a.deps, { ev: "aloud.file", call: a.id, path, lines: lines.length, at: list.length });
+  log(a.deps, { ev: "aloud.file", call: a.id, path, lines: lines.length, does: list.length });
   reached(a);
   changed(a);
 }
@@ -556,6 +600,8 @@ function heard(a: Aloud, b: any): void {
   a.stops = 0;
   const at = Math.min(a.base + Math.floor(b.said), a.total);
   if (at <= a.played) return;
+  const ms = Date.now() - a.movedAt;
+  if (ms < 1_500 && a.played > a.base) (a.pace.words += at - a.played), (a.pace.ms += ms);
   a.played = at;
   a.movedAt = Date.now();
   feed(a);

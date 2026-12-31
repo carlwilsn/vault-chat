@@ -1086,8 +1086,9 @@ class CueTrack:
     interruption drops the cues not reached and tells the box how many words were heard ({cut: {words}}); both counts
     start again from there. Pure counting (tested in test_gate.py); `send` does the posting."""
 
-    def __init__(self, send=None):
+    def __init__(self, send=None, gaps=True):
         self.send = send
+        self.gaps = gaps  # he comes in by talking: leave him gaps to do it in
         self.words_in = 0
         self.words_out = 0
         self.pending: list[tuple[int, int]] = []  # (words before it, cue id)
@@ -1106,6 +1107,8 @@ class CueTrack:
 
     def paced(self, text: str) -> str:
         """The text with a pause after every PAUSE_EVERY sentences (counted across the pieces of the reply)."""
+        if not self.gaps:
+            return text
         ends = len(re.findall(r"[.!?](?:[\"')\]]*)(?=\s|$)", text))
         self.words_since += len(spoken_words(text))
         if not ends:
@@ -1691,7 +1694,7 @@ async def run_call(connection, call: dict):
     speech_cut = SpeechCut()
     after_stt = AfterStt(quiet, stats, call["id"])
     send_cue = cue_sender(call) if BRAIN == "pi" else None
-    cues = CueTrack(send_cue)
+    cues = CueTrack(send_cue, gaps=call.get("hears") is not False)
     clock = HoldClock()
     hold = quiet.hold = Hold(transport, clock, quiet, cues, call["id"])
     stats.track = hold._track

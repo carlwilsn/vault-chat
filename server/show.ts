@@ -21,6 +21,7 @@
 // them; a target that does not fit the type is refused here, before anything
 // is sent). Presence: a client's /poll carries `client=laptop|phone`;
 // a poll in flight, or one that ended a moment ago, is a live client.
+import type { Thing } from "./sourceText";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
@@ -274,14 +275,14 @@ async function run(d: ShowDeps, a: Record<string, unknown>): Promise<ShowResult>
 }
 
 /** The paragraphs of a web page that is open in a tile on his laptop, as it shows it now. */
-export async function pageParts(d: Pick<ShowDeps, "vault" | "emit">, url: string): Promise<string[]> {
+export async function pageParts(d: Pick<ShowDeps, "vault" | "emit">, url: string): Promise<(string | Thing)[]> {
   const id = `show-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
   const got = waitAck(id, 12_000);
   d.emit({ type: "show", id, to: "laptop", url, source: true });
   const a = await got;
   const parts = (a?.data as { parts?: unknown } | undefined)?.parts;
   if (!a?.ok || !Array.isArray(parts)) throw new Error(a?.error ?? (a ? "the page did not give its text" : "the laptop did not answer"));
-  return parts.filter((p): p is string => typeof p === "string");
+  return parts.flatMap((p): (string | Thing)[] => (typeof p === "string" ? [p] : typeof p?.what === "string" && typeof p.text === "string" ? [{ what: p.what, text: p.text }] : []));
 }
 
 /** A path (vault-relative or absolute) to an existing file inside the vault, by the same rule as every vault tool (server/vaultPath.ts: never .git), or why not. */
