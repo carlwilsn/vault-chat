@@ -448,6 +448,26 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    id: "window",
+    title: "Another program's window in a tile",
+    group: "Basics",
+    notes: "The apps button at the foot of the left panel, Window, then a window's name: it plays beside the note. window.__vcpWindows changes the windows (minimized, closed) and says what runs.",
+    build: (c) => world(c, { places: true }),
+    activeConversation: "c-spectral",
+    host: { windows: true },
+    open: [
+      { file: NOTE },
+      {
+        run: async () => {
+          const { setApps } = await import("../../src/apps/client");
+          const app = (id: string, name: string, icon?: string) => ({ id, name, about: "", icon, file: id, on: false, open: 0, process: null, background: { clock: [], follow: [] }, last: null });
+          setApps([app(".apps/game.html", "Game", "M4 8h16v9H4z M8 12h3 M9.5 10.5v3"), app(".apps/timer.html", "Timer", "M12 6a7 7 0 1 0 .01 0 M12 9v4l2 2 M10 3h4")]);
+        },
+      },
+      { sleep: 200 },
+    ],
+  },
+  {
     id: "light",
     title: "Home in the light theme",
     group: "Basics",

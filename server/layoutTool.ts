@@ -48,6 +48,15 @@ function parseOps(a: Record<string, unknown>): Op[] | string {
     // A tile by its id (layout.tiles), a spot by name, a chat or a page, as the UI does them.
     const tileArgs = typeof o.tile === "string" || typeof o.spot === "string" || typeof o.chat === "string" || (action === "openInPane" && typeof o.beside === "string");
     if (o.spot !== undefined && !SPOTS.includes(String(o.spot))) return `spot is one of: ${SPOTS.join(", ")}.`;
+    if (action === "openInPane" && o.laptopWindow !== undefined) {
+      if (typeof o.laptopWindow !== "string" || !o.laptopWindow.trim()) return "openInPane's laptopWindow is a window's title or program, or #handle.";
+      if (["path", "chat", "url"].some((k) => o[k] !== undefined)) return "openInPane takes laptopWindow, path, chat or url, not two.";
+      if (o.pane !== undefined && o.pane !== "left" && o.pane !== "right") return 'openInPane: pane is "left" or "right".';
+      if (o.whole !== undefined && typeof o.whole !== "boolean") return "openInPane's whole is true or false.";
+      for (const k of ["pane", "tile", "spot", "beside", "whole"]) if (o[k] !== undefined) op[k] = o[k];
+      out.push({ ...op, laptopWindow: o.laptopWindow.trim() });
+      continue;
+    }
     if ((action === "closePane" || action === "openInPane") && tileArgs) {
       for (const k of ["tile", "spot", "chat", "beside"]) if (o[k] !== undefined) op[k] = o[k];
       if (typeof o.path === "string" && o.path.trim()) op.path = o.path.trim();

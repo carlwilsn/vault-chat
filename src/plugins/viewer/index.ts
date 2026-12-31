@@ -31,6 +31,7 @@ import {
 import { OFF, OPT, USE, keep, viewerPrefs } from "./prefs";
 import { followScroll, onScroll, scrollOf } from "./scroll";
 import { onZoomMoved, setZoomOf, zoomOf } from "./zoom";
+import { onWindowsShown, windowsShown } from "../../windows/live";
 import { onVideoChanged, videoNamed, videosNow } from "../../videoState";
 import { onTexChanged, recompileTex, texOf } from "../../texState";
 import { captureNow, startCapture, type CaptureFor } from "../../capture";
@@ -205,13 +206,17 @@ function selectOnScreen(file: string, text: string): boolean {
 export function viewerOffers(): Offers {
   return {
     watch: (fn: () => void) => {
-      const offs = [onLivePagesChanged(fn), useStore.subscribe(fn), useLiveFiles.subscribe(fn), onScroll(() => fn()), subscribeViewers(fn), onZoomMoved(fn), onVideoChanged(fn), onTexChanged(fn), onEditorChanged(fn), onSaved(() => fn()), onOutsideOpened(() => fn())];
+      const offs = [onLivePagesChanged(fn), useStore.subscribe(fn), useLiveFiles.subscribe(fn), onScroll(() => fn()), subscribeViewers(fn), onZoomMoved(fn), onVideoChanged(fn), onWindowsShown(fn), onTexChanged(fn), onEditorChanged(fn), onSaved(() => fn()), onOutsideOpened(() => fn())];
       return () => offs.forEach((f) => f());
     },
     state: {
       videos: {
         description: "The videos on screen (the viewer's, a chat message's): id (the vault path, or a chat video's address), where (viewer | chat), time and duration in seconds, playing, muted, fullscreen. Change one with video.",
         read: () => videosNow(),
+      },
+      windows: {
+        description: "The windows of other programs shown live in a tile (box:workspace openInPane {laptopWindow}): the window's title and program, its size here in pixels, live (its picture is coming in now), pictures drawn in the last second (few when nothing moves in it) and, when there is none, what the tile says instead.",
+        read: () => windowsShown(),
       },
       capture: {
         description: "A region capture under way (Carl drags a box over the viewer): who the picture goes to (chat, voice, note, ask) or null. Start one with capture.",

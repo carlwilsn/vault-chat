@@ -12,6 +12,7 @@
 // Watching: startActivityWatch() turns what the editor already knows (the
 // file open, the PDF page, a selection, a marquee capture) into `focus` and
 // `capture` entries, coalesced.
+import { windowOf } from "./windows/address";
 import { boxLinkFor, boxPost, type Link } from "./boxChat";
 import { CONTEXT_IMAGE_MAX_BYTES, type ActivityEntry } from "./activityCore";
 import { useStore } from "./store";
@@ -214,7 +215,10 @@ export function startActivityWatch(): () => void {
   const unsub = useStore.subscribe((s, prev) => {
     const vault = s.vaultPath;
     if (!vault) return;
-    if (s.currentFile && s.currentFile !== prev.currentFile && !isPage(s.currentFile)) focus(vault, s.currentFile, undefined, "opened the file");
+    if (s.currentFile && s.currentFile !== prev.currentFile && !isPage(s.currentFile)) {
+      const w = windowOf(s.currentFile);
+      focus(vault, s.currentFile, undefined, w ? `opened the window "${w.title}"` : "opened the file");
+    }
     // A web page in any pane: every address it goes to (a single-page site's own changes too, src/plugins/viewer/
     // WebPane.tsx syncUrl), with its title once the page says it (or without, if none comes soon).
     const pages = new Set([s.currentFile, ...s.panes.map((p) => p.file)].filter(isPage));

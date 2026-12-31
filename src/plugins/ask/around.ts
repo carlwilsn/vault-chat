@@ -9,6 +9,7 @@ import { isUnsaved } from "../../liveReload";
 import { tileDraftList } from "../composer/draft";
 import { editable } from "../../viewerRegistry";
 import { isWebAddress } from "../../webPane";
+import { isNoFile, windowOf } from "../../windows/address";
 import { inVault } from "./images";
 import { askBoxes } from "./view";
 
@@ -23,7 +24,7 @@ export function openFiles(vault: string | null, except?: string | null): OpenFil
   const shown = s.panes.length ? s.panes.map((p) => ({ file: p.file, text: p.content })) : s.currentFile ? [{ file: s.currentFile, text: s.currentContent }] : [];
   const seen = new Set<string>([except ?? ""]);
   return shown.flatMap(({ file, text }) => {
-    if (seen.has(file) || isWebAddress(file) || text.length > MAX_TEXT || !editable(fileKind(file).kind)) return [];
+    if (seen.has(file) || isNoFile(file) || text.length > MAX_TEXT || !editable(fileKind(file).kind)) return [];
     seen.add(file);
     const rel = inVault(vault, file);
     return rel ? [{ file, rel, text: text.replace(/\r\n?/g, "\n") }] : [];
@@ -95,6 +96,8 @@ export function tilesToPick(): Way[] {
   return (tilesForLayout((p) => p) as Tile[]).flatMap((t): Way[] => {
     if (t.chat) return [{ tile: t.tile, spot: t.spot, name: s.conversations.find((c) => c.id === t.chat)?.title || "Main", ...(typed.has(t.chat) ? { mark: "unsent" as const } : {}) }];
     if (!t.file) return [];
+    const seenWindow = windowOf(t.file);
+    if (seenWindow) return [{ tile: t.tile, spot: t.spot, name: seenWindow.title }];
     if (isWebAddress(t.file)) return [{ tile: t.tile, spot: t.spot, name: s.webTitles[t.file] || new URL(t.file).hostname }];
     return [{ tile: t.tile, spot: t.spot, name: noteName(t.file), file: t.file, ...(drafts.has(t.file) ? { mark: "draft" as const } : isUnsaved(t.file) ? { mark: "unsaved" as const } : {}) }];
   });

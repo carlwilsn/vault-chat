@@ -12,10 +12,12 @@ import { appsNow, type AppInfo } from "./client";
 import { AppIcon } from "./AppIcon";
 import { useApps } from "./AppFrame";
 import { boxApps, openAppTile } from "./open";
+import { useCanShowWindows, WindowPick } from "../windows/WindowPick";
 
 /** The apps, in Carl's order. `opened`: one was opened (a popover closes). */
 function Entries({ opened, left }: { opened?: () => void; left?: () => void }) {
-  const apps = useApps();
+  const apps = useApps(), windows = useCanShowWindows();
+  const [picking, setPicking] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);
   const [menu, setMenu] = useState<{ a: AppInfo; x: number; y: number } | null>(null);
   const [note, setNote] = useState("");
@@ -51,9 +53,10 @@ function Entries({ opened, left }: { opened?: () => void; left?: () => void }) {
   }, [left]);
   const open = (a: AppInfo) => void openAppTile({ app: a.id }).then((ok) => (ok ? opened?.() : setNote(`No room for ${a.name}: four tiles are open. Close one first.`)));
   const mark = (i: number, n: number) => gap === i ? "before:absolute before:-left-px before:inset-y-1.5 before:w-0.5 before:bg-foreground" : gap === n && i === n - 1 ? "after:absolute after:-right-px after:inset-y-1.5 after:w-0.5 after:bg-foreground" : "";
+  if (picking) return <WindowPick opened={opened} />;
   return (
     <div data-app-menu className="text-[12.5px] text-foreground">
-      <div ref={box} className="grid gap-[2px]" style={{ gridTemplateColumns: `repeat(${Math.min(3, Math.max(1, apps.length))}, 74px)` }}>
+      <div ref={box} className="grid gap-[2px]" style={{ gridTemplateColumns: `repeat(${Math.min(3, Math.max(1, apps.length + (windows ? 1 : 0)))}, 74px)` }}>
         {apps.map((a, i) => (
           <button type="button" key={a.id} data-app-row={a.name} data-offer="box:apps.open" title={a.error ?? a.about}
             onClick={() => open(a)}
@@ -64,6 +67,13 @@ function Entries({ opened, left }: { opened?: () => void; left?: () => void }) {
             <span className="truncate max-w-full text-[12px]">{a.name}</span>
           </button>
         ))}
+        {windows && (
+          <button type="button" data-offer="box:workspace.openInPane" data-el="app-window" onClick={() => setPicking(true)}
+            className="select-none hover:bg-accent/60 flex flex-col items-center gap-1.5 rounded-md px-1 pt-2.5 pb-2 min-w-0">
+            <AppIcon className="shrink-0 h-6 w-6 opacity-80" />
+            <span className="text-[12px]">Window</span>
+          </button>
+        )}
       </div>
       {note && <p role="status" className="w-0 min-w-full pt-1.5 px-1 text-[11.5px] text-muted-foreground">{note}</p>}
       {menu && <Menu a={appsNow().find((x) => x.id === menu.a.id) ?? menu.a} x={menu.x} y={menu.y} close={() => setMenu(null)} say={setNote} />}

@@ -6,6 +6,7 @@
 //
 // The send itself (sendDraft) is the composer's old send, unchanged: @-references resolved, outside-vault paths read
 // and uploaded, the viewport context, then the box's send intent through dispatchChatAction.
+import { isNoFile } from "../../windows/address";
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, type FileUpload } from "../../store";
@@ -88,7 +89,7 @@ export const focusHandoff = { at: 0 };
 const RECENT_MAX = 30;
 let opened: string[] = [];
 export function noteRecentFile(path: string | null | undefined): void {
-  if (!path || /^https?:/i.test(path)) return;
+  if (!path || isNoFile(path)) return;
   opened = [path, ...opened.filter((p) => p !== path)].slice(0, RECENT_MAX);
 }
 useStore.subscribe((s, prev) => {
@@ -99,7 +100,7 @@ noteRecentFile(useStore.getState().currentFile);
 export function recentFiles(): string[] {
   const s = useStore.getState();
   const active = s.panes.find((p) => p.id === s.activePaneId)?.file ?? s.currentFile;
-  const open = [active, ...s.panes.map((p) => p.file)].filter((p): p is string => !!p && !/^https?:/i.test(p));
+  const open = [active, ...s.panes.map((p) => p.file)].filter((p): p is string => !!p && !isNoFile(p));
   return [...new Set([...open, ...opened])];
 }
 

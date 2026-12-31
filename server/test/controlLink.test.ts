@@ -271,6 +271,18 @@ describe("the vault open on the laptop is state every tool uses", () => {
     }
   });
 
+  it("openInPane of another program's window by name reaches the laptop as it was said; two things at once do not", async () => {
+    let got: unknown;
+    const app = laptopOn(B, (s) => (s.type === "layout" ? ((got = s.ops), { ok: true, landed: "showing", data: { results: [{ op: "openInPane", ok: true }], layout: { panes: [] } } }) : null));
+    try {
+      const d = { vault: A, emit: (ev: Record<string, unknown>) => signal(A, ev), ackMs: 3000 };
+      expect((await layoutTool(d, { action: "openInPane", laptopWindow: " Roblox Studio ", spot: "right", whole: true })).ok).toBe(true);
+      expect(got).toEqual([{ op: "openInPane", laptopWindow: "Roblox Studio", spot: "right", whole: true }]);
+      expect((await layoutTool(d, { action: "openInPane", laptopWindow: "Studio", path: "a.md" })).ok).toBe(false);
+    } finally {
+      app.close();
+    }
+  });
   it("Layout openInPane of a file of the open vault goes through", async () => {
     const app = laptopOn(B, (s) => (s.type === "layout" ? { ok: true, landed: "opened", data: { results: [{ op: "openInPane", ok: true }], layout: { panes: [] } } } : null));
     try {

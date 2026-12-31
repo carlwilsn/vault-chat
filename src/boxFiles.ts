@@ -2,6 +2,7 @@
 // memory (<folder>/.vault-chat/project-memory.md, which no sync brings here) opens in the viewer through the same route Show
 // uses for the box's copy of a file (GET /api/v1/vault/file); Carl's edits go back the same way (POST). In the app such
 // a file's path is `box:` + its path on the box, so nothing that writes the laptop's disk can mistake it for one.
+import { isWindowTile } from "./windows/address";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { useStore } from "./store";
 import { boxLinkFor, boxMediaUrl, boxPost, fetchBoxFile } from "./boxChat";
@@ -130,6 +131,7 @@ export async function awaitFromBox(path: string, ms = 8_000): Promise<"here" | "
  * (liveReload.holdBoxCopy), so a PDF or image draws from it too. Text comes back; "" for what the viewer draws from bytes.
  */
 export async function readForPane(path: string): Promise<string> {
+  if (isWindowTile(path)) return "";
   // A video or a sound streams (src/VideoView.tsx): only that it is there is asked.
   if (fileKind(path).kind === "video") return await mediaUrlAt(path), "";
   // What the viewer draws from bytes (a PDF, an image) is held for it (liveReload.readShownBytes).

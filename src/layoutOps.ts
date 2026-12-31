@@ -5,6 +5,7 @@
 //
 // Names: the two panes of a split are "left" and "right" (src/paneLayout.ts; in a stacked split left is the top one).
 // "leftPanel" is the file tree; "chat" is the right panel (or the full-screen chat).
+import { isWindowTile, windowOf } from "./windows/address";
 import { useStore } from "./store";
 import { onZoomMoved } from "./plugins/viewer/zoom";
 import { PANE_SIDES, relToVault, sideOf } from "./paneLayout";
@@ -251,7 +252,9 @@ export function readLayout(measure: () => Pick<HostLayout, "viewport" | "sizes">
   const content = (f: string, key: string) =>
     isWebAddress(f)
       ? { url: f, ...(s.webTitles[f] ? { title: s.webTitles[f] } : {}), ...(s.webPages[f] ? { page: s.webPages[f] } : {}), ...(isPicking(key) ? { picking: true } : {}), ...(barHiddenOf(key) ? { barHidden: true } : {}) }
-      : { file: relToVault(vault, f), ...(s.webPages[f]?.elements ? { page: s.webPages[f] } : {}) };
+      : isWindowTile(f)
+        ? { file: f, window: windowOf(f)?.title }
+        : { file: relToVault(vault, f), ...(s.webPages[f]?.elements ? { page: s.webPages[f] } : {}) };
   // Two or more files: in place order (the tiles'), "left" and "right" the first two (src/tiles.ts tileAtSide).
   const inPlace = fileTilesInPlace().map((l) => s.panes.find((p) => p.id === l.content.paneId)).filter((p): p is (typeof s.panes)[number] => !!p);
   const panes: HostLayout["panes"] = split
@@ -337,6 +340,11 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
     }
     case "openInPane": {
       if (op.pane !== undefined && !sideOk(op.pane)) return no(`pane is "left" or "right", not "${String((op as { pane?: unknown }).pane)}"`);
+      if ("laptopWindow" in op) {
+        if (op.spot && op.spot !== "full" && !(op.spot in SPOTS)) return no(`spot is one of full, ${Object.keys(SPOTS).join(", ")}`);
+        const { openNamedWindow } = await import("./windows/open");
+        return openNamedWindow(op.laptopWindow, op).then((title) => done(`showing "${title}"`), (e: Error) => no(e.message));
+      }
       if ("url" in op && op.url !== undefined) {
         if (!isWebAddress(op.url)) return no("openInPane's url is an http(s) address");
         // a web tile (its id) goes to the url, as its address bar's Enter.
