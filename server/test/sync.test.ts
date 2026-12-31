@@ -1,7 +1,7 @@
 // The box sync loop against two local repos: the bare hub and the box's
 // working copy, plus a "laptop" clone playing the other side.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { writeFileSync, readFileSync, existsSync, mkdirSync, openSync, closeSync, ftruncateSync, utimesSync } from "node:fs";
+import { writeFileSync, readFileSync, existsSync, mkdirSync, openSync, closeSync, ftruncateSync, rmSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { BoxSync } from "../sync";
@@ -290,6 +290,27 @@ describe("box sync loop", () => {
     await sync.runOnce();
     expect(sync.status.ok).toBe(false);
     expect(sync.status.lastError).toMatch(/not "box"/);
+  });
+
+  it("a setup that failed is tried again by the cycles, and the sync comes back by itself", async () => {
+    git(box, "checkout", "-q", "-b", "elsewhere");
+    const hook = join(bare, "hooks", "pre-receive");
+    const s1 = new BoxSync(box, bare, 60_000, async () => {});
+    try {
+      await expect(s1.ensure(false)).rejects.toThrow(/refusing to sync/);
+      rmSync(hook, { force: true });
+      await s1.runOnce();
+      expect(s1.status.ok).toBe(false);
+      expect(s1.status.lastError).toMatch(/refusing to sync/);
+      git(box, "checkout", "-q", "box");
+      rmSync(hook, { force: true });
+      await s1.runOnce();
+      expect(s1.status.lastError).toBeNull();
+      expect(s1.status.ok).toBe(true);
+      expect(existsSync(hook), "the whole setup ran, the hub's guard too").toBe(true);
+    } finally {
+      s1.stop();
+    }
   });
 
   it("without VC_INIT a missing bare repo is an error; with it both are created", async () => {

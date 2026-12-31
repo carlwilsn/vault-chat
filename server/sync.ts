@@ -68,6 +68,8 @@ export class BoxSync {
   private stopped = true; // until start()
   private alertedFailure = false;
   private alertedLarge = new Set<string>();
+  /** The last ensure() did not finish: every cycle tries it again before anything else. */
+  private setupOwed = false;
 
   constructor(
     private vault: string,
@@ -117,6 +119,7 @@ export class BoxSync {
    * Creates them only with `init` (VC_INIT=1); otherwise a missing piece is
    * an error in the status, never a silent auto-create in prod. */
   async ensure(init: boolean): Promise<void> {
+    this.setupOwed = true;
     const bareOk = existsSync(join(this.bare, "HEAD"));
     const wcOk = existsSync(join(this.vault, ".git"));
     if (!bareOk || !wcOk) {
@@ -148,6 +151,7 @@ export class BoxSync {
         throw new Error(`working copy ${this.vault} is on "${head || "(detached)"}", not "${this.BRANCH}" — refusing to sync`);
       }
     }
+    this.setupOwed = false;
   }
 
   private installPreReceive(): void {
@@ -243,6 +247,7 @@ exit 0
     const vault = this.vault;
     const bare = this.bare;
     try {
+      if (this.setupOwed) await this.ensure(false);
       // Release observation must not stop hub transport (especially while GitHub is offline).
       let observationError: unknown;
       try { await this.beforeCycle?.(); } catch (e) { observationError = e; }
@@ -536,13 +541,11 @@ export async function startBoxSync(alert: Alert): Promise<BoxSync | null> {
     if (v.main) continue;
     const { vault, bare } = vaultPaths(v.name);
     const s = new BoxSync(vault, bare, cfg.syncIntervalMs, alert);
-    try {
-      await s.ensure(false);
-      added.set(v.name, s);
-      s.start();
-    } catch (e) {
-      console.error(`[sync] ${v.name}:`, errText(e));
-    }
+    // One that can't be set up now still runs: its cycles say so (status, and an alert after 10 min) and it syncs
+    // once the cause is gone, instead of staying out, unsaid, until the next restart.
+    await s.ensure(false).catch((e) => console.error(`[sync] ${v.name}:`, errText(e)));
+    added.set(v.name, s);
+    s.start();
   }
   const s = new BoxSync(cfg.vault, cfg.bareRepo, cfg.syncIntervalMs, alert);
   try {
