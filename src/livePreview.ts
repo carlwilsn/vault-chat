@@ -24,6 +24,7 @@ import { scanMath, texForRender, type MathSpan } from "./mdMath";
 import { SPACED_DEST_RE, localPathFromUrl, safeUrl } from "./mdPipeline";
 import { markdownHtml } from "./mdHtml";
 import { isHtmlSrc } from "./inlineHtml";
+import { isPlayable } from "./fileKind";
 import { askedTurned, reviewing, setShown, tintAt, tintOf, underReview } from "./noteReview";
 import { tintBlock, tintTex, type BlockTint } from "./plugins/ask/tint";
 import { drawFence, fenceOf, languageOf, wrapFence, type Fence } from "./codeBlocks";
@@ -237,6 +238,14 @@ export function imageBlobUrl(resolved: string): Promise<string> {
 /** Each drawn image widget's follow of its file's changes (stopped in destroy). */
 const imageWatches = new WeakMap<HTMLElement, () => void>();
 
+/** A picture's height is known only once it loads. The editor looks at its lines again when the page's height changes,
+ *  which a short note's does not (it is as tall as the window): told so, or clicks and the Ctrl+K box go by the old heights. */
+function measureAgain(view: EditorView) {
+  const seen = (view as unknown as { viewState?: { mustMeasureContent?: unknown } }).viewState;
+  if (seen) seen.mustMeasureContent ||= true;
+  view.requestMeasure();
+}
+
 class ImageWidget extends WidgetType {
   constructor(
     readonly src: string,
@@ -252,18 +261,15 @@ class ImageWidget extends WidgetType {
   eq(other: ImageWidget) {
     return other.src === this.src && other.alt === this.alt && other.baseFile === this.baseFile && other.under === this.under && other.tint === this.tint;
   }
+  look() {
+    return `cm-image-widget${this.under ? " cm-image-under" : ""}${this.tint === null ? "" : ` vc-w vc-picture ${this.tint}`}`;
+  }
   toDOM(view: EditorView) {
     const wrap = document.createElement("span");
-    wrap.className = `cm-image-widget${this.under ? " cm-image-under" : ""}${this.tint === null ? "" : ` vc-w vc-picture ${this.tint}`}`;
+    wrap.className = this.look();
     const img = document.createElement("img");
     img.alt = this.alt;
-    // Its height is known only now. The editor looks at its lines again when the page's height changes, which a short
-    // note's does not (it is as tall as the window): told so, or clicks and the Ctrl+K box go by the old heights.
-    img.addEventListener("load", () => {
-      const seen = (view as unknown as { viewState?: { mustMeasureContent?: unknown } }).viewState;
-      if (seen) seen.mustMeasureContent ||= true;
-      view.requestMeasure();
-    });
+    img.addEventListener("load", () => measureAgain(view));
     // The file it shows (LookAtScreen names the images in view by it).
     img.setAttribute("data-src", this.src);
     wrap.appendChild(img);
@@ -319,6 +325,12 @@ class ImageWidget extends WidgetType {
  *  in the widget). eq() keeps one frame across rebuilds (typing elsewhere, a cursor move), so the page keeps its state;
  *  its own clicks and keys stay its own (ignoreEvent). */
 const pageRoots = new WeakMap<HTMLElement, { unmount(): void }>();
+function unmountRoot(dom: HTMLElement) {
+  const root = pageRoots.get(dom);
+  pageRoots.delete(dom);
+  // Not inside CodeMirror's own update (React warns on a synchronous unmount during a render it did not start).
+  queueMicrotask(() => root?.unmount());
+}
 class PageWidget extends WidgetType {
   constructor(
     readonly path: string,
@@ -344,10 +356,36 @@ class PageWidget extends WidgetType {
     return wrap;
   }
   destroy(dom: HTMLElement) {
-    const root = pageRoots.get(dom);
-    pageRoots.delete(dom);
-    // Not inside CodeMirror's own update (React warns on a synchronous unmount during a render it did not start).
-    queueMicrotask(() => root?.unmount());
+    unmountRoot(dom);
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
+/** A video or a sound in image syntax: the player a chat shows (NoteVideo, a React root of its own), which keeps playing
+ *  through typing elsewhere (eq) and the cursor coming to it (updateDOM). */
+class VideoWidget extends ImageWidget {
+  toDOM(view: EditorView) {
+    const wrap = document.createElement("span");
+    wrap.className = this.look();
+    wrap.style.whiteSpace = "normal";
+    const web = /^(https?:|blob:)/i.test(this.src);
+    const path = web || !this.baseFile ? null : resolveImageSrc(this.baseFile, this.src);
+    let gone = false;
+    pageRoots.set(wrap, { unmount: () => void (gone = true) });
+    void import("./NoteVideo").then(({ mountNoteVideo }) => {
+      if (!gone) pageRoots.set(wrap, mountNoteVideo(wrap, { path, src: this.src, alt: this.alt, onSize: () => measureAgain(view) }));
+    });
+    return wrap;
+  }
+  updateDOM(dom: HTMLElement, _view: EditorView, from?: WidgetType) {
+    if (!(from instanceof VideoWidget) || from.src !== this.src || from.alt !== this.alt || from.baseFile !== this.baseFile) return false;
+    dom.className = this.look();
+    return true;
+  }
+  destroy(dom: HTMLElement) {
+    unmountRoot(dom);
   }
   ignoreEvent() {
     return true;
@@ -702,7 +740,7 @@ export function buildDecorations(state: EditorState, tree: Tree = syntaxTree(sta
   const drawImage = (s: number, e: number, src: string, alt: string) => {
     const on = spanActive(s, e);
     const t = tintOf(state, s, e);
-    const widget = new ImageWidget(src, alt, state.field(currentFileField, false) ?? null, on, t && !t.other?.includes(state.sliceDoc(s, e)) ? t.cls : null);
+    const widget = new (isPlayable(src) ? VideoWidget : ImageWidget)(src, alt, state.field(currentFileField, false) ?? null, on, t && !t.other?.includes(state.sliceDoc(s, e)) ? t.cls : null);
     builder.push(on ? Decoration.widget({ widget, side: 1 }).range(e) : Decoration.replace({ widget }).range(s, e));
   };
   // `![alt](src)`: not inside code, math or a rendered block.

@@ -51,7 +51,9 @@ export async function mediaUrlAt(path: string): Promise<string> {
   if (!isBoxPath(path)) {
     const rel = relInVault(path, useStore.getState().vaultPath);
     if (rel === null || (await onDisk(path))) return convertFileSrc(path);
-    return boxMediaUrl(await link(), rel);
+    const box = await boxLinkFor(useStore.getState().vaultPath);
+    if (!box) throw Object.assign(new Error(`${path} is not here`), { status: 404 });
+    return boxMediaUrl(box, rel);
   }
   const c = chatFileOf(path);
   return c ? boxMediaUrl(await link(), c.rel, c.convId) : boxMediaUrl(await link(), boxAbs(path));

@@ -182,7 +182,8 @@ export async function stageForCommit(repo: string, gitArgs: string[] = [], opts:
   excludeLocally(repo, CONV_LOG_DIR + "/", true);
   await ensureLfsFilter(repo);
   releaseExcludedBig(repo, (p) => ARCHIVE_RE.test(p));
-  const changes = await changedPaths(repo);
+  // (Nor does what is never staged take from the budget: a file over what it left would wait for good.)
+  const changes = (await changedPaths(repo)).filter((c) => !NEVER_STAGED.some((d) => c.path.startsWith(`${d}/`)));
   const sizes = new Map<string, { size: number; mtime: number }>();
   for (const c of changes) {
     if (c.deleted) continue;

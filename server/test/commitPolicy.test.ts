@@ -35,6 +35,16 @@ describe("box staging rules", () => {
     expect(staged()).toEqual(["data/big.bin"]);
   });
 
+  it("a file over the budget goes though files that are never staged come before it", async () => {
+    mkdirSync(join(v, ".vault-chat", "conversations"), { recursive: true });
+    writeFileSync(join(v, ".vault-chat", "conversations", "old.jsonl"), "{}\n");
+    mkdirSync(join(v, ".vault-chat", "visuals"));
+    writeFileSync(join(v, ".vault-chat", "visuals", "film.mp4"), Buffer.alloc(1200, 1));
+    const r = await stageForCommit(v, [], { commitMaxBytes: 1000 });
+    expect(r.deferred).toEqual([]);
+    expect(staged()).toEqual([".vault-chat/visuals/film.mp4"]);
+  });
+
   it("keeps new archives out for good but commits a tracked one that changed", async () => {
     writeFileSync(join(v, "old.zip"), "PK1");
     git(v, "add", "-A");

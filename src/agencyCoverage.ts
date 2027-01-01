@@ -70,6 +70,7 @@ export const COVERAGE: Record<string, Coverage> = {
   "src/NewProjectForm.tsx": { state: ["app/vaults"] },
   "src/NotebookView.tsx": { state: ["app/viewer"] },
   "src/NotePopup.tsx": { state: ["app/notes"] },
+  "src/NoteVideo.tsx": { state: ["app/viewer"] },
   "src/NoteWidget.tsx": { state: ["app/notes"] },
   "src/OngoingLine.tsx": { state: ["app/chat"] },
   "src/PdfView.tsx": { state: ["app/viewer"] },

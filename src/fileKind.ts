@@ -29,6 +29,9 @@ export function isAudio(path: string): boolean {
   return AUDIO_EXTS.has(/\.([a-z0-9]+)(?:[?#].*)?$/i.exec(path)?.[1]?.toLowerCase() ?? "");
 }
 
+/** In image syntax (`![label](clip.mp4)`, a chat or a note), what the app's player plays. */
+export const isPlayable = (src: string | undefined): src is string => !!src && !/^data:/i.test(src) && fileKind(src.replace(/[?#].*$/, "")).kind === "video";
+
 const UNSUPPORTED_EXTS = new Set([
   "avi", "wmv", "flv",
   "wma",

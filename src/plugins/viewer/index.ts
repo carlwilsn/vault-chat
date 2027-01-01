@@ -211,7 +211,7 @@ export function viewerOffers(): Offers {
     },
     state: {
       videos: {
-        description: "The videos on screen (the viewer's, a chat message's): id (the vault path, or a chat video's address), where (viewer | chat), time and duration in seconds, playing, muted, fullscreen. Change one with video.",
+        description: "The videos on screen (the viewer's, a note's, a chat message's): id (the vault path, or a chat video's address), where (viewer | chat), time and duration in seconds, playing, muted, fullscreen. Change one with video.",
         read: () => videosNow(),
       },
       windows: {

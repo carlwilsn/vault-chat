@@ -281,7 +281,7 @@ export function VideoPlayer({
     () =>
       registerVideo({
         id: stateId ?? src,
-        where: fill ? "viewer" : "chat",
+        where: stateId ? "viewer" : "chat",
         now: () => {
           const v = video.current;
           return { time: v?.currentTime ?? 0, duration: v && Number.isFinite(v.duration) ? v.duration : 0, playing: !!v && !v.paused && !v.ended, muted: !!v?.muted, fullscreen: document.fullscreenElement === wrap.current };
@@ -291,7 +291,7 @@ export function VideoPlayer({
         toggleMute: () => live.current.toggleMute(),
         toggleFull: () => live.current.toggleFull(),
       }),
-    [stateId, src, fill],
+    [stateId, src],
   );
   useEffect(() => videoChanged(), [playing, muted, full, duration]);
 

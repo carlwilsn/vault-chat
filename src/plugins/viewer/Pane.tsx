@@ -41,6 +41,8 @@ import { useApps } from "../../apps/AppFrame";
 import { WebPane } from "./WebPane";
 import { NotePageEmbed } from "../../InlineHtmlFrame";
 import { isHtmlSrc } from "../../inlineHtml";
+import { isPlayable } from "../../fileKind";
+import { NoteVideo } from "../../NoteVideo";
 import { appName } from "../../apps/model";
 import { AppRow } from "../../apps/AppRow";
 import { isWindowTile } from "../../windows/address";
@@ -204,16 +206,18 @@ const VaultImage = memo(function VaultImage({ src, alt, ...rest }: ComponentProp
   return <img src={url} alt={alt} data-src={src} {...rest} />;
 });
 
-/** A note's image syntax: a vault page (`![label](page.html)`) runs live, as in a chat (NotePageEmbed); anything else is
- *  an image. */
+/** A note's image syntax: a vault page (`![label](page.html)`) runs live, as in a chat (NotePageEmbed), a video or a
+ *  sound plays (NoteVideo); anything else is an image. */
 const NoteImage = memo(function NoteImage(props: ComponentPropsWithoutRef<"img">) {
   const currentFile = useStore((s) => s.currentFile);
   const { src, alt, title } = props;
-  if (typeof src === "string" && currentFile && isHtmlSrc(src) && !/^(https?|data|blob):/i.test(src)) {
-    const cleaned = localPathFromUrl(src);
-    const path = /^([a-zA-Z]:[\/\\]|[\/\\])/.test(cleaned) ? cleaned : resolveRelative(currentFile, cleaned);
-    return <NotePageEmbed path={path} alt={alt} sizeHint={title} />;
-  }
+  const web = /^(https?|data|blob):/i.test(src ?? "");
+  const at = (rel: string) => {
+    const cleaned = localPathFromUrl(rel);
+    return /^([a-zA-Z]:[\/\\]|[\/\\])/.test(cleaned) ? cleaned : resolveRelative(currentFile!, cleaned);
+  };
+  if (typeof src === "string" && currentFile && isHtmlSrc(src) && !web) return <NotePageEmbed path={at(src)} alt={alt} sizeHint={title} />;
+  if (currentFile && isPlayable(src)) return <NoteVideo key={`${currentFile}\n${src}`} path={web ? null : at(src)} src={src} alt={alt} />;
   return <VaultImage {...props} />;
 });
 

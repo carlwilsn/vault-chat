@@ -18,7 +18,7 @@ import { VideoPlayer } from "../../VideoPlayer";
 import { isHtmlSrc } from "../../inlineHtml";
 import { displayHost, soloWebImages } from "../../inlineWeb";
 import { localPathFromUrl } from "../../mdPipeline";
-import { fileKind, isAudio } from "../../fileKind";
+import { isAudio, isPlayable } from "../../fileKind";
 import { planDone } from "../../planPlace";
 import { splitFilesLine } from "../../filesLine";
 import { FileChip, relInVault, resolveVaultFile } from "../../fileChip";
@@ -326,9 +326,6 @@ function ChatPicture({ name, node: _n, ...img }: ComponentPropsWithoutRef<"img">
     </span>
   );
 }
-
-/** A video or a sound: the app's player, whatever its size. */
-const isPlayable = (src: string | undefined) => !!src && !/^data:/i.test(src) && fileKind(src.replace(/[?#].*$/, "")).kind === "video";
 
 /** A vault .html in image syntax renders live in the bubble (InlineHtmlFrame); everything else is ChatImage. */
 function ChatMedia(props: ComponentPropsWithoutRef<"img">) {
