@@ -16,7 +16,7 @@ import { isPopout } from "./windowKind";
 import * as builtin from "./plugins/voice/Controls";
 import { shortcutHint } from "./shortcuts";
 
-export type VoicePartName = "cockpit" | "mic" | "mute" | "inlineWaves" | "chatVoice";
+export type VoicePartName = "cockpit" | "mic" | "mute" | "inlineWaves" | "chatVoice" | "talk";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type VoicePartSet = Partial<Record<VoicePartName, ComponentType<any>>>;
 
@@ -106,6 +106,7 @@ export const builtinParts: Required<VoicePartSet> = {
   mute: builtin.VoiceMuteButton,
   inlineWaves: builtin.InlineVoiceWaves,
   chatVoice: builtin.SpeakSwitch,
+  talk: builtin.TalkElsewhere,
 };
 
 function PlainMic() {
@@ -167,10 +168,14 @@ export function VoiceMicGroup() {
 export function VoiceMuteButton() {
   return <Part name="mute" plain={() => <PlainMute />} />;
 }
+/** The title bar's bars while he talks into a place with none of its own. */
+export function TalkElsewhere() {
+  return <Part name="talk" plain={() => null} />;
+}
 /** One chat's voice, right of its model and effort: bright where the call is, dim (moves voice there) elsewhere. Plain:
  *  nothing (the plain mic starts a call on the open chat). */
-export function ChatVoice({ convId }: { convId: string | null }) {
-  return <Part name="chatVoice" plain={() => null} props={{ convId }} />;
+export function ChatVoice(props: { convId: string | null; tile: string | null }) {
+  return <Part name="chatVoice" plain={() => null} props={props} />;
 }
 /** Fullscreen chat's waves beside the composer's mic. */
 export function InlineVoiceWaves() {

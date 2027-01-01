@@ -1,5 +1,5 @@
 // Bookmarks in the window (src/apps/Bookmarks.tsx): a row each under the apps, one press opens the page beside what is
-// there or goes to the tile that has it; the button in a web tile's row saves the page and takes it away.
+// there or goes to the tile that has it; dragged, it lands where it is dropped; the button in a web tile's row saves the page and takes it away.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import React, { act, createElement } from "react";
@@ -12,9 +12,19 @@ installFakeTauri(vault);
 const G = globalThis as any;
 const { window: lw, document } = parseHTML("<!doctype html><html><head></head><body></body></html>");
 Object.assign(G, { React, IS_REACT_ACT_ENVIRONMENT: true, document });
-G.window ??= G;
-G.window.addEventListener ??= () => {};
-G.window.removeEventListener ??= () => {};
+const et = new EventTarget();
+G.window = G;
+// (Node does not find a listener to remove when capture is said as a plain `true`, as the app says it)
+for (const f of ["addEventListener", "removeEventListener"] as const) G[f] = (t: string, h: any, o?: any) => et[f](t, h, typeof o === "boolean" ? { capture: o } : o);
+G.dispatchEvent = et.dispatchEvent.bind(et);
+G.requestAnimationFrame = (f: () => void) => setTimeout(f, 0);
+G.cancelAnimationFrame = (t: any) => clearTimeout(t);
+G.NodeFilter ??= { SHOW_TEXT: 4 };
+G.getComputedStyle ??= () => ({ getPropertyValue: () => "" });
+for (const o of ["MutationObserver", "IntersectionObserver"]) G[o] ??= class { observe() {} unobserve() {} disconnect() {} };
+(document as any).createRange = () => ({ setStart() {}, setEnd() {}, getBoundingClientRect: () => ({ width: 0 }) });
+(document as any).elementsFromPoint ??= () => [];
+(lw as any).Element.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800, x: 0, y: 0 });
 G.window.innerWidth ??= 1400;
 G.window.innerHeight ??= 900;
 (document as any).defaultView ??= lw;
@@ -25,6 +35,9 @@ const T = await import("../../src/tiles.ts");
 const { setApps, setBookmarks, bookmarksNow } = await import("../../src/apps/client.ts");
 const { appLiveHost } = await import("../../src/liveBridgeApp.ts");
 const { AppsFoot } = await import("../../src/apps/AppMenu.tsx");
+const { TileArea } = await import("../../src/TileArea.tsx");
+await import("../../src/MonacoEditor.tsx").catch(() => {}); // (the editor ends in an error here: now, not inside a drag)
+const { tileDrag } = await import("../../src/tileDrag.ts");
 const { BookmarkButton } = await import("../../src/apps/Bookmarks.tsx");
 
 const posts: [string, any][] = [];
@@ -96,6 +109,54 @@ test("a press opens it beside what is there and the menu closes; open already, i
   await menu();
   await click(q("[data-bookmark]"));
   assert.deepEqual([files().length, q("[role=status]").textContent], [4, "No room: four tiles are open. Close one first."]);
+});
+
+// A real press, moves and release on a row, over the real tile area (a 1000 x 800 viewer at the origin).
+const onWindow = (type: string, o: any) => act(async () => { const e = new Event(type, { cancelable: true }); Object.assign(e, { pointerId: 1, pointerType: "mouse", button: 0, buttons: 1, ...o }); G.window.dispatchEvent(e); await new Promise((r) => setTimeout(r, 0)); });
+const press = (e: any) => act(async () => { const d = new (lw as any).Event("pointerdown", { bubbles: true, cancelable: true }); Object.assign(d, { pointerId: 1, button: 0, buttons: 1, clientX: 10, clientY: 700 }); e.dispatchEvent(d); });
+const drawn = async () => { await draw(createElement("div", null, createElement(AppsFoot), createElement(TileArea))); await click(q('[data-el="app-menu-button"]')); };
+const shown = () => T.useTiles.getState().slots.map((s: any) => `${T.spotName(s.rect)}=${s.content ? useStore.getState().panes.find((p: any) => p.id === s.content.paneId)?.file ?? useStore.getState().currentFile : "-"}`).sort();
+
+test("Esc in a drag: nothing lands and the menu is gone", async () => {
+  tiles(["/v/a.md"]);
+  await drawn();
+  await press(q("[data-bookmark]"));
+  await onWindow("pointermove", { clientX: 990, clientY: 400 });
+  await onWindow("keydown", { key: "Escape" });
+  await onWindow("pointerup", { clientX: 990, clientY: 400, buttons: 0 });
+  assert.deepEqual(shown(), ["full=/v/a.md"]);
+  assert.deepEqual([tileDrag.current(), !!q('[data-el="app-grid"]'), !!q('[data-el="tile-drop-preview"]')], [null, false, false]);
+});
+
+test("dragged: the menu goes, the drop box shows, it lands in that spot; open already, its tile moves; a taken spot is replaced", async () => {
+  tiles([]);
+  await act(async () => void T.openFilling({ file: "/v/a.md", text: "" }));
+  setBookmarks([mark(1), mark(2), mark(3)]);
+  await drawn();
+  await press(q("[data-bookmark]"));
+  await onWindow("pointermove", { clientX: 13, clientY: 700 });
+  assert.deepEqual([tileDrag.current(), q('[data-el="app-grid"]').className.includes("invisible")], [null, false], "a small movement is no drag");
+  await onWindow("pointermove", { clientX: 990, clientY: 400 });
+  assert.equal(q('[data-el="app-grid"]').className.includes("invisible"), true);
+  assert.equal(q('[data-el="tile-drop-preview"]').getAttribute("data-spot"), "right");
+  await onWindow("pointerup", { clientX: 990, clientY: 400, buttons: 0 });
+  assert.deepEqual(shown(), ["left=/v/a.md", "right=https://s1.org/a"]);
+  assert.deepEqual([!!q('[data-el="app-grid"]'), !!q('[data-el="tile-drop-preview"]')], [false, false]);
+  const drag = async (n: number, clientX: number, clientY: number) => {
+    if (!q('[data-el="app-grid"]')) await click(q('[data-el="app-menu-button"]'));
+    await press(el.querySelectorAll("[data-bookmark]")[n]);
+    await onWindow("pointermove", { clientX, clientY });
+    await onWindow("pointerup", { clientX, clientY, buttons: 0 });
+  };
+  // Open already (the bookmark at another #part of it): that tile moves, no second one.
+  await act(async () => setBookmarks([mark(1, { url: "https://s1.org/a/#part" }), mark(2), mark(3)]));
+  await drag(0, 5, 400);
+  assert.deepEqual(shown(), ["left=https://s1.org/a", "right=/v/a.md"]);
+  // A quarter of a taken half, then that quarter again: what is there closes, as for a file (no stacking).
+  await drag(1, 5, 5);
+  assert.deepEqual(shown(), ["bottom-left=https://s1.org/a", "right=/v/a.md", "top-left=https://s2.org/a"]);
+  await drag(2, 5, 5);
+  assert.deepEqual(shown(), ["bottom-left=https://s1.org/a", "right=/v/a.md", "top-left=https://s3.org/a"]);
 });
 
 test("right-click: Open and Remove; Remove takes the row away and leaves the menu open", async () => {

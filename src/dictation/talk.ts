@@ -1,9 +1,8 @@
 // Hold to talk, on or off (Alt+Space, or app/dictation's holdToTalk), hands-free (Space tapped twice, or its handsFree),
 // and what the voice's bars show of it (src/plugins/voice/Controls.tsx).
 import { useSyncExternalStore } from "react";
-import { useStore } from "../store";
 import { dictationLevel, dictationState, keepMicReady, startDictation, stopDictation, watchDictation } from "./session";
-import { placeWithCursor } from "./target";
+import { composerBox, placeWithCursor } from "./target";
 
 /** muted: it waits for Space (the microphone is ready, its sound kept nowhere: ./mic.ts); opening: Space is held, but no
  *  sound comes in yet; quiet: the microphone is heard, and he is silent; hearing: his voice. */
@@ -93,29 +92,30 @@ export function keepTalkReady(): () => void {
 const key = () => `${talkState()} ${free}`;
 const OFF = "off false";
 const parsed = (k: string): Talk => ({ state: k.split(" ")[0] as TalkState, handsFree: k.endsWith("true") });
-export const useTalk = (): Talk => parsed(useSyncExternalStore(watchTalk, key, key));
 
-/** The chat whose message his words go into, or would at the cursor; null: none (a note, a file, the Ctrl+K box). */
-function talkChat(): string | null {
+/** The composer his words go into, or would at the cursor (./target.ts composerBox); null: none (a note, a file, the
+ *  Ctrl+K box, no text at all). */
+function talkBox(): string | null {
   const d = dictationState();
   const p = d.on ? d : placeWithCursor();
-  return p?.kind === "composer" ? (p.where ?? useStore.getState().activeConversationId) : null;
+  return p?.kind === "composer" ? composerBox(p.where) : null;
 }
-function watchChat(fn: () => void): () => void {
+export function watchTalkBox(fn: () => void): () => void {
   // The cursor is in neither text between leaving one and entering the next.
   const soon = () => void setTimeout(fn);
-  const offs = [watchTalk(fn), useStore.subscribe(fn)];
+  const off = watchTalk(fn);
   const doc = globalThis.document;
   doc?.addEventListener("focusin", soon);
   doc?.addEventListener("focusout", soon);
   return () => {
-    offs.forEach((off) => off());
+    off();
     doc?.removeEventListener("focusin", soon);
     doc?.removeEventListener("focusout", soon);
   };
 }
-/** The same as one chat shows it: off while the words go elsewhere. */
-export function useTalkIn(chat: string | null): Talk {
-  const now = () => (chat && talkState() !== "off" && talkChat() === chat ? key() : OFF);
-  return parsed(useSyncExternalStore(watchChat, now, now));
+/** The talk as one place's bars show it: off while `mine` says the words' composer is not this place's. `watch` tells
+ *  of all that `mine` goes by (watchTalkBox, and more). */
+export function useTalkWhere(watch: (fn: () => void) => () => void, mine: (box: string | null) => boolean): Talk {
+  const now = () => (talkState() !== "off" && mine(talkBox()) ? key() : OFF);
+  return parsed(useSyncExternalStore(watch, now, now));
 }

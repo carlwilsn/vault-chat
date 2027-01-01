@@ -8,7 +8,8 @@ import { useStore } from "../store";
 import { boxDevUrl } from "../webPane";
 import { bookmarksNow, subscribeBookmarks } from "./client";
 import { MenuBox, menuItem } from "./MenuBox";
-import { openBookmark, setBookmark } from "./open";
+import { pressToDrag } from "../tileDrag";
+import { bookmarkTab, openBookmark, setBookmark } from "./open";
 
 export const useBookmarks = () => useSyncExternalStore(subscribeBookmarks, bookmarksNow, bookmarksNow);
 const words = (e: unknown) => String((e as Error)?.message ?? e).replace(/^./, (c) => c.toUpperCase()) + ".";
@@ -18,7 +19,7 @@ function Icon({ src }: { src?: string }) {
   return src && src !== bad ? <img src={src} alt="" draggable={false} onError={() => setBad(src)} className="site-icon h-4 w-4 shrink-0 object-contain" /> : <Mark className="h-4 w-4 shrink-0 opacity-70" strokeWidth={1.75} />;
 }
 
-/** One row each; nothing at all without any. `opened`: one was opened (what holds the list closes). `say`: why not. */
+/** One row each, clicked or dragged to a spot in the viewer as an app is; nothing at all without any. `opened`: one was opened (what holds the list closes). `say`: why not. */
 export function BookmarkList({ opened, say, className }: { opened?: () => void; say: (t: string) => void; className?: string }) {
   const list = useBookmarks();
   const [menu, setMenu] = useState<{ b: Bookmark; x: number; y: number } | null>(null);
@@ -29,6 +30,8 @@ export function BookmarkList({ opened, say, className }: { opened?: () => void; 
       <div className="min-h-0 max-h-[320px] overflow-y-auto overscroll-contain">
         {list.map((b) => (
           <button type="button" key={b.url} data-offer="box:apps.openBookmark" data-bookmark={b.url} title={b.title} onClick={() => open(b)}
+            // (open already: by the address its tile has, so that tile moves)
+            onPointerDown={(e) => pressToDrag(e, { kind: "web", url: bookmarkTab(b.url)?.url ?? b.url, title: b.title, ...(b.icon ? { icon: b.icon } : {}) }, e.currentTarget)}
             onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ b, x: e.clientX, y: e.clientY }); }}
             className="flex w-full select-none items-center gap-[9px] rounded-md px-2 py-1.5 text-left hover:bg-accent/60">
             <Icon src={b.icon} />

@@ -90,7 +90,7 @@ test("the switch: on, moving only while heard; Stop cuts in and it stays on; a p
   useStore.setState({ vaultPath: vault, activeConversationId: "c1" });
   const el = document.createElement("div");
   document.body.appendChild(el);
-  createRoot(el as any).render(createElement(SpeakSwitch, { convId: "c1" }));
+  createRoot(el as any).render(createElement(SpeakSwitch, { convId: "c1", tile: "c1" }));
   await until("drawn", () => !!el.querySelector("button"));
   const look = () => {
     const b = el.querySelector("button")!;
@@ -121,12 +121,12 @@ test("a dictation that failed shows on the switch while it is on too: his words 
   const el = document.createElement("div");
   document.body.appendChild(el);
   const root = createRoot(el as any);
-  flushSync(() => root.render(createElement(SpeakSwitch, { convId: "c1" })));
+  flushSync(() => root.render(createElement(SpeakSwitch, { convId: "c1", tile: "c1" })));
   try {
     S.pressAloud("c1", "button");
     await until("on", () => el.querySelector("button")!.getAttribute("aria-pressed") === "true");
     assert.equal(el.querySelector("button")!.getAttribute("data-error"), null);
-    useStore.setState({ voiceError: "Dictation stopped: no" });
+    useStore.setState({ voiceError: "Dictation stopped: no", voiceErrorAt: "composer:c1" });
     await until("shown", () => el.querySelector("button")!.getAttribute("data-error") === "1");
     assert.match(el.querySelector("button")!.getAttribute("title")!, /Dictation stopped: no/);
   } finally {

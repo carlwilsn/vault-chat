@@ -1,5 +1,5 @@
 // What a cleaning may leave out (server/dictation.ts): a filler, a word stumbled over twice, a phrase he began and then
-// began again, and what a correction replaced. Anything else missing is a word he said and would lose, so the heard words are kept instead. And what speech
+// began again, a word said again right, and what a correction replaced. Anything else missing is a word he said and would lose, so the heard words are kept instead. And what speech
 // written as a formula or as code may look like: it stands for the words it is put in the place of, and only those. Pure.
 
 type Word = { w: string; /** Punctuation (or an end) before it, after it. */ pre: boolean; post: boolean; /** First of its sentence. */ first: boolean; sentence: number; /** What is between it and the next word ends a sentence; "..." and a comma do not. */ stop: boolean; /** "..." comes after it. */ broke: boolean; /** Broken off, as the transcriber writes it: "produc- uh, just". */ cut: boolean };
@@ -91,6 +91,61 @@ function restarts(D: Word[], next: string[]): boolean {
   return end.post ? whole || open : whole && words.length > STUMBLE;
 }
 
+/** A word as it sounds, roughly: its consonants ("wait" and "weight", "flour" and "flower"). */
+const sound = (w: string) =>
+  w.replace(/gh|[hwy]/g, "").replace(/ph/g, "f").replace(/[cq]/g, "k").replace(/z/g, "s").replace(/^[aeiou]+/, "a").replace(/(?!^)[aeiou]/g, "").replace(/(.)\1+/g, "$1");
+/** How much of two words is the same letters, 0 to 1. */
+function alike(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const was = row;
+    row = [i];
+    for (let j = 1; j <= b.length; j++) row.push(Math.min(was[j]! + 1, row[j - 1]! + 1, was[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1)));
+  }
+  return 1 - row[b.length]! / Math.max(a.length, b.length);
+}
+/** One may have been heard, or said, for the other. */
+const mistaken = (a: string, b: string) => a.length > 2 && b.length > 2 && ![a, b].some((w) => EMPTY.has(w) || MAY_DANGLE.has(w) || PRONOUN.has(w)) && (sound(a) === sound(b) || alike(a, b) >= 0.5);
+/** Almost the same sound: enough to take a whole sentence for a wrong one. */
+const sameSound = (a: string, b: string) => mistaken(a, b) && a.length > 3 && b.length > 3 && (sound(a) === sound(b) || (Math.min(a.length, b.length) > 4 && alike(a, b) > 0.6));
+const SUBJECT = new Set("i you he she it we they its im hes shes theyre youre theres".split(" "));
+const JOINS = new Set(["and", "or", "nor", "but"]);
+/** "Turn it on, turn it off": two things to do. */
+const WAYS = new Set(["on", "off", "up", "down", "in", "out"]);
+/** A phrase longer than this, said again with a word changed, is a thought of its own. */
+const SWAP_MAX = 5;
+
+/** `D`, which was left out, is said again right after it with a word changed: "drag the cloud bookmark. Claude bookmark."
+ *  `before` and `next`: the words that stayed around it. Never one of a list, a contrast, or a whole sentence (unless
+ *  the changed word sounds the same). */
+function saidRight(D: Word[], before: Word[], next: Word[]): boolean {
+  const old = D.filter((x) => !SOUND.test(x.w));
+  const now = next.slice(0, old.length);
+  const end = old[old.length - 1];
+  if (!end?.post || old.length > SWAP_MAX || now.length < old.length) return false;
+  if (old.slice(0, -1).some((x) => x.stop) || now.slice(0, -1).some((x) => x.stop)) return false;
+  const changed = old.flatMap((x, i) => (x.w === now[i]!.w ? [] : [[x.w, now[i]!.w] as const]));
+  const same = old.length - changed.length;
+  if (!changed.length || changed.flat().some((w) => NOT.test(w) || JOINS.has(w))) return false;
+  const misheard = changed.every(([a, b]) => mistaken(a, b));
+  // Nothing of it said again: only a word that sounds like it.
+  if (!misheard && (!same || changed.length > 1)) return false;
+  const last = now[now.length - 1]!;
+  const prev = before[before.length - 1];
+  const then = next[now.length];
+  // "Not the left door. The right door."
+  if (prev && NOT.test(prev.w)) return false;
+  // One of a list: "the red pen, the blue pen, and the ruler"; "more time. More money. More people."
+  if (then && JOINS.has(then.w) && !end.stop) return false;
+  const shape = (o: Word[]) => o.length === old.length && same > 0 && o.every((x, i) => x.w === old[i]!.w || old[i]!.w !== now[i]!.w);
+  if (shape(next.slice(old.length, 2 * old.length)) || shape(before.slice(-old.length))) return false;
+  if (changed.every(([a, b]) => sameSound(a, b))) return true;
+  if (old[0]!.first || SUBJECT.has(old[0]!.w) || (prev && JOINS.has(prev.w))) return false;
+  if (changed.some(([a, b]) => WAYS.has(a) && WAYS.has(b)) && old[old.length - 1]!.w !== last.w) return false;
+  // "On the laptop, on the big screen": it goes on past the changed word.
+  return last.post;
+}
+
 /** The words of `said` that `cleaned` lost for no good reason; empty: nothing lost. */
 export function lostWords(said: string, cleaned: string): string[] {
   const S = spoken(said);
@@ -126,6 +181,8 @@ function lostOf(S: Word[], C: Word[], cleaned: string, kept: boolean[], again: b
     if (x.w === "you" && x.pre && S[i + 1]?.w === "know" && S[i + 1]!.post && !kept[i + 1]) return "fine";
     if (x.w === "know" && x.post && S[i - 1]?.w === "you" && S[i - 1]!.pre && !kept[i - 1]) return "fine";
     if (digits && NUMBER.test(x.w)) return "fine";
+    // "As like a browser tile": one of the two says it.
+    if ((x.w === "like" && S[i - 1]?.w === "as" && kept[i - 1]) || (x.w === "as" && S[i + 1]?.w === "like" && kept[i + 1])) return "fine";
     if (/^(that|there|what|where|who)$/.test(x.w) && S[i + 1]?.w === `${x.w}s` && kept[i + 1] && !x.post) return "fine"; // "that that's"
     for (let k = 0; k < S.length; k++) if (k !== i && Math.abs(at[k]! - at[i]!) <= STUMBLE && kept[k] && S[k]!.w === x.w && S[k]!.sentence === x.sentence) return "fine";
     if (SMALL.has(x.w) && between(S, i)) return "fine";
@@ -143,6 +200,19 @@ function lostOf(S: Word[], C: Word[], cleaned: string, kept: boolean[], again: b
         } else if (a === end && (SOUND.test(S[a]!.w) || (S[a]!.pre && S[a]!.post && ASIDE.has(S[a]!.w)))) end--;
       }
     }
+  // Said again with a word changed.
+  if (again) {
+    const stays = (k: number) => kept[k] || (digits && NUMBER.test(S[k]!.w));
+    for (let b = S.length - 2; b >= 0; b--) {
+      if (kept[b] || !stays(b + 1)) continue;
+      const next = S.filter((_, k) => k > b && stays(k));
+      for (let a = b; a >= 0 && !kept[a]; a--) {
+        if (!saidRight(S.slice(a, b + 1), S.filter((_, k) => k < a && kept[k]), next)) continue;
+        for (let k = a; k <= b; k++) why[k] = "fine";
+        break;
+      }
+    }
+  }
   // A correction: words lost, then its turn ("no, wait") lost, then what replaces them.
   const used = S.map(() => false);
   for (let i = 0; i < S.length; i++) {

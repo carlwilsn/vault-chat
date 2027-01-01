@@ -69,10 +69,10 @@ function onDevices(): void {
 }
 const watchDevices = (on: boolean): void => void globalThis.navigator?.mediaDevices?.[on ? "addEventListener" : "removeEventListener"]?.("devicechange", onDevices);
 
-function reportVoiceError(message: string): void {
+function reportVoiceError(message: string, chat = useStore.getState().voiceChatId): void {
   console.error("[voice] voice start failed:", message);
-  // The waves turn red (VoiceCockpit) until the next start attempt or a successful connect.
-  useStore.setState({ voiceError: message, voiceMode: false, voiceMicMuted: false, voiceMicDead: null, voiceChatId: null });
+  // The bars of the chat it was in turn red (src/plugins/voice/Controls.tsx) until the next start attempt or a successful connect.
+  useStore.setState({ voiceError: message, voiceErrorAt: chat, voiceMode: false, voiceMicMuted: false, voiceMicDead: null, voiceChatId: null });
   useStore.getState().setVoiceConnecting(false);
 }
 
@@ -255,7 +255,8 @@ export async function startVoiceCall(convId?: string): Promise<void> {
       onDisconnect: (d) => {
         vlog("voice closed", { transport: "brain", reason: d.reason, message: d.message, afterMs: Date.now() - startedAt });
         if (active !== conv || myCall !== liveCall) return;
-        void endVoiceCall("connection lost").finally(() => reportVoiceError(`Voice dropped: ${d.message ?? d.reason}.`));
+        const at = useStore.getState().voiceChatId;
+        void endVoiceCall("connection lost").finally(() => reportVoiceError(`Voice dropped: ${d.message ?? d.reason}.`, at));
       },
     });
     if (cancelled()) {

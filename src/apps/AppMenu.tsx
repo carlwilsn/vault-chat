@@ -37,7 +37,8 @@ function Entries({ opened, left }: { opened?: () => void; left?: () => void }) {
     const offMove = tileDrag.subscribe(() => {
       const d = tileDrag.current(), at = isApp(d) ? over(d) : null;
       setGap(at);
-      if (isApp(d) && at === null && was) left?.();
+      // (a bookmark has no other place in the list: out as soon as it is dragged)
+      if (d?.what.kind === "web" || (isApp(d) && at === null && was)) left?.();
       was = at !== null;
     });
     const offDrop = tileDrag.onDrop((d) => {
@@ -80,7 +81,7 @@ function Entries({ opened, left }: { opened?: () => void; left?: () => void }) {
 export function AppsFoot() {
   const shutPanel = useStore((s) => s.leftCollapsed), any = useApps().length + useBookmarks().length > 0;
   const [at, setAt] = useState<{ left: number; bottom: number } | null>(null);
-  const [away, setAway] = useState(false); // an app was dragged out of it: out of the way, gone when the drag ends
+  const [away, setAway] = useState(false); // an app or a bookmark was dragged out of it: out of the way, gone when the drag ends
   const wrap = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!at) return setAway(false);

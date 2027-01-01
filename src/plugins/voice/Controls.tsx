@@ -11,7 +11,8 @@ import { WaitTracker, calibFrom, renderWaitLine, waitInputs, type WaitCalib } fr
 import { askVoiceSignIn, useVoiceSignInAsked } from "../../claudeAuthLive";
 import { ClaudeSignInPrompt, useAiBlocked } from "../../ClaudeCodeSignIn";
 import { shortcutHint } from "../../shortcuts";
-import { talkLevel, useTalk, useTalkIn, type Talk } from "../../dictation/talk";
+import { talkLevel, useTalkWhere, watchTalkBox, type Talk } from "../../dictation/talk";
+import { composerBox } from "../../dictation/target";
 
 /** The voice's glyph (Carl 12-09): four 2 px bars, 2 px apart, these heights. The title bar has one (in place of the mic)
  *  and so has every chat's line; the one where voice is moves (Carl 12-25). */
@@ -285,20 +286,24 @@ function watchPending(changed: () => void): () => void {
 }
 const useCallPending = () => useSyncExternalStore(watchPending, callPending, callPending);
 
-/** The title bar's own conversation. Each glyph is one conversation's place; voice is in one at a time, and only that
- *  one's bars move (Carl 12-25). */
+/** The conversation a press on the title bar's bars starts a call in. Each chat's glyph is that chat's place; voice is in
+ *  one at a time, and only that one's bars show it (Carl 12-25). The title bar's show it when no glyph on screen does:
+ *  the call, the talk and a failure alike, so it is seen in one place, never none and never two (Carl 2027-01-01). */
 const TITLE_BAR = MAIN_ID;
-/** The chats whose glyph is on screen now (ChatVoice), by how many. */
+/** The glyphs on screen now (ChatVoice), by how many: each as its chat (a call is in a chat) and as its composer
+ *  (dictated words go into one text box: composerBox). */
 const onScreen = new Map<string, number>();
 const onScreenChanged = new Set<() => void>();
-function countOnScreen(chat: string, by: 1 | -1): void {
-  const n = (onScreen.get(chat) ?? 0) + by;
-  if (n > 0) onScreen.set(chat, n);
-  else onScreen.delete(chat);
+function countOnScreen(places: string[], by: 1 | -1): void {
+  for (const at of places) {
+    const n = (onScreen.get(at) ?? 0) + by;
+    if (n > 0) onScreen.set(at, n);
+    else onScreen.delete(at);
+  }
   for (const f of [...onScreenChanged]) f();
 }
-/** This glyph counts as `chat` on screen while it can be seen: not in a closed tile, a hidden tab or a folded panel. */
-function useOnScreen(ref: { current: HTMLElement | null }, chat: string | null): void {
+/** This glyph counts as `chat`, and as its composer `box`, on screen while it can be seen: not in a closed tile, a hidden tab or a folded panel. */
+function useOnScreen(ref: { current: HTMLElement | null }, chat: string | null, box: string): void {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!chat || !el) return;
@@ -306,7 +311,7 @@ function useOnScreen(ref: { current: HTMLElement | null }, chat: string | null):
     const set = (now: boolean) => {
       if (now === seen) return;
       seen = now;
-      countOnScreen(chat, now ? 1 : -1);
+      countOnScreen([chat, box], now ? 1 : -1);
     };
     // Counted at once, so voice's own tile drawn again does not flash the title bar; then as it is really seen.
     set(true);
@@ -316,11 +321,11 @@ function useOnScreen(ref: { current: HTMLElement | null }, chat: string | null):
       io?.disconnect();
       set(false);
     };
-  }, [chat]);
+  }, [chat, box]);
 }
 const voiceUnseen = () => {
   const s = useStore.getState();
-  return s.voiceMode && !!s.voiceChatId && !onScreen.has(s.voiceChatId);
+  return s.voiceMode && !(s.voiceChatId && onScreen.has(s.voiceChatId));
 };
 const watchUnseen = (f: () => void) => {
   onScreenChanged.add(f);
@@ -331,14 +336,33 @@ const watchUnseen = (f: () => void) => {
   };
 };
 
+/** The talk in the title bar: on its way into no chat whose bars are on screen (a note, a file, the Ctrl+K box, nowhere
+ *  yet), so he always sees that his microphone is on. */
+const watchTalkUnseen = (f: () => void) => {
+  const offs = [watchTalkBox(f), watchUnseen(f)];
+  return () => offs.forEach((off) => off());
+};
+const talkUnseen = (box: string | null) => !box || !onScreen.has(box);
+
+/** Why voice failed (a call, or dictation), where `mine` says that was here; until the next start or a successful
+ *  connect. Only with no call on: a live mic never looks dead. */
+function useFailure(mine: (at: string | null) => boolean): string | null {
+  const now = () => {
+    const s = useStore.getState();
+    return s.voiceError && !s.voiceMode && mine(s.voiceErrorAt) ? s.voiceError : null;
+  };
+  return useSyncExternalStore(watchUnseen, now, now);
+}
+const failureUnseen = (at: string | null) => !at || !onScreen.has(at);
+
 type PlaceVoice = { here: boolean; shown: boolean; connecting: boolean; muted: boolean; dead: string | null; bars: BarsState };
 /** The voice as one place shows it. `here`: voice is in it (a press ends the call). `shown`: its bars show the call:
- *  voice is here, or this is the title bar and voice is in a chat nothing on screen shows (a live mic is never
- *  invisible). A popout knows only that a call is on, not where. */
-function useVoiceAt(place: string | null): PlaceVoice {
+ *  voice is here, or for the title bar, in a chat nothing on screen shows (a live mic is never invisible). Main's own bars
+ *  show a call in Main when they are on screen, as any chat's do. A popout knows only that a call is on, not where. */
+function useVoiceAt(place: string | null, titleBar = false): PlaceVoice {
   const here = useStore((s) => s.voiceMode && (isPopout || (!!place && s.voiceChatId === place)));
   const unseen = useSyncExternalStore(watchUnseen, voiceUnseen, voiceUnseen);
-  const shown = here || (place === TITLE_BAR && unseen);
+  const shown = titleBar && !isPopout ? unseen : here;
   const connecting = useCallPending() && shown;
   const muted = useStore((s) => s.voiceMicMuted) && shown;
   const micDead = useStore((s) => s.voiceMicDead);
@@ -427,17 +451,27 @@ function WaitLine() {
   return <div ref={ref} />;
 }
 
+/** The title bar's bars with Speak out loud: there only while he talks into a place with no bars of its own (a note, a file,
+ *  the Ctrl+K box, nowhere yet), or that failed. */
+export function TalkElsewhere() {
+  const talk = useTalkWhere(watchTalkUnseen, talkUnseen);
+  const failed = useFailure(failureUnseen);
+  if (!failed && talk.state === "off") return null;
+  return (
+    <span data-el="voice-mic" {...talkData(talk)} data-error={failed ? "1" : undefined} title={failed ? `Voice failed: ${failed}` : "Listening"} className="flex h-7 w-7 items-center justify-center">
+      {failed ? <FlatBars colorClass="bg-destructive" /> : <TalkBars talk={talk} />}
+    </span>
+  );
+}
+
 // The titlebar's voice control: its bars, a press starts or ends the call.
 export function VoiceMicGroup() {
   const voiceMode = useStore((s) => s.voiceMode);
   const voiceSignIn = useVoiceSignInAsked();
   const vaultPath = useStore((s) => s.vaultPath);
-  const at = useVoiceAt(TITLE_BAR);
-  const talk = useTalk();
-  // Voice failed (a call, or dictation): as InlineVoiceWaves shows it, until the next start or a successful connect. Only
-  // with no call on: a live mic never looks dead.
-  const error = useStore((s) => s.voiceError);
-  const failed = !!error && !voiceMode;
+  const at = useVoiceAt(TITLE_BAR, true);
+  const talk = useTalkWhere(watchTalkUnseen, talkUnseen);
+  const failed = useFailure(failureUnseen);
   return (
     <div className="relative flex items-center">
       <button data-offer="app/voice.start"
@@ -454,7 +488,7 @@ export function VoiceMicGroup() {
         {...placeData(at)}
         {...talkData(talk)}
         data-error={failed || at.dead ? "1" : undefined}
-        title={failed ? `Voice failed: ${error}` : placeTip(at, voiceMode, `Voice off — ${shortcutHint("voice.toggle")} to turn on`)}
+        title={failed ? `Voice failed: ${failed}` : placeTip(at, voiceMode, `Voice off — ${shortcutHint("voice.toggle")} to turn on`)}
       >
         {failed ? <FlatBars colorClass="bg-destructive" /> : talk.state !== "off" ? <TalkBars talk={talk} /> : <PlaceBars at={at} colorClass="bg-current" />}
       </button>
@@ -523,13 +557,11 @@ export function VoiceMuteButton() {
 // its mic — no extra row, nothing moves.
 export function InlineVoiceWaves() {
   const voiceMode = useStore((s) => s.voiceMode);
-  const at = useVoiceAt(TITLE_BAR);
-  const error = useStore((s) => s.voiceError);
-  // Voice failed (to start, or mid-session): flat bars in the destructive
-  // colour, until the next start attempt or a successful connect.
-  if (error && !voiceMode) {
+  const at = useVoiceAt(TITLE_BAR, true);
+  const failed = useFailure(failureUnseen);
+  if (failed) {
     return (
-      <span data-el="voice-waves" data-error="1" className="flex items-center h-7 px-1" title={`Voice failed: ${error}`}>
+      <span data-el="voice-waves" data-error="1" className="flex items-center h-7 px-1" title={`Voice failed: ${failed}`}>
         <FlatBars colorClass="bg-destructive" />
       </span>
     );
@@ -582,17 +614,19 @@ function VoiceBars({ colorClass, state }: { colorClass: string; state: BarsState
 /**
  * One chat's voice, right of its model and effort. Where voice is, its bars move; everywhere else they are still and dim.
  * A press where voice is ends the call; anywhere else it moves the call there ("Move voice here"), or with no call starts
- * one ("Start voice here": app/voice move).
+ * one ("Start voice here": app/voice move). `tile`: the chat tile it is in (its chat), null: the chat panel's.
  */
-export function ChatVoice({ convId }: { convId: string | null }) {
+export function ChatVoice({ convId, tile }: { convId: string | null; tile: string | null }) {
   const voiceMode = useStore((s) => s.voiceMode);
   const at = useVoiceAt(convId);
-  const talk = useTalkIn(convId);
+  const box = composerBox(tile);
+  const talk = useTalkWhere(watchTalkBox, (at) => at === box);
+  const failed = useFailure((at) => at === box || (!!at && at === convId));
   const vaultPath = useStore((s) => s.vaultPath);
   const ref = useRef<HTMLButtonElement | null>(null);
-  useOnScreen(ref, convId);
+  useOnScreen(ref, convId, box);
   if (isPopout || !convId) return null;
-  const tip = placeTip(at, voiceMode, "Start voice here");
+  const tip = failed ? `Voice failed: ${failed}` : placeTip(at, voiceMode, "Start voice here");
   return (
     <button
       ref={ref}
@@ -601,7 +635,7 @@ export function ChatVoice({ convId }: { convId: string | null }) {
       data-here={at.here ? "1" : undefined}
       {...placeData(at)}
       {...talkData(talk)}
-      data-error={at.dead ? "1" : undefined}
+      data-error={failed || at.dead ? "1" : undefined}
       type="button"
       disabled={!vaultPath}
       onClick={() => pressVoice(convId, "chat glyph")}
@@ -609,26 +643,33 @@ export function ChatVoice({ convId }: { convId: string | null }) {
       aria-label={tip}
       className="group flex items-center h-5 px-1.5 rounded-md hover:bg-accent/60 transition-colors duration-150 disabled:opacity-40"
     >
-      {talk.state !== "off" ? <TalkBars talk={talk} /> : <PlaceBars at={at} colorClass={at.here ? "bg-foreground" : "bg-muted-foreground/45 group-hover:bg-foreground"} />}
+      {failed ? <FlatBars colorClass="bg-destructive" /> : talk.state !== "off" ? <TalkBars talk={talk} /> : <PlaceBars at={at} colorClass={at.here ? "bg-foreground" : "bg-muted-foreground/45 group-hover:bg-foreground"} />}
     </button>
   );
 }
 
-/** Speak out loud, right of the chat's model and effort. The bars say only "this chat speaks" (Carl 12-28): dim and still
- *  when it is off, bright when it is on, moving only while its sound plays. */
-export function SpeakSwitch({ convId }: { convId: string | null }) {
+/** Speak out loud, right of the chat's model and effort. The bars say "this chat speaks" (Carl 12-28): dim and still when
+ *  it is off, bright when it is on, moving while its sound plays. While he talks into this chat's text they show that, as
+ *  ChatVoice's do (Carl 2027-01-01). */
+export function SpeakSwitch({ convId, tile }: { convId: string | null; tile: string | null }) {
   const s = useSyncExternalStore(watchAloud, aloud, aloud);
+  const box = composerBox(tile);
+  const talk = useTalkWhere(watchTalkBox, (at) => at === box);
   // Dictation's failure shows here too, also while this chat speaks: his words were not heard.
-  const unheard = useStore((x) => x.voiceError);
+  const unheard = useFailure((at) => at === box || (!!at && at === convId));
   const vaultPath = useStore((x) => x.vaultPath);
+  const ref = useRef<HTMLButtonElement | null>(null);
+  useOnScreen(ref, convId, box);
   if (isPopout || !convId) return null;
   const on = s.chat === convId;
   const failed = unheard ?? (on ? null : s.error);
   const tip = failed ? `Voice failed: ${failed}` : on ? "Speaking out loud: press to turn off" : "Speak out loud";
   return (
     <button
+      ref={ref}
       data-offer="app/voice.speak"
       data-el="chat-voice"
+      {...talkData(talk)}
       data-here={on ? "1" : undefined}
       data-live={on && s.speaking ? "1" : undefined}
       data-error={failed ? "1" : undefined}
@@ -643,6 +684,8 @@ export function SpeakSwitch({ convId }: { convId: string | null }) {
     >
       {failed ? (
         <FlatBars colorClass="bg-destructive" />
+      ) : talk.state !== "off" ? (
+        <TalkBars talk={talk} />
       ) : (
         <VoiceBars colorClass={on ? "bg-foreground" : "bg-muted-foreground/45 group-hover:bg-foreground"} state={on && s.speaking ? "live" : "still"} />
       )}

@@ -43,7 +43,7 @@ pub async fn app_window_open(app: AppHandle, n: u32, focus: bool) -> Result<bool
         .and_then(|m| Some((m.inner_size().ok()?, m.scale_factor().ok()?)))
         .map(|(s, f)| ((s.width as f64 / f * 0.85).max(640.0), (s.height as f64 / f * 0.9).max(480.0)))
         .unwrap_or((1200.0, 800.0));
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(format!("index.html?window={n}").into()))
+    let window = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(format!("index.html?window={n}").into()))
         .title(format!("vault-chat (window {n})"))
         .inner_size(width, height)
         .min_inner_size(480.0, 400.0)
@@ -51,9 +51,15 @@ pub async fn app_window_open(app: AppHandle, n: u32, focus: bool) -> Result<bool
         .theme(Some(tauri::Theme::Dark))
         .background_color(tauri::window::Color(0x1f, 0x1f, 0x23, 0xff))
         .disable_drag_drop_handler()
-        .visible(false)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .visible(false);
+    // WebView2 gives an app's windows one browser, and refuses a window whose arguments differ from the first one's (none
+    // but in the Windows check's build, which opens a port).
+    let args = app.config().app.windows.first().and_then(|w| w.additional_browser_args.clone());
+    let window = match args {
+        Some(args) => window.additional_browser_args(&args),
+        None => window,
+    };
+    window.build().map_err(|e| e.to_string())?;
     Ok(true)
 }
 

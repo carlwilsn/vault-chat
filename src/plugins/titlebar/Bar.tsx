@@ -16,6 +16,7 @@ import { WindowControls } from "../../WindowControls";
 import { subscribeBoxSync, type BoxSyncState } from "../../vaultSync";
 import { openTerminal, subscribeTerminalNote, terminalBoxName, terminalTitle } from "../../terminal";
 import { subscribeTitlebarItems, titlebarItems, type TitlebarItem, type TitlebarSide } from "../../titlebarItems";
+import { TalkElsewhere } from "../../voiceParts";
 import { closeHidden, openHidden, openTailscaleNow, refreshTree, setSyncOpen, toggleSelected, unhide, useBar } from "./model";
 import { shortcutHint } from "../../shortcuts";
 
@@ -93,6 +94,7 @@ export function Bar() {
                 <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-primary" />
               )}
             </button>}
+            <TalkElsewhere />
           </>
         )}
         <TitlebarItems side="left" />

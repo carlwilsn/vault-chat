@@ -47,9 +47,11 @@ export async function openAppTile(o: { app?: string; file?: string; text?: boole
   return true;
 }
 
+/** The tile that shows a bookmarked page already. */
+export const bookmarkTab = (url: string) => { const key = bookmarkKey(url); return webTabs().find((t) => bookmarkKey(t.url) === key); };
 /** A bookmarked page: the tile that shows it already, else one beside what is there. False: four tiles are open. */
 export function openBookmark(url: string): boolean {
-  const key = bookmarkKey(url), have = webTabs().find((t) => bookmarkKey(t.url) === key);
+  const have = bookmarkTab(url);
   if (have) return focusTile(have.id, true), true;
   return openFree({ file: url, text: "" }) !== null;
 }

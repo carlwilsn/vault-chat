@@ -19,7 +19,7 @@ import { callWords } from "../../dictation/call";
 import { onVoicePanelChanged, voicePanel } from "./panel";
 import { endVoiceCall, isVoiceCallPending, isVoiceSessionActive, moveVoiceTo, sendVoiceUserText, toggleVoiceMute, toggleVoice } from "../../voiceCall";
 import { registerVoiceParts } from "../../voiceParts";
-import { InlineVoiceWaves, VoiceCockpit, VoiceMicGroup, VoiceMuteButton, SpeakSwitch } from "./Controls";
+import { InlineVoiceWaves, VoiceCockpit, VoiceMicGroup, VoiceMuteButton, SpeakSwitch, TalkElsewhere } from "./Controls";
 import { speakOffers } from "./offers";
 export { speakOffers };
 import { aloud, watchAloud } from "../../speakAloud";
@@ -171,7 +171,7 @@ export function mount(el: HTMLElement, api: PluginApi): () => void {
     }),
   );
   // The controls the title bar and the composer draw (a throw in one is this plugin's failure).
-  api.effect(registerVoiceParts({ cockpit: VoiceCockpit, mic: VoiceMicGroup, mute: VoiceMuteButton, inlineWaves: InlineVoiceWaves, chatVoice: SpeakSwitch }, (e) => api.error(e)));
+  api.effect(registerVoiceParts({ cockpit: VoiceCockpit, mic: VoiceMicGroup, mute: VoiceMuteButton, inlineWaves: InlineVoiceWaves, chatVoice: SpeakSwitch, talk: TalkElsewhere }, (e) => api.error(e)));
   const root = createRoot(el, { onUncaughtError: (e) => api.error(e) });
   queueMicrotask(() => alive && root.render(<VoiceTextPanel />));
   return () => {

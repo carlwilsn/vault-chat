@@ -665,7 +665,7 @@ export function Composer({ chatId = null }: { chatId?: string | null } = {}) {
           <div className="flex items-center gap-0.5">
             <ChatModelPicker convId={convId} />
             {/* Speak out loud: bright in the chat that has it (the voice plugin's SpeakSwitch). */}
-            <ChatVoice convId={convId} />
+            <ChatVoice convId={convId} tile={chatId} />
           </div>
           {/* A failed attempt within the grace: calm, muted, the transport's words only in the tooltip. */}
           {connecting && reason && (
