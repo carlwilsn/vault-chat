@@ -92,7 +92,7 @@ test("Settings and voice are registered app plugins that load live, mounted only
   }
   assert.match(fs.readFileSync("src/App.tsx", "utf8"), /<VoiceSlot \/>/);
   assert.ok(!fs.existsSync("src/VoiceCockpit.tsx") && !fs.existsSync("src/VoiceTextPanel.tsx"), "the voice controls moved into the plugin");
-  assert.doesNotMatch(fs.readFileSync("src/plugins/titlebar/Bar.tsx", "utf8"), /[Vv]oice/, "the title bar has no voice of its own (Carl 12-28)");
+  assert.doesNotMatch(fs.readFileSync("src/plugins/titlebar/Bar.tsx", "utf8"), /VoiceMic|ChatVoice|SpeakSwitch|pressVoice/, "the title bar has no voice button of its own (Carl 12-28); only his talk into a place with no bars shows there (Carl 2027-01-01)");
   for (const f of ["src/plugins/composer/Composer.tsx"]) {
     const src = fs.readFileSync(f, "utf8");
     assert.match(src, /from "\.\.\/\.\.\/voiceParts"/, `${f} draws the voice plugin's controls`);
