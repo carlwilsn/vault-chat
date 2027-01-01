@@ -241,7 +241,7 @@ export function PdfView({
 
   /** The page a voice speaks of stands in the view whole and alone, or closer (./pdfFrame.ts). `from`: his own zoom before, his
    *  again afterwards; `at`: where the view was put, to tell his own scroll from ours. */
-  const framed = useRef<{ t: ViewTarget; page: number; from: number; to: number; close: boolean; at: { top: number; left: number; w: number; h: number } | null } | null>(null);
+  const framed = useRef<{ t: ViewTarget; page: number; from: number; to: number; close: boolean; at: { top: number; left: number; h: number } | null } | null>(null);
   const settled = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   /** The pages around it are seen again (he looks elsewhere himself). */
   const reveal = () => hostRef.current?.classList.remove("pdf-alone");
@@ -304,15 +304,26 @@ export function PdfView({
     const top = edge(q.height, size.h, y * q.height, (y + h) * q.height), left = edge(q.width, size.w, x * q.width, (x + w) * q.width);
     view.scrollBy({ top: q.top - v.top - top, left: q.left - v.left - left, behavior: mine && Math.abs(zoom - now) < 0.001 ? "smooth" : "instant" });
     if (mine && Math.abs(zoom - now) < 0.001) await new Promise((r) => setTimeout(r, 500));
-    f.at = { top: view.scrollTop, left: view.scrollLeft, w: view.clientWidth, h: view.clientHeight };
+    f.at = { top: view.scrollTop, left: view.scrollLeft, h: view.clientHeight };
     return true;
   };
-  // He scrolls (the wheel, a key, the bar) or zooms while a page is framed: the view is his, with the pages around it.
+  // When he last had a hand on the wheel, a key or the pointer (Infinity: it is down).
+  const hand = useRef(0);
+  useEffect(() => {
+    const now = () => void (hand.current = Date.now()), held = () => void (hand.current = Infinity);
+    const on: [string, () => void][] = [["wheel", now], ["touchmove", now], ["keydown", now], ["pointerup", now], ["pointercancel", now], ["pointerdown", held]];
+    for (const [e, f] of on) window.addEventListener(e, f, { capture: true, passive: true });
+    return () => on.forEach(([e, f]) => window.removeEventListener(e, f, { capture: true }));
+  }, []);
+  // He scrolls or zooms while a page is framed: the view is his, with the pages around it. Moved by anything else (pages above
+  // it that got their size, the tile's own): it is framed again.
+  const moved = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const taken = () => {
     const f = framed.current, view = scrollRef.current;
-    // (The tile has another size: the page is about to be framed in it, below.)
-    if (!f?.at || !view || Math.abs(f.at.w - view.clientWidth) > 20 || Math.abs(f.at.h - view.clientHeight) > 20) return;
+    clearTimeout(moved.current);
+    if (!f?.at || !view) return;
     if (Math.abs(f.to - zoomNowRef.current) < 0.001 && Math.abs(view.scrollTop - f.at.top) < 30 && Math.abs(view.scrollLeft - f.at.left) < 30) return;
+    if (Date.now() - hand.current > 1000) return void (moved.current = setTimeout(() => framed.current === f && reframe.current(), 150));
     const voice = (window as any).__vcVoice;
     if (voice?.root === hostRef.current && voice.section === String(f.page)) voice.away = true;
     reveal();
