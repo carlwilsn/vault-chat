@@ -124,7 +124,9 @@ function Viewer({ at }: { at: Shown }) {
     // (Its box moves, not the picture: a pinch may already be zooming that.)
     const box = pic.current?.parentElement;
     const o = box?.getBoundingClientRect();
-    if (a && b && o && a.width && b.width) box!.animate([{ transformOrigin: `${b.x - o.x}px ${b.y - o.y}px`, transform: `translate(${a.x - b.x}px, ${a.y - b.y}px) scale(${a.width / b.width}, ${a.height / b.height})` }, { transformOrigin: `${b.x - o.x}px ${b.y - o.y}px`, transform: "none" }], { duration: 200, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+    if (!a || !b || !o || !a.width || !b.width) return;
+    const grow = box!.animate([{ transformOrigin: `${b.x - o.x}px ${b.y - o.y}px`, transform: `translate(${a.x - b.x}px, ${a.y - b.y}px) scale(${a.width / b.width}, ${a.height / b.height})` }, { transformOrigin: `${b.x - o.x}px ${b.y - o.y}px`, transform: "none" }], { duration: 200, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+    return () => grow.cancel();
   }, [at]);
   return (
     // (The second click of a double click that opened it does not close it.)
