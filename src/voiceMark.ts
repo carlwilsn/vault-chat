@@ -95,7 +95,9 @@ export function markTools() {
     const guess = lum(ink[0], ink[1], ink[2]) > 0.3 ? [0.02, 0.15] : [0.9, 0.6];
     return points.flatMap(([x, y]) => {
       const here = d.elementsFromPoint(x, y);
-      const stack = here.some((e) => el.contains(e) || e.contains(el)) ? here : up;
+      // (Not scrolled into view yet: what of it lies there, the innermost first.)
+      const under = () => [...[...el.querySelectorAll("*")].filter((e) => ((r) => x >= r.left && x < r.right && y >= r.top && y < r.bottom)(e.getBoundingClientRect())).reverse(), ...up];
+      const stack = here.some((e) => el.contains(e) || e.contains(el)) ? here : under();
       const on: [number, number, number, number][] = [];
       const over = (base: [number, number, number]): number => {
         for (const c of on.reverse()) base = base.map((b, i) => b * (1 - c[3]) + c[i]! * c[3]) as [number, number, number];
@@ -107,12 +109,13 @@ export function markTools() {
           const W = i.naturalWidth || i.videoWidth || i.width, H = i.naturalHeight || i.videoHeight || i.height;
           const p = pixels(d, i, ((x - r.left) / r.width) * W - 2, ((y - r.top) / r.height) * H - 2, 4, 4, 1, 1);
           if (!p) return guess;
-          if (p[3]! > 200) return [over([p[0]!, p[1]!, p[2]!])];
-          continue;
+          if (p[3]! > 250) return [over([p[0]!, p[1]!, p[2]!])];
+          // (A picture one sees through: what it stands on, its own background first.)
+          if (p[3]! > 0) on.push([p[0]!, p[1]!, p[2]!, p[3]! / 255]);
         }
         const s = w.getComputedStyle(e);
         if (s.backgroundImage !== "none" && e !== el) return guess;
-        const c = rgba(d, s.backgroundColor);
+        const c = rgba(d, /^(rect|path|circle|ellipse|polygon)$/.test(e.tagName) ? (/^rgb/.test(s.fill) ? s.fill : "transparent") : s.backgroundColor);
         if (c[3] >= 0.99) return [over([c[0], c[1], c[2]])];
         if (c[3] > 0) on.push(c);
       }
@@ -231,7 +234,7 @@ export async function markPlace(root: Element, t: ViewTarget | null, find: typeo
       return { b: { left: x0, top: y0, width: x1 - x0, height: y1 - y0 }, thick };
     });
     const edges = ({ b, thick: k }: { b: Box; thick: number }): Box[] => (line ? [b] : [{ ...b, height: k }, { ...b, top: b.top + b.height - k, height: k }, { ...b, width: k }, { ...b, left: b.left + b.width - k, width: k }]);
-    const behind = canvas ? drawn.flatMap(edges).flatMap(sheet) : tools.behind(on, drawn.flatMap(({ b, thick: k }) => [0.1, 0.5, 0.9].flatMap((f): [number, number][] => [[b.left + b.width * f, b.top + k / 2], [b.left + b.width * f, b.top + b.height - k / 2], [b.left + k / 2, b.top + b.height * f], [b.left + b.width - k / 2, b.top + b.height * f]])));
+    const behind = canvas ? drawn.flatMap(edges).flatMap(sheet) : tools.behind(on, drawn.flatMap(({ b, thick: k }) => [0.04, 0.2, 0.35, 0.5, 0.65, 0.8, 0.96].flatMap((f): [number, number][] => [[b.left + b.width * f, b.top + k / 2], [b.left + b.width * f, b.top + b.height - k / 2], [b.left + k / 2, b.top + b.height * f], [b.left + b.width - k / 2, b.top + b.height * f]])));
     const tone = (st.tone = tools.tone(behind));
     const ink = tools.INK[tone.ink as "dark" | "light"], other = tools.INK[tone.ink === "dark" ? "light" : "dark"];
     for (const { b, thick } of drawn) {
