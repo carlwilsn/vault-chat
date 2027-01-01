@@ -135,7 +135,7 @@ describe("Show on the laptop: a signal, and success only on the ack", () => {
     const leave = feedOpened(vault, "laptop");
     const from = emitted.length;
     const pdf = await show(deps(), { path: "papers/lec7.pdf", where: "laptop", line: 4 });
-    expect(pdf.text).toBe("Error: lec7.pdf is a PDF, which takes page, text, area — not line.");
+    expect(pdf.text).toBe("Error: lec7.pdf is a PDF, which takes page, text, area, fill — not line.");
     // Words on a page he is told of: both are the one place. What is attached to the voice is checked the same way when it is attached.
     expect(showInputError({ path: "papers/lec7.pdf", page: 4, text: "Bellman optimality" })).toBe(null);
     expect(showInputError({ path: "papers/lec7.pdf", page: 4, heading: "Bellman" })).toMatch(/not heading/);

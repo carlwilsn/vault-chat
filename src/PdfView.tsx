@@ -7,7 +7,7 @@ import { useStore } from "./store";
 import { cropsRegions, type Cropper } from "./regionCapture";
 import { readShownBytes } from "./liveReload";
 import { reportScroll } from "./scrollTarget";
-import { decodeTarget, landPdf } from "./viewTarget";
+import { decodeTarget, landPdf, type ViewTarget } from "./viewTarget";
 import { lettersIn, markPlace, marksIn, NOT_YET } from "./voiceMark";
 import { registerZoom, setZoomOf, zoomMoved } from "./plugins/viewer/zoom";
 import { TileHeadActions, useFileTile } from "./TileTitle";
@@ -26,6 +26,11 @@ const RENDER_SCALE_CAP = 3;
 const MAX_PAGE_PIXELS = 4096 * 4096;
 /** The pane's width the pages fit (the scroller's box less its padding and the pages' margin; no scrollbar in it). */
 const fitWidthOf = (scroller: HTMLElement) => scroller.getBoundingClientRect().width - 64;
+/** Too far to scroll to: every page between would be drawn on the way. */
+const farOff = (el: Element, view: Element | null): boolean => {
+  const v = view?.getBoundingClientRect();
+  return !!v && Math.abs(el.getBoundingClientRect().top - v.top) > v.height * 2;
+};
 /** The scale at which a page fits `w`. A narrow pane keeps a letter page at 0.8 (its text stays readable, he scrolls
  *  sideways); a wider page (a slide, its print larger) comes down to that same width on screen. */
 const fitTo = (w: number, page: number) => Math.max(Math.min(0.8, 490 / page), w / page);
@@ -209,11 +214,39 @@ export function PdfView({
       }
       await new Promise((res) => requestAnimationFrame(res));
       const wrap = hostRef.current?.querySelector<HTMLDivElement>(`.pdf-page-wrap[data-page="${r.page}"]`);
-      wrap?.scrollIntoView({ behavior: "smooth", block: "start" });
+      await drawnRef.current?.(r.page);
+      wrap?.scrollIntoView({ behavior: farOff(wrap, scrollRef.current) ? "instant" : "smooth", block: "start" });
       reportScroll(path, wrap ? r.said : `Error: page ${r.page} of ${name} is not on screen; try again in a moment.`);
     })();
   }, [pendingScrollAnchor, path, loading, clearScrollAnchor, pages]);
 
+  /** A part that is to fill the pane is zoomed to that (a wide one in a narrow pane: until all of it shows; at most twice as large: what is round it still says where it is); the next place outside it has the zoom from before, unless he
+   *  zoomed himself meanwhile. */
+  const filled = useRef<{ page: number; area: number[]; from: number; to: number } | null>(null);
+  const fit = async (t: ViewTarget, wrap: HTMLElement) => {
+    // He looks elsewhere on this page himself: the view is his (./voiceMark.ts).
+    const voice = (window as any).__vcVoice;
+    if (voice?.away && voice.section === String(t.page)) return;
+    const view = scrollRef.current;
+    const now = zoomNowRef.current;
+    const was = filled.current && Math.abs(filled.current.to - now) < 0.001 ? filled.current : null;
+    const [x, y, w, h] = (t.area ?? [0, 0, 1, 1]) as [number, number, number, number];
+    const a = was?.area;
+    if (a && was.page === t.page && (t.area ? x >= a[0]! - 0.02 && y >= a[1]! - 0.02 && x + w <= a[0]! + a[2]! + 0.02 && y + h <= a[1]! + a[3]! + 0.02 : !!t.text)) return;
+    filled.current = null;
+    let to = was?.from ?? now;
+    if (view && t.fill && t.area && w > 0 && h > 0) {
+      const p = wrap.getBoundingClientRect();
+      const fits = Math.min((view.clientWidth * 0.94) / ((p.width / now) * w), (view.clientHeight * 0.8) / ((p.height / now) * h));
+      filled.current = { page: t.page!, area: t.area, from: to, to: (to = clampZoom(Math.min(fits, 2))) };
+    }
+    if (to === now) return;
+    setZoom(to);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const p = wrap.getBoundingClientRect();
+    const v = view!.getBoundingClientRect();
+    view!.scrollBy({ left: p.left + (x + w / 2) * p.width - (v.left + view!.clientWidth / 2), top: p.top + (y + h / 2) * p.height - (v.top + view!.clientHeight / 2), behavior: "instant" });
+  };
   // Where a voice is in it: its page first (its text is there only once it is drawn), then the words.
   useEffect(() => (loading || !path ? undefined : marksIn(path, async (t) => {
     const host = hostRef.current;
@@ -224,13 +257,20 @@ export function PdfView({
       t = { ...t, page: at.page };
     }
     const wrap = t?.page && host.querySelector<HTMLElement>(`.pdf-page-wrap[data-page="${t.page}"]`);
-    if (t?.text && wrap && !wrap.querySelector(".pdf-text-layer")?.firstChild) await markPlace(host, { page: t.page }, lettersIn);
+    // Its page is drawn before the view and the mark go there; the mark leaves the words before at once.
+    if (t?.page && wrap && !wrap.querySelector(".pdf-text-layer")?.firstChild) {
+      for (const b of host.querySelectorAll(".vc-voice-box")) b.remove();
+      if (!(await drawnRef.current?.(t.page))) return null;
+    }
+    if (t?.page && wrap) await fit(t, wrap);
     const why = await markPlace(host, t, lettersIn);
     // Those words are not found on the page he was told of: the page is turned to all the same.
     if (why && t?.text && wrap) await markPlace(host, { page: t.page }, lettersIn);
     return why;
   })), [path, loading, pages]);
 
+  /** Draws that page (its words too) before any other; false: another was asked for meanwhile, or the file is gone. */
+  const drawnRef = useRef<((page: number) => Promise<boolean>) | null>(null);
   const loadedPathRef = useRef<string | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -269,6 +309,8 @@ export function PdfView({
       displayViewport: { width: number; height: number };
       renderViewport: { width: number; height: number };
       rendered: boolean;
+      /** Its words are there too. */
+      worded: boolean;
       renderTask: { promise: Promise<void>; cancel(): void } | null;
     };
 
@@ -282,6 +324,9 @@ export function PdfView({
     // Bumped when every drawn page went out of date: a render started before finishes into nothing and draws again.
     let gen = 0;
     const failures: number[] = [];
+    // The page something turns to next (drawnRef): drawn before it is on screen.
+    let wanted = -1;
+    let asked = 0;
 
     const renderPage = async (idx: number) => {
       if (cancelled) return;
@@ -371,6 +416,9 @@ export function PdfView({
       // The older drawing (if any) goes in the same step the new one comes in.
       wrap.replaceChildren(canvas, textLayerDiv);
       state.rendered = true;
+      state.worded = false;
+      // The next one (syncWindow: what he sees comes first).
+      scheduleSync();
 
       const textContent = await state.page.getTextContent();
       if (cancelled || textLayerDiv.parentNode !== wrap) return;
@@ -413,6 +461,7 @@ export function PdfView({
           }
         }
       }
+      if (textLayerDiv.parentNode === wrap) state.worded = true;
     };
 
     const tearDownPage = (idx: number) => {
@@ -433,7 +482,7 @@ export function PdfView({
       } catch {
         /* ignore */
       }
-      state.rendered = false;
+      state.rendered = state.worded = false;
     };
 
     (async () => {
@@ -498,6 +547,7 @@ export function PdfView({
             displayViewport,
             renderViewport,
             rendered: false,
+            worded: false,
             renderTask: null,
           });
         }
@@ -560,12 +610,31 @@ export function PdfView({
             if (wrappers[mid]!.getBoundingClientRect().bottom < top) lo = mid + 1;
             else hi = mid;
           }
+          // The page something is about to turn to, then what he sees, then what is around it, nearest first and one at
+          // a time: all at once they held each other up, and a page he was taken to stayed empty for 3-4 s (2027-01-01).
+          const todo = (i: number) => !!pageStates[i] && !pageStates[i]!.rendered && (failures[i] ?? 0) <= 4;
+          const zone: { i: number; off: number }[] = [];
           for (let i = lo; i < wrappers.length; i++) {
-            if (wrappers[i]!.getBoundingClientRect().top > sr.bottom + RENDER_MARGIN) break;
-            void renderPage(i);
+            const r = wrappers[i]!.getBoundingClientRect();
+            if (r.top > sr.bottom + RENDER_MARGIN) break;
+            zone.push({ i, off: Math.max(0, sr.top - r.bottom, r.top - sr.bottom) });
           }
           for (let i = 0; i < pageStates.length; i++) {
-            if (!pageStates[i]!.rendered && !wrappers[i]!.firstChild) continue;
+            const st = pageStates[i]!;
+            if (!st.renderTask || i === wanted || zone.some((z) => z.i === i)) continue;
+            const task = st.renderTask;
+            st.renderTask = null;
+            task.cancel();
+          }
+          const seen = zone.filter((z) => z.off === 0 && todo(z.i));
+          if (todo(wanted)) void renderPage(wanted);
+          else if (seen.length) for (const z of seen) void renderPage(z.i);
+          else {
+            const next = zone.filter((z) => todo(z.i)).sort((a, b) => a.off - b.off)[0];
+            if (next) void renderPage(next.i);
+          }
+          for (let i = 0; i < pageStates.length; i++) {
+            if (i === wanted || (!pageStates[i]!.rendered && !wrappers[i]!.firstChild)) continue;
             const r = wrappers[i]!.getBoundingClientRect();
             if (r.bottom < sr.top - KEEP_MARGIN || r.top > sr.bottom + KEEP_MARGIN) tearDownPage(i);
           }
@@ -575,10 +644,20 @@ export function PdfView({
         };
         const invalidate = () => {
           gen++;
+          // (Turned to by now: no longer before what he sees.)
+          if (pageStates[wanted]?.worded) wanted = -1;
           for (const st of pageStates) st.rendered = false;
           scheduleSync();
         };
         invalidateRef.current = invalidate;
+        drawnRef.current = async (n) => {
+          const mine = ++asked;
+          wanted = n - 1;
+          scheduleSync();
+          const ready = () => !pageStates[n - 1] || pageStates[n - 1]!.worded || (failures[n - 1] ?? 0) > 4;
+          for (const end = Date.now() + 8000; !cancelled && asked === mine && !ready() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 30));
+          return !cancelled && asked === mine;
+        };
 
         // The window resized (Snap to half the screen and back, maximize / restore, a split, the docked chat moved) or
         // moved to a screen of another density: pages fit the pane's new width (zoom 1 = fit the pane) and are drawn
@@ -679,6 +758,7 @@ export function PdfView({
         }
       }
       invalidateRef.current = null;
+      drawnRef.current = null;
       if (doc) doc.destroy();
     };
   }, [path, rev]);

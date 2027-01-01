@@ -16,7 +16,7 @@ export type VoiceCtx = {
   act?: { refused: (tool: string, input: Record<string, unknown>) => string | null; run: (tool: string, input: Record<string, unknown>) => Promise<{ ok: boolean; text: string }> };
 };
 
-const PLACE = { page: { type: "number" }, text: { type: "string" }, area: { type: "array", items: { type: "number" } }, line: { type: "number" }, endLine: { type: "number" }, cell: { type: "number" }, heading: { type: "string" } };
+const PLACE = { page: { type: "number" }, text: { type: "string" }, area: { type: "array", items: { type: "number" } }, fill: { type: "boolean" }, line: { type: "number" }, endLine: { type: "number" }, cell: { type: "number" }, heading: { type: "string" } };
 const DO = {
   type: "array",
   description: "what to do when the voice gets to words: each {at: those words as they are said (a few in a row, enough to be found once), and the place to show, as Show takes it: page, text, area, line…; path or url only when it is not the one beside do}, or {at, tool: another of your vault_chat tools (PluginAct), input}. The place is marked while you speak of it, until the next one: point at the very part you speak of as you come to it (its words with text, lines of code, or, for what is drawn on a PDF's page, page with area), not only at the page",

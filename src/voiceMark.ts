@@ -173,7 +173,7 @@ export async function markPlace(root: Element, t: ViewTarget | null, find: typeo
   const whole = !t.text && !t.area && !t.cell;
   const top = b.top - view.top;
   if (whole ? Math.abs(top) < view.height * 0.4 : top >= view.height * 0.06 && top + Math.min(b.height, view.height * 0.6) <= view.height * 0.92) return null;
-  (sc && sc !== d.documentElement && sc !== d.body ? sc : w).scrollBy({ top: whole ? top - 8 : top - view.height * 0.3, behavior: "smooth" });
+  (sc && sc !== d.documentElement && sc !== d.body ? sc : w).scrollBy({ top: whole ? top - 8 : top - view.height * 0.3, behavior: Math.abs(top) > view.height * 2 ? "instant" : "smooth" });
   return null;
 }
 

@@ -147,7 +147,7 @@ export type ShowDeps = {
 
 export type ShowResult = { ok: boolean; text: string; where?: Device };
 
-const SHOW_KEYS = ["path", "vault", "url", "port", "where", "pane", "page", "line", "endLine", "heading", "text", "anchor", "cell", "area"];
+const SHOW_KEYS = ["path", "vault", "url", "port", "where", "pane", "page", "line", "endLine", "heading", "text", "anchor", "cell", "area", "fill"];
 
 export const SHOW_DESCRIPTION =
   "Put something in front of Carl: open a vault file (or a web address) on his laptop, at a place in it. " +
@@ -180,6 +180,7 @@ export const SHOW_SCHEMA = {
     anchor: { type: "string" },
     cell: { type: "number" },
     area: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 },
+    fill: { type: "boolean", description: "With area, in a chat read aloud: it fills its tile while it is spoken of." },
   },
   additionalProperties: false,
 } as const;

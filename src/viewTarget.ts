@@ -27,6 +27,8 @@ export type ViewTarget = {
   cell?: number;
   /** With page: a part of it, [left, top, width, height] in fractions of the page (0 to 1). */
   area?: number[];
+  /** With area: it fills its viewer while it is spoken of. */
+  fill?: true;
   /** A free string from an older caller (voice ScrollTo, a note's anchor): id, heading, page or phrase. */
   query?: string;
 };
@@ -35,7 +37,7 @@ export type TargetKey = Exclude<keyof ViewTarget, "query">;
 
 /** Which keys each kind of file takes (nothing listed: it only opens). */
 export const TARGET_KEYS: Record<FileKind, TargetKey[]> = {
-  pdf: ["page", "text", "area"],
+  pdf: ["page", "text", "area", "fill"],
   markdown: ["line", "heading", "text"],
   code: ["line", "endLine"],
   html: ["anchor", "heading", "text"],
@@ -77,6 +79,7 @@ export function targetOf(a: Record<string, unknown> | null | undefined): ViewTar
   if (endLine !== undefined) t.endLine = endLine;
   if (cell !== undefined) t.cell = cell;
   if (Array.isArray(a.area) && a.area.length === 4 && a.area.every((x) => typeof x === "number" && x >= 0 && x <= 1)) t.area = a.area as number[];
+  if (a.fill === true) t.fill = true;
   for (const k of ["heading", "text", "anchor"] as const) {
     const v = str(a[k]);
     if (v !== undefined) t[k] = k === "anchor" ? v.replace(/^#/, "") : v;
@@ -97,8 +100,9 @@ export function targetError(kind: FileKind, t: ViewTarget, name = "it"): string 
     return `Error: ${name} is ${KIND_NAME[kind]}, which ${takes} — not ${bad.join(", ")}.`;
   }
   // One place at a time (endLine only with line).
-  const main = keys.filter((k) => k !== "endLine" && k !== "area" && !(k === "text" && kind === "pdf" && t.page !== undefined));
+  const main = keys.filter((k) => k !== "endLine" && k !== "area" && k !== "fill" && !(k === "text" && kind === "pdf" && t.page !== undefined));
   if (main.length > 1) return `Error: give one place in ${name}: ${main.join(" or ")}, not both.`;
+  if (t.fill && !t.area) return "Error: fill needs area (the part that is to fill the tile).";
   if (t.area && t.page === undefined) return "Error: area needs page (the page it is on).";
   if (t.endLine !== undefined && t.line === undefined) return `Error: endLine needs line (the first line of the range).`;
   for (const k of ["page", "line", "cell"] as const) if (t[k] !== undefined && t[k]! < 1) return `Error: ${k} counts from 1.`;
