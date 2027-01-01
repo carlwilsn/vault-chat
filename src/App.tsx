@@ -760,7 +760,8 @@ export default function App() {
             <div className="flex h-full flex-col">
               <div className="min-h-0 flex-1"><FileTree /></div>
               {look === "soft" ? (
-                <div data-el="files-foot" className="relative z-10 shrink-0 flex items-center">
+                // No z-index: one here holds the menus that open from this row under a tile's or the chat's own layers.
+                <div data-el="files-foot" className="relative shrink-0 flex items-center">
                   <AppsFoot />
                   <div ref={filesFootRef} className="ml-auto" />
                 </div>
