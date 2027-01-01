@@ -18,6 +18,8 @@ import { answering, type Attached, leftAt, sayFile, voiceLeftFor, whenUnread, wh
 type Part = {
   /** Said as it stands; null: the agent looks at it. */
   said: Sentence[] | null;
+  /** Sentences before its own first one: one that runs on to it. */
+  lead?: number;
   /** Why it has to be looked at. */
   why?: string;
   /** What is known to be written there: its sentences, or its lines from `line` on. */
@@ -29,7 +31,7 @@ type Part = {
   text?: string;
   images?: { data: string; mimeType: string }[];
 };
-type Parts = { word: "page" | "cell" | "part"; count: number; get: (n: number) => Promise<Part>; /** The part a place names, and where in it. */ at: (place: string | number, last: boolean) => Spot | Promise<Spot>; close?: () => void };
+type Parts = { word: "page" | "cell" | "part"; count: number; get: (n: number, /** it is read from here on */ first?: boolean) => Promise<Part>; /** The part a place names, and where in it. */ at: (place: string | number, last: boolean) => Spot | Promise<Spot>; close?: () => void };
 /** What the agent gives for a part. */
 type Told = { part: number; lines: { text: string; area?: number[]; line?: number; endLine?: number }[]; left_out?: string };
 /** A place: its part, the sentence in it, and the words it was named by (and the line they are on). */
@@ -58,16 +60,17 @@ async function pdfParts(file: string): Promise<Parts> {
   return {
     word: "page",
     count,
-    get: async (n) => {
+    get: async (n, first) => {
       const all = await near(n);
-      const said = all.filter((s) => s.page === n);
+      const before = all.find((s) => s.page! < n && s.on!.includes(n));
+      // The page it begins with: a sentence that runs on to it is said whole there, nobody has said it yet.
+      const said = [...(first && before ? [{ ...before, page: n }] : []), ...all.filter((s) => s.page === n)];
       const page = await doc.getPage(n);
       const why = (await beside(page, pdfjs.OPS)) || (said.some((s) => isShown(s.text)) ? "short pieces of text, a table or a figure's labels" : "");
       page.cleanup();
-      const before = all.find((s) => s.page! < n && s.on!.includes(n));
-      if (!why) return { said: said.length || before ? said : [{ text: `Page ${n} is empty.`, page: n }] };
+      if (!why) return { lead: first && before ? 1 : 0, said: said.length || before ? said : [{ text: `Page ${n} is empty.`, page: n }] };
       const over = said.at(-1);
-      return { said: null, why, has: said.map((s) => s.text).filter((s) => !isShown(s)), text: [before ? `it begins with the end of a sentence of page ${before.page}, already said: "${before.text.slice(-300)}"` : "", over && over.on!.length > 1 ? `its last sentence ends on page ${over.on!.at(-1)}, say it whole: "${over.text.slice(0, 600)}"` : ""].filter(Boolean).join("; ") };
+      return { said: null, why, has: said.map((s) => s.text).filter((s) => !isShown(s)), text: [before ? `it begins with the end of a sentence of page ${before.page}, ${first ? "say it whole" : "already said"}: "${before.text.slice(first ? -600 : -300)}"` : "", over && over.on!.length > 1 ? `its last sentence ends on page ${over.on!.at(-1)}, say it whole: "${over.text.slice(0, 600)}"` : ""].filter(Boolean).join("; ") };
     },
     at: async (place, last) => {
       if (typeof place === "number") return { n: place, i: last ? Infinity : 0 };
@@ -266,6 +269,7 @@ function asked(r: Reading, n: number, p: Part): Part {
   const i = n === r.from.n && p.has && r.from.words ? (p.line !== undefined ? r.from.words.line - p.line : p.has.findIndex((s) => lettersIn(s, r.from.words!.text) || lettersIn(r.from.words!.text, s))) : 0;
   return i > 0 ? { ...p, has: p.has!.slice(i), ...(p.line === undefined ? {} : { line: p.line + i }) } : p;
 }
+const partOf = (r: Reading, n: number): Promise<Part> => r.parts.get(n, n === r.from.n && !r.from.words);
 const sinceAsked = (r: Reading): number => (Date.now() - r.askedAt) / 1000;
 const numberOf = (part: unknown): number => Number(/\d+/.exec(String(part))?.[0]);
 
@@ -339,7 +343,7 @@ export async function readAloud(a: Ask): Promise<ActResult> {
   r.held = new Map();
   if (missed) {
     const t = told.get(missed.n);
-    put(a, r, (t ? sentencesFor(parts, missed.n, await parts.get(missed.n), t) : [{ text: `Not read on ${parts.word} ${missed.n}: ${missed.what.slice(0, 300)}.`, at: {} }]).map((l) => ({ ...l, part: missed.n })), a.attached, true);
+    put(a, r, (t ? sentencesFor(parts, missed.n, await partOf(r, missed.n), t) : [{ text: `Not read on ${parts.word} ${missed.n}: ${missed.what.slice(0, 300)}.`, at: {} }]).map((l) => ({ ...l, part: missed.n })), a.attached, true);
     a.attached = [];
     told.delete(missed.n);
   }
@@ -349,14 +353,14 @@ export async function readAloud(a: Ask): Promise<ActResult> {
   let here = "";
   for (; r.next <= r.to; r.next++) {
     const n = r.next;
-    const p = await parts.get(n);
+    const p = await partOf(r, n);
     const t = told.get(n);
     if (!p.said && !t) break;
     if (n > begun && !t && !(await soon(a, r, AT_ONCE))) return cutOff(r);
     const now = p.said ? [] : notSaid(r, t!.lines);
     const all = [...r.given, ...now];
     let lines = p.said ?? sentencesFor(parts, n, p, { ...t!, lines: now });
-    if (p.said && n === r.upTo.n) lines = lines.slice(0, r.upTo.i + 1);
+    if (p.said && n === r.upTo.n) lines = lines.slice(0, r.upTo.i + 1 + (p.lead ?? 0));
     if (p.said && n === r.from.n && !r.said.length) lines = lines.slice(r.from.i);
     r.given = [];
     if (p.said && !lines.length) continue;
@@ -385,7 +389,7 @@ export async function readAloud(a: Ask): Promise<ActResult> {
   let most = told.size && parts.word === "page" ? AT_ONCE : 1;
   let size = 0;
   for (let n = r.next; n <= r.to && ask.length < most && n < r.next + 12; n++) {
-    const p = await parts.get(n);
+    const p = await partOf(r, n);
     if (p.said || r.held.has(n)) continue;
     ask.push({ n, p });
     if (parts.word !== "page" && told.size && (size += p.text?.length ?? 0) + 3_000 * (p.images?.length ?? 0) < SHORT) most = ask.length + 1;

@@ -192,6 +192,17 @@ it("he cut in, and it goes on from the words he had not heard: what was given is
   expect(r.text).toMatch(/Now you: page 2 of 2/);
 });
 
+it("a page that begins in the middle of a sentence: read from that page on, the sentence is said whole; from the page before, once", async () => {
+  fresh();
+  const p = file("over.pdf", makePdf([page(["The river rises in spring.", "It is fed by snow that melts on the high"]), page(["slopes above the town. The mill stands below."])]));
+  await read(p, { from: 2 });
+  expect(texts()).toEqual(["It is fed by snow that melts on the high slopes above the town.", "The mill stands below."]);
+  fresh();
+  v.said = [];
+  await read(p);
+  expect(texts()).toEqual(["The river rises in spring.", "It is fed by snow that melts on the high slopes above the town.", "The mill stands below."]);
+});
+
 it("code from a line on: what stands before it is not asked for", async () => {
   fresh();
   const p = file("half.py", Array.from({ length: 20 }, (_, i) => `x${i + 1} = ${i + 1}`).join("\n"));
