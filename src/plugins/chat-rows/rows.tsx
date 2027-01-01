@@ -254,7 +254,6 @@ function ChatPicture({ name, node: _n, ...img }: ComponentPropsWithoutRef<"img">
       data-offer="app/chat-rows.inline"
       {...img}
       ref={ref}
-      className={`cursor-zoom-in [:is(a,button)_&]:cursor-[inherit] ${img.className ?? ""}`}
       // (The press takes the focus from the composer, before the click.)
       onMouseDown={() => (from.current = document.activeElement)}
       onClick={(e) => !e.currentTarget.closest("a, button") && getSelection()?.isCollapsed !== false && larger(true, from.current)}

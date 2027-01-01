@@ -58,7 +58,7 @@ export function LargeImage() {
   if (!at) return null;
   return (
     // (The second click of a double click that opened it does not close it.)
-    <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={at.alt || "Image"} data-offer="app/chat-rows.inline" data-el="large-image" className="fixed inset-0 z-[90] bg-background cursor-zoom-out outline-none" onClick={(e) => void (e.detail > 1 || closeLargeImage())}>
+    <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={at.alt || "Image"} data-offer="app/chat-rows.inline" data-el="large-image" className="fixed inset-0 z-[90] bg-background outline-none" onClick={(e) => void (e.detail > 1 || closeLargeImage())}>
       <img src={at.url} alt={at.alt} className="h-full w-full object-contain" />
     </div>
   );
