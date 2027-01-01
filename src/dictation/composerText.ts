@@ -286,7 +286,7 @@ export function useDictatedBox(key: string, place: Pick<Place, "kind" | "where">
     };
   }, [key, box]);
   useEffect(
-    () => registerPlace(() => (box.current && box.current === document.activeElement && !box.current.disabled ? { kind, where, key, open: ctl.open } : null)),
+    () => registerPlace(() => (box.current && box.current === document.activeElement && !box.current.disabled ? { kind, where, key, open: ctl.open, type: (t) => void document.execCommand("insertText", false, t) } : null)),
     [ctl, key, kind, where],
   );
   return { shown: spot?.grey ? input.slice(0, at) + spot.grey + input.slice(at) : input, grey, setShown: ctl.setShown, undo: ctl.undo };

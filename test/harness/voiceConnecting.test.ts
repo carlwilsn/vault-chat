@@ -42,7 +42,7 @@ G.innerHeight ??= 800;
 const { useStore } = await import("../../src/store.ts");
 const voice = await import("../../src/voiceCall.ts");
 const { voiceOffers } = await import("../../src/plugins/voice/index.tsx");
-const { VoiceCockpit, VoiceMicGroup, InlineVoiceWaves, ChatVoice, barsGeometry, bandLevels, livePose, hopAt, DOTS_LEAVE_MS } = await import("../../src/plugins/voice/Controls.tsx");
+const { VoiceCockpit, VoiceMicGroup, InlineVoiceWaves, ChatVoice, barsGeometry, bandLevels, livePose, hopAt, riseTo, DOTS_LEAVE_MS } = await import("../../src/plugins/voice/Controls.tsx");
 const { VoiceTextPanel } = await import("../../src/plugins/voice/TextPanel.tsx");
 
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
@@ -294,6 +294,24 @@ test("voice moves between places: the one it leaves settles, the one it enters m
   await waitFor("all at rest", () => ["bar", "c-a", "c-b"].every((x) => isRest(p.scales(x))));
   assert.deepEqual(p.errors, []);
   p.root.unmount();
+});
+
+test("hold to talk: still dots, grey while muted, in the title bar; off, today's glyph; no word about its keys", async () => {
+  useStore.setState({ vaultPath: vault, activeConversationId: "c-a", voiceMode: false, voiceMicMuted: false, voiceError: null });
+  const { setTalk } = await import("../../src/dictation/talk.ts");
+  const p = await places();
+  const title = p.el("bar").getAttribute("title");
+  setTalk(true);
+  await waitFor("four dots", () => p.state("bar") === "flat" && p.scales("bar").every((s) => s === 0.2));
+  assert.equal(p.el("bar").getAttribute("data-talk"), "muted");
+  assert.ok(p.el("bar").querySelector(".bg-muted-foreground") && !p.el("bar").querySelector('[data-el="hands-free"]'));
+  assert.equal(p.el("bar").getAttribute("title"), title);
+  assert.ok(isRest(p.scales("c-a")), "his cursor is not in that chat");
+  setTalk(false);
+  await waitFor("the glyph", () => p.state("bar") === "still" && isRest(p.scales("bar")));
+  assert.deepEqual(p.errors, []);
+  p.root.unmount();
+  for (let i = 0; i < 4; i++) assert.ok(riseTo(i, 500, 0) === 0 && riseTo(i, 500, 1) > riseTo(i, 500, 0.5), "his voice is the height");
 });
 
 test("the title bar's voice is its bars alone: no keyboard slides out of it on a call", async () => {

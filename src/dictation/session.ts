@@ -2,32 +2,37 @@
 // heard; at a pause the sentence is cleaned (server/dictation.ts cleanDictation) and put in the text. One at a time, and
 // never during a voice call: the call has the mic.
 import { useStore } from "../store";
-import { address } from "./askBox";
+import { address, aheadFor } from "./askBox";
 import { callTakesWords, callWordsFor } from "./call";
-import { noteDictation } from "./diary";
+import { noteDictation, noteMicReady } from "./diary";
 import { Hearing } from "./hearing";
+import { keepReady, micState } from "./mic";
 import { Passage } from "./passage";
 import { placeWithCursor, running, type Place } from "./target";
 
 export type DictationState = {
   on: boolean;
+  /** What comes in: his voice, or quiet; null: no sound yet (a microphone that was not ready takes up to 2 s to open). */
+  hears: "voice" | "quiet" | null;
   /** listening; finishing: the mic is off, the last words are being cleaned. */
   phase: "listening" | "finishing" | null;
   /** What it types into (./target.ts Place). */
   kind: Place["kind"] | null;
   where: string | null;
   error: string | null;
+  /** The microphone (./mic.ts): ready: open while hold to talk is on, its sound kept nowhere and sent nowhere. */
+  mic: "off" | "ready" | "listening";
 };
 export type DictationEvent = { type: "started" | "ended" | "failed"; kind: Place["kind"] | null; where: string | null; error?: string };
 
-/** Tapped on and nothing said for this long: it ends by itself. */
+/** Nothing said for this long: it ends by itself. */
 const QUIET_MS = 60_000;
 const watchers = new Set<() => void>();
 const listeners = new Set<(e: DictationEvent) => void>();
 let error: string | null = null;
 let current: Session | null = null;
 
-export const dictationState = (): DictationState => ({ on: !!current && !current.stopped, phase: current ? (current.stopped ? "finishing" : "listening") : null, kind: current?.place.kind ?? null, where: current?.place.where ?? null, error });
+export const dictationState = (): DictationState => ({ on: !!current && !current.stopped, hears: current && !current.stopped ? current.hears : null, phase: current ? (current.stopped ? "finishing" : "listening") : null, kind: current?.place.kind ?? null, where: current?.place.where ?? null, error, mic: micState() });
 export function watchDictation(fn: () => void): () => void {
   watchers.add(fn);
   return () => void watchers.delete(fn);
@@ -40,6 +45,7 @@ const changed = () => watchers.forEach((f) => f());
 
 class Session {
   stopped = false;
+  hears: DictationState["hears"] = null;
   private dead = false;
   private hearing: Hearing;
   private words: Passage;
@@ -55,6 +61,11 @@ class Session {
     before: Promise<void>,
   ) {
     this.hearing = new Hearing(() => address("dictation"), {
+      heard: (voice) => {
+        this.hears = voice ? "voice" : "quiet";
+        // (A ready one's sound is there before this is made.)
+        queueMicrotask(changed);
+      },
       partial: (t) => {
         this.words.partial(t);
         this.awake();
@@ -77,6 +88,10 @@ class Session {
   private awake(): void {
     clearTimeout(this.quiet);
     if (!this.stopped) this.quiet = setTimeout(() => void this.stop(), QUIET_MS);
+  }
+
+  get level(): number {
+    return this.stopped ? 0 : this.hearing.level;
   }
 
   /** Stop listening, clean what is left, and end. */
@@ -133,7 +148,7 @@ export function dictationBlocked(): string | null {
   return null;
 }
 
-/** Dictate at the cursor (Win+Alt, or app/dictation's start). */
+/** Dictate at the cursor (Space held, or app/dictation's start). */
 export function startDictation(): DictationState {
   const why = dictationBlocked();
   if (why) throw new Error(why);
@@ -148,12 +163,30 @@ export function startDictation(): DictationState {
 
 /** Stop listening; resolves when the last words are in the text. */
 export const stopDictation = (): Promise<void> => current?.stop() ?? Promise.resolve();
+/** How loud he is now, 0..1. */
+export const dictationLevel = (): number => current?.level ?? 0;
 export const cancelDictation = (): void => current?.cancel();
 /** Before a composer's message goes: what is being dictated into it is finished first (on a call: every word said up to
  *  now). `sent`: the message has gone, or not; what he says meanwhile waits for it. A string: why it can't go now. */
 export async function finishDictationIn(chatId: string | null): Promise<{ sent: (text: string | null) => void } | string> {
   if (current?.place.kind === "composer" && current.place.where === chatId) await current.stop();
   return callTakesWords(chatId) ? callWordsFor() : { sent: () => {} };
+}
+
+/** The microphone, and the next stream's address, are there before the key (./mic.ts); the answer ends it. Kept while
+ *  hold to talk is on (./talk.ts). (Only the address: the transcriber hangs up on a stream that gets no sound.) */
+export function keepMicReady(after?: number): () => void {
+  let from: number | null = performance.now();
+  aheadFor("dictation");
+  return keepReady({
+    called: () => useStore.getState().voiceMode || useStore.getState().voiceConnecting,
+    watchCalls: (fn) => useStore.subscribe((s, was) => void ((s.voiceMode !== was.voiceMode || s.voiceConnecting !== was.voiceConnecting) && fn())),
+    opened: () => {
+      if (from !== null) noteMicReady(Math.round(performance.now() - from));
+      from = null;
+    },
+    ready: () => aheadFor("dictation"),
+  }, after);
 }
 
 // A call takes the mic: dictation ends, its words kept.

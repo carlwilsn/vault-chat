@@ -21,6 +21,7 @@ import { scopedState } from "../../chatScope";
 
 import { splitFilesLine } from "../../filesLine";
 import { finishDictationIn } from "../../dictation/session";
+import { setTalk } from "../../dictation/talk";
 import { pickContext, type WebPick } from "../../webDrive";
 
 export type PendingImage = { imageDataUrl: string; sourcePath?: string; sourceAnchor?: string | null; capturedFilePath?: string };
@@ -305,6 +306,8 @@ function createDraft(convId: string | null) {
   async function sendDraft(): Promise<string | null> {
     if (aiBlockedNow()) return "signed out of Claude";
     if (!chatGateOf(scopedState(useStore.getState(), convId)).ready) return "the chat can't take a message now (no box, the box out of reach, or a read-only chat)";
+    // The message goes: nothing more is listened to, wherever the words were going.
+    setTalk(false);
     // A second Enter while the first is still on its way is the same send.
     if (sendingNow) return sendingNow;
     const run = (async () => {

@@ -16,6 +16,8 @@ mod app_windows;
 mod self_test;
 mod core_loader;
 mod safety;
+#[cfg(windows)]
+mod alt_space;
 mod laptop_run;
 #[cfg(any(windows, test))]
 mod terminal_command;
@@ -5928,7 +5930,9 @@ pub fn run() {
             // of every app window (a no-op while the hook still works). Windows only: elsewhere no such hook.
             #[cfg(windows)]
             {
+                use tauri::Manager;
                 match event {
+                    tauri::WindowEvent::Focused(_) => alt_space::look(window.app_handle()),
                     tauri::WindowEvent::Resized(size) => fit_app_webview(window, *size),
                     tauri::WindowEvent::ScaleFactorChanged { new_inner_size, .. } => fit_app_webview(window, *new_inner_size),
                     _ => {}
@@ -5976,6 +5980,8 @@ pub fn run() {
             safety::start(app.handle().clone());
             safety::register_shortcut(app.handle());
             use tauri::Manager;
+            #[cfg(windows)]
+            alt_space::start(app.handle());
 
             // VC_SELFTEST in the environment: load its steps and start its
             // watchdog (self_test.rs). Nothing otherwise.

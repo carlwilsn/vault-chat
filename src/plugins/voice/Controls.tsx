@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { Lock } from "lucide-react";
 import { useStore } from "../../store";
 import { isVoiceCallPending, pressVoice, voiceBarLevels } from "../../voiceCall";
 import { MAIN_ID } from "../../threads";
@@ -9,6 +10,7 @@ import { WaitTracker, calibFrom, renderWaitLine, waitInputs, type WaitCalib } fr
 import { askVoiceSignIn, useVoiceSignInAsked } from "../../claudeAuthLive";
 import { ClaudeSignInPrompt, useAiBlocked } from "../../ClaudeCodeSignIn";
 import { shortcutHint } from "../../shortcuts";
+import { talkLevel, useTalk, useTalkIn, type Talk } from "../../dictation/talk";
 
 /** The voice's glyph (Carl 12-09): four 2 px bars, 2 px apart, these heights. The title bar has one (in place of the mic)
  *  and so has every chat's line; the one where voice is moves (Carl 12-25). */
@@ -32,7 +34,8 @@ function useWholePx(): ((px: number) => number) & { gap: number } {
 // settle back into the glyph. Every change starts from the shape on screen, so nothing jumps. The hop runs on the
 // compositor (Web Animations), so a busy app cannot stutter it.
 
-export type BarsState = "still" | "dots" | "live";
+/** flat: still dots (hold to talk is on); hearing: his dictation, the dots stretched up by his voice (Carl 12-31, "Rise"). */
+export type BarsState = "still" | "dots" | "live" | "flat" | "hearing";
 /** One bar: its share of the full height, px off the middle. */
 export type BarPose = { s: number; y: number };
 type Geometry = { w: number; h: number; gap: number; hop: number; dot: number; rest: BarPose[] };
@@ -114,6 +117,12 @@ export function livePose(g: Geometry, i: number, t: number, calm: number, voice:
   return { s: Math.max(g.dot, breath + (g.dot + (1 - g.dot) * level - breath) * voice), y: r.y };
 }
 
+/** Dictating, bar `i` rises this many px over its dot at his loudest, on a spring. */
+const RISE = [7, 10, 11, 8];
+const STIFF = 620;
+const DAMP = 44;
+export const riseTo = (i: number, t: number, loud: number): number => RISE[i]! * loud * (0.4 + 0.6 * Math.abs(Math.sin(t / (118 + i * 23) + i * 1.9)));
+
 /** One glyph's motion: show(state) from whatever it draws now. It runs only while something changes: dots that are dots
  *  hop by themselves, and a settled glyph is still. */
 class BarsMotion {
@@ -126,6 +135,9 @@ class BarsMotion {
   private hops: (Animation | undefined)[] = [];
   private calm = 0;
   private voice = 0;
+  /** 0: the glyph, 1: still dots; and how far each dot is stretched up. */
+  private flat = 0;
+  private rise = GLYPH.map(() => ({ px: 0, v: 0 }));
   private levels = GLYPH.map(() => 0);
 
   constructor(private els: HTMLElement[], private g: Geometry) {
@@ -136,9 +148,11 @@ class BarsMotion {
     if (state === this.state) return;
     const first = this.state === null;
     this.state = state;
-    // Reduced motion: the glyph, still (dimmed while it connects: PlaceBars).
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const dot = { s: this.g.dot, y: 0 };
+    // Reduced motion: the glyph, still (dimmed while it connects: PlaceBars), or the still dots.
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return this.put(this.g.rest.map((r) => (state === "flat" ? dot : r)));
     const t = performance.now();
+    if (first && (state === "flat" || state === "hearing")) this.flat = 1;
     if (state === "dots") {
       // Drawn anew while the call was already connecting (the voice part drew again): on with the same round.
       const at = first && pendingAt !== null ? pendingAt : t;
@@ -195,6 +209,10 @@ class BarsMotion {
     });
   }
 
+  private put(poses: BarPose[]): void {
+    this.els.forEach((el, i) => Object.assign((el.firstElementChild as HTMLElement).style, barStyle(poses[i]!, this.g)));
+  }
+
   /** Draws the bars at `t`; true while there is more to draw. */
   private draw(t: number): boolean {
     const dt = Math.min(100, t - this.last);
@@ -206,15 +224,30 @@ class BarsMotion {
     this.calm = toward(this.calm, live ? 1 : 0, 180);
     const sound = Math.min(1, Math.max(0, ...raw) / 0.2);
     this.voice = toward(this.voice, sound, sound > this.voice ? 50 : 200);
-    const settled = !live && this.calm < 0.01 && this.voice < 0.01;
+    const hearing = this.state === "hearing";
+    const flatTo = hearing || this.state === "flat" ? 1 : 0;
+    this.flat = toward(this.flat, flatTo, 60);
+    if (Math.abs(this.flat - flatTo) < 0.005) this.flat = flatTo;
+    const loud = hearing ? talkLevel() : 0;
+    this.rise.forEach((r, i) => {
+      const to = riseTo(i, t, loud);
+      for (let n = 0; n < 8; n++) {
+        r.v += ((to - r.px) * STIFF - r.v * DAMP) * (dt / 8000);
+        r.px += r.v * (dt / 8000);
+      }
+      if (!hearing && Math.abs(r.px) < 0.05 && Math.abs(r.v) < 1) r.px = r.v = 0;
+    });
+    const settled = !live && !hearing && this.calm < 0.01 && this.voice < 0.01 && this.flat === flatTo && this.rise.every((r) => !r.px);
     const d = this.dots;
     this.drawn = this.g.rest.map((rest, i) => {
-      const bar = settled ? rest : livePose(this.g, i, t, this.calm, this.voice, this.levels[i]!);
+      const glyph = settled ? rest : livePose(this.g, i, t, this.calm, this.voice, this.levels[i]!);
+      const low = this.flat ? mix(glyph, { s: this.g.dot, y: 0 }, this.flat) : glyph;
+      const bar = { s: low.s + this.rise[i]!.px / this.g.h, y: low.y };
       if (!d) return bar;
       const dot = mix(d.from[i]!, { s: this.g.dot, y: 0 }, ease((t - d.at) / DOTS_IN_MS));
       return d.left === null ? dot : mix(dot, bar, ease((t - d.left - i * DOTS_OUT_STEP_MS) / DOTS_OUT_MS));
     });
-    this.els.forEach((el, i) => Object.assign((el.firstElementChild as HTMLElement).style, barStyle(this.drawn[i]!, this.g)));
+    this.put(this.drawn);
     if (d && d.left !== null && t - d.left >= DOTS_LEAVE_MS) this.dots = null;
     if (this.state === "dots") return t - d!.at < DOTS_IN_MS;
     return !settled || !!this.dots;
@@ -399,6 +432,7 @@ export function VoiceMicGroup() {
   const voiceSignIn = useVoiceSignInAsked();
   const vaultPath = useStore((s) => s.vaultPath);
   const at = useVoiceAt(TITLE_BAR);
+  const talk = useTalk();
   // Voice failed (a call, or dictation): as InlineVoiceWaves shows it, until the next start or a successful connect. Only
   // with no call on: a live mic never looks dead.
   const error = useStore((s) => s.voiceError);
@@ -417,10 +451,11 @@ export function VoiceMicGroup() {
           at.shown ? "text-titlebar-foreground" : "text-titlebar-muted"
         }`}
         {...placeData(at)}
+        {...talkData(talk)}
         data-error={failed || at.dead ? "1" : undefined}
         title={failed ? `Voice failed: ${error}` : placeTip(at, voiceMode, `Voice off — ${shortcutHint("voice.toggle")} to turn on`)}
       >
-        {failed ? <FlatBars colorClass="bg-destructive" /> : <PlaceBars at={at} colorClass="bg-current" />}
+        {failed ? <FlatBars colorClass="bg-destructive" /> : talk.state !== "off" ? <TalkBars talk={talk} /> : <PlaceBars at={at} colorClass="bg-current" />}
       </button>
       <ConnectingStatus on={at.connecting} />
     </div>
@@ -433,6 +468,21 @@ const placeData = (v: PlaceVoice) => ({
   "data-muted": v.muted ? "1" : undefined,
   "aria-busy": v.connecting || undefined,
 });
+
+const talkData = (t: Talk) => ({ "data-talk": t.state === "off" ? undefined : t.state, "data-hands-free": t.handsFree ? "1" : undefined });
+
+/** The same bars while hold to talk is on (Carl 12-31): still dots, grey while his microphone is muted (or still opening),
+ *  white while it is open and he is quiet; bars that follow his voice while he is heard. A small lock beside them while it
+ *  listens with nothing held; it takes no room of its own, so nothing moves. */
+function TalkBars({ talk }: { talk: Talk }) {
+  const open = talk.state === "hearing" || talk.state === "quiet";
+  return (
+    <span className="relative flex items-center">
+      <VoiceBars colorClass={open ? "bg-foreground" : "bg-muted-foreground"} state={talk.state === "hearing" ? "hearing" : "flat"} />
+      {talk.handsFree && <Lock aria-hidden data-el="hands-free" className="pointer-events-none absolute left-full top-1/2 ml-[3px] h-[11px] w-[11px] -translate-y-1/2 text-muted-foreground" />}
+    </span>
+  );
+}
 
 /** One place's bars: dots while its call connects, moving while it is live, else still; muted, dimmed with a slash; flat
  *  and red, as a failure, while the call's microphone gives nothing. */
@@ -536,6 +586,7 @@ function VoiceBars({ colorClass, state }: { colorClass: string; state: BarsState
 export function ChatVoice({ convId }: { convId: string | null }) {
   const voiceMode = useStore((s) => s.voiceMode);
   const at = useVoiceAt(convId);
+  const talk = useTalkIn(convId);
   const vaultPath = useStore((s) => s.vaultPath);
   const ref = useRef<HTMLButtonElement | null>(null);
   useOnScreen(ref, convId);
@@ -548,6 +599,7 @@ export function ChatVoice({ convId }: { convId: string | null }) {
       data-el="chat-voice"
       data-here={at.here ? "1" : undefined}
       {...placeData(at)}
+      {...talkData(talk)}
       data-error={at.dead ? "1" : undefined}
       type="button"
       disabled={!vaultPath}
@@ -556,7 +608,7 @@ export function ChatVoice({ convId }: { convId: string | null }) {
       aria-label={tip}
       className="group flex items-center h-5 px-1.5 rounded-md hover:bg-accent/60 transition-colors duration-150 disabled:opacity-40"
     >
-      <PlaceBars at={at} colorClass={at.here ? "bg-foreground" : "bg-muted-foreground/45 group-hover:bg-foreground"} />
+      {talk.state !== "off" ? <TalkBars talk={talk} /> : <PlaceBars at={at} colorClass={at.here ? "bg-foreground" : "bg-muted-foreground/45 group-hover:bg-foreground"} />}
     </button>
   );
 }

@@ -60,7 +60,8 @@ export const SHORTCUTS = [
   { id: "voice.toggle", keys: ["Ctrl+D"], label: "Voice on / off", group: "Voice", where: "anywhere", files: ["src/App.tsx", "src/ChatWindow.tsx"] },
   { id: "voice.mute", keys: ["Ctrl+Shift+M"], label: "Mute / unmute", group: "Voice", where: "during a call", files: ["src/App.tsx"] },
 
-  { id: "voice.dictate", keys: ["Win+Alt"], label: "Dictate", group: "Voice", where: "wherever he types: a note being edited, a code or text file, a chat's composer, the Ctrl+K box, a note in the Notes panel (hold, or tap on and off)", files: ["src/dictation/chord.ts"] },
+  { id: "voice.dictate", keys: ["Alt+Space"], label: "Hold to talk", group: "Voice", where: "anywhere: on or off; on, Space held dictates wherever he types: a note being edited, a code or text file, a chat's composer, the Ctrl+K box, a note in the Notes panel (tapped, it types a space)", files: ["src/dictation/hold.ts", "src/dictation/keys.ts"] },
+  { id: "voice.handsFree", keys: ["Space"], label: "Hands-free (tap twice)", group: "Voice", where: "where hold to talk dictates, while it is on: two quick taps listen with nothing held, one more ends it", files: ["src/dictation/hold.ts"] },
   { id: "voice.dictateUndo", keys: ["Mod+Z"], label: "Undo the dictated sentence", group: "Voice", where: "a chat's composer, the Ctrl+K box or the Notes panel, right after dictating (an editor's own undo does it there)", files: ["src/plugins/composer/Composer.tsx", "src/plugins/ask/Prompt.tsx", "src/NotePopup.tsx", "src/plugins/notes/NotesPanel.tsx"] },
 
   // ---- Views & windows
@@ -226,7 +227,6 @@ const KEY_NAMES: Record<string, string> = { ArrowUp: "↑", ArrowDown: "↓", Ar
 export function chordLabel(chord: string, mac = IS_MAC): string[] {
   const c = parseChord(chord);
   const caps: string[] = [];
-  if (chord.startsWith("Win+")) caps.push("Win");
   if (c.ctrl || c.mod) caps.push(mac ? "⌘" : "Ctrl");
   if (c.alt) caps.push(mac ? "⌥" : "Alt");
   if (c.shift) caps.push(mac ? "⇧" : "Shift");

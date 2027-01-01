@@ -130,7 +130,7 @@ export function registerFileEditor(editor: Editor, file: () => string | null): {
   const off = registerPlace(() => {
     const model = editor.getModel();
     if (!model || !editor.hasTextFocus() || editor.getRawOptions().readOnly) return null;
-    return { kind: "file", where: file(), open: (on) => fileTarget(editor, model, file(), gone, on) };
+    return { kind: "file", where: file(), open: (on) => fileTarget(editor, model, file(), gone, on), type: (text) => editor.trigger("keyboard", "type", { text }) };
   });
   return {
     gone: () => gone.fn?.(),
