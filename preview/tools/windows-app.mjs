@@ -245,6 +245,39 @@ async function webViewChecks(page, hwnd) {
   for (const id of ["wcheck", "wcheck2"]) await call("web_embed_close", { id });
 }
 
+/** A pinch reaches the page and never zooms the app (src-tauri/src/pinch.rs, index.html): the browser's own pinch gesture,
+ *  and Windows' real wheel with Ctrl held. (No runner has a touchpad: what its driver sends is only seen on a laptop.) */
+async function pinchChecks(page, hwnd) {
+  const log = readFileSync(join(OUT, "window.app.log"), "utf8").match(/\[pinch\] main: .*/)?.[0] ?? "no [pinch] line";
+  row("pinch", "on in WebView2, its zoom keys off", /pinch true, zoom keys false/.test(log), log);
+  show(hwnd, SW.RESTORE);
+  ps(`[W]::SetForegroundWindow([IntPtr]${hwnd}) | Out-Null`);
+  await page.evaluate(() => {
+    window.__wheels = [];
+    addEventListener("wheel", (e) => __wheels.push([e.ctrlKey, Math.round(e.deltaY * 10) / 10, e]), { capture: true, passive: true });
+  });
+  const seen = () => page.evaluate(() => {
+    const w = __wheels.splice(0);
+    return { n: w.length, ctrl: w.filter((x) => x[0]).length, kept: w.filter((x) => x[2].defaultPrevented).length, first: w.slice(0, 3).map((x) => x[1]), scale: visualViewport.scale, dpr: devicePixelRatio, width: innerWidth };
+  });
+  const was = await seen();
+  const same = (s) => s.scale === 1 && s.dpr === was.dpr && s.width === was.width;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.synthesizePinchGesture", { x: 200, y: 200, scaleFactor: 2, relativeSpeed: 400, gestureSourceType: "mouse" });
+  await sleep(500);
+  const a = await seen();
+  row("pinch", "the browser's pinch gesture reaches the page, the app keeps its size", a.ctrl > 3 && a.kept === a.n && same(a), JSON.stringify(a));
+  const r = rect(hwnd);
+  ps(`Add-Type -Name M -Namespace V -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, int d, IntPtr e); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);'
+[V.M]::SetCursorPos(${r.x + Math.round(r.w / 2)}, ${r.y + Math.round(r.h / 2)}) | Out-Null; Start-Sleep -m 200
+[V.M]::keybd_event(0x11,0x1D,0,[IntPtr]::Zero); Start-Sleep -m 100
+1..3 | % { [V.M]::mouse_event(0x800,0,0,120,[IntPtr]::Zero); Start-Sleep -m 100 }
+[V.M]::keybd_event(0x11,0x1D,2,[IntPtr]::Zero)`);
+  await sleep(800);
+  const b = await seen();
+  row("pinch", "Windows' wheel with Ctrl reaches the page, the app keeps its size", b.ctrl >= 1 && b.kept === b.n && same(b), JSON.stringify(b));
+}
+
 async function windowChecks() {
   if (only?.length && !only.includes("window")) return;
   await freshAppData();
@@ -334,6 +367,7 @@ async function windowChecks() {
       row("window", name, problems.length === 0, problems.length ? problems.join("; ") : `window ${r.w}x${r.h}${r.maximized ? " maximized" : ""}, page ${m.iw}x${m.ih} @${m.dpr}x`);
     }
     await webViewChecks(page, hwnd).catch((e) => row("web page", "checks", false, String(e?.message ?? e).split("\n")[0]));
+    await pinchChecks(page, hwnd).catch((e) => row("pinch", "checks", false, String(e?.message ?? e).split("\n")[0]));
     await webFrameChecks(page, row, ROOT).catch((e) => row("frames", "checks", false, String(e?.message ?? e).split("\n")[0]));
   } catch (e) {
     row("window", "checks", false, String(e?.message ?? e).split("\n")[0]);
