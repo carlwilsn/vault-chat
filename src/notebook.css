@@ -1,0 +1,92 @@
+/* A notebook: text on the page, each code cell a card. The card's strip (language, number, how it ended) and its code are
+   one dark block, what the code gave is lifted under it. What is where is NotebookView.tsx's, how it looks is all here:
+   the greys first, per look and theme, chosen by the step between neighbours (a line where it is small). */
+.nb-scroll { /* Classic, dark */
+  --nb-block: 0 0% 3%; --nb-out: 0 0% 21%; --nb-line: 0 0% 33%; --nb-edge: 0 0% 21%;
+  --nb-fg: 0 0% 90%; --nb-soft: 0 0% 80%; --nb-code: #c9d1d9; --nb-note: #a0a8b2;
+  --nb-ran: #86d886; --nb-bad: hsl(0 95% 74%); --nb-error: hsl(0 90% 81%); --nb-not: hsl(0 0% 80%);
+  background: hsl(var(--background));
+}
+[data-look="soft"] .nb-scroll { --nb-block: 0 0% 5%; --nb-out: 0 0% 24%; --nb-line: 0 0% 36%; --nb-edge: var(--background); }
+[data-theme="light"] .nb-scroll {
+  --nb-block: 0 0% 86%; --nb-out: 0 0% 100%; --nb-line: 0 0% 80%; --nb-edge: 0 0% 74%;
+  --nb-fg: 0 0% 16%; --nb-soft: 0 0% 26%; --nb-code: #24292e; --nb-note: #4b535b;
+  --nb-ran: #0d5f26; --nb-bad: hsl(0 75% 38%); --nb-error: hsl(0 75% 34%); --nb-not: hsl(0 0% 28%);
+}
+[data-theme="contrast"] .nb-scroll {
+  --nb-block: 0 0% 0%; --nb-out: 0 0% 14%; --nb-line: 0 0% 50%; --nb-edge: 0 0% 70%;
+  --nb-fg: 0 0% 100%; --nb-soft: 0 0% 92%; --nb-code: #fff; --nb-note: #c4ccd4;
+}
+.nb { max-width: 860px; margin: 0 auto; padding: 12px 20px 40px; }
+.nb > [data-cell] { position: relative; }
+
+/* Text stands over the code's own left edge. */
+.nb-words { padding: 0 16px; }
+.nb-words.prose-md > :first-child { margin-top: 0; }
+.nb-words.prose-md > :last-child { margin-bottom: 0; }
+.nb > [data-cell] + [data-cell] { margin-top: 14px; }
+.nb > [data-cell]:has(> .nb-card) + [data-cell] { margin-top: 18px; }
+.nb > [data-cell]:has(> .nb-card) + [data-cell]:has(> .nb-words) { margin-top: 26px; }
+
+.nb-card { overflow: hidden; border-radius: 5px; background: hsl(var(--nb-block)); box-shadow: 0 0 0 1px hsl(var(--nb-edge)); }
+.nb-strip { display: flex; align-items: center; gap: 6px; height: 25px; padding: 0 16px; font-size: 11px; line-height: 16px; color: hsl(var(--nb-fg)); user-select: none; }
+.nb-n { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
+.nb-end { width: 12px; height: 12px; flex: none; fill: none; stroke: var(--nb-ran); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+[data-end="failed"] .nb-end { stroke: var(--nb-bad); }
+[data-end="not"] .nb-end { stroke: var(--nb-not); stroke-width: 1.4; }
+
+/* Long lines wrap: nothing of the code is out of sight. */
+.nb-code { padding: 4px 16px 12px; font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--nb-code); }
+.nb-code .hljs-comment { color: var(--nb-note); }
+[data-theme="light"] .nb-code :is(.hljs-keyword, .hljs-type, .hljs-doctag, .hljs-template-tag, .hljs-template-variable, .hljs-variable.language_) { color: #a81e2e; }
+[data-theme="light"] .nb-code :is(.hljs-number, .hljs-literal, .hljs-meta, .hljs-operator, .hljs-attr, .hljs-attribute, .hljs-variable, .hljs-selector-id, .hljs-selector-class) { color: #0049a3; }
+[data-theme="light"] .nb-code :is(.hljs-built_in, .hljs-symbol) { color: #8a3900; }
+[data-theme="light"] .nb-code :is(.hljs-title, .hljs-section) { color: #5b32a3; }
+[data-theme="light"] .nb-code :is(.hljs-name, .hljs-quote, .hljs-selector-tag) { color: #17602a; }
+
+.nb-outs { padding: 12px 16px 14px; color: hsl(var(--nb-fg)); background: hsl(var(--nb-out)); }
+[data-theme="contrast"] .nb-outs { border-top: 1px solid hsl(var(--nb-edge)); }
+.nb-outs > * + * { margin-top: 10px; }
+.nb-text { font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.nb-text[data-stream="stderr"] { color: hsl(var(--nb-soft)); }
+.nb-error { font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--nb-error); }
+
+/* The lines left out: a button where they are. */
+.nb-more > summary { display: flex; align-items: center; gap: 5px; width: fit-content; margin: 3px 0 3px -6px; padding: 1px 8px 1px 4px; border-radius: 4px; font-size: 12px; line-height: 18px; color: hsl(var(--nb-soft)); cursor: pointer; list-style: none; user-select: none; }
+.nb-more > summary::-webkit-details-marker { display: none; }
+.nb-more > summary:hover { color: hsl(var(--nb-fg)); background: hsl(var(--nb-fg) / 0.1); }
+.nb-more > summary::before { content: ""; width: 5px; height: 5px; margin: 0 4px 0 3px; border: solid currentColor; border-width: 0 1.4px 1.4px 0; transform: rotate(-45deg); }
+.nb-more[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
+/* (display: none, so that the voice's mark sees they are not shown and takes the cell.) */
+.nb-more:not([open]) > pre { display: none; }
+.nb-more[open] .nb-shut, .nb-more:not([open]) .nb-open { display: none; }
+
+.nb-plot { display: block; max-width: 100%; height: auto; }
+[data-theme="light"] .nb-plot { mix-blend-mode: multiply; } /* its white is the card's */
+/* A picture that keeps its own white page on the dark one. */
+.nb-paper { background: #fff; border-radius: 4px; }
+
+/* A data table runs the card's whole width by lines between its rows; a wide one scrolls in place, its first column
+   staying. (The last, empty cell of each row takes the room left over.) */
+.nb-html { overflow-x: auto; }
+.nb-table { margin-left: -16px; margin-right: -16px; }
+.nb-table table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nb-table :is(td, th) { padding: 4px 11px; border: 0; border-top: 1px solid hsl(var(--nb-line)); text-align: right; font-weight: 400; }
+.nb-table tr::after { content: ""; display: table-cell; width: 100%; border-top: 1px solid hsl(var(--nb-line)); }
+.nb-table th { color: hsl(var(--nb-soft)); }
+.nb-table thead th { font-weight: 500; }
+.nb-table tr:first-child > *, .nb-table tr:first-child::after { border-top: 0; }
+.nb-table tbody tr:first-child > *, .nb-table thead + tbody tr:first-child::after { border-top: 1px solid hsl(var(--nb-line)); }
+.nb-table table > tbody:first-child > tr:first-child > * { border-top: 0; }
+.nb-table tr > :first-child { padding-left: 16px; }
+.nb-table table:not(:has(tbody th[rowspan])) tr > th:first-child { position: sticky; left: 0; background: hsl(var(--nb-out)); }
+.nb-table p { padding: 6px 16px 0; font-size: 12px; color: hsl(var(--nb-soft)); }
+
+/* In a narrow tile (NotebookView.tsx measures it: a container query here tripled the layout of a long notebook). */
+.nb-scroll[data-narrow] .nb { padding: 10px 10px 28px; }
+.nb-scroll[data-narrow] .nb-words { padding: 0 2px; }
+.nb-scroll[data-narrow] .nb-strip { padding: 0 12px; }
+.nb-scroll[data-narrow] .nb-code { padding: 4px 12px 10px; font-size: 12px; }
+.nb-scroll[data-narrow] .nb-outs { padding: 10px 12px 12px; }
+.nb-scroll[data-narrow] .nb-table { margin-left: -12px; margin-right: -12px; }
+.nb-scroll[data-narrow] .nb-table tr > :first-child { padding-left: 12px; }

@@ -1,56 +1,28 @@
-import { useEffect, useMemo, useRef } from "react";
-import ReactMarkdown from "react-markdown";
-import rehypeHighlight from "rehype-highlight";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import julia from "highlight.js/lib/languages/julia";
+import { common, createLowlight } from "lowlight";
 import { Markdown } from "./Markdown";
-import { Eye } from "lucide-react";
 import "katex/dist/katex.min.css";
+import "./notebook.css";
+import { plotOnDark } from "./plotInk";
+import { codeOf, endOf, foldLines, joinSource, joinStreams, lastWritten, notebookLang, pickMime, readNotebook, stripAnsi, type Lang, type NbCell, type NbOutput, type Notebook } from "./notebookCells";
+import { foldsMoved, registerFolds } from "./plugins/viewer/folds";
 import { useStore } from "./store";
 import { reportScroll } from "./scrollTarget";
 import { decodeTarget, landCell } from "./viewTarget";
 import { lettersIn, markPlace, marksIn, NOT_YET } from "./voiceMark";
 
-type NbCell =
-  | { cell_type: "markdown"; source: string | string[] }
-  | {
-      cell_type: "code";
-      source: string | string[];
-      execution_count: number | null;
-      outputs: NbOutput[];
-    }
-  | { cell_type: "raw"; source: string | string[] };
-
-type NbOutput =
-  | { output_type: "stream"; name: string; text: string | string[] }
-  | {
-      output_type: "execute_result" | "display_data";
-      data: Record<string, string | string[]>;
-      execution_count?: number | null;
-    }
-  | { output_type: "error"; ename: string; evalue: string; traceback: string[] };
-
-type Notebook = {
-  cells: NbCell[];
-  metadata?: { kernelspec?: { name?: string; display_name?: string }; language_info?: { name?: string } };
-};
-
-const joinSource = (s: string | string[]): string =>
-  Array.isArray(s) ? s.join("") : s;
-
-const pickMime = (data: Record<string, string | string[]>): { mime: string; value: string } | null => {
-  const prefer = ["text/html", "image/svg+xml", "image/png", "image/jpeg", "text/markdown", "text/plain"];
-  for (const m of prefer) if (m in data) return { mime: m, value: joinSource(data[m]) };
-  const keys = Object.keys(data);
-  if (keys.length > 0) return { mime: keys[0], value: joinSource(data[keys[0]]) };
-  return null;
-};
-
-const stripAnsi = (s: string): string =>
-  s.replace(/\x1B\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1B\][^\x07]*\x07/g, "");
+const lowlight = createLowlight({ ...common, julia });
+type Hast = { type: string; value?: string; properties?: { className?: unknown }; children?: Hast[] };
+const spans = (nodes: Hast[]): ReactNode[] =>
+  nodes.map((n, i) => (n.type === "text" ? n.value : <span key={i} className={(n.properties?.className as string[] | undefined)?.join(" ")}>{spans(n.children ?? [])}</span>));
+/** Code in its language's colours; one highlight.js does not know stays plain. */
+const coloured = (code: string, id: string): ReactNode => (lowlight.registered(id) ? spans(lowlight.highlight(id, code).children as Hast[]) : code);
 
 export function NotebookView({ content, path }: { content: string; path?: string | null }) {
   const nb = useMemo<Notebook | { error: string }>(() => {
     try {
-      return JSON.parse(content) as Notebook;
+      return readNotebook(content);
     } catch (e) {
       return { error: (e as Error).message };
     }
@@ -58,6 +30,16 @@ export function NotebookView({ content, path }: { content: string; path?: string
 
   // Show / ScrollTo: a cell (1-based) or the first cell holding a phrase, scrolled to and outlined for a moment.
   const hostRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => (path ? registerFolds(path, () => hostRef.current) : undefined), [path]);
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const fit = () => void host.toggleAttribute("data-narrow", host.clientWidth <= 520);
+    fit();
+    const sizes = new ResizeObserver(fit);
+    sizes.observe(host);
+    return () => sizes.disconnect();
+  }, ["error" in nb]);
   const pendingScrollAnchor = useStore((s) => s.pendingScrollAnchor);
   useEffect(() => {
     const req = pendingScrollAnchor;
@@ -97,23 +79,14 @@ export function NotebookView({ content, path }: { content: string; path?: string
     );
   }
 
-  const lang =
-    nb.metadata?.language_info?.name ??
-    nb.metadata?.kernelspec?.name ??
-    "python";
+  const own = notebookLang(nb);
 
   return (
-    <div ref={hostRef} className="flex-1 overflow-auto">
-      <div className="sticky top-0 z-10 bg-muted/80 backdrop-blur border-b border-border/60 px-6 py-1.5 flex items-center gap-2 text-[11px] text-muted-foreground">
-        <Eye className="h-3 w-3" />
-        <span>Read-only notebook view</span>
-        <span className="opacity-60">·</span>
-        <span className="font-mono">{nb.metadata?.kernelspec?.display_name ?? lang}</span>
-      </div>
-      <div className="max-w-[980px] mx-auto px-6 py-6 space-y-4">
+    <div ref={hostRef} className="nb-scroll flex-1 overflow-auto">
+      <div className="nb">
         {nb.cells.map((cell, i) => (
-          <div key={i} data-cell={i + 1} className="relative">
-            <Cell cell={cell} lang={lang} />
+          <div key={i} data-cell={i + 1}>
+            <Cell cell={cell} lang={own.name} id={own.id} />
           </div>
         ))}
       </div>
@@ -121,87 +94,122 @@ export function NotebookView({ content, path }: { content: string; path?: string
   );
 }
 
-function Cell({ cell, lang }: { cell: NbCell; lang: string }) {
+const ENDS = { ran: ["Ran", "M2.5 6.5 5 9l4.5-6"], failed: ["Failed", "M3 3l6 6M9 3l-6 6"], not: ["Not run", "M6 2.2a3.8 3.8 0 1 0 .01 0"] } as const;
+
+/** `lang`, `id`: the notebook's own language. */
+const Cell = memo(function Cell({ cell, lang: name, id }: { cell: NbCell; lang: string; id: string }) {
   if (cell.cell_type === "markdown") {
     return (
-      <div className="prose-md">
+      <div className="nb-words prose-md">
         <Markdown source={joinSource(cell.source)} profile="chat" />
       </div>
     );
   }
-  if (cell.cell_type === "raw") {
-    return (
-      <pre className="text-[12.5px] font-mono bg-muted/40 rounded p-3 overflow-x-auto whitespace-pre-wrap">
-        {joinSource(cell.source)}
-      </pre>
-    );
-  }
-  const src = joinSource(cell.source);
-  const fenced = "```" + lang + "\n" + src + "\n```";
-  const count = cell.execution_count == null ? " " : String(cell.execution_count);
+  if (cell.cell_type === "raw") return <pre className="nb-words nb-text font-mono">{joinSource(cell.source)}</pre>;
+  const { lang, code, first } = codeOf(cell, { name, id } satisfies Lang);
+  const end = endOf(cell);
+  const outs = joinStreams(cell.outputs);
   return (
-    <div className="border border-border/50 rounded overflow-hidden">
-      <div className="flex">
-        <div className="shrink-0 w-16 bg-muted/40 px-2 py-2 text-right text-[10.5px] font-mono text-muted-foreground/80 border-r border-border/50 select-none">
-          In [{count}]:
-        </div>
-        <div className="flex-1 min-w-0">
-          <ReactMarkdown rehypePlugins={[rehypeHighlight]}>{fenced}</ReactMarkdown>
-        </div>
+    <div className="nb-card" data-end={end}>
+      <div className="nb-strip">
+        <span>{lang.name}</span>
+        <span className="nb-n">{cell.execution_count ?? ""}</span>
+        <svg className="nb-end" viewBox="0 0 12 12" role="img" aria-label={ENDS[end][0]}>
+          <path d={ENDS[end][1]} />
+        </svg>
       </div>
-      {cell.outputs.length > 0 && (
-        <div className="border-t border-border/40">
-          {cell.outputs.map((out, j) => (
-            <OutputView key={j} out={out} />
+      <pre className="nb-code font-mono">
+        <code>
+          {first && <span className="hljs-comment">{first + "\n"}</span>}
+          {coloured(code, lang.id)}
+        </code>
+      </pre>
+      {outs.length > 0 && (
+        <div className="nb-outs">
+          {outs.map((out, j) => (
+            <OutputView key={j} out={out} n={j + 1} />
           ))}
         </div>
       )}
     </div>
   );
+});
+
+/** Lines out of sight until he opens them. */
+function More({ lines, n }: { lines: string[]; n: number }) {
+  return (
+    <details className="nb-more" data-output={n} data-lines={lines.length} onToggle={foldsMoved}>
+      <summary data-offer="app/viewer.fold">
+        <span className="nb-shut">{lines.length} more lines</span>
+        <span className="nb-open">Fewer lines</span>
+      </summary>
+      <pre className="nb-text font-mono">{lines.join("\n")}</pre>
+    </details>
+  );
 }
 
-function OutputView({ out }: { out: NbOutput }) {
-  if (out.output_type === "stream") {
-    const cls = out.name === "stderr" ? "text-destructive/90" : "text-foreground/85";
-    return (
-      <pre className={`text-[12px] font-mono px-3 py-2 overflow-x-auto whitespace-pre-wrap ${cls}`}>
-        {joinSource(out.text)}
-      </pre>
-    );
-  }
-  if (out.output_type === "error") {
-    const tb = out.traceback.map(stripAnsi).join("\n");
-    return (
-      <pre className="text-[12px] font-mono px-3 py-2 overflow-x-auto whitespace-pre-wrap text-destructive/90 bg-destructive/5">
-        {tb || `${out.ename}: ${out.evalue}`}
-      </pre>
-    );
-  }
-  const picked = pickMime(out.data);
-  if (!picked) return null;
-  const count = "execution_count" in out && out.execution_count != null ? String(out.execution_count) : " ";
-  const inner = renderMime(picked.mime, picked.value);
+function Text({ text, stream, n }: { text: string; stream?: string; n: number }) {
+  const all = stripAnsi(lastWritten(text)).replace(/^\n+|\s+$/g, "");
+  if (!all) return null;
+  const fold = foldLines(all);
+  const pre = (t: string) => <pre className="nb-text font-mono" data-stream={stream}>{t}</pre>;
+  if (!fold) return pre(all);
   return (
-    <div className="flex">
-      <div className="shrink-0 w-16 bg-muted/20 px-2 py-2 text-right text-[10.5px] font-mono text-muted-foreground/70 border-r border-border/40 select-none">
-        Out[{count}]:
-      </div>
-      <div className="flex-1 min-w-0 px-3 py-2 overflow-x-auto">{inner}</div>
+    <div>
+      {pre(fold.head)}
+      <More lines={fold.rest} n={n} />
+      {pre(fold.tail)}
     </div>
   );
 }
 
-function renderMime(mime: string, value: string) {
-  if (mime === "image/png" || mime === "image/jpeg") {
-    const src = value.startsWith("data:") ? value : `data:${mime};base64,${value.trim()}`;
-    return <img src={src} alt="output" className="max-w-full h-auto" />;
+/** `n`: which of its cell's outputs (1-based), as its fold is named. */
+function OutputView({ out, n }: { out: NbOutput; n: number }) {
+  if (out.output_type === "stream") return <Text text={joinSource(out.text)} stream={out.name} n={n} />;
+  if (out.output_type === "error") {
+    const trace = (out.traceback ?? []).map(stripAnsi).join("\n").trim();
+    return (
+      <div>
+        <pre className="nb-error font-mono">{stripAnsi([out.ename, out.evalue].filter(Boolean).join(": "))}</pre>
+        {trace && <More lines={trace.split("\n")} n={n} />}
+      </div>
+    );
   }
-  if (mime === "image/svg+xml") {
-    return <div dangerouslySetInnerHTML={{ __html: value }} />;
-  }
-  if (mime === "text/html") {
-    return <div className="nb-html" dangerouslySetInnerHTML={{ __html: value }} />;
-  }
+  const picked = pickMime(out.data);
+  return picked && renderMime(picked.mime, picked.value, n);
+}
+
+/** A plot: on the dark page without its white one, when that changes nothing it says (./plotInk.ts). Looked at only as
+ *  he comes near it: a notebook of a hundred plots opens at once. */
+function Plot({ src }: { src: string }) {
+  const dark = useStore((s) => s.theme) !== "light";
+  const [ink, setInk] = useState<string | null | undefined>(undefined);
+  const at = useRef<HTMLImageElement | null>(null);
+  useEffect(() => {
+    if (!dark) return;
+    let live = true;
+    setInk(undefined);
+    const near = new IntersectionObserver((seen) => {
+      if (!seen.some((e) => e.isIntersecting)) return;
+      near.disconnect();
+      void plotOnDark(src).then((x) => live && setInk(x));
+    }, { root: at.current!.closest(".nb-scroll"), rootMargin: "1200px 0px" });
+    near.observe(at.current!);
+    return () => void ((live = false), near.disconnect());
+  }, [src, dark]);
+  const shown = dark ? ink : null;
+  return <img ref={at} src={shown ?? src} alt="output" className={shown ? "nb-plot" : "nb-plot nb-paper"} style={shown === undefined ? { visibility: "hidden" } : undefined} />;
+}
+
+/** A data table (pandas, R), and nothing else: the card draws it. Other HTML brings its own look. */
+const TABLE = /^\s*(<div>\s*)?(<style[^>]*>[^]*?<\/style>\s*)?<table/;
+
+function renderMime(mime: string, value: string, n: number) {
+  const src = value.startsWith("data:") ? value : `data:${mime};base64,${value.trim()}`;
+  if (mime === "image/png") return <Plot src={src} />;
+  if (mime === "image/jpeg") return <img src={src} alt="output" className="nb-plot" />;
+  if (mime === "image/svg+xml") return <div className="nb-paper w-fit max-w-full overflow-x-auto" dangerouslySetInnerHTML={{ __html: value }} />;
+  if (mime === "text/html") return <div className={TABLE.test(value) ? "nb-html nb-table" : "nb-html"} dangerouslySetInnerHTML={{ __html: value }} />;
   if (mime === "text/markdown") {
     return (
       <div className="prose-md">
@@ -209,7 +217,5 @@ function renderMime(mime: string, value: string) {
       </div>
     );
   }
-  return (
-    <pre className="text-[12px] font-mono whitespace-pre-wrap">{value}</pre>
-  );
+  return <Text text={value} n={n} />;
 }

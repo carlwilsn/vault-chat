@@ -29,6 +29,7 @@ import {
   viewerOptionProblem,
 } from "../../viewerRegistry";
 import { OFF, OPT, USE, keep, viewerPrefs } from "./prefs";
+import { foldsOf, onFoldsMoved, setFolds } from "./folds";
 import { followScroll, onScroll, scrollOf } from "./scroll";
 import { onZoomMoved, setZoomOf, zoomOf } from "./zoom";
 import { onWindowsShown, windowsShown } from "../../windows/live";
@@ -104,6 +105,7 @@ function describeOpen(o: Open) {
     ...(changedBy(o.file) ? { changedBy: changedBy(o.file) } : {}),
     ...(Object.keys(scroll).length ? { scroll } : {}),
     ...(zoomOf(o.file) !== null ? { zoom: zoomOf(o.file) } : {}),
+    ...(foldsOf(o.file)?.length ? { folds: foldsOf(o.file) } : {}),
     ...(type === "tex" && texOf(o.file) ? { tex: texOf(o.file) } : {}),
     targets: TARGET_KEYS[type] ?? [],
   };
@@ -206,7 +208,7 @@ function selectOnScreen(file: string, text: string): boolean {
 export function viewerOffers(): Offers {
   return {
     watch: (fn: () => void) => {
-      const offs = [onLivePagesChanged(fn), useStore.subscribe(fn), useLiveFiles.subscribe(fn), onScroll(() => fn()), subscribeViewers(fn), onZoomMoved(fn), onVideoChanged(fn), onWindowsShown(fn), onTexChanged(fn), onEditorChanged(fn), onSaved(() => fn()), onOutsideOpened(() => fn())];
+      const offs = [onLivePagesChanged(fn), useStore.subscribe(fn), useLiveFiles.subscribe(fn), onScroll(() => fn()), subscribeViewers(fn), onZoomMoved(fn), onFoldsMoved(fn), onVideoChanged(fn), onWindowsShown(fn), onTexChanged(fn), onEditorChanged(fn), onSaved(() => fn()), onOutsideOpened(() => fn())];
       return () => offs.forEach((f) => f());
     },
     state: {
@@ -232,7 +234,7 @@ export function viewerOffers(): Offers {
       },
       open: {
         description:
-          "The files open in the viewer: per pane (main, or left / right in a split) its path, type, the viewer drawing it (a viewer's id, \"editor\" = the source editor via Ctrl+E, \"fallback\" = plain text), mode (view | edit, null when the type has no edit mode), whether it is the active pane, where it is scrolled (ratio 0..1, page / totalPages for a PDF, line; lineApprox when read off the scroll position), its zoom when its viewer zooms (1 = fit), a .tex preview's compile (compiling, error log, pdf, at) and the targets scrollTo takes for it.",
+          "The files open in the viewer: per pane (main, or left / right in a split) its path, type, the viewer drawing it (a viewer's id, \"editor\" = the source editor via Ctrl+E, \"fallback\" = plain text), mode (view | edit, null when the type has no edit mode), whether it is the active pane, where it is scrolled (ratio 0..1, page / totalPages for a PDF, line; lineApprox when read off the scroll position), its zoom when its viewer zooms (1 = fit), what a notebook folds (folds: cell, output, lines, open; change with fold), a .tex preview's compile (compiling, error log, pdf, at) and the targets scrollTo takes for it.",
         read: () => openNow().map(describeOpen),
       },
       viewers: {
@@ -364,6 +366,14 @@ export function viewerOffers(): Offers {
           if (!h) throw new Error(`${rel(o.file)} has no pane on screen`);
           await h.keepMine();
           return { path: rel(o.file), pane: o.pane, kept: true };
+        },
+      },
+      fold: {
+        description: "Open or close what an open notebook folds (a long output's middle lines, an error's trace), as a click on \"n more lines\" does: open true/false, for one cell's outputs (cell, 1-based; output: that one only), or all of them. Which there are, and which are open: open's folds.",
+        args: { type: "object", properties: { open: { type: "boolean" }, cell: { type: "integer", minimum: 1 }, output: { type: "integer", minimum: 1 }, path: { type: "string" }, pane: { type: "string", enum: ["main", "left", "right"] } }, required: ["open"], additionalProperties: false },
+        run: (a) => {
+          const o = openFor(a);
+          return { path: rel(o.file), folds: setFolds(o.file, a.open === true, a.cell as number | undefined, a.output as number | undefined) };
         },
       },
       video: {
