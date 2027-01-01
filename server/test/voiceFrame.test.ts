@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { edge, isPicture, lookZoom, wholeZoom } from "../../src/pdfFrame";
-import { markTools } from "../../src/voiceMark";
+import { lettersIn, markTools } from "../../src/voiceMark";
 
 const slide = { w: 960, h: 540 };
 const sheet = { w: 800, h: 1035 };
@@ -54,11 +54,11 @@ describe("how a mark looks", () => {
     expect(tone([...Array(30).fill(1), 0]).edge).toBe(false);
   });
   it("is as thick as the thing is large, within limits", () => {
-    expect([line(8), line(300)]).toEqual([1.5, 6]);
+    expect([line(8), line(300)]).toEqual([1.5, 3]);
     expect(line(30)).toBeCloseTo(2.4);
     expect(outline(60, 20)).toBe(2);
-    expect(outline(400, 300)).toBeCloseTo(4.16, 1);
-    expect(outline(3000, 2000)).toBe(5);
+    expect(outline(250, 180)).toBeCloseTo(2.55, 1);
+    expect(outline(3000, 2000)).toBe(3);
   });
   it("goes round all of a thing it would cut, and no further", () => {
     // A white sheet, 800 by 400, with one black block on it.
@@ -82,5 +82,14 @@ describe("how a mark looks", () => {
     // Nothing plain round it: as it was told.
     const photo = { createElement: () => ({ getContext: () => ({ drawImage: () => undefined, getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: Uint8ClampedArray.from({ length: w * h * 4 }, (_, i) => (i * 2654435761) >>> 24) }) }) }) } as unknown as Document;
     expect(hug(photo, canvas, [0.2, 0.2, 0.3, 0.3])).toEqual([0.2, 0.2, 0.3, 0.3]);
+  });
+  it("runs under all of the words, with the brackets, quotes and stops that belong to them", () => {
+    const at = (hay: string, text: string) => ((g) => g && hay.slice(...g))(lettersIn(hay, text));
+    expect(at("  win = int(4 * sf)  # four", "win = int(4 * sf)")).toBe("win = int(4 * sf)");
+    expect(at("shape: ((201,), (6, 201))", "(201,), (6, 201)")).toBe("(201,), (6, 201)");
+    expect(at("He said \u201cno\u00a0way.\u201d Then", '"no way."')).toBe("\u201cno\u00a0way.\u201d");
+    // (What is not written there, as the markup of a quote of it, is not waited for.)
+    expect(at("f(x) and more", "**f(x)**")).toBe("f(x)");
+    expect(at("one (two) three", "two")).toBe("two");
   });
 });

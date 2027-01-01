@@ -3,7 +3,8 @@
 // to the voice, ./showOnLaptop.ts). Drawn over the text, never in it: the file, the selection and the caret stay as they are.
 import type { ViewTarget } from "./viewTarget";
 
-/** The place of `text` in `hay`, letters and digits only (markup, hyphens and white space differ): [start, end) or null.
+/** The place of `text` in `hay`, found by its letters and digits (markup, hyphens and white space differ), with the brackets, quotes
+ *  and full stops at its ends that are there too: [start, end) or null.
  *  From `from` on first: a voice moves forwards. */
 export function lettersIn(hay: string, text: string, from = 0): [number, number] | null {
   const at: number[] = [];
@@ -18,7 +19,18 @@ export function lettersIn(hay: string, text: string, from = 0): [number, number]
   const start = at.findIndex((x) => x >= from);
   let i = start < 0 ? -1 : h.indexOf(q, start);
   if (i < 0) i = h.indexOf(q);
-  return i < 0 ? null : [at[i]!, at[i + q.length - 1]! + 1];
+  if (i < 0) return null;
+  const ends = /^([^\p{L}\p{N}]*).*?([^\p{L}\p{N}]*)$/su.exec(text)!;
+  const plain = (c: string) => c.replace(/[\u2018\u2019]/, "'").replace(/[\u201c\u201d]/, '"');
+  const on = (x: number, step: 1 | -1, more: string[]): number => {
+    for (const c of more) {
+      let y = x + step;
+      while (hay[y] === " ") y += step;
+      if (c.trim() && hay[y] !== undefined && plain(hay[y]!) === plain(c)) x = y;
+    }
+    return x;
+  };
+  return [on(at[i]!, -1, [...ends[1]!].reverse()), on(at[i + q.length - 1]!, 1, [...ends[2]!]) + 1];
 }
 
 /** How a mark is drawn, in every kind of file. Like markPlace it also runs as its own source text: nothing from outside. */
@@ -42,8 +54,8 @@ export function markTools() {
   };
   const clamp = (lo: number, x: number, hi: number) => Math.max(lo, Math.min(hi, x));
   /** An underline's weight under letters `h` high; an outline's round something w by h (on screen). */
-  const line = (h: number) => clamp(1.5, h * 0.08, 6);
-  const outline = (w: number, h: number) => clamp(2, Math.sqrt(w * h) * 0.012, 5);
+  const line = (h: number) => clamp(1.5, h * 0.08, 3);
+  const outline = (w: number, h: number) => clamp(2, Math.sqrt(w * h) * 0.012, 3);
 
   let dot: CanvasRenderingContext2D | null = null;
   const pixels = (d: Document, from: CanvasImageSource, x: number, y: number, w: number, h: number, tw: number, th: number): Uint8ClampedArray | null => {
@@ -150,7 +162,7 @@ export function markTools() {
   };
   /** Words in the page itself are underlined by these (a CSS highlight, or a class where an editor draws its own text). */
   const rules = (["dark", "light"] as const).flatMap((ink) => {
-    const look = (more: number, c: string) => `text-decoration:underline solid ${c};text-decoration-skip-ink:none;text-decoration-thickness:calc(clamp(1.5px,.095em,6px) + ${2 * more}px);text-underline-offset:calc(clamp(3px,.26em,12px) - ${more}px)`;
+    const look = (more: number, c: string) => `text-decoration:underline solid ${c};text-decoration-skip-ink:none;text-decoration-thickness:calc(clamp(1.5px,.095em,3px) + ${2 * more}px);text-underline-offset:calc(clamp(3px,.26em,12px) - ${more}px)`;
     return [`::highlight(vc-voice-edge-${ink}){${look(1, INK[ink === "dark" ? "light" : "dark"])}}`, `::highlight(vc-voice-${ink}),.vc-voice-${ink}{${look(0, INK[ink])}}`];
   });
   const look = (d: Document): void => {
@@ -212,10 +224,11 @@ export async function markPlace(root: Element, t: ViewTarget | null, find: typeo
         const [x, y, wide, high] = tools.hug(d, canvas, parts(b));
         it = { left: p.left + x * p.width, top: p.top + y * p.height, width: wide * p.width, height: high * p.height };
       }
-      // Round it, with a little air; on the sheet or in the cell all the same.
-      const air = canvas ? thick * 3 : 0;
-      const left = Math.max(p.left, it.left - air), top = Math.max(p.top, it.top - air);
-      return { b: { left, top, width: Math.min(p.right, it.left + it.width + air) - left, height: Math.min(p.bottom, it.top + it.height + air) - top }, thick };
+      // Round it and clear of its own border; on a sheet, not beyond that.
+      const air = thick + 4;
+      const [l, top, r, b2] = [it.left - air, it.top - air, it.left + it.width + air, it.top + it.height + air];
+      const [x0, y0, x1, y1] = canvas ? [Math.max(p.left, l), Math.max(p.top, top), Math.min(p.right, r), Math.min(p.bottom, b2)] : [l, top, r, b2];
+      return { b: { left: x0, top: y0, width: x1 - x0, height: y1 - y0 }, thick };
     });
     const edges = ({ b, thick: k }: { b: Box; thick: number }): Box[] => (line ? [b] : [{ ...b, height: k }, { ...b, top: b.top + b.height - k, height: k }, { ...b, width: k }, { ...b, left: b.left + b.width - k, width: k }]);
     const behind = canvas ? drawn.flatMap(edges).flatMap(sheet) : tools.behind(on, drawn.flatMap(({ b, thick: k }) => [0.1, 0.5, 0.9].flatMap((f): [number, number][] => [[b.left + b.width * f, b.top + k / 2], [b.left + b.width * f, b.top + b.height - k / 2], [b.left + k / 2, b.top + b.height * f], [b.left + b.width - k / 2, b.top + b.height * f]])));
