@@ -20,6 +20,8 @@ mod safety;
 mod alt_space;
 #[cfg(windows)]
 mod key_menu;
+#[cfg(windows)]
+mod pinch;
 mod laptop_run;
 #[cfg(any(windows, test))]
 mod terminal_command;
@@ -5905,6 +5907,8 @@ pub fn run() {
     };
     #[cfg(windows)]
     let builder = builder.plugin(key_menu::plugin());
+    #[cfg(windows)]
+    let builder = builder.plugin(pinch::plugin());
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())

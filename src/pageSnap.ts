@@ -34,6 +34,8 @@ export const KEEP_SCROLL_JS = String.raw`function(n, o, id, x, y){
  *  or token field (SECRET_FIELD_JS) is drawn as dots. The page's loaded fonts go in as data (an SVG image loads nothing
  *  from outside): those it may fetch, within a second. */
 export const PAGE_SNAP_BRIDGE = String.raw`<script>(function(){
+  // A pinch over the page (a wheel with Ctrl) never zooms the whole app, as index.html says for the app itself.
+  addEventListener('wheel', function(e){ if (e.ctrlKey) e.preventDefault(); }, { passive: false });
   var secret = ${SECRET_FIELD_JS};
   function dots(v){ return new Array(Math.min(String(v || '').length, 12) + 1).join('\u2022'); }
   function done(id, r){ r.id = id; try { parent.postMessage({ __vc_snap_result: r }, '*'); } catch(_) {} }

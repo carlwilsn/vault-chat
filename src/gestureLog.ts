@@ -26,7 +26,7 @@ export function installGestureLog(w: Window & typeof globalThis = window): () =>
     if (!g) return;
     const { at, dx, dy, ...rest } = g;
     // (Read at its end: whoever handled the last event has by then. `view`: the webview's own zoom, pinched and page.)
-    vlog("app.gesture", { ...rest, dx: Math.round(dx), dy: Math.round(dy), taken: !!last?.defaultPrevented, ms: Date.now() - at - QUIET_MS, view: view() });
+    vlog("app.gesture", { ...rest, dx: Math.round(dx), dy: Math.round(dy), taken: !!last?.defaultPrevented && !(last as { vcFree?: boolean }).vcFree, ms: Date.now() - at - QUIET_MS, view: view() });
     g = last = null;
   };
   const see = (kind: string, e: Event, dx = 0, dy = 0) => {

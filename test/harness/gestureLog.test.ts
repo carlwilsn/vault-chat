@@ -1,7 +1,9 @@
 // The silent record of gestures over pictures (src/gestureLog.ts): what the webview sent, on what, and whether it was taken.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { parseHTML } from "linkedom";
+import { PAGE_SNAP_BRIDGE } from "../../src/pageSnap.ts";
 import { onVlog } from "../../src/debugLog.ts";
 import { APP_SHIPPED } from "../../src/voiceShip.ts";
 import { installGestureLog } from "../../src/gestureLog.ts";
@@ -38,4 +40,22 @@ test("a pinch over a picture that is taken, a scroll over it that is not: one li
   assert.equal(lines.length, 3);
   assert.equal(lines[2].kind, "view");
   assert.equal(lines[2].view[0], 1.4);
+});
+
+test("a wheel with Ctrl never zooms the whole app: kept by the page's first script and in every page of ours in a frame", async () => {
+  const html = fs.readFileSync("index.html", "utf8");
+  const first = /<script>([\s\S]*?)<\/script>/.exec(html)![1]!;
+  for (const js of [first, PAGE_SNAP_BRIDGE.replace(/^<script>|<\/script>$/g, "")]) {
+    const on: [string, (e: any) => void, any][] = [];
+    try {
+      new Function("addEventListener", "parent", js)((t: string, f: any, o: any) => on.push([t, f, o]), {});
+    } catch { /* the bridge's other parts need a document */ }
+    const [, f, o] = on.find(([t]) => t === "wheel")!;
+    assert.equal(o.passive, false);
+    for (const ctrlKey of [true, false]) {
+      let kept = false;
+      f({ ctrlKey, defaultPrevented: false, preventDefault: () => (kept = true) });
+      assert.equal(kept, ctrlKey);
+    }
+  }
 });
