@@ -878,6 +878,8 @@ function pickPoll() { var p = st.pick; if (!p) return st.stop ? { picking: true 
 // Its article: the part with the most text, or the article in it with the page's title or most of that text; menus, asides, comments and forms
 // left out, a table, code and a figure named.
 var ASIDE = "nav,aside,footer,form,dialog,button,select,textarea,script,style,noscript,[role=navigation],[role=complementary],[role=dialog],[aria-hidden=true],[class*=comment i],[id*=comment i],[class*=cookie i],[class*=related i],[class*=share i],[class*=advert i]";
+function plain(t) { return t.replace(/\u0004[^\u0006]*\u0006([^\u0005]*)\u0005/g, "$1"); }
+function here(a) { return String(a.href).indexOf("#") >= 0 && [location.href, d.baseURI].some(function (u) { return String(a.href).split("#")[0] === u.split("#")[0]; }); }
 function source() {
   function most(all) { return all.filter(shown).sort(function (a, b) { return b.innerText.length - a.innerText.length; })[0]; }
   var root = most([].slice.call(d.querySelectorAll("main,[role=main],article"))) || d.body, art = most([].slice.call(root.querySelectorAll("article")));
@@ -886,14 +888,15 @@ function source() {
   else if (art && art.innerText.length > root.innerText.length * 0.6) root = art;
   var parts = [], run = "", size = 0, away = 0, link = false, head = false, seen = [];
   // seen: of each, whether it is a link to elsewhere (most of it), and a heading.
-  function flush() { var t = run.replace(/\s+/g, " ").trim(), a = away; run = ""; away = 0; if (t && size < 100000) { parts.push(t); seen.push({ link: a > t.length * 0.6, head: head }); size += t.length; } }
+  function flush() { var t = run.replace(/\s+/g, " ").trim(), a = away, n = plain(t).length; run = ""; away = 0; if (n && size < 100000) { parts.push(t); seen.push({ link: a > n * 0.6, head: head }); size += n; } }
   function named(what, n) {
     flush();
     var t = what === "a table" ? [].map.call(n.querySelectorAll("tr"), function (r) { return [].map.call(r.children, function (c) { return sq(c.innerText, 400); }).join(" | "); }).join("\n") : what === "a figure" ? n.getAttribute("alt") || n.getAttribute("aria-label") || "" : n.innerText;
     parts.push({ what: what, text: t.slice(0, 6000) }); seen.push({ link: link }); size += t.length;
   }
   function visit(n) {
-    if (n.nodeType === 3) { run += n.data; if (link) away += n.data.trim().length; return; }
+    // A link's words, with where it leads (server/sourceText.ts LINK): what only points is not read aloud.
+    if (n.nodeType === 3) { var a0 = n.data.trim() && n.parentElement.closest("a[href]"); run += a0 ? "\u0004" + (a0.closest("sup") || n.parentElement.closest("sup") ? "^" : "") + (here(a0) ? "#" + a0.href.split("#")[1] : a0.href) + "\u0006" + n.data + "\u0005" : n.data; if (link) away += n.data.trim().length; return; }
     if (n.nodeType !== 1 || (n !== root && n.matches(ASIDE))) return;
     var tag = n.tagName.toLowerCase(), cs = getComputedStyle(n);
     if (cs.display === "none" || cs.visibility === "hidden") return;
@@ -913,7 +916,7 @@ function source() {
   visit(root); flush();
   // What comes after it: links to other pages, and other articles (each under a heading that is a link).
   var end = 0, other = false;
-  seen.forEach(function (x, i) { if (x.head) other = x.link; if (!x.link && !other && !x.head && (parts[i].what || /[.!?:]["'\u2019\u201d)\]]*$/.test(parts[i]) || parts[i].length > 80)) end = i + 1; });
+  seen.forEach(function (x, i) { if (x.head) other = x.link; if (!x.link && !other && !x.head && (parts[i].what || /[.!?:]["'\u2019\u201d)\]]*$/.test(plain(parts[i])) || plain(parts[i]).length > 80)) end = i + 1; });
   if (end) parts.length = end;
   return { url: location.href, title: d.title, parts: parts };
 }
@@ -922,7 +925,7 @@ try {
   var acts = /^(click|type|scroll|over|down|up|drag|key|keys|routine|tell|write|caretEnd|keep|has|point|where)$/.test(o.op);
   if (acts && o.hold) held(o.hold);
   if (acts && o.hold && st.took === o.hold) out = { took: true, error: "Carl took over (his own click or key in the page)" };
-  else if (o.op === "read") { out = read(); if (o.shallow) try { out.main = source().parts.map(function (p) { return p.what ? "[" + p.what + "]\n" + p.text : p; }).join("\n").slice(0, 4000); } catch (e) {} }
+  else if (o.op === "read") { out = read(); if (o.shallow) try { out.main = source().parts.map(function (p) { return p.what ? "[" + p.what + "]\n" + p.text : plain(p); }).join("\n").slice(0, 4000); } catch (e) {} }
   // The agent's own step: the input recorder (src/pageInput.ts) marks what it does by: "agent", not Carl's.
   else if (/^(click|type|down|up|key|write)$/.test(o.op)) {
     var step = w.__vcAgentStep;

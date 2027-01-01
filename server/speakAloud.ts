@@ -122,6 +122,8 @@ type Aloud = {
   written: ((json: string) => void) | null;
   /** The words of the voice, and the seconds it took over them, while it spoke on. */
   pace: { words: number; ms: number };
+  /** Where the time to the first sound of this answer went: ms from his message on (logged once). */
+  first: { t0: number; word: number; [step: string]: number } | null;
   /** How often it broke off: his page connects again (the service it had is of no more use). */
   broken: number;
   /** Its service is gone for good: tried again with his next message, not before. */
@@ -288,6 +290,7 @@ function feed(a: Aloud): void {
     if (p.from < a.given) continue;
     if (a.given - a.played >= AHEAD_WORDS) return;
     tell(a, { text: p.text, utt: a.utt, at: Date.now() });
+    step(a, "given");
     a.given = p.to;
   }
 }
@@ -363,7 +366,7 @@ export async function startAloud(d: BrainDeps, b: { convId?: unknown; resume?: u
   const a: Aloud = {
     id: `aloud-${randomBytes(9).toString("hex")}`, deps: d, engine, convId, token: null, channel: null, untap: null,
     utt: 0, speakable: new Speakable(false), wrote: false, reply: 0, line: null, silent: false, pieces: [], total: 0, played: 0, base: 0, given: 0,
-    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], src: null, attached: [], placing: [], placed: {}, unread: null, call: "", written: null, pace: { words: 0, ms: 0 }, broken: 0, gone: false, v: 0, waits: new Set(),
+    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], src: null, attached: [], placing: [], placed: {}, unread: null, call: "", written: null, pace: { words: 0, ms: 0 }, first: null, broken: 0, gone: false, v: 0, waits: new Set(),
   };
   now = a;
   attach(a);
@@ -412,7 +415,11 @@ function away(a: Aloud, lost = false): void {
 
 // ---------------------------------------------------------------- the reply, to the voice
 
+const step = (a: Aloud, name: string): void => void (a.first && (a.first[name] ??= Date.now() - a.first.t0));
+
 function onEvent(a: Aloud, ev: any): void {
+  if (ev?.type === "message_start") step(a, "model");
+  else if (ev?.type === "message_update") step(a, ({ thinking_start: "thinks", text_delta: "text", toolcall_start: "tool" } as Record<string, string>)[ev.assistantMessageEvent?.type] ?? "other");
   if (ev?.type === "vc_turn_start" || ev?.type === "vc_delivered") {
     const line = typeof ev.clientId === "string" ? ev.clientId : null;
     // The line a turn starts with is also told as delivered.
@@ -423,6 +430,7 @@ function onEvent(a: Aloud, ev: any): void {
     if (line && a.gone) (a.gone = false), a.broken++;
     a.reply++;
     a.line = line;
+    if (line) a.first = { t0: Date.now(), word: a.total };
     a.raw = "";
     a.silent = !!a.quiet;
     if (a.quiet) a.missed ??= "";
@@ -637,6 +645,11 @@ function heard(a: Aloud, b: any): void {
   if (ms < 1_500 && a.played > a.base) (a.pace.words += at - a.played), (a.pace.ms += ms);
   a.played = at;
   a.movedAt = Date.now();
+  if (a.first && at > a.first.word) {
+    const { t0: _, word: __, ...steps } = a.first;
+    log(a.deps, { ev: "aloud.first", call: a.id, ...steps, heard: Date.now() - a.first.t0 });
+    a.first = null;
+  }
   feed(a);
   reached(a);
   // The last ones stay: what he heard last (fileLeft).

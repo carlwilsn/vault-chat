@@ -124,3 +124,8 @@ describe("asymptotic notation (the roleplay: 'O(V+E)' was read 'O times open par
     expect(latexToSpeech("f(x) = x + 1")).toContain("f of x");
   });
 });
+
+it("a name with a symbol in it is a word, not a subtraction", () => {
+  for (const t of ["turned into 6β-hydroxycortisol by", "TGF-β1 and β-blockers", "the (5α-reductase) step"]) expect(speakMath(t)).toBe(t);
+  expect(speakMath("x_1 - 2α")).toBe("x sub 1 minus 2 alpha");
+});

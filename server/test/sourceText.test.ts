@@ -49,3 +49,13 @@ it("a book whose other pages are hidden: all of it, and where the hidden ones be
   const p = put("book.html", '<section class="p"><h2>One</h2><p>First.</p></section><section class="p" hidden><h2>Two</h2><p>Second.</p></section><p hidden>Never.</p>');
   expect(await sourceText(p)).toEqual([{ text: "One" }, { text: "First." }, { text: "Two", turn: true }, { text: "Second." }]);
 });
+
+it("a page's links: one that only points is not said, and the sentence still stands as it is on the page; one that says something is", async () => {
+  const a = (to: string, w: string) => `<a href="${to}">${w}</a>`;
+  const p = put("l.html", `<h2>Sleep ${a("#sleep", "#")}</h2>
+    <p>Use ${a("https://x.org/1", "this trick")} (${a("https://p.cc/1", "a")}) to read it.<sup>${a("#n1", "[1]")}</sup> Walker (${a("https://p.cc/2", "a")}, ${a("https://p.cc/3", "b")}) wrote it. See ${a("https://x.org/b", "a")} friend.</p>
+    <p>The health service (${a("https://nih.gov", "NIH")}) agrees [${a("#r4", "4")}]. By equation (${a("#e3", "3")}), x is ${a("#two", "2")} [${a("https://x.org/q", "b")}].</p>`);
+  const s = await sourceText(p);
+  expect(s.map((x) => x.say ?? x.text)).toEqual(["Sleep", "Use this trick to read it.", "Walker wrote it.", "See a friend.", "The health service (NIH) agrees.", "By equation (3), x is 2."]);
+  expect(s[1]!.text).toBe("Use this trick (a) to read it.[1]");
+});

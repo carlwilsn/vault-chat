@@ -263,6 +263,8 @@ function undelimited(text: string, from: number, to: number): Span[] {
     if (OP.test(c)) return "op";
     // Not math: links, paths and file names (notes/week_3.md), code (`max_len`, snake_case names).
     if (/^https?:|^`|`$|[\w-]\.[a-z]{1,4}$|[A-Za-z]{2,}_[A-Za-z]{2,}/.test(c)) return "word";
+    // A name with a symbol in it, joined to a word by a hyphen ("β-blockers", "6β-hydroxycortisol"), is no subtraction.
+    if (!/[\\^_={}$]/.test(c) && /(?:^|[(-])[A-Za-z]{3,}(?=[)-]|$)/.test(c) && /-/.test(c)) return "word";
     if (STRONG.test(c)) return "strong";
     if (ATOM.test(c)) return "atom";
     return "word";

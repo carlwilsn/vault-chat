@@ -5,6 +5,7 @@ import { norm, likeness } from "../src/scrollTarget";
 import { pdfToText } from "./engine/lookup";
 import type { ViewTarget } from "../src/viewTarget";
 import { toSpeech } from "./speakable";
+import { speakMath } from "./speakMath";
 
 export type Sentence = { text: string; page?: number; /** the pages it stands on */ on?: number[]; cell?: number; /** where it is marked, when that is not at its words */ at?: ViewTarget; /** something to be seen stands here: the agent tells it */ thing?: Thing; /** as it is said, when that is not its text */ say?: string; /** a hidden page of it begins here, seen once it is turned to */ turn?: boolean };
 
@@ -16,6 +17,38 @@ export const isShown = (s: string): boolean => /^There is (a table|a figure|a fi
 
 /** Its place in the text while that is taken apart. */
 const MARK = /\u0003(\d+)\u0003/;
+/** A link's words in the text while that is taken apart: where it leads ("#": on this page), "^" before that when it is raised. */
+const LINK = /\u0004([^\u0006]*)\u0006([^\u0005]*)\u0005/g;
+export const linked = (words: string, to: string, raised: boolean): string => `\u0004${raised ? "^" : ""}${to.replace(/\s/g, "%20")}\u0006${words}\u0005`;
+/**
+ * Of a page's paragraphs: a link that only points (a footnote's number, a copy's "a", "edit") is no word of the sentence. It has no
+ * letter or digit; or it stands apart (in brackets by itself, or raised) and its words do not say where it leads: the same words lead
+ * elsewhere too, or it is a number ("equation (3)" is read) or a raised word to a place on this page. It is left between \u0004 and
+ * \u0005: seen, not said.
+ */
+function pointers(paragraphs: string[]): string[] {
+  const bare = (w: string) => w.replace(/[\s()[\]]/g, "");
+  const to = new Map<string, Set<string>>();
+  for (const p of paragraphs) for (const [, at, w] of p.matchAll(LINK)) to.set(bare(w!), (to.get(bare(w!)) ?? new Set()).add(at!.replace("^", "")));
+  const only = (at: string, w: string, square: boolean) => !/[\p{L}\p{N}]/u.test(w) || (/\p{L}/u.test(w) ? at.startsWith("^#") : square || at[0] === "^") || to.get(bare(w))!.size > 1;
+  const all = (run: string) => [...run.matchAll(LINK)].every(([, at, w]) => only(at!, w!, /^(\u0004[^\u0006]*\u0006)?\s*\[/.test(run)));
+  const plain = (t: string) => t.replace(LINK, "$2");
+  const L = "\\u0004[^\\u0005]*\\u0005";
+  const apart = new RegExp(`[(\\[]\\s*${L}(?:[\\s,;]*${L})*\\s*[)\\]]|${L}`, "g");
+  return paragraphs.map((p) => p.replace(apart, (run) => {
+    const own = /^\u0004(\^?)[^\u0006]*\u0006\s*([^\u0005]*?)\s*\u0005$/.exec(run);
+    const stands = !own || own[1] || /^[(\[].*[)\]]$/.test(own[2]!) || !/[\p{L}\p{N}]/u.test(own[2]!);
+    return stands && all(run) ? `\u0004${plain(run)}\u0005` : plain(run);
+  }));
+}
+/** A sentence with pointers in it: as it stands, and as it is said. */
+function said(s: Sentence): Sentence[] {
+  if (!s.text.includes("\u0004")) return [s];
+  const text = s.text.replace(/[\u0004\u0005]/g, "");
+  const say = s.text.replace(/\s*\u0004[^\u0005]*\u0005/g, "").trim();
+  return /[\p{L}\p{N}]/u.test(say) ? [{ ...s, text, say: speakMath(say) }] : [];
+}
+
 /** A paragraph's sentences; a thing's, by itself. Of a picture no more is known than its words: that is said. */
 function withThings(paragraph: string, things: Thing[]): Sentence[] {
   const m = MARK.exec(paragraph);
@@ -27,7 +60,7 @@ function withThings(paragraph: string, things: Thing[]): Sentence[] {
 }
 
 /** Between sentences: a stop, white space, a new one's first letter; not after a short form or an initial. */
-const END = /[.!?]["'\u2019\u201d)\]]*\s+(?=[A-Z0-9"'\u2018\u201c($\\])/g;
+const END = /[.!?]["'\u2019\u201d)\]]*(?:\s*\u0004[^\u0005]*\u0005)*\s+(?=[A-Z0-9"'\u2018\u201c($\\])/g;
 const SHORT = /(?:^|[\s(])(?:[A-Z]|Dr|Mr|Mrs|Ms|Prof|St|vs|etc|e\.g|i\.e|cf|Fig|Eq|No|Ch|pp?)\.$/;
 export function sentencesOf(paragraph: string): string[] {
   const t = paragraph.replace(/\s+/g, " ").trim();
@@ -112,12 +145,13 @@ async function ofHtml(html: string): Promise<Sentence[]> {
       const text = what === "a table" ? [...e.querySelectorAll("tr")].map((r) => [...r.children].map((c) => c.textContent!.replace(/\s+/g, " ").trim()).join(" | ")).join("\n") : what === "a figure" ? (e.getAttribute("alt") ?? e.getAttribute("aria-label") ?? [...e.querySelectorAll("title,text")].map((x) => x.textContent).join(", ")) : e.textContent!;
       e.replaceWith(`\u0001\u0003${things.push({ what, text, ...(e.tagName === "IMG" && !/^https?:/i.test(src) && src ? { src } : {}) }) - 1}\u0003\u0001`);
     }
+  for (const a of document.querySelectorAll("a[href]")) if (!a.querySelector(BLOCK) && !a.textContent!.includes("\u0001")) a.textContent = linked(a.textContent!, a.getAttribute("href")!, !!a.closest("sup"));
   for (const e of document.querySelectorAll(BLOCK)) (e.before("\u0001"), e.after("\u0001"));
   let turn = false;
   const lines: Sentence[] = [];
-  for (const p of (document.body?.textContent ?? "").split("\u0001")) {
+  for (const p of pointers((document.body?.textContent ?? "").split("\u0001"))) {
     turn ||= p.includes("\u0002");
-    for (const l of withThings(p.replace("\u0002", ""), things)) (lines.push({ ...l, ...(turn ? { turn } : {}) }), (turn = false));
+    for (const l of withThings(p.replace("\u0002", ""), things).flatMap(said)) (lines.push({ ...l, ...(turn ? { turn } : {}) }), (turn = false));
   }
   if (!lines.length) throw new Error(drawn ? "its text is drawn by its own script, so the file has none to say: read the page (box:workspace webPage {do: \"read\"}) and say it yourself" : "there is no text in it");
   return lines;
@@ -127,7 +161,7 @@ async function ofHtml(html: string): Promise<Sentence[]> {
 export function pageSentences(parts: (string | Thing)[]): Sentence[] {
   const things = parts.filter((p): p is Thing => typeof p !== "string");
   let n = 0;
-  const out = parts.flatMap((p) => withThings(typeof p === "string" ? p : `\u0003${n++}\u0003`, things));
+  const out = pointers(parts.map((p) => (typeof p === "string" ? p : `\u0003${n++}\u0003`))).flatMap((p) => withThings(p, things)).flatMap(said);
   if (!out.length) throw new Error("there is no text on it to say");
   return out;
 }
