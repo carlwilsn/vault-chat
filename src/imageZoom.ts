@@ -6,9 +6,8 @@ import { registerZoom, zoomMoved } from "./plugins/viewer/zoom";
 type Zoom = { scale: number; tx: number; ty: number };
 const FIT: Zoom = { scale: 1, tx: 0, ty: 0 };
 
-/** `zoomable`: the stage is drawn (the wheel listener goes on it). `min`: the smallest scale. `wheelZooms`: a plain
- *  wheel zooms too (else it pans a zoomed picture) and the picture never leaves the stage. */
-export function useImageZoom(key: string, stageRef: RefObject<HTMLElement | null>, imgRef: RefObject<HTMLImageElement | null>, { zoomable, min, wheelZooms = false }: { zoomable: unknown; min: number; wheelZooms?: boolean }) {
+/** `zoomable`: the stage is drawn (the wheel listener goes on it). `min`: the smallest scale. */
+export function useImageZoom(key: string, stageRef: RefObject<HTMLElement | null>, imgRef: RefObject<HTMLImageElement | null>, { zoomable, min }: { zoomable: unknown; min: number }) {
   const MAX = 8;
   // State is per file, so opening a new image resets the view back to fit-to-screen.
   const [zoom, setZoom] = useState(FIT);
@@ -21,7 +20,7 @@ export function useImageZoom(key: string, stageRef: RefObject<HTMLElement | null
   const held = (z: Zoom): Zoom => {
     const img = imgRef.current;
     const stage = stageRef.current;
-    if (!wheelZooms || !img || !stage) return z;
+    if (!img || !stage) return z;
     const hold = (t: number, at: number, size: number, room: number) => {
       const big = size * z.scale;
       return big <= room ? (room - big) / 2 - at : Math.min(-at, Math.max(room - big - at, t));
@@ -35,15 +34,16 @@ export function useImageZoom(key: string, stageRef: RefObject<HTMLElement | null
     setZoom((z) => {
       const img = imgRef.current;
       const next = Math.max(min, Math.min(MAX, to(z.scale)));
-      // Back at 1x exactly, the image returns to its fit-to-screen place.
-      if (!img || Math.abs(next - 1) < 0.01) return FIT;
+      // Back at 1x, the image returns to its fit-to-screen place. (Only there: a slow pinch starts in steps under 1%.)
+      if (!img || Math.abs(next - 1) < 1e-4) return FIT;
       const ratio = next / z.scale;
       const u = cx - img.offsetLeft;
       const v = cy - img.offsetTop;
       return held({ scale: next, tx: u - (u - z.tx) * ratio, ty: v - (v - z.ty) * ratio });
     });
-  const now = useRef({ scaleTo, held });
-  now.current = { scaleTo, held };
+  const pan = (dx: number, dy: number) => setZoom((z) => (z.scale <= 1 ? z : held({ ...z, tx: z.tx + dx, ty: z.ty + dy })));
+  const now = useRef({ scaleTo, pan });
+  now.current = { scaleTo, pan };
 
   // The buttons' and the agent's zoom: about the stage's centre.
   useEffect(
@@ -57,36 +57,29 @@ export function useImageZoom(key: string, stageRef: RefObject<HTMLElement | null
     [key, min, stageRef],
   );
 
-  // On Windows touchpads the webview translates a pinch into a `wheel` event with ctrlKey set; regular two-finger scroll
-  // arrives as a wheel without ctrl. Registered non-passive so preventDefault() actually stops the webview from also
-  // page-zooming or scrolling underneath us (React attaches onWheel passive in some versions).
+  // A touchpad pinch reaches the page as a `wheel` with ctrlKey set, its deltaY 100 × the log of how far the fingers
+  // spread; a two-finger scroll is a wheel without it. Every wheel over the stage is taken, zoomed or not, so the
+  // webview neither zooms the page nor scrolls what is behind (non-passive: React's onWheel may not be).
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
     const onWheel = (e: WheelEvent) => {
-      if (e.ctrlKey || wheelZooms) {
-        e.preventDefault();
-        const r = stage.getBoundingClientRect();
-        // Exponential step so equal deltas produce equal multiplicative zoom, at 1x or 4x. (A mouse wheel's notch is
-        // far more than a pinch's delta.)
-        const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015));
-        now.current.scaleTo((s) => s * factor, e.clientX - r.left, e.clientY - r.top);
-        return;
-      }
-      // Regular two-finger scroll: pan when zoomed in. Left alone at 1x so the rest of the app behaves normally.
-      setZoom((z) => {
-        if (z.scale <= 1) return z;
-        e.preventDefault();
-        return { ...z, tx: z.tx - e.deltaX, ty: z.ty - e.deltaY };
-      });
+      e.preventDefault();
+      if (!e.ctrlKey) return now.current.pan(-e.deltaX, -e.deltaY);
+      const r = stage.getBoundingClientRect();
+      // At most a quarter an event: a mouse wheel's notch is 100 or more, where a pinch's step is a few.
+      const by = Math.exp(Math.max(-22, Math.min(22, -e.deltaY)) / 100);
+      now.current.scaleTo((s) => s * by, e.clientX - r.left, e.clientY - r.top);
     };
     stage.addEventListener("wheel", onWheel, { passive: false });
     return () => stage.removeEventListener("wheel", onWheel);
-  }, [zoomable, wheelZooms, stageRef]);
+  }, [zoomable, stageRef]);
 
-  /** A drag on the picture pans it while it is zoomed in. */
-  const onPointerDown = (e: PointerEvent<HTMLImageElement>) => {
-    if (e.button !== 0 || scaleRef.current <= 1) return;
+  /** A drag pans the picture while it is zoomed in, from its first movement: a press, or a touchpad's double tap held and
+   *  slid (a click, then a press that moves; so a double click does nothing here). The press is held at fit too: let go
+   *  beside the picture, it is no click there. */
+  const onPointerDown = (e: PointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
     const el = e.currentTarget;
     let { clientX: x, clientY: y } = e;
     el.setPointerCapture(e.pointerId);
@@ -95,7 +88,7 @@ export function useImageZoom(key: string, stageRef: RefObject<HTMLElement | null
       const dy = ev.clientY - y;
       x = ev.clientX;
       y = ev.clientY;
-      setZoom((z) => now.current.held({ ...z, tx: z.tx + dx, ty: z.ty + dy }));
+      now.current.pan(dx, dy);
     };
     const up = () => {
       el.removeEventListener("pointermove", move);
@@ -107,5 +100,5 @@ export function useImageZoom(key: string, stageRef: RefObject<HTMLElement | null
     el.addEventListener("pointercancel", up);
   };
 
-  return { scale: zoom.scale, reset: () => setZoom(FIT), onPointerDown, style: { transform: `translate(${zoom.tx}px, ${zoom.ty}px) scale(${zoom.scale})`, transformOrigin: "0 0" } };
+  return { scale: zoom.scale, onPointerDown, style: { transform: `translate(${zoom.tx}px, ${zoom.ty}px) scale(${zoom.scale})`, transformOrigin: "0 0" } };
 }
