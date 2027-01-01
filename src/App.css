@@ -210,6 +210,10 @@
     overscroll-behavior: none;
   }
 
+  /* No picture drags as the browser's ghost of itself, nor a link around one: a drop of it does nothing anywhere. What
+     holds it (a handle that drags) still does. */
+  img, a:has(img, svg, video, canvas) { -webkit-user-drag: none; }
+
   ::-webkit-scrollbar { width: 5px; height: 5px; }
   ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-thumb { @apply bg-border rounded-full; }
