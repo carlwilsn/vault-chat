@@ -13,6 +13,7 @@ import {
   BOX_MAX_FILE_BYTES,
   BOX_REF,
   BOX_REMOTE,
+  BOX_STEP_BYTES,
   GIT_TIMEOUT_SECS,
   GITHUB_DEBOUNCE_MS,
   GITHUB_REMOTE,
@@ -423,14 +424,12 @@ async function ensureVaultGitignore(repo: Repo): Promise<void> {
 async function untrackIgnoredFiles(repo: Repo): Promise<number> {
   let listed: GitOut;
   try {
-    listed = await repo.run(["ls-files", "-i", "-c", "--exclude-standard"]);
+    listed = await repo.run(["ls-files", "-z", "-i", "-c", "--exclude-standard"]);
   } catch {
     return 0;
   }
   if (listed.code !== 0) return 0;
-  const paths = lines(listed.out)
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const paths = listed.out.split("\0").filter(Boolean);
   for (let i = 0; i < paths.length; i += 64) await repo.mut(["rm", "--cached", "--quiet", "--ignore-unmatch", "--", ...paths.slice(i, i + 64)]).catch(() => null);
   return paths.length;
 }
@@ -634,14 +633,11 @@ async function mergeGate(repo: Repo, rc: RepoConfig, refs: Refs, project: boolea
   }
   const join = (await firstJoin(repo)) ? ["--allow-unrelated-histories"] : [];
   // Dry run first: merge-tree merges in memory and touches neither the index nor the working tree.
-  const dry = await repo.sg(["merge-tree", "--write-tree", ...join, "--name-only", "--no-messages", "HEAD", BOX_REF]);
+  // `-z`: names as they are (without it "café.md" comes back quoted, and no file has that name).
+  const dry = await repo.sg(["merge-tree", "--write-tree", "-z", ...join, "--name-only", "--no-messages", "HEAD", BOX_REF]);
   let conflicted: string[] = [];
-  if (dry.code === 1) {
-    for (const l of lines(dry.out).slice(1)) {
-      const t = l.trim();
-      if (t && conflicted[conflicted.length - 1] !== t) conflicted.push(t);
-    }
-  } else if (dry.code !== 0) throw new Error(fullErr(dry.out, dry.err, dry.code, "git merge-tree"));
+  if (dry.code === 1) conflicted = [...new Set(dry.out.split("\0").slice(1).filter(Boolean))];
+  else if (dry.code !== 0) throw new Error(fullErr(dry.out, dry.err, dry.code, "git merge-tree"));
   const zoneOnly = conflicted.length > 0 && !project && conflicted.every(isZonePath);
   if (conflicted.length && !zoneOnly) return { kind: "conflict", files: conflicted };
   // Clean (or only the box's own zone): merge for real, in place. A file edited since our commit would block it.
@@ -741,6 +737,11 @@ async function githubMissing(repo: Repo, withBox: boolean): Promise<[string, num
   const commits = lines(r.out)
     .map((l) => l.trim())
     .filter(Boolean);
+  return withAddedBytes(repo, commits);
+}
+
+/** `commits` (oldest first), each with the bytes of the files it adds. */
+async function withAddedBytes(repo: Repo, commits: string[]): Promise<[string, number][]> {
   if (!commits.length) return [];
   // The blobs each commit adds (a merge adds none of its own: its sides come first).
   const raw = await gitWithInput(repo, ["diff-tree", "--stdin", "-r", "--root", "--no-renames", "--no-abbrev"], commits.join("\n") + "\n");
@@ -777,6 +778,24 @@ async function githubMissing(repo: Repo, withBox: boolean): Promise<[string, num
     }
     return [c, bytes];
   });
+}
+
+/** What to push to the box, in order, ending with `to`: a push is cut at 120 s and the box keeps nothing of a cut one, so
+ *  a backlog (days offline) over the budget goes a few commits at a time, each step kept. */
+async function boxPushSteps(repo: Repo, from: string | undefined, to: string): Promise<string[]> {
+  if (!from || from === to) return [to];
+  try {
+    const r = await repo.run(["rev-list", "--reverse", "--first-parent", `${from}..${to}`]);
+    const commits = r.code === 0 ? lines(r.out).filter(Boolean) : [];
+    if (commits.length < 2) return [to];
+    const steps = githubSteps(await withAddedBytes(repo, commits), BOX_STEP_BYTES);
+    if (steps.length < 2) return [to];
+    // Only a line that grows from what the box has: anything else is the one push's to decide.
+    const grows = await repo.run(["merge-base", "--is-ancestor", from, steps[0]!]);
+    return grows.code === 0 ? steps : [to];
+  } catch {
+    return [to];
+  }
 }
 
 /** Push to GitHub, bounded: null, or the full error. */
@@ -1078,9 +1097,13 @@ async function cycle(git: Git, vault: string, push: boolean, force = false): Pro
     try {
       // An empty source would delete the box's branch.
       if (!sending) throw new Error(`git push box ${cfg.branch}: no commit to send`);
-      const p = await repo.sgNet(["push", "--porcelain", BOX_REMOTE, `${sending}:${head}`]);
+      let p: GitOut = { out: "", err: "", code: 0 };
+      for (const step of await boxPushSteps(repo, refs.box_master, sending)) {
+        p = await repo.sgNet(["push", "--porcelain", BOX_REMOTE, `${step}:${head}`]);
+        if (p.code !== 0) break;
+        await repo.run(["update-ref", `refs/remotes/box/${cfg.branch}`, step]).catch(() => null);
+      }
       if (p.code === 0) {
-        await repo.run(["update-ref", `refs/remotes/box/${cfg.branch}`, sending]).catch(() => null);
         if (r.error === null) r.ok = true;
         // Not always 0: an edit committed during the push waits for the next cycle.
         r.changes_waiting = await changesWaiting(repo);

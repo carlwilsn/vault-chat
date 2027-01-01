@@ -13,6 +13,8 @@ export const GITHUB_DEBOUNCE_MS = 600_000;
 export const PUSH_VERIFY_EVERY_MS = 300_000;
 /** Network ops (fetch/push) get a longer leash than local git, but bounded. */
 export const NET_TIMEOUT_SECS = 120;
+/** One push to the box carries at most about this much of a backlog. */
+export const BOX_STEP_BYTES = 32 * 1024 * 1024;
 /** lib.rs GIT_TIMEOUT_SECS: every other git call. */
 export const GIT_TIMEOUT_SECS = 90;
 export const EXCLUDE_BEGIN = "# >>> vault-chat: files over 50 MB, kept out of git";

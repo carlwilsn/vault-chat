@@ -6,6 +6,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, openSync, ftruncateSync, closeSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, chmodSync, readdirSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { dotGitRel, inDotGit, type Git, type GitOut } from "../../src/boxSync/git";
@@ -375,6 +376,39 @@ describe("box sync (TypeScript cycle) on real repos", { concurrent: true }, () =
     const raw = read(r.laptop, ".git/vault-chat-box-sync.json");
     expect(JSON.parse(raw)).toEqual({ conflict: { files: ["note.md"], since }, origin_owed: false, lfs_owed: [] });
     expect(parseState(raw).conflict?.since).toBe(since);
+  });
+
+  it("a conflict in a file with an accent names the file itself, and an ignored one leaves the index", async () => {
+    const r = await rig("accent");
+    r.boxCommit([["café notes.md", "BOX\n"]], "box edit");
+    r.laptopCommit([["café notes.md", "LAPTOP\n"], ["été.pyc", "x"]], "laptop edit");
+    git(r.laptop, ["add", "-f", "été.pyc"]);
+    git(r.laptop, ["commit", "-q", "--allow-empty", "-m", "tracked though ignored"]);
+    expect(git(r.laptop, ["ls-files", "-z"])).toContain("été.pyc");
+    const rep = await r.cycle();
+    expect(rep.conflict?.files).toEqual(["café notes.md"]);
+    expect(git(r.laptop, ["ls-files", "-z"])).not.toContain("été.pyc");
+    expect(read(r.laptop, "été.pyc"), "the file stays on disk").toBe("x");
+  });
+
+  it("a big backlog reaches the box in steps: one cut off keeps the ones before, and the next cycle goes on", async () => {
+    const r = await rig("backlog");
+    for (const n of [1, 2, 3]) r.laptopCommit([[`rec${n}.bin`, randomBytes(20 * 1024 * 1024)]], `recording ${n}`);
+    const first = git(r.laptop, ["rev-parse", "HEAD~2"]);
+    let pushes = 0;
+    const cut: Git = {
+      ...nodeGit,
+      run: (cwd, args, o) =>
+        args.includes("push") && args.includes("box") && ++pushes === 2 ? Promise.reject(new Error("git timed out after 120s: git push")) : nodeGit.run(cwd, args, o),
+    };
+    const rep = await boxSyncCycle(cut, s(r.laptop));
+    expect(rep.ok).toBe(false);
+    expect(rep.error_kind).toBe("unreachable");
+    expect(git(r.bare, ["rev-parse", "master"]), "the first step is kept").toBe(first);
+    const rep2 = await boxSyncCycle(cut, s(r.laptop));
+    expect(rep2.ok, JSON.stringify(rep2)).toBe(true);
+    expect(rep2.changes_waiting).toBe(0);
+    expect(git(r.bare, ["rev-parse", "master"])).toBe(r.head());
   });
 
   it("the gate reopens after a resolution and never aborts a hand merge", async () => {

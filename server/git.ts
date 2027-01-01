@@ -44,8 +44,9 @@ export function runGit(
     const cleanup = () => opts.signal?.removeEventListener("abort", stop);
     let stdout = "";
     let stderr = "";
-    child.stdout!.on("data", (d) => (stdout += d));
-    child.stderr!.on("data", (d) => (stderr += d));
+    // Decoded as a stream: a letter like "é" cut between two chunks must not turn a file's name into another.
+    child.stdout!.setEncoding("utf8").on("data", (d) => (stdout += d));
+    child.stderr!.setEncoding("utf8").on("data", (d) => (stderr += d));
     if (opts.input !== undefined) child.stdin!.end(opts.input);
     const t = opts.timeoutMs ?? GIT_TIMEOUT_MS;
     let timedOut = false;
@@ -96,6 +97,23 @@ function clearStaleIndexLock(repo: string): void {
   } catch {
     /* no lock */
   }
+}
+
+/** git holds a ref's lock for milliseconds; one this old was left by a git that was killed. */
+const STALE_REF_LOCK_MS = 60_000;
+/** Clear the locks a killed git (a timeout, a crash, power loss) left on `refs`: git never does, so every later commit,
+ * push or fetch on that ref would fail. Returns the refs cleared. */
+export function clearStaleRefLocks(gitDir: string, refs: string[]): string[] {
+  return refs.filter((ref) => {
+    const lock = join(gitDir, `${ref}.lock`);
+    try {
+      if (Date.now() - statSync(lock).mtimeMs < STALE_REF_LOCK_MS) return false;
+      rmSync(lock, { force: true });
+      return true;
+    } catch {
+      return false; // no lock
+    }
+  });
 }
 
 /** Serialize every mutating git sequence on `repo` in this process — the app's

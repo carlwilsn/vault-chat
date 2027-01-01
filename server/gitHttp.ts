@@ -6,12 +6,23 @@ import { spawn } from "node:child_process";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, join } from "node:path";
 import { existsSync } from "node:fs";
+import { killTree } from "./commands/proc";
 import { loadConfig } from "./config";
 import { validVaultName, vaultPaths } from "./sync";
 import { masterDir, repoPaths, validRepoName } from "./master";
 
 export function isGitPath(pathname: string): boolean {
   return pathname.startsWith("/git/");
+}
+
+/** End a git and what it started. SIGTERM, not SIGKILL: receive-pack then removes the part of a push it had. */
+function stopGit(pid: number | undefined): void {
+  if (process.platform === "win32" || !pid) return killTree(pid);
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    /* gone */
+  }
 }
 
 export function handleGitHttp(req: IncomingMessage, res: ServerResponse, url: URL, user: string, onPushed: (vault: string) => void): void {
@@ -48,18 +59,34 @@ export function handleGitHttp(req: IncomingMessage, res: ServerResponse, url: UR
   if (req.headers["git-protocol"]) env.GIT_PROTOCOL = String(req.headers["git-protocol"]);
   if (req.headers["content-length"]) env.CONTENT_LENGTH = String(req.headers["content-length"]);
 
-  const child = spawn("git", ["http-backend"], { env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn("git", ["http-backend"], { env, detached: process.platform !== "win32", windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
   let stderr = "";
   child.stderr.on("data", (d) => (stderr += d));
   req.pipe(child.stdin);
   child.stdin.on("error", () => {});
+  // The laptop went away (asleep, off the tailnet, its 120 s over). Git never ends by itself on a cut request: it waits
+  // for the rest, and once its stdin closes http-backend spins on the end of file, a whole core. So it is stopped; only
+  // a push that arrived whole still finishes.
+  let gone = false;
+  res.on("close", () => {
+    if (res.writableFinished) return;
+    gone = true;
+    if (isPush && req.complete) child.stdout.resume();
+    else stopGit(child.pid);
+  });
+  // A slow laptop holds git back, instead of the whole pack waiting in this process's memory.
+  const send = (chunk: Buffer) => {
+    if (gone || res.write(chunk)) return;
+    child.stdout.pause();
+    res.once("drain", () => child.stdout.resume());
+  };
 
   // Parse the CGI header block, then stream the body.
   let buf = Buffer.alloc(0);
   let headersDone = false;
   child.stdout.on("data", (chunk: Buffer) => {
     if (headersDone) {
-      res.write(chunk);
+      send(chunk);
       return;
     }
     buf = Buffer.concat([buf, chunk]);
@@ -84,9 +111,13 @@ export function handleGitHttp(req: IncomingMessage, res: ServerResponse, url: UR
     }
     res.writeHead(status, headers);
     headersDone = true;
-    if (body.length) res.write(body);
+    if (body.length) send(body);
   });
   child.on("close", (code) => {
+    if (gone) {
+      if (isPush && req.method === "POST") onPushed(name);
+      return;
+    }
     if (!headersDone) {
       res.writeHead(500, { "content-type": "text/plain" });
       res.end(`git http-backend failed (exit ${code}): ${stderr}`);

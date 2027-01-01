@@ -17,7 +17,7 @@ import { basename, dirname, join } from "node:path";
 import { loadConfig } from "./config";
 import { releaseExcludedBig } from "./lfsAttrs";
 import { masterDir, masterRepoNames, repoPaths, startMasterProjects, triggerProject, flushProject } from "./master";
-import { COMMIT_MAX_BYTES, runGit, git, withRepoLock, abortStuckMergeOrRebase, stageForCommit, onStageResult, sameRepo, ensureLfsFilter, ARCHIVE_RE, AGENT_IDENTITY_ARGS, type StageResult } from "./git";
+import { COMMIT_MAX_BYTES, runGit, git, withRepoLock, abortStuckMergeOrRebase, clearStaleRefLocks, stageForCommit, onStageResult, sameRepo, ensureLfsFilter, ARCHIVE_RE, AGENT_IDENTITY_ARGS, type StageResult } from "./git";
 
 /** The box's branch in the hub, written only by the box. */
 const BOX_BRANCH = "box";
@@ -249,6 +249,12 @@ exit 0
         // 0. Still on box?
         const head = (await runGit(vault, ["symbolic-ref", "--short", "HEAD"])).stdout.trim();
         if (head !== this.BRANCH) throw new Error(`working copy is on "${head || "(detached)"}", not "${this.BRANCH}"`);
+        // The hub's `box` is written only here; its other branch is the laptop's push's to lock.
+        const cleared = [
+          ...clearStaleRefLocks(join(vault, ".git"), ["HEAD", `refs/heads/${this.BRANCH}`, this.HUB_REF]),
+          ...clearStaleRefLocks(bare, [`refs/heads/${BOX_BRANCH}`]).map((r) => `hub ${r}`),
+        ];
+        if (cleared.length) console.warn(`[sync] ${basename(vault)}: cleared a lock left by a killed git: ${cleared.join(", ")}`);
         await abortStuckMergeOrRebase(vault);
         // Files over 50 MB: the working copy gets their real bytes on checkout (the fast-forward below).
         await ensureLfsFilter(vault);
@@ -320,13 +326,14 @@ exit 0
       if (s.failingSince !== null && this.alertedFailure) {
         void this.alert("Box sync recovered", `Sync is working again after ${Math.round((Date.now() - s.failingSince) / 60_000)} min.`, "vault-chat-sync", false).catch(() => {});
       }
+      if (s.failingSince !== null) console.log(`[sync] ${basename(vault)}: recovered after ${Math.round((Date.now() - s.failingSince) / 1000)} s`);
       s.failingSince = null;
       this.alertedFailure = false;
     } catch (e) {
       s.ok = false;
       s.lastError = errText(e);
       if (s.failingSince === null) s.failingSince = Date.now();
-      console.warn("[sync] cycle failed:", s.lastError);
+      console.warn(`[sync] ${basename(vault)}: cycle failed:`, s.lastError);
       if (!this.alertedFailure && Date.now() - s.failingSince >= this.alertAfterMs) {
         this.alertedFailure = true;
         void this.alert("Needs you: box sync is failing", `For ${Math.round((Date.now() - s.failingSince) / 60_000)} min, the box and the laptop are not syncing: ${s.lastError.slice(0, 300)}`, "vault-chat-sync").catch(() => {});
