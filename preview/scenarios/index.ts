@@ -919,6 +919,7 @@ export const scenarios: Scenario[] = [
       box_get_json: { error: "error sending request for url (https://thinkbox.tail0a1b2.ts.net/poll?after=latest): dns error: Could not resolve host" },
       box_post_json: { error: "error sending request for url (https://thinkbox.tail0a1b2.ts.net/message): dns error: Could not resolve host" },
     },
+    expectedErrors: ["^\\[notes\\] load failed: error sending request"],
     fastTimers: syncTimers,
     activeConversation: "c-spectral",
     open: [...deskOpen(NOTE, "c-spectral"), { sleep: 1500 }, { advance: 11 * MIN }, { sleep: 2500 }],

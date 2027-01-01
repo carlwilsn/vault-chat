@@ -197,7 +197,7 @@ function build(extra: (now: number) => Conv[]) {
 }
 
 const NOTE = "projects/bitnet-160m/writeup.md";
-const CHATS = "[title^='Chats — switch']";
+const CHATS = "[data-el='chats-toggle']";
 const open = (conv: string, extra: Step[] = []): Step[] => [{ file: NOTE }, { chat: true }, { conversation: conv }, { sleep: 600 }, ...extra];
 const boxNext: Step = { run: () => (window as any).__preview?.boxNext?.() };
 /** Open the newest reply's tool calls ("3 steps"). */

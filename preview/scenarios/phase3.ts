@@ -205,7 +205,7 @@ const tryEnter = (sel: string): Step => ({
   },
 });
 const pause = (ms = 1200): Step => ({ sleep: ms });
-const CHATS = "[title^='Chats — switch']";
+const CHATS = "[data-el='chats-toggle']";
 const CHIP = "[title^='Project —']";
 
 export const phase3Scenarios: Scenario[] = [

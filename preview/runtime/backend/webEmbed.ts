@@ -68,6 +68,7 @@ function place(v: View, a: Record<string, any>) {
 }
 
 export const webEmbedCommands: Record<string, (a: Record<string, any>) => unknown> = {
+  web_profile_vault: () => null,
   web_embed_open: async (a) => {
     webEmbedCalls.push({ cmd: "web_embed_open", args: a });
     await later(OPEN_MS);
