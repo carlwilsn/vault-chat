@@ -231,6 +231,10 @@ export function modelCallOpen(f: TranscriptFacts, compacting?: number): boolean 
   return f.inferring || (compacting ?? 0) > f.calledAt;
 }
 
+/** What is wrong with a worker: `why` for the agent, with its evidence; `shown` the line Carl reads, which never has a
+ *  tool, a command or a path in it. */
+export type Stall = { why: string; shown: string };
+
 /**
  * Why a worker is dead while its chat thinks it is at work, or null. From what this process saw of it (its latest
  * notice, how many of its own background tasks are live, a call vault-chat refused it) and its transcript:
@@ -241,14 +245,15 @@ export function modelCallOpen(f: TranscriptFacts, compacting?: number): boolean 
  *  - it is at work, but nothing has moved: no tool call and no model call open for a minute, a tool call open past
  *    Bash's own 10-minute cap, or one model call open for 5 minutes.
  */
-export function stallOf(
+export function stall(
   w: { view: NonNullable<TaskView>; children: number; compacting?: number; refused?: { at: number; why: string } | null },
   f: TranscriptFacts,
   now: number,
   aloud = false,
-): string | null {
+): Stall | null {
   const quiet = now - f.lastAt;
   if (quiet < STALL_MS) return null;
+  const min = `${Math.round(quiet / 60_000)} min`;
   const calling = modelCallOpen(f, w.compacting);
   const busy = !!f.pending || calling;
   const st = w.view.status;
@@ -256,18 +261,20 @@ export function stallOf(
   if (st === "completed") {
     // Its final report went to the chat; only a stop right after a refusal is a block the chat may not see as one.
     if (!w.refused || (f.lastTool?.began ?? 0) > w.refused.at || w.refused.at < f.lastAt - 5 * 60_000 || busy) return null;
-    return `stopped after vault-chat refused one of its calls (${w.refused.why.replace(/\s+/g, " ").slice(0, 200)}), so it is likely blocked, not done`;
+    return { why: `stopped after vault-chat refused one of its calls (${w.refused.why.replace(/\s+/g, " ").slice(0, 200)}), so it is likely blocked, not done`, shown: `stopped ${min} ago and may be blocked` };
   }
   if (st === "interim" && !busy) {
     if (w.children > 0) return null;
-    return `stopped to wait on its own background work, and that work has ended without it going on (a wait or monitor that died?)`;
+    return { why: `stopped to wait on its own background work, and that work has ended without it going on (a wait or monitor that died?)`, shown: `stopped ${min} ago before it was done` };
   }
-  if (aloud && busy && quiet >= SLOW_MS) return `has been on one step for ${Math.round(quiet / 60_000)} min${f.pending ? ` (${f.pending.name} ${f.pending.brief})` : ""}`;
-  if (f.pending) return quiet >= STUCK_TOOL_MS ? `has been stuck on one tool call (${f.pending.name} ${f.pending.brief}) for ${Math.round(quiet / 60_000)} min` : null;
-  if (calling) return quiet >= STUCK_CALL_MS ? `has been stuck on one model call for ${Math.round(quiet / 60_000)} min` : null;
+  const step = `has been on one step for ${min}`;
+  if (aloud && busy && quiet >= SLOW_MS) return { why: `${step}${f.pending ? ` (${f.pending.name} ${f.pending.brief})` : ""}`, shown: step };
+  if (f.pending) return quiet >= STUCK_TOOL_MS ? { why: `has been stuck on one tool call (${f.pending.name} ${f.pending.brief}) for ${min}`, shown: step } : null;
+  if (calling) return quiet >= STUCK_CALL_MS ? { why: `has been stuck on one model call for ${min}`, shown: step } : null;
   if (f.endedClean) return null; // its report is on the way (the notice follows the stop)
-  return `has done nothing for ${Math.round(quiet / 60_000)} min: no tool call or model call open, and no report`;
+  return { why: `has done nothing for ${min}: no tool call or model call open, and no report`, shown: `has been quiet for ${min}` };
 }
+export const stallOf = (...a: Parameters<typeof stall>): string | null => stall(...a)?.why ?? null;
 
 export type WorkerRow = { id: string; title: string; state: WorkerState; facts: TranscriptFacts; note?: string };
 

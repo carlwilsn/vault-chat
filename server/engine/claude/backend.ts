@@ -29,7 +29,7 @@ import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileFacts, modelCallOpen, readWorkers, recentRows, sessionDirs, sessionKept, stallOf, subagentDirs, transcriptFacts, type WorkerRow } from "./workers";
+import { fileFacts, modelCallOpen, readWorkers, recentRows, sessionDirs, sessionKept, stall, subagentDirs, transcriptFacts, type WorkerRow } from "./workers";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   ThreadUnknownError,
@@ -232,7 +232,7 @@ type ThreadState = {
 
 const gb = (mb: number): string => `${Math.max(0.1, mb / 1024).toFixed(1).replace(/\.0$/, "")} GB`;
 
-/** The one plain line about a command the kernel ended for memory. */
+/** What the agent is told about a command the kernel ended for memory (Carl reads ENDED_SHOWN). */
 export function endedText(c: EndedCommand): string {
   const cmd = c.cmd.replace(/\s+/g, " ").slice(0, 100);
   const why = c.own ? `this chat's commands reached their ${gb(c.limitMb)} memory limit` : "all chats together reached the box's memory limit for them";
@@ -1358,7 +1358,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         const live = this.live.get(threadId);
         if (live) (live.ended ??= []).push(c);
         this.log(`thread ${threadId}: a command was ended at the memory limit (${c.mb} MB, ${c.own ? "its own limit" : "all chats'"}): ${c.cmd.slice(0, 120)}`);
-        this.ev({ kind: "commandEnded", threadId, text: endedText(c) });
+        this.ev({ kind: "commandEnded", threadId });
       },
       onPrompt: async () => {
         const live = this.live.get(threadId);
@@ -1829,13 +1829,13 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         if (w.view.status === "completed" && !refused) continue;
         const f = this.workerFile(t.sessionId, w.id, fileFacts);
         if (!f) continue;
-        const dead = stallOf({ ...w, refused }, f, now), why = dead ?? stallOf({ ...w, refused }, f, now, this.h?.readAloud?.(threadId));
+        const dead = stall({ ...w, refused }, f, now), st = dead ?? stall({ ...w, refused }, f, now, this.h?.readAloud?.(threadId));
         const key = `${t.sessionId}:${w.id}:${f.lastAt}${dead ? "" : ":slow"}`;
-        if (!why || this.flagged.has(key)) continue;
+        if (!st || this.flagged.has(key)) continue;
         this.flagged.add(key);
         this.refused.delete(w.id);
-        this.log(`worker ${w.id} of ${threadId} ${why}: waking its chat`);
-        this.ev({ kind: "workerStalled", threadId, worker: { id: w.id, title: w.title }, why, ...(dead ? {} : { slow: true }) });
+        this.log(`worker ${w.id} of ${threadId} ${st.why}: waking its chat`);
+        this.ev({ kind: "workerStalled", threadId, worker: { id: w.id, title: w.title }, ...st, ...(dead ? {} : { slow: true }) });
       }
     }
   }

@@ -42,6 +42,22 @@ export const isReminder = (text: string, shown: string): boolean => /^Wake:/.tes
  *  wake is taken for one. */
 export const WAKE_LINE = /^(Shipped to main\b|Ship failed: |Ship result |No ship result |Worker )/;
 
+/** What Carl reads when the kernel ended a command for memory (the agent gets which one, and how big). */
+export const ENDED_SHOWN = "Something the agent was running used too much memory and was stopped. The chat and its other work kept running.";
+
+const OLD_WORKER = /^(Worker "[^\n]*?") (?:(stopped after vault-chat refused one of its calls) |(stopped to wait on its own background work), |has been stuck on one (?:tool|model) call(?=[ )])|(has done nothing) for (\d+ min): )/;
+/** A line the box wrote until 2027-01 with a command, a path or a tool in it: the plain line. Any other: itself. */
+export function plainLine(text: string): string {
+  if (text.startsWith("Ended a command: ")) return ENDED_SHOWN;
+  if (text.startsWith("The box restarted (an update) while background work ran: ")) return text.replace(/(\d+ background commands? ended) \([\s\S]*$/, "$1");
+  const ship = /^Ship result (\S+?)(?:\.result)?:\s*\n/.exec(text);
+  if (ship) return `${/^exit=0$/m.test(text) ? "Shipped to main" : "Ship failed"}: ${ship[1]}`;
+  const m = OLD_WORKER.exec(text);
+  if (!m) return text;
+  const said = m[2] ? "stopped and may be blocked" : m[3] ? "stopped before it was done" : m[4] ? `has been quiet for ${m[5]}` : `has been on one step${/ for \d+ min$/.exec(text)?.[0] ?? " for a while"}`;
+  return `${m[1]} ${said}`;
+}
+
 /** A user entry with no kind on it that is one of the box's own inputs: how it shows. Null: Carl's (or unknown). */
 export function boxInputOf(text: string): { via: string; shown: string } | null {
   const t = text.trim();

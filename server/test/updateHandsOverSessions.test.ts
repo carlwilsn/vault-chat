@@ -233,7 +233,7 @@ describe.skipIf(process.platform !== "linux")("a hand-over with a background wor
       handed.sessions[0].translator.views.push(["wstalled", { status: "interim", at: ago }], ["wfinished", { status: "completed", at: ago, final: true }]);
       writeFileSync(file, JSON.stringify(handed));
 
-      const lines = async (url: string) => ((await (await fetch(`${url}/api/v2/conversations/${sent.convId}/checkpoint`)).json()).picture.items as any[]).filter((x) => /stopped to wait on its own background work/.test(JSON.stringify(x)));
+      const lines = async (url: string) => ((await (await fetch(`${url}/api/v2/conversations/${sent.convId}/checkpoint`)).json()).picture.items as any[]).filter((x) => /stopped \d+ min ago before it was done/.test(JSON.stringify(x)));
       const b = await start();
       await waitFor(() => alarms(b.s).length > 0, 60_000, 100).catch((e) => { throw new Error(`${e.message}\n${b.s.logs().slice(-3000)}`); });
       await waitFor(async () => (await lines(b.url)).length > 0, 60_000, 100);
@@ -243,7 +243,7 @@ describe.skipIf(process.platform !== "linux")("a hand-over with a background wor
       expect(alarms(b.s)[0]).toContain("wstalled");
       const said = await lines(b.url);
       expect(said).toHaveLength(1);
-      expect(said[0].text).toMatch(/^Worker "the stalled one" stopped to wait/);
+      expect(said[0].text).toMatch(/^Worker "the stalled one" stopped \d+ min ago before it was done$/);
       await b.s.stop();
 
       const c = await start();
