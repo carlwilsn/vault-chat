@@ -601,7 +601,6 @@
 
   /* A streaming reply's words fading in (src/wordFade.ts): twelve shades of its colour
      (currentColor is black in a highlight, so it is named). */
-  .vc-voice-words { text-decoration: underline 2px #5b8def; text-underline-offset: 3px; }
   ::highlight(vc-f0) { color: hsl(var(--foreground) / 0.00); }
   ::highlight(vc-f1) { color: hsl(var(--foreground) / 0.08); }
   ::highlight(vc-f2) { color: hsl(var(--foreground) / 0.16); }
@@ -620,6 +619,8 @@
      spans by bounding rect); the user never directly interacts with
      them. Cursor stays default and text selection is disabled so the
      PDF reads as a flat image from the user's perspective. */
+  /* A voice speaks of this page (PdfView.tsx frame): it stands alone. */
+  .pdf-alone .pdf-page-wrap:not(.pdf-on) { visibility: hidden; }
   .pdf-text-layer {
     position: absolute;
     inset: 0;

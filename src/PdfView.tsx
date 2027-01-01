@@ -9,6 +9,7 @@ import { readShownBytes } from "./liveReload";
 import { reportScroll } from "./scrollTarget";
 import { decodeTarget, landPdf, type ViewTarget } from "./viewTarget";
 import { lettersIn, markPlace, marksIn, NOT_YET } from "./voiceMark";
+import { edge, isPicture, lookZoom, SMALL } from "./pdfFrame";
 import { registerZoom, setZoomOf, zoomMoved } from "./plugins/viewer/zoom";
 import { TileHeadActions, useFileTile } from "./TileTitle";
 
@@ -34,6 +35,24 @@ const farOff = (el: Element, view: Element | null): boolean => {
 /** The scale at which a page fits `w`. A narrow pane keeps a letter page at 0.8 (its text stays readable, he scrolls
  *  sideways); a wider page (a slide, its print larger) comes down to that same width on screen. */
 const fitTo = (w: number, page: number) => Math.max(Math.min(0.8, 490 / page), w / page);
+
+/** The height of most of the letters in `spans`, as they are on screen; null: there are none. */
+function typicalHeight(spans: HTMLElement[]): number | null {
+  const all = spans.map((e) => ({ h: Math.min(e.getBoundingClientRect().height, e.getBoundingClientRect().width * 3), n: e.textContent!.trim().length })).sort((a, b) => a.h - b.h);
+  let left = all.reduce((n, x) => n + x.n, 0) / 2;
+  return all.find((x) => (left -= x.n) <= 0)?.h ?? null;
+}
+/** The pieces of a page's text that hold `text`, and the part of the page (`p`) they take. */
+function spokenArea(spans: HTMLElement[], text: string, p: DOMRect): { spans: HTMLElement[]; area: number[] } | null {
+  let hay = "";
+  const from = spans.map((e) => ((at) => ((hay += `${e.textContent} `), at))(hay.length));
+  const got = lettersIn(hay, text);
+  const on = got ? spans.filter((e, i) => from[i]! < got[1] && from[i]! + e.textContent!.length > got[0]) : [];
+  if (!on.length) return null;
+  const r = on.map((e) => e.getBoundingClientRect());
+  const [l, t, rt, b] = [Math.min(...r.map((x) => x.left)), Math.min(...r.map((x) => x.top)), Math.max(...r.map((x) => x.right)), Math.max(...r.map((x) => x.bottom))];
+  return { spans: on, area: [(l - p.left) / p.width, (t - p.top) / p.height, (rt - l) / p.width, (b - t) / p.height] };
+}
 
 /** A page pdf.js finished drawing into `work`, as a canvas holding a static bitmap (its "bitmaprenderer" context):
  *  same size, still a canvas (drawImage / toDataURL / the marquee read it as before), but never re-copied by the
@@ -220,37 +239,96 @@ export function PdfView({
     })();
   }, [pendingScrollAnchor, path, loading, clearScrollAnchor, pages]);
 
-  /** A part that is to fill the pane is zoomed to that (a wide one in a narrow pane: until all of it shows; at most twice as large: what is round it still says where it is); the next place outside it has the zoom from before, unless he
-   *  zoomed himself meanwhile. */
-  const filled = useRef<{ page: number; area: number[]; from: number; to: number } | null>(null);
-  const fit = async (t: ViewTarget, wrap: HTMLElement) => {
+  /** The page a voice speaks of stands in the view whole and alone, or closer (./pdfFrame.ts). `from`: his own zoom before, his
+   *  again afterwards; `at`: where the view was put, to tell his own scroll from ours. */
+  const framed = useRef<{ t: ViewTarget; page: number; from: number; to: number; close: boolean; at: { top: number; left: number } | null } | null>(null);
+  const settled = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  /** The pages around it are seen again (he looks elsewhere himself). */
+  const reveal = () => hostRef.current?.classList.remove("pdf-alone");
+  /** No page is framed any more: his zoom again (unless he changed it), at the same place. */
+  const release = async () => {
+    const f = framed.current, view = scrollRef.current, host = hostRef.current;
+    framed.current = null;
+    if (!f || !view || !host) return;
+    const wrap = host.querySelector<HTMLElement>(`.pdf-page-wrap[data-page="${f.page}"]`);
+    const v = view.getBoundingClientRect(), mid = v.top + view.clientHeight / 2;
+    const p = wrap?.getBoundingClientRect();
+    const part = p ? (mid - p.top) / p.height : 0;
+    reveal();
+    host.style.paddingBlock = "";
+    if (Math.abs(f.to - zoomNowRef.current) < 0.001 && f.from !== f.to) setZoom(f.from), await settled();
+    const q = wrap?.getBoundingClientRect();
+    if (q && !framed.current) view.scrollBy({ top: q.top + part * q.height - mid, behavior: "instant" });
+  };
+  const awayNow = (page: number) => ((v) => !!v?.away && v.root === hostRef.current && v.section === String(page))((window as any).__vcVoice);
+  /** Whether the view is set for `t`: then nothing else moves it. */
+  const frame = async (t: ViewTarget, wrap: HTMLElement): Promise<boolean> => {
+    const view = scrollRef.current, host = hostRef.current;
     // He looks elsewhere on this page himself: the view is his (./voiceMark.ts).
-    const voice = (window as any).__vcVoice;
-    if (voice?.away && voice.section === String(t.page)) return;
-    const view = scrollRef.current;
+    if (!view || !host || awayNow(t.page!)) return !!framed.current;
     const now = zoomNowRef.current;
-    const was = filled.current && Math.abs(filled.current.to - now) < 0.001 ? filled.current : null;
-    const [x, y, w, h] = (t.area ?? [0, 0, 1, 1]) as [number, number, number, number];
-    const a = was?.area;
-    if (a && was.page === t.page && (t.area ? x >= a[0]! - 0.02 && y >= a[1]! - 0.02 && x + w <= a[0]! + a[2]! + 0.02 && y + h <= a[1]! + a[3]! + 0.02 : !!t.text)) return;
-    filled.current = null;
-    let to = was?.from ?? now;
-    if (view && t.fill && t.area && w > 0 && h > 0) {
-      const p = wrap.getBoundingClientRect();
-      const fits = Math.min((view.clientWidth * 0.94) / ((p.width / now) * w), (view.clientHeight * 0.8) / ((p.height / now) * h));
-      filled.current = { page: t.page!, area: t.area, from: to, to: (to = clampZoom(Math.min(fits, 2))) };
-    }
-    if (to === now) return;
-    setZoom(to);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const p = wrap.getBoundingClientRect();
-    const v = view!.getBoundingClientRect();
-    view!.scrollBy({ left: p.left + (x + w / 2) * p.width - (v.left + view!.clientWidth / 2), top: p.top + (y + h / 2) * p.height - (v.top + view!.clientHeight / 2), behavior: "instant" });
+    const page = { w: p.width / now, h: p.height / now };
+    const size = { w: view.clientWidth, h: view.clientHeight };
+    const spans = [...wrap.querySelectorAll<HTMLElement>(".pdf-text-layer span")].filter((e) => e.textContent?.trim());
+    const words = t.text ? spokenArea(spans, t.text, p) : null;
+    const area = t.area ?? words?.area ?? null;
+    const was = framed.current;
+    const mine = !!was && was.page === t.page && Math.abs(was.to - now) < 0.001;
+    // A part was brought to fill the view: so it stays while the voice is in that part.
+    const a = mine && !t.fill && was.t.fill ? was.t.area : null;
+    if (a && (area ? area[0]! >= a[0]! - 0.02 && area[1]! >= a[1]! - 0.02 && area[0]! + area[2]! <= a[0]! + a[2]! + 0.02 && area[1]! + area[3]! <= a[1]! + a[3]! + 0.02 : !!t.text)) return true;
+    if (!t.fill && !isPicture({ page, view: size, chars: spans.reduce((n, e) => n + e.textContent!.trim().length, 0) })) {
+      await release();
+      return false;
+    }
+    const near = words?.spans ?? (t.area ? spans.filter((e) => ((r) => (r.left + r.width / 2 - p.left) / p.width >= t.area![0]! && (r.left + r.width / 2 - p.left) / p.width <= t.area![0]! + t.area![2]! && (r.top + r.height / 2 - p.top) / p.height >= t.area![1]! && (r.top + r.height / 2 - p.top) / p.height <= t.area![1]! + t.area![3]!)(e.getBoundingClientRect())) : []);
+    const letters = typicalHeight(near);
+    let { zoom, close } = lookZoom({ page, view: size, chars: 0, area, letters: letters === null ? null : letters / now, fill: t.fill });
+    zoom = clampZoom(zoom);
+    // Closer already, and this is in view and can be read: it stays still.
+    const v = view.getBoundingClientRect();
+    if (mine && was.close && close && !t.fill && area && p.left + area[0]! * p.width >= v.left && p.left + (area[0]! + area[2]!) * p.width <= v.left + size.w && p.top + area[1]! * p.height >= v.top && p.top + (area[1]! + area[3]!) * p.height <= v.top + size.h && letters! >= SMALL) return true;
+    const f: NonNullable<typeof framed.current> = { t, page: t.page!, from: was && Math.abs(was.to - now) < 0.001 ? was.from : now, to: zoom, close, at: null };
+    framed.current = f;
+    host.querySelector(".pdf-on")?.classList.remove("pdf-on");
+    wrap.classList.add("pdf-on");
+    host.classList.add("pdf-alone");
+    // Room for the first and the last page to stand in the middle too.
+    host.style.paddingBlock = `${size.h / zoom}px`;
+    if (Math.abs(zoom - now) > 0.001) setZoom(zoom);
+    await settled();
+    if (framed.current !== f) return true;
+    const q = wrap.getBoundingClientRect();
+    const [x, y, w, h] = (area && close ? area : [0, 0, 1, 1]) as [number, number, number, number];
+    const top = edge(q.height, size.h, y * q.height, (y + h) * q.height), left = edge(q.width, size.w, x * q.width, (x + w) * q.width);
+    view.scrollBy({ top: q.top - v.top - top, left: q.left - v.left - left, behavior: mine && Math.abs(zoom - now) < 0.001 ? "smooth" : "instant" });
+    if (mine && Math.abs(zoom - now) < 0.001) await new Promise((r) => setTimeout(r, 500));
+    f.at = { top: view.scrollTop, left: view.scrollLeft };
+    return true;
+  };
+  // He scrolls (the wheel, a key, the bar) or zooms while a page is framed: the view is his, with the pages around it.
+  const taken = () => {
+    const f = framed.current, view = scrollRef.current;
+    if (!f?.at || !view) return;
+    if (Math.abs(f.to - zoomNowRef.current) < 0.001 && Math.abs(view.scrollTop - f.at.top) < 30 && Math.abs(view.scrollLeft - f.at.left) < 30) return;
+    const voice = (window as any).__vcVoice;
+    if (voice?.root === hostRef.current && voice.section === String(f.page)) voice.away = true;
+    reveal();
+  };
+  useEffect(taken, [zoom]);
+  /** The pane has another size: what is spoken of is shown and marked again, as it is now. */
+  const marked = useRef<{ t: ViewTarget; mark: (t: ViewTarget) => unknown } | null>(null);
+  const reframe = useRef(() => {});
+  reframe.current = () => {
+    if (framed.current) framed.current.at = null;
+    if (marked.current) marked.current.mark(marked.current.t);
   };
   // Where a voice is in it: its page first (its text is there only once it is drawn), then the words.
-  useEffect(() => (loading || !path ? undefined : marksIn(path, async (t) => {
+  useEffect(() => (loading || !path ? undefined : marksIn(path, async function mark(t) {
     const host = hostRef.current;
     if (!host) return NOT_YET;
+    marked.current = t && { t, mark };
     if (t?.text && !t.page) {
       const at = landPdf(t, pages, pageTextsRef.current, path);
       if ("error" in at) return at.error;
@@ -262,10 +340,10 @@ export function PdfView({
       for (const b of host.querySelectorAll(".vc-voice-box")) b.remove();
       if (!(await drawnRef.current?.(t.page))) return null;
     }
-    if (t?.page && wrap) await fit(t, wrap);
-    const why = await markPlace(host, t, lettersIn);
+    const still = t?.page && wrap ? await frame(t, wrap) : (await release(), false);
+    const why = await markPlace(host, t, lettersIn, still);
     // Those words are not found on the page he was told of: the page is turned to all the same.
-    if (why && t?.text && wrap) await markPlace(host, { page: t.page }, lettersIn);
+    if (why && t?.text && wrap) await markPlace(host, { page: t.page }, lettersIn, still);
     return why;
   })), [path, loading, pages]);
 
@@ -414,7 +492,7 @@ export function PdfView({
       textLayerDiv.className = "pdf-text-layer";
       textLayerDiv.style.setProperty("--scale-factor", String(state.fitScale));
       // The older drawing (if any) goes in the same step the new one comes in.
-      wrap.replaceChildren(canvas, textLayerDiv);
+      wrap.replaceChildren(canvas, textLayerDiv, ...wrap.querySelectorAll(".vc-voice-box"));
       state.rendered = true;
       state.worded = false;
       // The next one (syncWindow: what he sees comes first).
@@ -687,6 +765,7 @@ export function PdfView({
             scroller.scrollTop = at * scroller.scrollHeight;
           }
           invalidate();
+          reframe.current();
         };
         const scheduleRefit = () => {
           if (refitTimer) clearTimeout(refitTimer);
@@ -1146,6 +1225,7 @@ export function PdfView({
   // rAF coalesces bursty scroll events; one update per frame max.
   const scrollPublishRaf = useRef<number | null>(null);
   const onScroll = () => {
+    taken();
     if (scrollPublishRaf.current !== null) return;
     scrollPublishRaf.current = requestAnimationFrame(() => {
       scrollPublishRaf.current = null;
