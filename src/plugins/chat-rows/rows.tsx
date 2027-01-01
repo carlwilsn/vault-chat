@@ -4,14 +4,14 @@
 // api.host.chat.row(kind, render)) draws into a plain block element; a renderer that throws falls back, for that row
 // only, to the built-in and then to the plain fallback row, so the chat always stands.
 import { ChangeLine } from "../../ChangeLine";
-import { Component, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ComponentType, type ReactNode } from "react";
-import { ArrowUpRight, Check, ChevronDown, ChevronRight, Clock, Wrench, Mic, AlertCircle, Info, Loader2, FileText, Globe, X } from "lucide-react";
+import { Component, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ComponentType, type CSSProperties, type ReactNode } from "react";
+import { ArrowUpRight, Check, ChevronDown, ChevronRight, Clock, Wrench, Mic, AlertCircle, Info, Loader2, FileText, Globe, Maximize2, X } from "lucide-react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { Markdown } from "../../Markdown";
 import { readChatImage } from "../../chatImage";
 import { InlineHtmlFrame } from "../../InlineHtmlFrame";
 import { registerInlineFrame } from "../../inlineFrames";
-import { closeLargeImage, largeImageGone, largeImageId, openLargeImage } from "../../LargeImage";
+import { closeLargeImage, largeImageGone, largeImageId, largeImageZoom, openLargeImage, zoomLargeImage } from "../../LargeImage";
 import { VideoPlayer } from "../../VideoPlayer";
 import { isHtmlSrc } from "../../inlineHtml";
 import { displayHost, soloWebImages } from "../../inlineWeb";
@@ -226,38 +226,78 @@ export const ChatImage = memo(function ChatImage({
   return <ChatPicture src={url} alt={alt} name={src!} {...rest} />;
 });
 
-/** The picture itself: a click opens it over the whole window (src/LargeImage.tsx), as the agent's inline {action:
- *  "larger"} does. One inside a link is the link's. `name`: the image as the reply names it. */
+/** The picture itself, with a "Larger" button in its corner on hover or focus (the look: src/App.css .chat-image): it
+ *  opens over the app (src/LargeImage.tsx), as a click on it and the agent's inline {action: "larger"} do. Inside a link, a
+ *  click on the picture is the link's. `name`: the image as the reply names it. */
 function ChatPicture({ name, node: _n, ...img }: ComponentPropsWithoutRef<"img"> & { name: string; node?: unknown }) {
   const ref = useRef<HTMLImageElement>(null);
   const from = useRef<Element | null>(null);
+  const [place, setPlace] = useState<CSSProperties>({ right: 8, top: 8 });
   const [id] = useState(() => `image:${Math.random().toString(36).slice(2, 9)}`);
-  const live = useRef({ name, img });
-  live.current = { name, img };
+  const title = img.alt || (/^(data|blob):/i.test(name) ? "Image" : (name.split(/[\\/]/).pop()?.split(/[?#]/)[0] ?? name));
+  const live = useRef({ name, title, url: img.src! });
+  live.current = { name, title, url: img.src! };
   const larger = (on: boolean, focus: Element | null) => {
-    const { src, alt } = live.current.img;
-    if (on) openLargeImage({ id, url: src!, alt, from: focus });
+    if (on) openLargeImage({ id, url: live.current.url, title: live.current.title, img: ref.current, from: focus });
     else if (largeImageId() === id) closeLargeImage();
   };
   useEffect(() => {
-    if (ref.current?.closest("a, button")) return;
     const off = registerInlineFrame({
       id,
       kind: "image",
-      state: () => ({ image: live.current.name.slice(0, 200), title: live.current.img.alt ?? "", larger: largeImageId() === id }),
-      act: { larger: (a) => larger(a.on !== false, document.activeElement) },
+      state: () => {
+        const on = largeImageId() === id;
+        return { image: live.current.name.slice(0, 200), title: live.current.title, larger: on, ...(on ? { zoom: largeImageZoom() } : {}) };
+      },
+      act: {
+        larger: (a) => larger(a.on !== false, document.activeElement),
+        zoom: (a) => {
+          if (largeImageId() !== id) throw new Error("this image is not large: larger first");
+          return zoomLargeImage(a.zoom as number | "in" | "out" | "reset");
+        },
+      },
     });
     return () => largeImageGone(id, off);
   }, [id]);
+  // Where the button goes: the corner; beside a picture it would cover, if there is room; centred on a low one.
+  const measure = () => {
+    const el = ref.current;
+    if (!el) return;
+    const { clientWidth: w, clientHeight: h } = el;
+    const room = (el.closest("p, td, th, li, div")?.clientWidth ?? 0) - w > 34;
+    setPlace(w < 110 || (h < 56 && room) ? { left: "100%", top: Math.min(0, (h - 26) / 2), paddingLeft: 6 } : { right: 8, top: Math.min(8, (h - 26) / 2) });
+  };
+  // A width in % is of the text, not of the box around the picture.
+  const part = [img.style?.width, img.width].find((w) => typeof w === "string" && w.trim().endsWith("%"));
   return (
-    <img
-      data-offer="app/chat-rows.inline"
-      {...img}
-      ref={ref}
-      // (The press takes the focus from the composer, before the click.)
-      onMouseDown={() => (from.current = document.activeElement)}
-      onClick={(e) => !e.currentTarget.closest("a, button") && getSelection()?.isCollapsed !== false && larger(true, from.current)}
-    />
+    // (The press takes the focus from the composer, before the click.)
+    <span className="chat-image" style={part ? { width: part } : undefined} onPointerEnter={measure} onFocus={measure} onMouseDown={() => (from.current = document.activeElement)}>
+      <img
+        data-offer="app/chat-rows.inline"
+        {...img}
+        {...(part ? { width: undefined, style: { ...img.style, width: "100%" } } : {})}
+        ref={ref}
+        onLoad={measure}
+        onClick={(e) => !e.currentTarget.closest("a, [role=link]") && getSelection()?.isCollapsed !== false && larger(true, from.current)}
+      />
+      <span className="chat-image-larger" style={place}>
+        <button
+          data-offer="app/chat-rows.inline"
+          type="button"
+          data-el="chat-image-larger"
+          aria-label="Larger"
+          // (In a link or a file chip: not theirs, Enter either.)
+          onKeyDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            larger(true, e.detail ? from.current : e.currentTarget);
+          }}
+        >
+          <Maximize2 className="h-3 w-3" />
+        </button>
+      </span>
+    </span>
   );
 }
 

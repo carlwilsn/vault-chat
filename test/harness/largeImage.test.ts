@@ -1,4 +1,4 @@
-// An image in a reply opens over the whole window (src/LargeImage.tsx): by a click or the agent's inline action, and Esc
+// An image in a reply opens over the whole window (src/LargeImage.tsx): by its "Larger" button, a click or the agent's inline action, and Esc
 // closes it without reaching the composer, whose Esc stops the reply.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -22,7 +22,7 @@ G.getSelection = () => null;
 after(() => fs.rmSync(vault, { recursive: true, force: true }));
 
 const { ChatImage } = await import("../../src/plugins/chat-rows/rows.tsx");
-const { LargeImage, largeImageId } = await import("../../src/LargeImage.tsx");
+const { LargeImage, largeImageId, darkInk } = await import("../../src/LargeImage.tsx");
 const { chatRowsOffers } = await import("../../src/plugins/chat-rows/index.ts");
 
 const until = async (what: string, ok: () => unknown) => {
@@ -68,8 +68,8 @@ test("a click opens it, Esc closes it, and neither that press nor its repeats go
   assert.ok(press("Escape"), "a new press is the composer's again");
 });
 
-test("the agent opens, reads, watches and closes it with the same action; an image in a link is the link's", async () => {
-  assert.deepEqual(images().map((x) => x.title), ["plot"]);
+test("the agent opens, reads, watches and closes it with the same action; a linked image opens by its button only", async () => {
+  assert.deepEqual(images().map((x) => x.title), ["plot", "linked"]);
   const { id } = images()[0];
   let changes = 0;
   const off = offers.watch(() => void changes++);
@@ -77,13 +77,24 @@ test("the agent opens, reads, watches and closes it with the same action; an ima
   assert.equal(r.larger, true);
   assert.ok(changes);
   await until("open", large);
+  await assert.rejects(async () => offers.actions.inline.run({ id: images()[1].id, action: "zoom", zoom: "in" }), /larger first/);
   changes = 0;
-  click(large());
+  assert.equal(((await offers.actions.inline.run({ id, action: "zoom", zoom: 2 })) as any).zoom, 2);
+  await until("zoomed", () => images()[0].zoom === 2);
+  await until("a zoom is told", () => changes);
+  click(large().querySelector("img"));
+  assert.ok(largeImageId(), "a click on the picture is no close");
+  changes = 0;
+  click(large().querySelector('[data-el="large-image-stage"]'));
   await until("closed by a click", () => !large());
   assert.ok(changes, "his close is told");
   off();
   click(host.querySelector('img[alt="linked"]'));
   assert.equal(largeImageId(), null);
+  click(host.querySelector('a [data-el="chat-image-larger"]'));
+  await until("its button opens it", large);
+  click(large().querySelector('[data-el="large-image-smaller"]'));
+  await until("Smaller closes it", () => !large());
 });
 
 test("its row drawn anew while it is open (a reply that finished): it stays, and the agent can still close it", async () => {
@@ -94,5 +105,14 @@ test("its row drawn anew while it is open (a reply that finished): it stays, and
   assert.ok(large());
   await offers.actions.inline.run({ id, action: "larger", on: false });
   await until("closed", () => !large());
-  assert.deepEqual(images(), []);
+  assert.deepEqual(images().map((x) => x.title), ["linked"]);
+});
+
+test("a light backing only for dark ink on a see-through ground", () => {
+  const px = (clear: number, ...ink: [number, number][]) => [...Array(clear).fill([0, 0, 0, 0]), ...ink.flatMap(([n, v]) => Array(n).fill([v, v, v, 255]))].flat();
+  assert.equal(darkInk(px(90, [10, 0])), true, "black lines");
+  assert.equal(darkInk(px(90, [10, 255])), false, "white lines");
+  assert.equal(darkInk(px(90, [10, 150])), false, "mid tones");
+  assert.equal(darkInk(px(50, [20, 20], [30, 255])), false, "white words on dark boxes");
+  assert.equal(darkInk(px(1, [99, 0])), false, "a dark photo with clear corners");
 });

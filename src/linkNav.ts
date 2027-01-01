@@ -145,6 +145,8 @@ export function useGlobalAnchorClickHandler(): void {
       const target = e.target as HTMLElement | null;
       const anchor = target?.closest?.("a") as HTMLAnchorElement | null;
       if (!anchor) return;
+      // A button on a linked picture ("Larger", rows.tsx ChatPicture) is no click on the link.
+      if (target?.closest("button")?.closest("a")) return;
       const href = anchor.getAttribute("data-href") ?? anchor.getAttribute("href");
       if (!href) return;
       if (href.startsWith("#")) return;
