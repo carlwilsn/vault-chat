@@ -241,7 +241,7 @@ export function PdfView({
 
   /** The page a voice speaks of stands in the view whole and alone, or closer (./pdfFrame.ts). `from`: his own zoom before, his
    *  again afterwards; `at`: where the view was put, to tell his own scroll from ours. */
-  const framed = useRef<{ t: ViewTarget; page: number; from: number; to: number; close: boolean; at: { top: number; left: number } | null } | null>(null);
+  const framed = useRef<{ t: ViewTarget; page: number; from: number; to: number; close: boolean; at: { top: number; left: number; w: number; h: number } | null } | null>(null);
   const settled = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   /** The pages around it are seen again (he looks elsewhere himself). */
   const reveal = () => hostRef.current?.classList.remove("pdf-alone");
@@ -304,13 +304,14 @@ export function PdfView({
     const top = edge(q.height, size.h, y * q.height, (y + h) * q.height), left = edge(q.width, size.w, x * q.width, (x + w) * q.width);
     view.scrollBy({ top: q.top - v.top - top, left: q.left - v.left - left, behavior: mine && Math.abs(zoom - now) < 0.001 ? "smooth" : "instant" });
     if (mine && Math.abs(zoom - now) < 0.001) await new Promise((r) => setTimeout(r, 500));
-    f.at = { top: view.scrollTop, left: view.scrollLeft };
+    f.at = { top: view.scrollTop, left: view.scrollLeft, w: view.clientWidth, h: view.clientHeight };
     return true;
   };
   // He scrolls (the wheel, a key, the bar) or zooms while a page is framed: the view is his, with the pages around it.
   const taken = () => {
     const f = framed.current, view = scrollRef.current;
-    if (!f?.at || !view) return;
+    // (The tile has another size: the page is about to be framed in it, below.)
+    if (!f?.at || !view || Math.abs(f.at.w - view.clientWidth) > 20 || Math.abs(f.at.h - view.clientHeight) > 20) return;
     if (Math.abs(f.to - zoomNowRef.current) < 0.001 && Math.abs(view.scrollTop - f.at.top) < 30 && Math.abs(view.scrollLeft - f.at.left) < 30) return;
     const voice = (window as any).__vcVoice;
     if (voice?.root === hostRef.current && voice.section === String(f.page)) voice.away = true;
@@ -749,7 +750,8 @@ export function PdfView({
           const w = fitWidthOf(scroller);
           const dprNow = window.devicePixelRatio || 1;
           const widthMoved = w > 0 && Math.abs(w - fittedWidth) >= 2;
-          if (!widthMoved && dprNow === drawnDpr) return;
+          // (Only its height: what was framed in it is so again.)
+          if (!widthMoved && dprNow === drawnDpr) return void (framed.current?.at && Math.abs(framed.current.at.h - scroller.clientHeight) > 2 && reframe.current());
           drawnDpr = dprNow;
           if (widthMoved) {
             const at = scroller.scrollHeight > 0 ? scroller.scrollTop / scroller.scrollHeight : 0;
