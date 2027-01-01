@@ -47,7 +47,7 @@ const AHEAD_WORDS = 60;
 /** One sentence of reply number `reply`, at its place in all that was given to say: words `from` up to `to`. */
 type Piece = { text: string; reply: number; from: number; to: number; /** of a file said aloud */ src?: Sentence & { path: string }; line?: Sentence };
 /** What the agent attached to words: done as the voice gets to them. */
-export type Attached = { at: string; run: () => Promise<{ ok: boolean; text: string }> };
+export type Attached = { at: string; run: () => Promise<{ ok: boolean; text: string }>; /** written into the reply itself (./inlinePlace.ts) */ inline?: true; /** they come after this many words */ after?: number };
 /** A reply whose text is shown as it is said. */
 type Along = {
   n: number;
@@ -112,6 +112,10 @@ type Aloud = {
   src: Piece | null;
   /** Attached and not done yet; word: where its words begin (null: not written yet); kept: he cut in before them, in that reply. */
   attached: (Attached & { word: number | null; kept?: number })[];
+  /** Places written into the reply, and the words after each so far: attached to them once there are a few. */
+  placing: { run: Attached["run"]; words: string; after: number }[];
+  /** The file or page of the last one: the next need not name it. */
+  placed: Record<string, unknown>;
   /** What is said when the turn ends with a file not read to where it was to be (./reading.ts). */
   unread: (() => string | null) | null;
   /** The input of the tool call it writes, so far, and who follows it (a file read aloud). */
@@ -316,7 +320,8 @@ function cut(a: Aloud, by: "stop" | "dictation" | "send"): void {
   a.along = a.along.filter((r) => r.cut);
   const file = fileLeft(a);
   // What goes with words he has not heard waits for them: after his question it goes on with no long call first.
-  a.attached = a.attached.map((x) => ({ ...x, word: null, kept: a.reply }));
+  a.attached = a.attached.filter((x) => !x.inline).map((x) => ({ ...x, word: null, kept: a.reply }));
+  a.placing = [];
   if (a.attached.length) a.engine.tellNext?.(a.convId, `[Kept, though he cut in before those words: what you attached at ${a.attached.map((x) => `"${x.at.slice(0, 120)}"`).join(", ")}. Say those words as they stand here and it is done: attach nothing to them again, only what is new.]`);
   a.silent = running;
   silence(a);
@@ -359,7 +364,7 @@ export async function startAloud(d: BrainDeps, b: { convId?: unknown; resume?: u
   const a: Aloud = {
     id: `aloud-${randomBytes(9).toString("hex")}`, deps: d, engine, convId, token: null, channel: null, untap: null,
     utt: 0, speakable: new Speakable(false), wrote: false, reply: 0, line: null, silent: false, pieces: [], total: 0, played: 0, base: 0, given: 0,
-    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", aside: "", along: [], src: null, attached: [], unread: null, call: "", written: null, pace: { words: 0, ms: 0 }, broken: 0, gone: false, v: 0, waits: new Set(),
+    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", aside: "", along: [], src: null, attached: [], placing: [], placed: {}, unread: null, call: "", written: null, pace: { words: 0, ms: 0 }, broken: 0, gone: false, v: 0, waits: new Set(),
   };
   now = a;
   attach(a);
@@ -438,7 +443,14 @@ function onEvent(a: Aloud, ev: any): void {
     if (a.missed !== null && ev?.type === "message_update" && ev.assistantMessageEvent?.type === "text_delta") a.missed += String(ev.assistantMessageEvent.delta ?? "");
     return;
   }
-  if (ev?.type === "message_start") a.wrote = false;
+  if (ev?.type === "vc_place") {
+    const place = { ...a.placed, ...ev.place };
+    a.placed = Object.fromEntries(["path", "url", "vault", "pane"].filter((k) => place[k]).map((k) => [k, place[k]]));
+    if (ev.place.path) delete a.placed.url, delete place.url;
+    if (ev.place.url) delete a.placed.path, delete place.path;
+    settle(a, true);
+    a.placing.push({ words: "", after: a.total, run: async () => ((why) => ({ ok: why === null, text: why ?? "" }))((await a.engine.showPlace?.(a.convId, place)) ?? null) });
+  } else if (ev?.type === "message_start") a.wrote = false;
   else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "text_delta") {
     a.wrote = true;
     say(a, String(ev.assistantMessageEvent.delta ?? ""));
@@ -471,6 +483,10 @@ function say(a: Aloud, delta: string | null, aside = false): void {
     r.head = (r.head + text.replace(/\s+/g, "")).slice(0, HEAD);
     changed(a);
   }
+  if (!aside) {
+    for (const x of a.placing) x.words += text;
+    settle(a, delta === null);
+  }
   const list = delta === null ? a.speakable.flush() : a.speakable.push(text);
   const taken = a.raw.slice(0, a.raw.length - a.speakable.unread().length);
   a.raw = a.raw.slice(taken.length);
@@ -502,8 +518,19 @@ function place(a: Aloud, list = a.attached, from = a.played): void {
   const words = left.flatMap((p) => plain(p.text));
   for (const x of wait) {
     const w = plain(toSpeech(x.at));
-    const i = w.length ? words.findIndex((_, i) => w.every((y, k) => words[i + k] === y)) : -1;
+    const least = (x.after ?? 0) - (left[0]?.from ?? 0);
+    const i = w.length ? words.findIndex((_, i) => !(i < least) && w.every((y, k) => words[i + k] === y)) : -1;
     if (i >= 0 && left[0]!.from + i >= from) x.word = left[0]!.from + i;
+  }
+}
+/** A place written into the reply goes with the words after it: a few of them, or what there is when more cannot come (`all`).
+ *  A formula is said in other words than it is written in, so they end before it. */
+function settle(a: Aloud, all: boolean): void {
+  for (const x of a.placing.splice(0)) {
+    const t = x.words.trimStart().replace(/^\$+[^$]*\$+/, "");
+    const words = t.split("$")[0]!.split(/\s+/).filter(Boolean);
+    if (!all && words.length < 7 && (t.startsWith("$") || !t.includes("$"))) a.placing.push(x);
+    else if (words.length) a.attached.push({ at: words.slice(0, 6).join(" "), run: x.run, inline: true, after: x.after, word: null });
   }
 }
 /** It is not done, and the agent is told. */

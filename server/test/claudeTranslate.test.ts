@@ -525,3 +525,19 @@ describe("Claude Code's own waiting tools keep the session warm (Carl 11-22: tru
     expect(OWN_TOOLS.filter((n) => ["ScheduleWakeup", "CronCreate"].includes(n)).length).toBeGreaterThan(0);
   });
 });
+
+describe("places written into a reply", () => {
+  it("come out of the text as it streams, in order, and out of what is kept; other brackets stay", async () => {
+    const { PlaceStream, withoutPlaces } = await import("../inlinePlace");
+    const t = 'One. ⟦{"path":"a.pdf","page":2,"area":[0,0.1,0.5,0.2]}⟧ Stage two is ⟦not a place⟧ here. ⟦{"page":3}⟧Last.';
+    for (const n of [1, 3, 7, 500]) {
+      const s = new PlaceStream();
+      const got = [...(t.match(new RegExp(`[^]{1,${n}}`, "g")) ?? []).flatMap((d) => s.push(d)), ...s.end()];
+      expect(got.filter((x) => typeof x === "string").join("")).toBe("One. Stage two is ⟦not a place⟧ here. Last.");
+      expect(got.filter((x) => typeof x !== "string")).toEqual([{ path: "a.pdf", page: 2, area: [0, 0.1, 0.5, 0.2] }, { page: 3 }]);
+      const i = got.findIndex((x) => typeof x !== "string");
+      expect(got.slice(0, i).join("")).toBe("One. ");
+    }
+    expect(withoutPlaces(t)).toBe("One. Stage two is ⟦not a place⟧ here. Last.");
+  });
+});

@@ -89,7 +89,7 @@ export function voiceNoun(ctx: VoiceCtx): Noun {
         args: { type: "object", properties: { path: { type: "string" }, url: { type: "string" }, do: DO }, required: ["do"], additionalProperties: false },
         run: (a) => {
           const n = attachAt(ctx.conv ?? "", attached(ctx, a.do, a));
-          return { ok: true, text: `attached: ${n}. Now write all you have to say as one piece, with no call in it.` };
+          return { ok: true, text: `attached: ${n}` };
         },
       },
     },

@@ -225,6 +225,31 @@ it("he cuts in: silent, the turn over, what he heard is kept of it, and nothing 
   }
 });
 
+it("a place written into the reply is shown when the voice gets to the words after it, the right ones of two alike; what cannot be shown is told", async () => {
+  const shown: unknown[] = [];
+  (own as any).showPlace = async (_c: string, place: any) => (shown.push(place), place.page === 9 ? "no such page" : null);
+  const p = await pipeline(await on());
+  running.add("main");
+  ev("main", { type: "vc_turn_start", clientId: "m1" });
+  ev("main", { type: "message_start" });
+  const w = (delta: string) => ev("main", { type: "message_update", assistantMessageEvent: { type: "text_delta", delta } });
+  w("Stage two comes later. ");
+  ev("main", { type: "vc_place", place: { path: "a.pdf", page: 2 } });
+  w("Stage "), w("two comes now. ");
+  ev("main", { type: "vc_place", place: { page: 9 } });
+  w("The end.");
+  ev("main", { type: "message_end", message: { role: "assistant", content: [] } });
+  await until(() => p.text().endsWith("The end."));
+  await p.words(4);
+  expect(shown).toEqual([]);
+  await p.words(5);
+  expect(shown).toEqual([{ path: "a.pdf", page: 2 }]);
+  await p.words(9);
+  expect(shown).toEqual([{ path: "a.pdf", page: 2 }, { path: "a.pdf", page: 9 }]);
+  await until(() => /"The end\.": no such page/.test(told.join()));
+  running.delete("main");
+});
+
 it("he cuts in before words something is attached to: it is kept, done when they are said again, and gone when they are not", async () => {
   const p = await pipeline(await on());
   const did: string[] = [];

@@ -32,6 +32,7 @@
 //   it is closed, then emit pi's sequence: the entry, message_end,
 //   tool_execution_start for each call, then each result. The CLI's 30 s
 //   tool_progress heartbeats carry no output and are dropped.
+import { PlaceStream, withoutPlaces, type InlinePlace } from "../../inlinePlace";
 import type { PiBlock, PiEntry, PiMessage } from "../../../src/convlog/protocol";
 import { authRefused, SIGN_IN_AGAIN } from "./auth";
 
@@ -79,6 +80,8 @@ type OpenBlock = {
   kind: "text" | "thinking" | "toolcall";
   /** The deltas so far (a tool call's are its input JSON). */
   acc: string;
+  /** Its text without the places written into it (../../inlinePlace.ts). */
+  places?: PlaceStream;
   /** The complete block the SDK sent for it, if it did. */
   final?: PiBlock;
   /** A tool call's identity, known from content_block_start. */
@@ -364,7 +367,7 @@ export class ClaudeTranslator {
     const index = Number(e.index ?? 0);
     const b = e.content_block ?? {};
     if (b.type === "text") {
-      o.blocks.set(index, { index, kind: "text", acc: "" });
+      o.blocks.set(index, { index, kind: "text", acc: "", places: new PlaceStream() });
       return [{ kind: "live", ev: { type: "message_update", assistantMessageEvent: { type: "text_start", contentIndex: index } } }];
     }
     if (b.type === "thinking" || b.type === "redacted_thinking") {
@@ -390,7 +393,12 @@ export class ClaudeTranslator {
     if (!piType) return []; // signature_delta and citations: nothing a client draws
     const delta = String(d.text ?? d.thinking ?? d.partial_json ?? "");
     blk.acc += delta;
+    if (blk.places) return this.textLive(blk, blk.places.push(delta));
     return [{ kind: "live", ev: { type: "message_update", assistantMessageEvent: { type: piType, contentIndex: blk.index, delta } } }];
+  }
+
+  private textLive(blk: OpenBlock, parts: (string | InlinePlace)[]): Emit[] {
+    return parts.map((x) => ({ kind: "live", ev: typeof x === "string" ? { type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: blk.index, delta: x } } : { type: "vc_place", place: x } }));
   }
 
   /** The SDK's complete message for the block that is closing: its final content, a tool call's input parsed. */
@@ -427,9 +435,9 @@ export class ClaudeTranslator {
     if (o.content[ci]) return [];
     blk.closed = true;
     if (blk.kind === "text") {
-      const content = typeof blk.final?.text === "string" ? blk.final.text : blk.acc;
+      const content = withoutPlaces(typeof blk.final?.text === "string" ? blk.final.text : blk.acc);
       o.content[ci] = { type: "text", text: content };
-      return [{ kind: "live", ev: { type: "message_update", assistantMessageEvent: { type: "text_end", contentIndex: ci, content } } }];
+      return [...this.textLive(blk, blk.places?.end() ?? []), { kind: "live", ev: { type: "message_update", assistantMessageEvent: { type: "text_end", contentIndex: ci, content } } }];
     }
     if (blk.kind === "thinking") {
       const content = typeof blk.final?.thinking === "string" ? blk.final.thinking : blk.acc;

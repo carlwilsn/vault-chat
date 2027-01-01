@@ -60,6 +60,8 @@ export type BrainEngine = {
   heardTo?(convId: string, cuts: { after: string | null; head: string; ink: number; text: string; whole: string }[], missed: string | null, file?: { path: string; heard: string; next: string } | null): Promise<void>;
   /** A line of the app's in the chat. */
   tellHim?(convId: string, text: string): Promise<void>;
+  /** A place written into the reply (server/inlinePlace.ts) is shown. Why not, or null. */
+  showPlace?(convId: string, place: Record<string, unknown>): Promise<string | null>;
   /** Told to the agent in front of his next message. */
   tellNext?(convId: string, text: string): void;
   /** He heard no word of the reply to this line of his: the chat drops it, the agent is told. */
