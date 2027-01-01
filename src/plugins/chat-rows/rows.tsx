@@ -6,12 +6,14 @@
 import { ChangeLine } from "../../ChangeLine";
 import { Component, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { ArrowUpRight, Check, ChevronDown, ChevronRight, Clock, Wrench, Mic, AlertCircle, Info, Loader2, FileText, Globe, Maximize2, X } from "lucide-react";
+import { flushSync } from "react-dom";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { Markdown, StreamingMarkdown } from "../../Markdown";
 import { readChatImage } from "../../chatImage";
 import { InlineHtmlFrame } from "../../InlineHtmlFrame";
 import { registerInlineFrame } from "../../inlineFrames";
-import { closeLargeImage, largeImageGone, largeImageId, largeImageZoom, openLargeImage, zoomLargeImage } from "../../LargeImage";
+import { closeLargeImage, largeImageGone, largeImageId, largeImageZoom, openLargeImage, pinchLargeImage, zoomLargeImage } from "../../LargeImage";
+import { PINCH_QUIET_MS } from "../../imageZoom";
 import { VideoPlayer } from "../../VideoPlayer";
 import { isHtmlSrc } from "../../inlineHtml";
 import { displayHost, soloWebImages } from "../../inlineWeb";
@@ -226,6 +228,8 @@ export const ChatImage = memo(function ChatImage({
   return <ChatPicture src={url} alt={alt} name={src!} {...rest} />;
 });
 
+const part01 = (x: number) => Math.max(0, Math.min(1, x || 0));
+
 /** The picture itself, with a "Larger" button in its corner on hover or focus (the look: src/App.css .chat-image): it
  *  opens over the app (src/LargeImage.tsx), as a click on it and the agent's inline {action: "larger"} do. Inside a link, a
  *  click on the picture is the link's. `name`: the image as the reply names it. */
@@ -259,6 +263,28 @@ function ChatPicture({ name, node: _n, ...img }: ComponentPropsWithoutRef<"img">
     });
     return () => largeImageGone(id, off);
   }, [id]);
+  // A pinch outward on it opens it large and goes on there (its later events still come here: a gesture's wheels go to where
+  // it began). Past a few percent, so that a scroll with uneven fingers is none. A plain scroll is the chat's.
+  const box = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const el = box.current!;
+    let spread = 0, at = 0;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      const r = ref.current!.getBoundingClientRect();
+      const from = { u: part01((e.clientX - r.left) / r.width), v: part01((e.clientY - r.top) / r.height) };
+      if (largeImageId() === id) return pinchLargeImage(e, from);
+      spread = (Date.now() - at < PINCH_QUIET_MS ? spread : 0) - e.deltaY;
+      at = Date.now();
+      if (spread < 4) return;
+      spread = 0;
+      flushSync(() => larger(true, document.activeElement));
+      pinchLargeImage(e, from);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [id]);
   // Where the button goes: the corner; beside a picture it would cover, if there is room; centred on a low one.
   const measure = () => {
     const el = ref.current;
@@ -271,7 +297,7 @@ function ChatPicture({ name, node: _n, ...img }: ComponentPropsWithoutRef<"img">
   const part = [img.style?.width, img.width].find((w) => typeof w === "string" && w.trim().endsWith("%"));
   return (
     // (The press takes the focus from the composer, before the click.)
-    <span className="chat-image" style={part ? { width: part } : undefined} onPointerEnter={measure} onFocus={measure} onMouseDown={() => (from.current = document.activeElement)}>
+    <span ref={box} className="chat-image" style={part ? { width: part } : undefined} onPointerEnter={measure} onFocus={measure} onMouseDown={() => (from.current = document.activeElement)}>
       <img
         data-offer="app/chat-rows.inline"
         {...img}

@@ -22,7 +22,7 @@ G.getSelection = () => null;
 after(() => fs.rmSync(vault, { recursive: true, force: true }));
 
 const { ChatImage } = await import("../../src/plugins/chat-rows/rows.tsx");
-const { LargeImage, largeImageId, darkInk } = await import("../../src/LargeImage.tsx");
+const { LargeImage, largeImageId, largeImageZoom, darkInk } = await import("../../src/LargeImage.tsx");
 const { chatRowsOffers } = await import("../../src/plugins/chat-rows/index.ts");
 
 const until = async (what: string, ok: () => unknown) => {
@@ -116,3 +116,29 @@ test("a light backing only for dark ink on a see-through ground", () => {
   assert.equal(darkInk(px(50, [20, 20], [30, 255])), false, "white words on dark boxes");
   assert.equal(darkInk(px(1, [99, 0])), false, "a dark photo with clear corners");
 });
+
+/** A wheel over the picture in the chat, `x`, `y` of it across and down; whether the webview was kept from it. */
+const chatWheel = (img: any, o: { ctrl?: boolean; dy: number; x?: number; y?: number }) => {
+  img.getBoundingClientRect = () => ({ left: 100, top: 100, x: 100, y: 100, width: 200, height: 100 });
+  const e = Object.assign(new lw.Event("wheel", { bubbles: true, cancelable: true }), { ctrlKey: !!o.ctrl, deltaX: 0, deltaY: o.dy, clientX: 100 + 200 * (o.x ?? 0.5), clientY: 100 + 100 * (o.y ?? 0.5) });
+  img.dispatchEvent(e);
+  return e.defaultPrevented;
+};
+for (const alt of ["plot", "linked"])
+  test(`a pinch outward on a picture in the chat (${alt}) opens it large and goes on zooming there; a scroll stays the chat's`, async () => {
+    draw(true);
+    await until("drawn", () => host.querySelector(`img[alt="${alt}"]`) && images().length === 2);
+    await new Promise((r) => setTimeout(r, 20));
+    const img = host.querySelector(`img[alt="${alt}"]`) as any;
+    assert.equal(chatWheel(img, { dy: 80 }), false, "a scroll");
+    assert.equal(chatWheel(img, { ctrl: true, dy: 12 }), true, "a pinch inward");
+    assert.equal(chatWheel(img, { ctrl: true, dy: -1 }), true, "barely spread");
+    assert.equal(large(), null);
+    await new Promise((r) => setTimeout(r, 320));
+    for (let i = 0; i < 3; i++) chatWheel(img, { ctrl: true, dy: -2 });
+    assert.ok(large(), "open, in the same pinch");
+    for (let i = 0; i < 20; i++) chatWheel(img, { ctrl: true, dy: -3 });
+    await until("zoomed by the same pinch", () => largeImageZoom() > 1.8);
+    press("Escape");
+    await until("closed", () => !large());
+  });

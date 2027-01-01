@@ -7,7 +7,7 @@ import { setZoomOf, zoomOf } from "./plugins/viewer/zoom";
 import { useStore } from "./store";
 
 // A chat's image, large over the app (Carl 12-31): its "Larger" button or a click on it (src/plugins/chat-rows/rows.tsx
-// ChatImage), or the agent's app/chat-rows inline {action: "larger"}. A panel over the dimmed app (Carl's pick, "Window"; its
+// ChatImage), a pinch outward on it, which goes on zooming here, or the agent's app/chat-rows inline {action: "larger"}. A panel over the dimmed app (Carl's pick, "Window"; its
 // look: src/App.css .large-image): the picture grows from its place in the chat, a pinch or the bar zooms it, a
 // two-finger scroll or a drag pans it. Esc, "Smaller" or a click beside the picture closes it, and the focus goes back where it was.
 
@@ -35,6 +35,10 @@ export function openLargeImage(image: Omit<Shown, "gone">): void {
   useLarge.setState({ at: image });
   inlineChanged();
 }
+/** A pinch on an image in the chat goes on in the large view: `u`, `v`: the picture's point under the fingers. */
+type Pinch = (e: WheelEvent, from: { u: number; v: number }) => void;
+let pinchOn: Pinch | null = null;
+export const pinchLargeImage: Pinch = (e, from) => pinchOn?.(e, from);
 export function closeLargeImage(): void {
   const at = useLarge.getState().at;
   if (!at) return;
@@ -103,6 +107,8 @@ function Viewer({ at }: { at: Shown }) {
   const dark = useStore((s) => s.theme !== "light");
   const zoom = useImageZoom(at.id, stage, pic, { zoomable: true, min: 1 });
   useEffect(() => inlineChanged(), [zoom.scale]);
+  useLayoutEffect(() => void (pinchOn = zoom.pinch));
+  useLayoutEffect(() => () => void (pinchOn = null), []);
   // Beside the picture too, the wheel neither zooms the page nor scrolls the chat behind.
   useEffect(() => {
     const el = root.current!;
@@ -115,7 +121,10 @@ function Viewer({ at }: { at: Shown }) {
     if (typeof matchMedia !== "function" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const a = at.img?.isConnected && at.img.getBoundingClientRect();
     const b = pic.current?.getBoundingClientRect();
-    if (a && b && a.width && b.width) pic.current!.animate([{ transform: `translate(${a.x - b.x}px, ${a.y - b.y}px) scale(${a.width / b.width}, ${a.height / b.height})` }, { transform: "none" }], { duration: 200, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+    // (Its box moves, not the picture: a pinch may already be zooming that.)
+    const box = pic.current?.parentElement;
+    const o = box?.getBoundingClientRect();
+    if (a && b && o && a.width && b.width) box!.animate([{ transformOrigin: `${b.x - o.x}px ${b.y - o.y}px`, transform: `translate(${a.x - b.x}px, ${a.y - b.y}px) scale(${a.width / b.width}, ${a.height / b.height})` }, { transformOrigin: `${b.x - o.x}px ${b.y - o.y}px`, transform: "none" }], { duration: 200, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
   }, [at]);
   return (
     // (The second click of a double click that opened it does not close it.)

@@ -10,6 +10,10 @@ const by = new Map<string, Zoomable[]>();
 /** One zoom step, for the viewers' − / + buttons and the agent's "in" / "out" alike (report 28: 1.1 vs 1.25). */
 export const ZOOM_STEP = 1.1;
 
+/** What a wheel with ctrlKey multiplies the zoom by. A touchpad pinch reaches the page as such wheels, its deltaY 100 ×
+ *  the log of how far the fingers spread; at most a quarter an event: a mouse wheel's notch is 100 or more. */
+export const pinchStep = (e: { deltaY: number }): number => Math.exp(Math.max(-22, Math.min(22, -e.deltaY)) / 100);
+
 const fns = new Set<() => void>();
 /** A viewer's zoom moved (its buttons, Ctrl+wheel, a pinch, the agent): the viewer offers' watch. */
 export function zoomMoved(): void {
