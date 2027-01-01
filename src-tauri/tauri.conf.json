@@ -22,6 +22,7 @@
         "titleBarStyle": "Overlay",
         "backgroundColor": "#1f1f23",
         "dragDropEnabled": false,
+        "zoomHotkeysEnabled": true,
         "visible": false
       }
     ],
