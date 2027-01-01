@@ -537,9 +537,9 @@ export class ClaudeSession {
   }
 
   /**
-   * How much the session may think. pi's levels come in as words; only "off"
-   * matters here, and it matters for the voice: a spoken reply that thinks
-   * first is a silence Carl hears.
+   * How much the session may think. pi's levels come in as words; two matter
+   * here, and they matter for the voice, where a reply that thinks first is a
+   * silence Carl hears: "off", and "quick" (low effort, thinking left on).
    */
   async setThinking(level: string): Promise<void> {
     const q = this.q as unknown as {
@@ -553,7 +553,7 @@ export class ClaudeSession {
     // of 55 voice steps on the 11-26 call opened with a thinking block). Low effort is what makes it answer without
     // one (0 of 20 steps thought, against 2-5 of 20 at medium). Both go in the flag tier for this session; back on, the
     // session gets its own effort (null would be the model's default, not --effort) and thinking back. The token limit still turns thinking off on a model that allows it.
-    await q.applyFlagSettings?.({ alwaysThinkingEnabled: off ? false : null, effortLevel: off ? "low" : (this.o.effort ?? null) }).catch(() => undefined);
+    await q.applyFlagSettings?.({ alwaysThinkingEnabled: off ? false : null, effortLevel: off || level === "quick" ? "low" : (this.o.effort ?? null) }).catch(() => undefined);
     await q.setMaxThinkingTokens?.(off ? 0 : null).catch(() => undefined);
   }
 

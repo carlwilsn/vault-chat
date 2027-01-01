@@ -881,7 +881,8 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       // own thinking (measured 2026-11-27: every voice turn after a /model haiku
       // opened with a thinking block, ~1-5 s before the first word), so the level
       // is sent again after one; a turn that asks for none gets the default back.
-      const thinking = o.thinking ?? "default";
+      // Read aloud, the same silence: a turn is quick, the workers it starts are as he set them (begun).
+      const thinking = o.thinking ?? (this.h?.readAloud?.(threadId) ? "quick" : "default");
       if (switched || thinking !== (live.thinking ?? "default")) {
         live.thinking = thinking;
         await live.session.setThinking(thinking);
@@ -1315,6 +1316,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
             // Claude Code's own file tools, under vault-chat's policy: the hook
             // rules on every call before it runs (session.ts onToolUse).
             onToolUse: async (tool: string, input: Record<string, unknown>, from: { agentId?: string }) => {
+              if (!from.agentId) await this.begun(this.live.get(threadId));
               const w = this.o.walls?.() ?? { denyRead: [], denyWrite: [] };
               const why = ruleOnToolUse(tool, input, { cwd: t.cwd, home: process.env.HOME ?? "/", ...w });
               if (why) {
@@ -1654,6 +1656,14 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     appendEntries(t.file, [{ type: "message", message: { role: "user", content, ...(request ? { vcRequest: request } : {}) } }]);
   }
 
+  /** A turn keeps the effort it began with (Claude Code), so once it is under way the session's own is set again: for the
+   *  workers it starts. */
+  private async begun(live: Live | undefined): Promise<void> {
+    if (live?.thinking !== "quick") return;
+    live.thinking = "default";
+    await live.session.setThinking("default");
+  }
+
   private onMessage(threadId: string, m: SDKMessage): void {
     const live = this.live.get(threadId);
     const t = this.threads[threadId];
@@ -1673,6 +1683,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       live.turnId = randomUUID();
       this.ev({ kind: "turnStarted", threadId, turnId: live.turnId });
     }
+    if (m.type === "stream_event" && !m.parent_tool_use_id && (m.event as { type?: string }).type === "message_stop") void this.begun(live);
     for (const e of live.translator.step(m)) this.apply(threadId, live, t, e);
   }
 
