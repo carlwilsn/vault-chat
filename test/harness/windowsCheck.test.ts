@@ -47,6 +47,13 @@ test("a listed scenario that ran in no part is red, by its name", () => {
   assert.ok(v.missing.includes("Windows: desktop s7 ran in no part"));
 });
 
+test("a scenario only one system lists is red, once", () => {
+  const less = files(5).map((f) => ({ ...f, listed: LIST.filter((k) => k !== "desktop s7"), results: f.results.filter((r) => r.id !== "s7") }));
+  const v = judge(less, files(5));
+  assert.equal(v.red, true);
+  assert.deepEqual(v.missing, ["Windows: desktop s7 ran only on Linux"]);
+});
+
 test("failing only on Windows is red; failing on both, or only on Linux, is not", () => {
   const v = judge(files(5, ["desktop s9"]), files(5));
   assert.equal(v.red, true);

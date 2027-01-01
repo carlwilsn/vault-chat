@@ -35,8 +35,10 @@ export function judge(winFiles, linFiles) {
   const missing = [...win.missing.map((m) => `Windows: ${m}`), ...lin.missing.map((m) => `Linux: ${m}`)];
   const winKeys = new Set(win.results.map(runKey));
   const linBy = new Map(lin.results.map((r) => [runKey(r), r]));
-  for (const k of linBy.keys()) if (!winKeys.has(k)) missing.push(`Windows: ${k} ran only on Linux`);
-  for (const k of winKeys) if (!linBy.has(k)) missing.push(`Linux: ${k} ran only on Windows`);
+  // The two lists differ (one that its own system listed but did not run is named above already).
+  const has = (files, k) => files.some((f) => f.listed?.includes(k));
+  for (const k of linBy.keys()) if (!winKeys.has(k) && !has(winFiles, k)) missing.push(`Windows: ${k} ran only on Linux`);
+  for (const k of winKeys) if (!linBy.has(k) && !has(linFiles, k)) missing.push(`Linux: ${k} ran only on Windows`);
   const failed = win.results.filter((r) => !r.ok);
   const windowsOnly = failed.filter((r) => linBy.get(runKey(r))?.ok);
   const both = failed.filter((r) => linBy.get(runKey(r)) && !linBy.get(runKey(r)).ok);
