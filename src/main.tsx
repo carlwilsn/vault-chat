@@ -30,6 +30,7 @@ import { installClientEvents } from "./clientEvents";
 import { installAppLiveBridge } from "./liveBridgeApp";
 import { installApps } from "./apps/open";
 import { installAppShip } from "./appShip";
+import { installGestureLog } from "./gestureLog";
 import { installDiagShortcut } from "./diag";
 import { installLaptopPerf } from "./laptopPerf";
 import { isSecondWindow } from "./windowKind";
@@ -95,6 +96,7 @@ if (isSecondWindow) {
   installApps();
   // Its errors and box drops on the box too (<state>/logs/app.jsonl).
   installAppShip();
+  installGestureLog();
   installDiagShortcut();
   // When Carl last touched the app: the gate's Drive-copy runs wait for him to be idle and stop when he starts.
   // Which build this launch runs, told to the box once the first screen is interactive (src/hostBuild.ts): a chat
