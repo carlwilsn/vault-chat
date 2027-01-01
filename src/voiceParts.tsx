@@ -169,8 +169,8 @@ export function VoiceMuteButton() {
 }
 /** One chat's voice, right of its model and effort: bright where the call is, dim (moves voice there) elsewhere. Plain:
  *  nothing (the plain mic starts a call on the open chat). */
-export function ChatVoice({ convId }: { convId: string | null }) {
-  return <Part name="chatVoice" plain={() => null} props={{ convId }} />;
+export function ChatVoice(props: { convId: string | null; tile: string | null }) {
+  return <Part name="chatVoice" plain={() => null} props={props} />;
 }
 /** Fullscreen chat's waves beside the composer's mic. */
 export function InlineVoiceWaves() {

@@ -8,7 +8,7 @@ import { noteDictation, noteMicReady } from "./diary";
 import { Hearing } from "./hearing";
 import { keepReady, micState } from "./mic";
 import { Passage } from "./passage";
-import { placeWithCursor, running, type Place } from "./target";
+import { composerBox, placeWithCursor, running, type Place } from "./target";
 
 export type DictationState = {
   on: boolean;
@@ -130,11 +130,12 @@ class Session {
 
 export { after } from "./passage";
 
-/** A failure shows where the voice's do: the title bar's waves turn red, with the reason. */
+/** A failure shows where the words were going, as the talk did: that chat's bars turn red, with the reason; the title bar's for
+ *  a place with none. */
 function fail(why: string, place: Place): void {
   error = why;
   console.error("[dictation]", why);
-  if (!useStore.getState().voiceMode) useStore.setState({ voiceError: why });
+  if (!useStore.getState().voiceMode) useStore.setState({ voiceError: why, voiceErrorAt: place.kind === "composer" ? composerBox(place.where) : null });
   changed();
   listeners.forEach((f) => f({ type: "failed", kind: place.kind, where: place.where, error: why }));
 }

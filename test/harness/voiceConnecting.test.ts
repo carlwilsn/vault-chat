@@ -157,7 +157,7 @@ async function places() {
   const errors: unknown[] = [];
   const root = createRoot(host, { onUncaughtError: (e) => void errors.push(e), onCaughtError: (e) => void errors.push(e) } as any);
   const draw = (chats: string[], key = "k") =>
-    root.render(createElement("div", { key }, createElement(VoiceCockpit), createElement(VoiceMicGroup), createElement("p", null, createElement(InlineVoiceWaves)), ...chats.map((c) => createElement("section", { key: c, id: c }, createElement(ChatVoice, { convId: c })))));
+    root.render(createElement("div", { key }, createElement(VoiceCockpit), createElement(VoiceMicGroup), createElement("p", null, createElement(InlineVoiceWaves)), ...chats.map((c) => createElement("section", { key: c, id: c }, createElement(ChatVoice, { convId: c, tile: c })))));
   draw(["c-a", "c-b"]);
   const el = (at: string) => (at === "bar" ? host.querySelector('[data-el="voice-mic"]') : host.querySelector(`#${at} [data-el="chat-voice"]`));
   const state = (at: string) => el(at)?.querySelector('[data-el="voice-bars"]')?.getAttribute("data-state") ?? null;

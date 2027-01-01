@@ -422,6 +422,9 @@ type State = {
   // The last voice failure (start or mid-session), shown as red waves by the
   // composer's mic until the next start attempt or a successful connect.
   voiceError: string | null;
+  /** Where that was, so its own bars show it: a chat's id (a call) or its composer (dictation: src/dictation/target.ts
+   *  composerBox); null: nowhere with bars of its own. */
+  voiceErrorAt: string | null;
   /** On a live call: the microphone gives nothing, and opening it again did not help (src/voiceBrainClient.ts). */
   voiceMicDead: string | null;
   // A plain word about voice that isn't a failure ("Voice moved to your phone": another device took the call over).
@@ -732,6 +735,7 @@ export const useStore = create<State>((set) => ({
   voiceCurrentTool: null,
   voiceMicMuted: false,
   voiceError: null,
+  voiceErrorAt: null,
   voiceMicDead: null,
   voiceNotice: null,
   viewport: null,

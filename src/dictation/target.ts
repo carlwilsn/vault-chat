@@ -37,6 +37,10 @@ export type Heard = {
  *  Notes panel's box for a new note, or one being edited (where: that note's id, null: a new one). `key`: its text box. `type`: as if typed at the cursor. */
 export type Place = { kind: "note" | "file" | "composer" | "ask" | "notes"; where: string | null; key?: string; open(on: Heard): Target; type(text: string): void };
 
+/** A composer's name among the places that show voice: its chat tile's chat, or null: the chat panel's. Not the chat's
+ *  id: a tile and the panel can show one chat, each with its own text. */
+export const composerBox = (tile: string | null): string => `composer:${tile ?? ""}`;
+
 /** `text` with the space it needs between what is on either side. */
 export function spaced(text: string, before: string, after: string): string {
   const lead = before && !/[\s([{“"'‘/-]$/.test(before) && !/^[,.;:!?)\]}”’]/.test(text) ? " " : "";
