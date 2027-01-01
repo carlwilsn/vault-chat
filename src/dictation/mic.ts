@@ -34,6 +34,9 @@ const WORKLET = `registerProcessor("vc-dictation", class extends AudioWorkletPro
   }
 });`;
 
+/** What hears the sound did not load: not the microphone's fault. */
+export class NoEar extends Error {}
+
 /** A microphone's sound in pieces of 50 ms. Made ready while the microphone opens: what it gives before that is lost. */
 export class Ear {
   readonly audio: AudioContext;
@@ -63,7 +66,7 @@ export class Ear {
       try {
         return await this.audio.audioWorklet.addModule(url);
       } catch (e) {
-        if (n === LOADS || this.closed) throw e;
+        if (n === LOADS || this.closed) throw new NoEar((e as Error)?.message ?? String(e));
       } finally {
         URL.revokeObjectURL(url);
       }

@@ -1,6 +1,6 @@
 // The mic, and the live transcription it goes to (ElevenLabs Scribe v3 Live, opened with a single-use address from the box:
 // server/dictation.ts). What the mic (./mic.ts) hears waits for the stream, so the first word is not lost.
-import { Ear, RATE, takeMic, type Taken } from "./mic";
+import { Ear, NoEar, RATE, takeMic, type Taken } from "./mic";
 
 export type HearingOn = {
   /** Its sound comes in: his voice (`voice`), or quiet. Told at the first sound, and at each change. */
@@ -146,7 +146,7 @@ export class Hearing {
     this.opened = keep ? Promise.resolve() : this.open();
     if (keep) void this.openAgain();
     this.opened.catch((e) => this.fail(e));
-    this.hears = (keep ? this.callMic(keep.stream) : this.mic()).catch((e) => this.fail(e, true));
+    this.hears = (keep ? this.callMic(keep.stream) : this.mic()).catch((e) => this.fail(e, !(e instanceof NoEar)));
     if (keep) this.watch();
   }
 
@@ -162,10 +162,8 @@ export class Hearing {
   }
 
   private async mic(): Promise<void> {
-    // Once the key is dealt with: making it can hold the page for half a second, and a voice that is speaking stops first.
-    await null;
-    if (this.dead) return;
-    const taken = (this.taken = takeMic({ sound: (b) => this.sound(b), failed: (e) => this.fail(e, true) }));
+    const taken = (this.taken = takeMic({ sound: (b) => this.sound(b), failed: (e) => this.fail(e, !(e instanceof NoEar)) }));
+    if (this.dead) return taken.release();
     await taken.open;
     this.took.micMs = Math.round(performance.now() - this.began);
   }
