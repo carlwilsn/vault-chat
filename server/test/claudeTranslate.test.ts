@@ -305,6 +305,8 @@ describe("the background workers a session still has at work", () => {
     t.step(started("ag"));
     const out = [...t.step(notice("sh", "completed")), ...t.step(notice("ag", "completed"))].filter((e) => e.kind === "workerNotice").map((e: any) => e.text);
     expect(out).toEqual(["Worker finished: do ag"]);
+    // One whose start this process never heard of (a resumed session's): Claude Code's sentence names the command.
+    expect(t.step(notice("old", "stopped", 'Background command "cd /x && npm test" was stopped'))).toEqual([]);
     expect(t.workers()).toBe(0);
   });
 

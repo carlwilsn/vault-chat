@@ -86,7 +86,7 @@ import { lookupAll } from "./lookup";
 import { attachmentAt, attachmentsNote } from "../attachments";
 import { readEntries } from "../convlog/piSession";
 import { PiFeed, type Expected, type UserRequest } from "./piFeed";
-import { AUTO_RETRY_SHOWN, AUTO_RETRY_TEXT, CUT_HEAD, LIMIT_SHOWN, LIMIT_TEXT, RESUME_SHOWN, RESUME_TEXT, SEND_NOW_SHOWN, SEND_NOW_TEXT } from "../../src/convlog/boxInputs";
+import { AUTO_RETRY_SHOWN, AUTO_RETRY_TEXT, CUT_HEAD, ENDED_SHOWN, LIMIT_SHOWN, LIMIT_TEXT, RESUME_SHOWN, RESUME_TEXT, SEND_NOW_SHOWN, SEND_NOW_TEXT } from "../../src/convlog/boxInputs";
 import { READ_ONLY_TOOLS, type ModelChoice, type SideLog, type SideStart, type SideState } from "./backend";
 import { TurnRecorder, type TurnLine } from "./turnLog";
 import { SERVER_VERSION } from "../config";
@@ -224,7 +224,7 @@ const titles = (xs: { title: string }[]) => xs.map((x) => `"${x.title.replace(/\
 export function cutShown(w: CutWork): string {
   const parts = [
     w.workers.length ? `resuming ${w.workers.length} background worker${w.workers.length > 1 ? "s" : ""} (${titles(w.workers)})` : "",
-    w.commands.length ? `${w.commands.length} background command${w.commands.length > 1 ? "s" : ""} ended (${titles(w.commands)})` : "",
+    w.commands.length ? `${w.commands.length} background command${w.commands.length > 1 ? "s" : ""} ended` : "",
   ].filter(Boolean);
   return `The box restarted (an update) while background work ran: ${parts.join("; ")}`.slice(0, 400);
 }
@@ -2859,7 +2859,7 @@ export class Engine {
     }
     if (e.kind === "commandEnded") {
       const convId = this.byThread.get(e.threadId);
-      if (convId) void this.notice(convId, e.text, "warn");
+      if (convId) void this.notice(convId, ENDED_SHOWN, "warn");
       return;
     }
     if (e.kind === "workCut") {

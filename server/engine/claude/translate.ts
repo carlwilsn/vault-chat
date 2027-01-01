@@ -659,7 +659,7 @@ export class ClaudeTranslator {
     if (taskId && kind) this.views.set(taskId, { status: kind === "interim" ? "interim" : kind === "finished" ? "completed" : kind === "failed" ? "failed" : "stopped", at: Date.now(), ...(m.reason ? { reason: String(m.reason) } : {}), ...(kind === "finished" && (report || /\bfinished\s*$/.test(summary)) ? { final: true } : {}) });
     if (kind === "finished") this.workerViews(); // its own background work still running: interim, not done
     if (this.views.get(taskId)?.status === "interim") kind = "interim";
-    if (m.ambient || m.skip_transcript || this.silent.has(taskId)) return [];
+    if (m.ambient || m.skip_transcript || this.silent.has(taskId) || said.startsWith('Background command "')) return [];
     const text = workerNoticeText(this.tasks.get(taskId) || said, status, kind === "interim" ? "waiting on its own background work" : summary, m.reason);
     const key = `${taskId}\n${text}`;
     if (!text || this.noticed.has(key)) return [];

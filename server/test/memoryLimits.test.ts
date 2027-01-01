@@ -24,7 +24,7 @@ describe("a chat's memory limit", () => {
     expect(slice).toMatch(/^MemorySwapMax=\d+G$/m);
   });
 
-  it("says in one plain line what was ended and why", () => {
+  it("tells the agent what was ended and why", () => {
     expect(endedText({ cmd: "node  bench.ts\n --all", mb: 4200, limitMb: 6144, own: true })).toBe(
       "Ended a command: this chat's commands reached their 6 GB memory limit, and it was using the most (about 4.1 GB): node bench.ts --all. The chat and its other work kept running.",
     );

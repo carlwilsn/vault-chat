@@ -231,7 +231,7 @@ type ThreadState = {
 
 const gb = (mb: number): string => `${Math.max(0.1, mb / 1024).toFixed(1).replace(/\.0$/, "")} GB`;
 
-/** The one plain line about a command the kernel ended for memory. */
+/** What the agent is told about a command the kernel ended for memory (Carl reads ENDED_SHOWN). */
 export function endedText(c: EndedCommand): string {
   const cmd = c.cmd.replace(/\s+/g, " ").slice(0, 100);
   const why = c.own ? `this chat's commands reached their ${gb(c.limitMb)} memory limit` : "all chats together reached the box's memory limit for them";
@@ -1352,7 +1352,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         const live = this.live.get(threadId);
         if (live) (live.ended ??= []).push(c);
         this.log(`thread ${threadId}: a command was ended at the memory limit (${c.mb} MB, ${c.own ? "its own limit" : "all chats'"}): ${c.cmd.slice(0, 120)}`);
-        this.ev({ kind: "commandEnded", threadId, text: endedText(c) });
+        this.ev({ kind: "commandEnded", threadId });
       },
       onPrompt: async () => {
         const live = this.live.get(threadId);

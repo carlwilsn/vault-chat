@@ -9,7 +9,7 @@ import type { PendingInput, Todo } from "./protocol";
 import { isOpen, pendingOf, planOf, shown, type Item, type Picture } from "./reduce";
 import { isPastAsk } from "../review";
 import { hostToolName } from "../mcpNames";
-import { boxInputOf, plainWorkerLine, WAKE_LINE } from "./boxInputs";
+import { boxInputOf, plainLine, WAKE_LINE } from "./boxInputs";
 import { hasTranslators, registerBuiltinTranslator, translate, translatorChain, translatorsVersion } from "./translators";
 
 export const DIVIDER_TEXT = "Earlier conversation summarized";
@@ -129,7 +129,9 @@ const engineLine = (it: Item): ViewMessage[] => [{ role: "user", system: true, c
  *  the agent) in Carl's words: what happened to which worker. */
 export function workerLine(text: string): { content: string; failed?: boolean } | null {
   const t = text.trim();
-  const name = (x: string) => x.replace(/\s+/g, " ").trim().slice(0, 160);
+  // Until 11-12 a background command's end was said as a worker's, named by the command itself: no name then.
+  const command = (x: string) => /^(cd [~/]|until |sleep \d|\w+=)| && |\$\(|\/home\//.test(x);
+  const name = (x: string) => (command(x) ? "" : x.replace(/\s+/g, " ").trim().slice(0, 160));
   const say = (what: string, x: string) => (name(x) ? `${what} · ${name(x)}` : what);
   let m: RegExpExecArray | null;
   if ((m = /^Worker finished(?:: ([\s\S]*))?$/.exec(t))) return { content: say("Worker finished", m[1] ?? "") };
@@ -201,8 +203,8 @@ registerBuiltinTranslator("notice", ({ item: it, retry }) => {
  *  fold: Carl saw "Job … finished: exit 0" as his own bubble on 2026-12-10) but that is the box's own text: drawn as
  *  the box input it is. Carl's words carry the device he sent them from, so they are never taken for one. */
 export function boxItem(it: Item): Item {
-  if (it.kind === "user" && it.via === "wake" && it.text) {
-    const text = plainWorkerLine(it.text);
+  if (it.text && (it.kind === "notice" || (it.kind === "user" && (it.via === "wake" || it.via === "resume")))) {
+    const text = plainLine(it.text);
     return text === it.text ? it : { ...it, text };
   }
   if (it.kind !== "user" || it.device || it.images?.length || (it.via && !["chat", "queue", "steer"].includes(it.via))) return it;

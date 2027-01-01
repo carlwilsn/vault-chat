@@ -70,6 +70,19 @@ test("a worker's line an older box wrote with its command in it is drawn plainly
   }
 });
 
+test("the box's other old lines with a command, a path or a log in them are drawn plainly", () => {
+  const line = (via: string, text: string) => messagesOf(fold([wake(1, "x", text, via)], "c1"))[0].content.replace(/^\W+/, "");
+  assert.equal(line("resume", 'The box restarted (an update) while background work ran: resuming 1 background worker ("Deep design"); 2 background commands ended ("npm run dev", "cd /x (a)")'), 'The box restarted (an update) while background work ran: resuming 1 background worker ("Deep design"); 2 background commands ended');
+  assert.equal(line("wake", "Ship result gate-1-2.result:\nexit=1\nbranch=agent/gate-1\nLogs: /home/x/ship-runs"), "Ship failed: gate-1-2");
+  assert.equal(line("wake", "Ship result mac-4.result:\nexit=0\npushed=yes"), "Shipped to main: mac-4");
+  assert.equal(line("wake", "Worker finished: cd /home/x; ls"), "Worker finished");
+  assert.equal(line("wake", "Worker finished: Voice opens apps; says only what happened"), "Worker finished · Voice opens apps; says only what happened");
+  const ended = { kind: "notice", id: "n1", status: "done", level: "warn", at: 1, text: "Ended a command: this chat's commands reached their 6 GB memory limit, and it was using the most (about 4.1 GB): node bench.ts --all. The chat and its other work kept running." };
+  const p = fold([], "c1");
+  const [m] = messagesOf({ ...p, items: [ended] } as any);
+  assert.equal(m.content, "Something the agent was running used too much memory and was stopped. The chat and its other work kept running.");
+});
+
 test("afterwards, the steps opened: that it set a reminder, not what it says", () => {
   // A static render reads the store's initial state.
   Object.assign(useRowOpen.getInitialState(), { open: { [rowKey(0, "steps", null)!]: true, [rowKey(1, "tools", null)!]: true } });
