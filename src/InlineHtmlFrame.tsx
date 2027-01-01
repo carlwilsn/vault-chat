@@ -22,6 +22,7 @@ import { changedRev, useChangedFiles } from "./liveReload";
 import { appPageTheme, PAGE_FRAME_ATTR, PAGE_FRAME_ALLOW } from "./pageTheme";
 import { isTheme } from "./firstTheme";
 import { useHeldDoc } from "./pageHold";
+import { aloud } from "./speakAloud";
 import { embedRelativeImages, joinPagePath, relativeAssetRefs, planPageAssets, pageMediaRequest, assetMime, PAGE_MEDIA_MSG, frameHeight, inlineHtmlCollapses, inlineHtmlDocument, inlineHtmlReport, parseFrameHint, parseFrameHintFromHtml, HTML_MAX_H, HTML_MIN_FRAME_H, type FrameHint, type FrameReport } from "./inlineHtml";
 
 let appStyles: Promise<string> | null = null;
@@ -263,7 +264,7 @@ function LiveInlineHtml({ src, alt, sizeHint, placement = "inline", foldInViewer
   const live = state?.key === key ? state : null;
   const fresh = useMemo(() => (live?.html != null ? inlineHtmlDocument(live.html, { css: live.css, theme: themeNow(), pageTheme: appPageTheme(), live: pagePath !== null }) : null), [live, pagePath]);
   // Not swapped under him while he is using it (src/pageHold.ts).
-  const doc = useHeldDoc(() => wrapRef.current?.querySelector("iframe"), fresh, key);
+  const doc = useHeldDoc(() => wrapRef.current?.querySelector("iframe"), fresh, key, () => !!aloud().chat);
   const name = src.split(/[\\/]/).pop()?.split(/[?#]/)[0] ?? src;
   const title = alt || name;
   // A vault page is a plugin: stopped by the supervisor (src/pluginSupervisorApp.ts), its copy here is taken down too.

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useHeldDoc } from "./pageHold";
+import { aloud } from "./speakAloud";
 import { rewriteAssetUrls, resolveRelative, pageBaseUrl, withBase } from "./htmlAssets";
 import { invoke } from "@tauri-apps/api/core";
 import { isUnreadableAsText } from "./fileKind";
@@ -159,7 +160,7 @@ export function HtmlView({ content, path }: { content: string; path?: string | n
     return injectHeadScripts(base ? withBase(html, base) : html, appPageTheme(), scrollRef.current.y, live);
   }, [content, fromBox, path, base, live]);
   // Not swapped under him while he is using it (src/pageHold.ts).
-  const srcDoc = useHeldDoc(() => iframeRef.current, fresh, path ?? "");
+  const srcDoc = useHeldDoc(() => iframeRef.current, fresh, path ?? "", () => !!aloud().chat);
   const mode = useAppMode();
   usePageDrive(iframeRef, path, srcDoc);
   const hostRef = useRef<HTMLDivElement | null>(null);

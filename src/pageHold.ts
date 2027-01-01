@@ -47,8 +47,9 @@ export class PageHold {
   }
 }
 
-/** `doc`, or the version he is still using while a newer one waits. `key`: another page is never held back. */
-export function useHeldDoc(frame: () => HTMLIFrameElement | null | undefined, doc: string | null, key: string): string | null {
+/** `doc`, or the version he is still using while a newer one waits. `key`: another page is never held back. `talks`: he is
+ *  in a chat that is read aloud, whose workers change the page under his hands; otherwise it reloads at once. */
+export function useHeldDoc(frame: () => HTMLIFrameElement | null | undefined, doc: string | null, key: string, talks: () => boolean): string | null {
   const at = useRef({ key, doc, hold: new PageHold() });
   const [, redraw] = useState(0);
   if (at.current.key !== key || at.current.doc === null || doc === null) {
@@ -56,12 +57,14 @@ export function useHeldDoc(frame: () => HTMLIFrameElement | null | undefined, do
   }
   const frameRef = useRef(frame);
   frameRef.current = frame;
+  const talksRef = useRef(talks);
+  talksRef.current = talks;
   useLayoutEffect(() => {
     let t: ReturnType<typeof setTimeout> | undefined;
     const go = () => {
       clearTimeout(t);
       if (at.current.doc === doc) return;
-      const ms = at.current.hold.wait(Date.now());
+      const ms = talksRef.current() ? at.current.hold.wait(Date.now()) : 0;
       if (ms > 0) {
         t = setTimeout(go, ms);
         return;
