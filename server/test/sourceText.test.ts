@@ -54,8 +54,8 @@ it("a page's links: one that only points is not said, and the sentence still sta
   const a = (to: string, w: string) => `<a href="${to}">${w}</a>`;
   const p = put("l.html", `<h2>Sleep ${a("#sleep", "#")}</h2>
     <p>Use ${a("https://x.org/1", "this trick")} (${a("https://p.cc/1", "a")}) to read it.<sup>${a("#n1", "[1]")}</sup> Walker (${a("https://p.cc/2", "a")}, ${a("https://p.cc/3", "b")}) wrote it. See ${a("https://x.org/b", "a")} friend.</p>
-    <p>The health service (${a("https://nih.gov", "NIH")}) agrees [${a("#r4", "4")}]. By equation (${a("#e3", "3")}), x is ${a("#two", "2")} [${a("https://x.org/q", "b")}].</p>`);
+    <p>The health service (${a("https://nih.gov", "NIH")}) agrees [${a("#r4", "4")}]. By equation (${a("#e3", "3")}), x is ${a("#two", "2")} [${a("https://x.org/q", "b")}]. He became (${a("https://p.cc/4", "a")}, ${a("https://x.org/2", "2")} (${a("https://p.cc/5", "a")})) a doctor.</p>`);
   const s = await sourceText(p);
-  expect(s.map((x) => x.say ?? x.text)).toEqual(["Sleep", "Use this trick to read it.", "Walker wrote it.", "See a friend.", "The health service (NIH) agrees.", "By equation (3), x is 2."]);
+  expect(s.map((x) => x.say ?? x.text)).toEqual(["Sleep", "Use this trick to read it.", "Walker wrote it.", "See a friend.", "The health service (NIH) agrees.", "By equation (3), x is 2.", "He became a doctor."]);
   expect(s[1]!.text).toBe("Use this trick (a) to read it.[1]");
 });

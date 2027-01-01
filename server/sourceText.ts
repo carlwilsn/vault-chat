@@ -31,14 +31,19 @@ function pointers(paragraphs: string[]): string[] {
   const to = new Map<string, Set<string>>();
   for (const p of paragraphs) for (const [, at, w] of p.matchAll(LINK)) to.set(bare(w!), (to.get(bare(w!)) ?? new Set()).add(at!.replace("^", "")));
   const only = (at: string, w: string, square: boolean) => !/[\p{L}\p{N}]/u.test(w) || (/\p{L}/u.test(w) ? at.startsWith("^#") : square || at[0] === "^") || to.get(bare(w))!.size > 1;
-  const all = (run: string) => [...run.matchAll(LINK)].every(([, at, w]) => only(at!, w!, /^(\u0004[^\u0006]*\u0006)?\s*\[/.test(run)));
   const plain = (t: string) => t.replace(LINK, "$2");
-  const L = "\\u0004[^\\u0005]*\\u0005";
-  const apart = new RegExp(`[(\\[]\\s*${L}(?:[\\s,;]*${L})*\\s*[)\\]]|${L}`, "g");
+  // A bracket of nothing but links, brackets of such in it too: numbers go with a pointer beside them ("(a, 2 (a))").
+  const L = "\\u0004[^\\u0005]*\\u0005", sep = "[\\s,;]*";
+  const inner = `[(\\[]${sep}${L}(?:${sep}${L})*${sep}[)\\]]`;
+  const apart = new RegExp(`[(\\[]${sep}(?:${L}|${inner})(?:${sep}(?:${L}|${inner}))*${sep}[)\\]]|${L}`, "g");
   return paragraphs.map((p) => p.replace(apart, (run) => {
-    const own = /^\u0004(\^?)[^\u0006]*\u0006\s*([^\u0005]*?)\s*\u0005$/.exec(run);
-    const stands = !own || own[1] || /^[(\[].*[)\]]$/.test(own[2]!) || !/[\p{L}\p{N}]/u.test(own[2]!);
-    return stands && all(run) ? `\u0004${plain(run)}\u0005` : plain(run);
+    const links = [...run.matchAll(LINK)];
+    const alone = run.startsWith("\u0004");
+    const words = links[0]![2]!.trim();
+    const stands = !alone || links[0]![1]!.startsWith("^") || /^[(\[].*[)\]]$/.test(words) || !/[\p{L}\p{N}]/u.test(words);
+    const square = (alone ? words : run).startsWith("[");
+    const points = links.map(([, at, w]) => only(at!, w!, square));
+    return stands && points.some(Boolean) && links.every(([, , w], i) => points[i] || !/\p{L}/u.test(w!)) ? `\u0004${plain(run)}\u0005` : plain(run);
   }));
 }
 /** A sentence with pointers in it: as it stands, and as it is said. */
