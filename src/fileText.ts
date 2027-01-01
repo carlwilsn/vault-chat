@@ -28,7 +28,7 @@ function parsePageSpec(spec: string | undefined, total: number): number[] {
   return Array.from(set).sort((a, b) => a - b);
 }
 
-export async function extractPdfText(path: string, pageSpec?: string): Promise<string> {
+export async function extractPdfText(path: string, pageSpec?: string, each?: (page: any, ops: Record<string, number>) => Promise<void>): Promise<string> {
   const bytes = await invoke<number[]>("read_binary_file", { path });
   const data = new Uint8Array(bytes);
   const doc = await pdfjs.getDocument({ data }).promise;
@@ -58,6 +58,7 @@ export async function extractPdfText(path: string, pageSpec?: string): Promise<s
       }
       if (cur) lines.push(cur);
       out.push(`\n--- page ${pageNum} ---\n${lines.join("\n").trim()}`);
+      await each?.(page, pdfjs.OPS);
       page.cleanup();
     }
     return out.join("\n");

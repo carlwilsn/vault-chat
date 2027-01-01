@@ -46,7 +46,7 @@ export async function markPlace(root: Element, t: ViewTarget | null, find: typeo
   if (!st.look) {
     // (Not a style element: a site may allow none but its own.)
     st.look = new w.CSSStyleSheet();
-    st.look.replaceSync("::highlight(vc-voice){text-decoration:underline 2px #5b8def;text-underline-offset:3px}.vc-voice-box{position:absolute;inset:0;pointer-events:none;z-index:5}.vc-voice-box>*{position:absolute;box-sizing:border-box}.vc-voice-area{border:2px solid #5b8def;border-radius:4px}.vc-voice-line{border-bottom:2px solid #5b8def}");
+    st.look.replaceSync("::highlight(vc-voice){text-decoration:underline 2px #5b8def;text-underline-offset:3px}.vc-voice-box{position:absolute;inset:0;pointer-events:none;z-index:5}.vc-voice-box>*{position:absolute;box-sizing:border-box}.vc-voice-area{outline:2px solid #5b8def;outline-offset:3px;border-radius:2px}.vc-voice-line{border-bottom:2px solid #5b8def}");
     d.adoptedStyleSheets = [...d.adoptedStyleSheets, st.look];
   }
   /** Drawn on a page of a PDF, in parts of it, so that it stays right as the page is zoomed. */
@@ -61,9 +61,15 @@ export async function markPlace(root: Element, t: ViewTarget | null, find: typeo
     }
     on.appendChild(st.box);
   };
-  const page = (): Element | null => (t.page ? root.querySelector(`.pdf-page-wrap[data-page="${t.page}"]`) : null);
+  const page = (): Element | null => (t.page ? root.querySelector(`.pdf-page-wrap[data-page="${t.page}"]`) : t.cell ? root.querySelector(`[data-cell="${t.cell}"]`) : null);
+  const areaBox = (el: Element) => {
+    const p = el.getBoundingClientRect();
+    const [x, y, wide, high] = (t.area ?? [0, 0, 1, 1]) as [number, number, number, number];
+    return { left: p.left + x * p.width, top: p.top + y * p.height, width: wide * p.width, height: high * p.height };
+  };
   const shown = (e: Element) => e.getClientRects().length > 0;
-  /** Its words, as a range over the text that is drawn (a formula is one piece: its source). */
+  /** Its words, as a range over the text that is drawn (a formula is one piece: its source): on the page or cell it names, and
+   *  in the area it names there. The same words elsewhere are not the place. */
   const range = (): Range | null => {
     const nodes: { n: Node; from: number }[] = [];
     let hay = "";
@@ -76,28 +82,49 @@ export async function markPlace(root: Element, t: ViewTarget | null, find: typeo
       hay += math ? (e.querySelector("annotation")?.textContent ?? "") : (n as Text).data;
     };
     visit(root);
-    let got = find(hay, t.text!, st.last);
-    // A sentence that runs over onto the next page: the part on this one.
-    const pg = got ? null : page();
-    if (pg) {
-      const inPage = nodes.filter((x) => pg.contains(x.n));
-      const end = inPage.length ? inPage[inPage.length - 1]!.from + inPage[inPage.length - 1]!.n.textContent!.length : 0;
-      for (let k = t.text!.lastIndexOf(" "); k > 24 && !got; k = t.text!.lastIndexOf(" ", k - 1)) {
-        const part = find(hay.slice(inPage[0]?.from ?? 0, end), t.text!.slice(0, k));
-        if (part && end - (inPage[0]!.from + part[1]) < 60) got = [part[0] + inPage[0]!.from, part[1] + inPage[0]!.from];
-      }
-    }
-    if (!got) return null;
-    const r = d.createRange();
     const node = (x: number) => nodes.filter((y) => y.from <= x).pop()!;
-    const a = node(got[0]);
-    const b = node(got[1] - 1);
-    if (a.n.nodeType === 3) r.setStart(a.n, got[0] - a.from);
-    else r.setStartBefore(a.n);
-    if (b.n.nodeType === 3) r.setEnd(b.n, got[1] - b.from);
-    else r.setEndAfter(b.n);
+    const over = ([from, to]: [number, number]): Range => {
+      const r = d.createRange();
+      const a = node(from);
+      const b = node(to - 1);
+      if (a.n.nodeType === 3) r.setStart(a.n, from - a.from);
+      else r.setStartBefore(a.n);
+      if (b.n.nodeType === 3) r.setEnd(b.n, to - b.from);
+      else r.setEndAfter(b.n);
+      return r;
+    };
+    const pg = page();
+    const inPage = nodes.filter((x) => pg?.contains(x.n));
+    const lo = inPage[0]?.from ?? 0;
+    const last = inPage[inPage.length - 1];
+    const hi = last ? last.from + last.n.textContent!.length : pg ? 0 : hay.length;
+    const there = (g: [number, number]) => {
+      if (g[1] <= lo || g[0] >= hi) return false;
+      if (!pg || !t.area) return true;
+      const r = over(g).getBoundingClientRect();
+      const a = areaBox(pg);
+      const mid = r.top + r.height / 2;
+      return mid >= a.top - r.height && mid <= a.top + a.height + r.height && r.left < a.left + a.width && r.left + r.width > a.left;
+    };
+    let got: [number, number] | null = null;
+    let first = -1;
+    for (let from = st.last >= lo && st.last < hi ? st.last : lo; !got; ) {
+      const g = find(hay, t.text!, from);
+      // (It begins again from the top: all of them seen.)
+      if (!g || g[0] === first) break;
+      if (first < 0) first = g[0];
+      if (there(g)) got = g;
+      from = g[0] + 1;
+    }
+    // A sentence that runs over onto the next page: the part on this one.
+    if (pg && !t.area)
+      for (let k = t.text!.lastIndexOf(" "); k > 24 && !got; k = t.text!.lastIndexOf(" ", k - 1)) {
+        const part = find(hay.slice(lo, hi), t.text!.slice(0, k));
+        if (part && hi - (lo + part[1]) < 60) got = [part[0] + lo, part[1] + lo];
+      }
+    if (!got) return null;
     st.next = got[0];
-    return r;
+    return over(got);
   };
   let at: { getBoundingClientRect(): DOMRect; el: Element } | null = null;
   let why = "";
@@ -105,8 +132,9 @@ export async function markPlace(root: Element, t: ViewTarget | null, find: typeo
   for (let i = 0; i < 20 && !at; i++) {
     if (i) await new Promise((r) => setTimeout(r, 80));
     if (st.n !== mine) return null;
-    if (t.text) {
-      const r = range();
+    const r = t.text ? range() : null;
+    // Its words are not in the area it names (handwriting, a drawing): the area.
+    if (t.text && (r || !t.area || (i < 10 && !page()?.textContent))) {
       const el = r && (r.startContainer.nodeType === 3 ? r.startContainer.parentElement! : (r.startContainer as Element));
       if (r && el && shown(el)) at = { getBoundingClientRect: () => r.getBoundingClientRect(), el };
       else why = r ? "those words are on a part of the page that is not shown" : "those words are not in it";
@@ -120,13 +148,11 @@ export async function markPlace(root: Element, t: ViewTarget | null, find: typeo
       }
     } else {
       const el = page();
-      why = "it has no such page";
+      why = "it has no such page or cell";
       if (el) {
         none();
-        if (t.area) {
-          const p = el.getBoundingClientRect();
-          const [x, y, wide, high] = t.area as [number, number, number, number];
-          box(el, [{ left: p.left + x * p.width, top: p.top + y * p.height, width: wide * p.width, height: high * p.height }], false);
+        if (t.area || t.cell) {
+          box(el, [areaBox(el)], false);
         }
         const it: Element = st.box?.firstElementChild ?? el;
         at = { getBoundingClientRect: () => it.getBoundingClientRect(), el: it };
@@ -136,7 +162,7 @@ export async function markPlace(root: Element, t: ViewTarget | null, find: typeo
   if (!at) return none(), why;
   const el = at.el;
   const heads = [...root.querySelectorAll("h1,h2,h3,h4,h5,h6")];
-  const section = el.closest(".pdf-page-wrap")?.getAttribute("data-page") ?? heads.filter((h) => h.contains(el) || h.compareDocumentPosition(el) & 4).length;
+  const section = (el.closest(".pdf-page-wrap")?.getAttribute("data-page") ?? el.closest("[data-cell]")?.getAttribute("data-cell")) ?? heads.filter((h) => h.contains(el) || h.compareDocumentPosition(el) & 4).length;
   if (section !== st.section) st.away = false;
   st.section = section;
   if (st.away) return null;
@@ -144,7 +170,7 @@ export async function markPlace(root: Element, t: ViewTarget | null, find: typeo
   while (sc && !(sc.scrollHeight > sc.clientHeight + 1 && /auto|scroll/.test(w.getComputedStyle(sc).overflowY))) sc = sc.parentElement;
   const view = sc && sc !== d.documentElement && sc !== d.body ? sc.getBoundingClientRect() : { top: 0, height: w.innerHeight };
   const b = at.getBoundingClientRect();
-  const whole = !t.text && !t.area;
+  const whole = !t.text && !t.area && !t.cell;
   const top = b.top - view.top;
   if (whole ? Math.abs(top) < view.height * 0.4 : top >= view.height * 0.06 && top + Math.min(b.height, view.height * 0.6) <= view.height * 0.92) return null;
   (sc && sc !== d.documentElement && sc !== d.body ? sc : w).scrollBy({ top: whole ? top - 8 : top - view.height * 0.3, behavior: "smooth" });

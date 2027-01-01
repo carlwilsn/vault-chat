@@ -61,6 +61,29 @@ const PDF_BUDGET_MS = 4_000;
 const pdfText = new Map<string, { key: string; text: string }>();
 let indexing: Promise<void> | null = null;
 
+/** The lines of text on a page, as they stand in the file. */
+export async function pageLines(page: any): Promise<string[]> {
+  const lines: string[] = [];
+  let cur = "";
+  let lastY: number | null = null;
+  for (const item of (await page.getTextContent()).items as { str?: string; hasEOL?: boolean; transform?: number[] }[]) {
+    if (typeof item.str !== "string") continue;
+    const y = item.transform?.[5];
+    if (lastY !== null && y !== undefined && Math.abs(y - lastY) > 2) {
+      if (cur.trim()) lines.push(cur);
+      cur = "";
+    }
+    cur += item.str;
+    if (item.hasEOL) {
+      if (cur.trim()) lines.push(cur);
+      cur = "";
+    }
+    if (y !== undefined) lastY = y;
+  }
+  if (cur.trim()) lines.push(cur);
+  return lines;
+}
+
 export async function pdfToText(path: string): Promise<string> {
   const pdfjs: any = await import("pdfjs-dist");
   const doc = await pdfjs.getDocument({ data: new Uint8Array(readFileSync(path)), verbosity: 0 }).promise;
@@ -68,26 +91,7 @@ export async function pdfToText(path: string): Promise<string> {
     const out: string[] = [];
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n);
-      const tc = await page.getTextContent();
-      const lines: string[] = [];
-      let cur = "";
-      let lastY: number | null = null;
-      for (const item of tc.items as { str?: string; hasEOL?: boolean; transform?: number[] }[]) {
-        if (typeof item.str !== "string") continue;
-        const y = item.transform?.[5];
-        if (lastY !== null && y !== undefined && Math.abs(y - lastY) > 2) {
-          if (cur.trim()) lines.push(cur);
-          cur = "";
-        }
-        cur += item.str;
-        if (item.hasEOL) {
-          if (cur.trim()) lines.push(cur);
-          cur = "";
-        }
-        if (y !== undefined) lastY = y;
-      }
-      if (cur.trim()) lines.push(cur);
-      out.push(`[page ${n}]`, ...lines);
+      out.push(`[page ${n}]`, ...(await pageLines(page)));
       page.cleanup();
     }
     return out.join("\n");

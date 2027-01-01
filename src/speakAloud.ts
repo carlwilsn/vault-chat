@@ -11,6 +11,7 @@ import { vlog } from "./debugLog";
 import { checkVoice, named, reached, readAlong, saying, showAll, watchAlong, type Along } from "./readAlong";
 import { relToVault } from "./paneLayout";
 import { useStore } from "./store";
+import type { ViewTarget } from "./viewTarget";
 import { voiceAt } from "./voiceMark";
 import { isPopout, windowNo } from "./windowKind";
 
@@ -58,7 +59,7 @@ function watchChat(chat: string | null, loading = false): void {
 }
 
 /** The sentence of a file the voice is at (box:voice say): open in the viewer, it is marked there and the view follows. */
-type Said = { path: string; text: string; page?: number };
+type Said = { path: string; text: string; at: ViewTarget };
 let more = false;
 let spot = "";
 function fileAt(f: Said | null, left: boolean): void {
@@ -66,12 +67,12 @@ function fileAt(f: Said | null, left: boolean): void {
     more = left;
     for (const w of [...watchers]) w();
   }
-  const now = f ? `${f.path} ${f.page} ${f.text}` : "";
+  const now = f ? `${f.path} ${JSON.stringify(f.at)} ${f.text}` : "";
   if (now === spot) return;
   spot = now;
   page = f && /^https?:/i.test(f.path) ? f.path : null;
   gone();
-  void voiceAt(f && openFile(f.path), f && { text: f.text, ...(f.page ? { page: f.page } : {}) });
+  void voiceAt(f && openFile(f.path), f && f.at);
 }
 /** The web page being said; he left it (a link, another page, its tile closed): it is not said on. */
 let page: string | null = null;

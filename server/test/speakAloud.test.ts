@@ -426,9 +426,9 @@ it("a file is said after what is written, in its own words; cut in on, he is tol
   await p.words(3);
   expect(await at()).toMatchObject({ file: null, more: true });
   await p.words(4);
-  expect((await at()).file).toMatchObject({ path: "Book/tides.pdf", page: 1, text: lines[0]!.text });
+  expect((await at()).file).toMatchObject({ path: "Book/tides.pdf", at: { page: 1, text: lines[0]!.text } });
   await p.words(11);
-  expect((await at()).file).toMatchObject({ page: 2 });
+  expect((await at()).file).toMatchObject({ at: { page: 2 } });
   await post(`/aloud/${id}/cut`);
   expect(heard.at(-1)!.read).toEqual({ path: "Book/tides.pdf", heard: "The sea rises twice a day. Then it", next: "Then it falls." });
   expect(await at()).toMatchObject({ file: null, more: false });

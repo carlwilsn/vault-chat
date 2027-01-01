@@ -7,6 +7,7 @@ import "katex/dist/katex.min.css";
 import { useStore } from "./store";
 import { reportScroll } from "./scrollTarget";
 import { decodeTarget, landCell } from "./viewTarget";
+import { lettersIn, markPlace, marksIn, NOT_YET } from "./voiceMark";
 
 type NbCell =
   | { cell_type: "markdown"; source: string | string[] }
@@ -80,6 +81,14 @@ export function NotebookView({ content, path }: { content: string; path?: string
     });
   }, [pendingScrollAnchor, path, nb]);
 
+  // Where a voice is in it: the words of a text cell, else the cell.
+  useEffect(() => (path && !("error" in nb) ? marksIn(path, async (t) => {
+    const host = hostRef.current;
+    if (!host) return NOT_YET;
+    const why = await markPlace(host, t, lettersIn);
+    return why && t?.text && t.cell ? markPlace(host, { cell: t.cell }, lettersIn) : why;
+  }) : undefined), [path, nb]);
+
   if ("error" in nb) {
     return (
       <div className="flex-1 overflow-auto p-8 text-destructive text-sm font-mono">
@@ -103,7 +112,7 @@ export function NotebookView({ content, path }: { content: string; path?: string
       </div>
       <div className="max-w-[980px] mx-auto px-6 py-6 space-y-4">
         {nb.cells.map((cell, i) => (
-          <div key={i} data-cell={i + 1}>
+          <div key={i} data-cell={i + 1} className="relative">
             <Cell cell={cell} lang={lang} />
           </div>
         ))}

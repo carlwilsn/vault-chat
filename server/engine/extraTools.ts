@@ -7,6 +7,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, lstatSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import { beside } from "../pdfSure";
 import type { ToolSpec, ToolAnswer } from "./backend";
 
 // ---- PdfRead ----
@@ -23,8 +24,12 @@ export async function pdfRead(vault: string, a: { path?: string; pages?: string;
   const pages = String(a?.pages ?? "").trim() || PDF_DEFAULT_PAGES;
   const cap = Math.max(500, Math.min(Number(a?.maxChars) || PDF_DEFAULT_CHARS, PDF_MAX_CHARS));
   let text: string;
+  const more: string[] = [];
   try {
-    text = await extractPdfText(path, pages);
+    text = await extractPdfText(path, pages, async (page, ops) => {
+      const why = await beside(page, ops);
+      if (why) more.push(`${page.pageNumber} (${why})`);
+    });
   } catch (e) {
     return `PDF extraction failed: ${(e as Error).message}`;
   }
@@ -32,8 +37,7 @@ export async function pdfRead(vault: string, a: { path?: string; pages?: string;
   const total = m ? Number(m[1]) : null;
   let out = text.length > cap ? text.slice(0, cap) + `\n…[cut at ${cap} chars of ${text.length}; ask for fewer pages or a larger maxChars]` : text;
   if (!a?.pages && total && total > 3) out += `\n\n(${total} pages in total; this shows pages ${PDF_DEFAULT_PAGES}. Pass pages, e.g. "4-8", for more.)`;
-  const blank = [...text.matchAll(/--- page (\d+) ---\n(?=\n--- page |$)/g)].map((m) => m[1]);
-  if (blank.length) out += `\n\n(No text layer on page ${blank.join(", ")}: a scan or a drawing. PdfPages shows the page itself.)`;
+  if (more.length) out += `\n\n(This text is not all there is on page ${more.join(", ")}. PdfPages shows the page itself.)`;
   return out;
 }
 
@@ -106,7 +110,7 @@ export async function pdfPages(vault: string, a: { path?: string; pages?: string
       renameSync(temporary, slice);
     }
     attach?.(readFileSync(slice).toString("base64"), slice.slice(dir.length + 1));
-    return `${raw}: ${total} page(s). Page ${rangesOf(pages)} attached below as a PDF (its text and page images). Where that only says it was saved to a file, you see the pages with Read {file_path: "${slice}"} (no pages in the call).\n[PDF pages attached: ${slice}]`;
+    return `${raw}: ${total} page(s). Page ${rangesOf(pages)} attached below as a PDF (its text and page images).\n[PDF pages attached: ${slice}]`;
   } finally {
     void doc.destroy();
   }

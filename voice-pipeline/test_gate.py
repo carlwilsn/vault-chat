@@ -374,6 +374,9 @@ def test_a_pause_after_every_two_sentences_and_it_is_never_a_word():
     assert t.paced("Three.") == "Three."
     assert spoken_words(out)[-1] == "too."
     assert t.paced("Short. Short.") == "Short. Short."
+    # Read aloud, he cuts in with a key: no gaps.
+    line = "One sentence with a few more words in it to count. Two sentences here, and this one is long enough too."
+    assert CueTrack(gaps=False).paced(line) == line
 
 
 def test_heard_only_counts_the_words_that_started_before_his_duck():

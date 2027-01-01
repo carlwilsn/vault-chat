@@ -241,14 +241,15 @@ export async function pluginOfferTool(d: PluginOfferDeps, name: string, a: Recor
       const r = w ? await watchBoxOffer(boxDeps, plugin, w * 1000, only) : await readBoxOffer(boxDeps, plugin, only);
       if (!r.ok) return { ok: false, text: `Error: ${r.error}.` };
       const how = w ? ((r as { changed?: boolean }).changed ? `watched on the box: it changed within ${w} s` : `watched on the box: nothing changed within ${w} s`) : "read on the box now";
-      return { ok: true, text: [`${r.id}, ${how}:`, `state: ${json(r.state)}`].join("\n") };
+      const offer = !w && !only && boxOffers(boxDeps).find((o) => o.id === r.id);
+      return { ok: true, text: [`${r.id}, ${how}:`, `state: ${json(r.state)}`, ...(offer ? [`offers (PluginAct):\n${offersText(describeBoxOffer(offer))}`] : [])].join("\n") };
     }
     if (name === PLUGIN_ACT) {
       const action = typeof a.action === "string" ? a.action.trim() : "";
       if (!action) return { ok: false, text: "PluginAct needs plugin and action (PluginRead lists what each plugin offers)." };
       const args = a.args && typeof a.args === "object" && !Array.isArray(a.args) ? (a.args as Record<string, unknown>) : {};
       const r = await actBoxOffer(boxDeps, plugin, action, args);
-      return { ok: r.ok, text: [`${plugin} ${action}: ${r.ok ? "done" : "Error"}: ${r.text}`, ...(r.state ? [`state read back: ${json(r.state)}`] : [])].join("\n"), ...(r.images ? { images: r.images } : {}) };
+      return { ok: r.ok, text: [`${plugin} ${action}: ${r.ok ? "done" : "Error"}: ${r.text}`, ...(r.state ? [`state read back: ${json(r.state)}`] : [])].join("\n"), ...(r.images ? { images: r.images } : {}), ...(r.resources ? { resources: r.resources } : {}) };
     }
   }
   if (name === PLUGIN_READ) {
