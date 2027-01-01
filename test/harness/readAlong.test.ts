@@ -130,3 +130,17 @@ test("a finished reply shown word by word: at each word only its last block is d
     root.unmount();
   }
 });
+
+test("he cuts in on a reply that said a line, then called a tool: the line counts as said, and what he did not hear goes", async () => {
+  const { emptyPicture, reduce } = await import("../../src/convlog/reduce.ts");
+  const call = { type: "toolCall", id: "t1", name: "PluginAct", arguments: {} };
+  const entries = [
+    { type: "message", message: { role: "user", timestamp: 1, content: [{ type: "text", text: "Keep reading." }] } },
+    { type: "message", message: { role: "assistant", timestamp: 2, content: [{ type: "text", text: "Going on from there." }, call], stopReason: "toolUse" } },
+    { type: "message", message: { role: "assistant", timestamp: 3, content: [{ type: "text", text: "That was the last of it." }], stopReason: "stop" } },
+    { type: "custom", customType: "vc-note", data: { kind: "heard", after: "you", head: "Goingonfromthere.", ink: 17, text: "Going on from there." } },
+  ];
+  let p = emptyPicture("c");
+  entries.forEach((entry, i) => (p = reduce(p, { seq: i + 1, conv: "c", at: i + 1, type: "entry", ...(i ? {} : { clientId: "you", shown: "Keep reading." }), id: `e${i}`, entry } as any)));
+  assert.deepEqual(p.items.map((x) => x.text ?? x.name), ["Keep reading.", "Going on from there.", "PluginAct"]);
+});

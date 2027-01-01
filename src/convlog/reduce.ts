@@ -348,25 +348,28 @@ const inkOf = (t: string): string => t.replace(/\s+/g, "");
 function heardReply(d: Draft, after: string | null, head: string, ink: number, text: string, at: number): void {
   const starts = d.items.flatMap((x, i) => (x.kind === "user" ? [i] : []));
   const endOf = (k: number) => starts[k + 1] ?? d.items.length;
+  // What was said of it: also a line before a tool call, which the chat keeps as commentary.
+  const said = (x: Item) => !!x.text && (x.kind === "assistant" || (x.kind === "thinking" && !!d.commentary?.includes(x.id)));
   let k = starts.length - 1;
   if (after) while (k >= 0 && d.items[starts[k]!]!.id !== after) k--;
   else
     for (; k >= 0; k--) {
-      const t = inkOf(d.items.slice(starts[k]! + 1, endOf(k)).filter((x) => x.kind === "assistant").map((x) => x.text ?? "").join(""));
+      const t = inkOf(d.items.slice(starts[k]! + 1, endOf(k)).filter(said).map((x) => x.text ?? "").join(""));
       if (t && head && (t.startsWith(head) || head.startsWith(t))) break;
     }
   if (k < 0) return;
   const [from, to] = [starts[k]! + 1, endOf(k)];
   // Cut before the runtime kept any of it: what he heard is all there is.
-  if (!d.items.slice(from, to).some((x) => x.kind === "assistant" && x.text)) {
+  if (!d.items.slice(from, to).some(said)) {
     if (text.trim()) d.items = [...d.items.slice(0, to), { id: `heard-${after ?? at}`, kind: "assistant", status: "done", text, at } as Item, ...d.items.slice(to)];
     return;
   }
   let left = ink;
   d.items = d.items.flatMap((x, i) => {
-    if (i < from || i >= to || x.kind !== "assistant" || !x.text) return [x];
-    const n = inkOf(x.text).length;
-    const t = left >= n ? x.text : left > 0 ? cutText(x.text, left) : "";
+    if (i < from || i >= to || !said(x)) return [x];
+    const whole = x.text!;
+    const n = inkOf(whole).length;
+    const t = left >= n ? whole : left > 0 ? cutText(whole, left) : "";
     left = Math.max(0, left - n);
     return t ? [t === x.text ? x : { ...x, text: t }] : [];
   });

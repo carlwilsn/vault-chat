@@ -74,6 +74,9 @@ export function claudeCliEnv(i: CliEnvInput): NodeJS.ProcessEnv {
         ? { CLAUDE_CODE_OAUTH_TOKEN: i.token }
         : {}),
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+    // Its own ripgrep is itself, started again: on NixOS it runs under the loader (cliInstall.ts), which then finds no such
+    // program, and Glob and Grep said "No files found" of every folder (12-31). The box's rg answers.
+    ...(path.split(":").some((d) => d && existsSync(join(d, "rg"))) ? { USE_BUILTIN_RIPGREP: "0" } : {}),
     // An MCP call that says nothing for minutes (RecordUI) is not idle.
     CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: "0",
     // A deployment pointing the CLI at another endpoint names it and its key together.
