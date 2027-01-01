@@ -13,19 +13,21 @@ export type AppBridgeHost = {
   readFile(path: string): Promise<Uint8Array | null>;
   /** Open a vault file as a click in the file list would, never in place of another tile. */
   open(path: string, o: { as?: string } | null, from: HTMLIFrameElement | null): Promise<unknown>;
+  /** Show a bookmarked page (the agent asked). */
+  openBookmark?(url: string): unknown;
   /** The web pages in tiles now, for an app that declares "web". */
   web?: { tabs(): WebTab[]; on(fn: () => void): () => void; open(url: string, from: HTMLIFrameElement): Promise<void>; close(id: string): void; act(id: string, what: "back" | "forward" | "reload" | "read"): Promise<unknown> };
 };
 export type WebTab = { id: string; url: string; title: string };
 /** What the window itself follows (the file list, the menu): the box's own list of apps. */
-type Follow = { v: number; fn: (state: any) => void };
+type Follow = { app: string; v: number; error?: string; fn: (state: any) => void };
 type Live = { page: string; v: number; error?: string; off: () => void; home?: string | null; win: Window; source: string | null; at: string; again: () => void; /** The other apps it reads on screen, each at the version it last heard of. */ sees: Map<string, number> };
 
 const follows = new Set<Follow>();
 let kick = () => {};
-/** Follow the box's list of apps ("box:apps"); returns the undo. */
-export function followApps(fn: (list: { apps: any[] }) => void): () => void {
-  const f: Follow = { v: -1, fn };
+/** Follow the box's list of apps ("box:apps"), or of bookmarks ("box:bookmarks"); returns the undo. */
+export function followBox(app: "box:apps" | "box:bookmarks", fn: (state: any) => void): () => void {
+  const f: Follow = { app, v: -1, fn };
   follows.add(f);
   kick();
   return () => void follows.delete(f);
@@ -56,7 +58,7 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
       if (!live.size && !follows.size) return void call("leave", { client }).catch(() => {});
       const subs: Record<string, unknown>[] = [...live.values()].map((l) => ({ app: l.page, after: l.v, page: l.at, ...(l.error ? { error: l.error } : {}) }));
       for (const l of live.values()) for (const [app, after] of l.sees) subs.push({ app, after, peek: true });
-      for (const w of follows) subs.push({ app: "box:apps", after: w.v });
+      for (const w of follows) subs.push({ app: w.app, after: w.v, ...(w.error ? { error: w.error } : {}) });
       try {
         const t0 = Date.now(), { changes } = await call("wait", { client, subs, ms: 20_000 });
         if (mine !== polling) return;
@@ -64,8 +66,12 @@ export function installAppBridge(host: AppBridgeHost, doc: Document = document):
         if (!Array.isArray(changes)) throw new Error("it has no apps");
         slow = 0;
         if (!changes.length && Date.now() - t0 < 1000) await new Promise((r) => setTimeout(r, 1000));
-        for (const c of changes) if (c.open) void host.open(`app:${c.open}`, null, null).catch(() => {});
-        for (const c of changes) if (c.app === "box:apps" && c.state) for (const w of follows) if (w.v !== c.state.v) (w.v = c.state.v), w.fn(JSON.parse(c.state.text));
+        for (const c of changes) if (c.open) void (/^https?:/i.test(c.open) ? host.openBookmark?.(c.open) : host.open(`app:${c.open}`, null, null).catch(() => {}));
+        for (const c of changes) for (const w of follows) {
+          if (c.app !== w.app) continue;
+          w.error = c.error; // (said once: the box does not say it again)
+          if (c.state && w.v !== c.state.v) (w.v = c.state.v), w.fn(JSON.parse(c.state.text));
+        }
         // An app it reads on screen changed: it asks for it again.
         for (const c of changes) if (c.state) for (const [f, l] of live) for (const [name, v] of l.sees) if (c.app === name && c.state.v !== v) l.sees.set(name, c.state.v), send(f, { ev: "used", app: name });
         for (const c of changes) for (const [f, l] of live) {

@@ -10,6 +10,7 @@ export type AppsOptions = {
   vaults: () => AppVault[];
   /** Files apps wrote in a vault (vault-relative): shown and synced like any the agent writes. */
   wrote: (vault: AppVault, paths: string[]) => void;
+  look?: HostOptions["look"];
   ask?: (vault: AppVault, q: Parameters<NonNullable<HostOptions["ask"]>>[0]) => Promise<string>;
   sources?: HostOptions["sources"];
   programs?: HostOptions["programs"];
@@ -29,7 +30,7 @@ export class Apps {
     mkdirSync(this.dir(v), { recursive: true, mode: 0o700 });
     const ask = this.o.ask;
     const h = new AppHost({
-      vault: p, stateDir: this.dir(v), wrote: (paths) => this.o.wrote(v, paths), sources: this.o.sources,
+      vault: p, stateDir: this.dir(v), wrote: (paths) => this.o.wrote(v, paths), sources: this.o.sources, look: this.o.look,
       ...(ask ? { ask: (q) => ask(v, q) } : {}),
       programs: { ...this.o.programs, protect: () => [this.o.stateDir, ...this.o.vaults().map((x) => x.path)] },
     });

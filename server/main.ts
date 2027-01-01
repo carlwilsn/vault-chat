@@ -229,7 +229,9 @@ async function main(): Promise<void> {
   const { agentsSource } = await import("./apps/workers");
   const { devProxies } = await import("./devProxy");
   const proxies = () => devProxies([cfg.port, cfg.publicPort, cfg.voicePort, Number(process.env.VC_VOICE_PIPELINE_PORT) || 8857]);
+  const { webLook } = await import("./engine/webTools");
   const apps = new Apps({
+    look: webLook,
     stateDir: cfg.stateDir,
     vaults: vaultRefs,
     // Its data shows at once and goes to the laptop with the next ordinary sync (a clock could write every 10 s); a page, now.

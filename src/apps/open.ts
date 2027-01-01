@@ -5,8 +5,9 @@ import { appLiveHost } from "../liveBridgeApp";
 import { insideVault, vaultRelative } from "../liveBridge";
 import { addressAppTile, closeTile, focusTile, openAt, openFilling, openFree, ownTile, useAddressAsk, useTiles, webBarHidden, type Rect } from "../tiles";
 import { isWebAddress, paneKey, webPaneHandle } from "../webPane";
-import { followApps, installAppBridge } from "./bridge";
-import { appByName, setApps, type AppInfo } from "./client";
+import { bookmarkKey, type Bookmark } from "../bookmarks";
+import { followBox, installAppBridge } from "./bridge";
+import { appByName, setApps, setBookmarks, type AppInfo } from "./client";
 
 const vault = () => (useStore.getState().vaultPath ?? "").replace(/[\\/]+$/, "");
 const abs = (rel: string) => (insideVault(rel, vault()) && /^([a-zA-Z]:[\\/]|\/)/.test(rel) ? rel : `${vault()}/${rel}`);
@@ -46,6 +47,17 @@ export async function openAppTile(o: { app?: string; file?: string; text?: boole
   return true;
 }
 
+/** A bookmarked page: the tile that shows it already, else one beside what is there. False: four tiles are open. */
+export function openBookmark(url: string): boolean {
+  const key = bookmarkKey(url), have = webTabs().find((t) => bookmarkKey(t.url) === key);
+  if (have) return focusTile(have.id, true), true;
+  return openFree({ file: url, text: "" }) !== null;
+}
+/** Save a page, or take it away. */
+export async function setBookmark(url: string, on: boolean, title?: string): Promise<void> {
+  setBookmarks((await boxApps<{ bookmarks: Bookmark[] }>(on ? "bookmark" : "unbookmark", { url, ...(title ? { title } : {}) })).bookmarks);
+}
+
 /** The web pages in tiles now. */
 function webTabs() {
   const s = useStore.getState();
@@ -61,6 +73,7 @@ export function installApps(): void {
   done = true;
   installAppBridge({
     vault,
+    openBookmark,
     post: (path, body) => appLiveHost.post(path, body),
     // The file's own bytes over the window's file address (a game's data is tens of MB: as a command's answer it would
     // come as a list of numbers).
@@ -84,11 +97,13 @@ export function installApps(): void {
       return true;
     },
   });
-  // The last list, until the box says it again.
-  const key = () => `vc-apps:${vault()}`;
-  const kept = () => { try { return JSON.parse(localStorage.getItem(key()) ?? "[]") as AppInfo[]; } catch { return []; } };
-  setApps(kept());
+  // The last lists, until the box says them again.
+  const kept = <T>(what: string) => { try { return JSON.parse(localStorage.getItem(`vc-${what}:${vault()}`) ?? "[]") as T[]; } catch { return []; } };
+  const keep = (what: string, list: unknown) => { try { localStorage.setItem(`vc-${what}:${vault()}`, JSON.stringify(list)); } catch { /* full */ } };
+  const last = () => (setApps(kept<AppInfo>("apps")), setBookmarks(kept<Bookmark>("bookmarks")));
+  last();
   let was = vault();
-  useStore.subscribe(() => { if (vault() !== was) (was = vault()), setApps(kept()); });
-  followApps((s) => { setApps(s.apps); try { localStorage.setItem(key(), JSON.stringify(s.apps)); } catch { /* full */ } });
+  useStore.subscribe(() => { if (vault() !== was) (was = vault()), last(); });
+  followBox("box:apps", (s) => (setApps(s.apps), keep("apps", s.apps)));
+  followBox("box:bookmarks", (s) => (setBookmarks(s.bookmarks), keep("bookmarks", s.bookmarks)));
 }
