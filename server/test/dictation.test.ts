@@ -116,6 +116,34 @@ test("a phrase he began again, as the cleaner leaves it, is no lost word; a sent
   for (const [said, cleaned] of lost) await expect(cleanDictation("", said, "k", answers(cleaned)), said).rejects.toThrow("dropped");
 });
 
+test("a word said again right takes the place of the wrong one; a list, a contrast and a detail added keep both", async () => {
+  const fine: [string, string, string][] = [
+    ["", "We need the curt list. Cart list. As like a side panel. It's not just for show.", "We need the cart list as a side panel. It's not just for show."],
+    ["We need the curt list.", "Cart list.", "We need the cart list."],
+    ["", "Put the lamp on the garden cable, garden table.", "Put the lamp on the garden table."],
+    ["", "The meeting is in the small room. The big room.", "The meeting is in the big room."],
+    ["I left the book at the library.", "At the lab.", "I left the book at the lab."],
+    ["", "Send the file to Martin. Marta.", "Send the file to Marta."],
+    ["", "We need three volunteers, four volunteers, for the morning.", "We need 4 volunteers for the morning."],
+    ["", "Open the male app. Open the mail app.", "Open the mail app."],
+  ];
+  for (const [before, said, cleaned] of fine) expect(await cleanDictation(before, said, "k", answers(cleaned)), said).toBe(cleaned);
+  const lost: [string, string][] = [
+    ["Then bring the red pen, the blue pen, and the ruler.", "Then bring the blue pen, and the ruler."],
+    ["We need more time. More money. More people.", "We need more money. More people."],
+    ["We need more time. More money. More people.", "We need more time. More people."],
+    ["It's not the left door. The right door.", "It's not the right door."],
+    ["Turn the lamp on, turn the lamp off.", "Turn the lamp off."],
+    ["Then turn the lamp on, turn the lamp off.", "Then turn the lamp off."],
+    ["We painted the front door. The back door is next.", "We painted the back door is next."],
+    ["It runs on the phone and on the laptop, on the big screen too.", "It runs on the phone and on the big screen too."],
+    ["He reads novels, he reads poems.", "He reads poems."],
+    ["We won the first game. We lost the second game.", "We lost the second game."],
+    ["Bring apples, pears.", "Bring pears."],
+  ];
+  for (const [said, cleaned] of lost) await expect(cleanDictation("", said, "k", answers(cleaned)), said).rejects.toThrow("dropped");
+});
+
 /** The call beside a cleaning, which looks for formulas and code. */
 const looks = (o: RequestInit) => String(JSON.parse(String(o.body)).instructions).startsWith("You find formulas");
 const HANGS = (() => new Promise(() => {})) as unknown as typeof fetch;

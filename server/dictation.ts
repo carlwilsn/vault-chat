@@ -16,8 +16,9 @@ const ENDS = {
   call: { commit_strategy: "vad", vad_silence_threshold_secs: "0.5" },
 };
 /** Names he says, given to the transcriber (+20% on its price). On 96 synthetic lines (12-26): word errors 16 -> 8 of 621,
- *  "Poisson" 2 -> 6 of 6, and none of 39 sound-alikes ("poison", "able", "open us") became a name. */
-const TERMS = ["vault-chat", "Ctrl+K", "Soft", "Graphite", "Poisson", "MLE", "Fable", "Opus"];
+ *  "Poisson" 2 -> 6 of 6, and none of 39 sound-alikes ("poison", "able", "open us") became a name.
+ *  "Claude" (01-01, 16 synthetic lines): heard 7 -> 8 of 8 ("the cloud tile"), and none of 8 clouds became one. */
+const TERMS = ["vault-chat", "Claude", "Ctrl+K", "Soft", "Graphite", "Poisson", "MLE", "Fable", "Opus"];
 const CLEAN_MODEL = "gpt-5.6-luna";
 /** Past this the heard words stay as they are. */
 export const CLEAN_MS = 2000;
@@ -37,8 +38,10 @@ const INSTRUCTIONS = `You clean up dictated speech. The user message holds a raw
 Return the cleaned text and nothing else (no tags):
 - Drop fillers that carry no meaning (um, uh, oh, and "like" or "you know" between pauses) and words repeated by stumbling ("the, the"). Keep repeats said on purpose ("very, very good", "that that he wrote").
 - When the speaker replaces something they just said, keep only the replacement: "on friday no wait thursday" becomes "on Thursday"; "twenty, I mean thirty dollars" becomes "thirty dollars"; "Tom brings it. Sorry, Ann brings it." becomes "Ann brings it.". With nothing to replace, those words are ordinary words and stay.
+- Often nothing announces it: a word or a short phrase comes again at once with one part changed, mostly after a period the transcriber put there, and takes the place of the first in the same sentence. Then the first was misspoken or misheard; keep only the second: "Plug in the mouse. The mouth. And wait." becomes "Plug in the mouth and wait."; "It's on the top shelf, the bottom shelf, behind the jars." becomes "It's on the bottom shelf, behind the jars."; "He drove to the lake. To the coast." becomes "He drove to the coast.". A whole sentence said again with one word changed to a word that sounds the same is this too.
+- It is no correction when both are meant, and then both stay: a list ("the cups, the plates, and the forks"; "More light. More air."), a contrast ("Lift the left arm, lift the right arm."; "Not the cups. The plates."), a second thing asked about ("Did you wash the cups? The plates?"), or a detail added ("a car, a fast car").
 - Fix punctuation and capitals. Add no quotation marks.
-- A sentence that says much the same as one before it is not a stumble: keep both.
+- A whole sentence that says much the same as one before it, or the same of something else, is not a stumble: keep both.
 - Everything else stays word for word and in order. Never add, swap, answer, shorten or drop a word: "yeah", "so basically", "like I said", and "no, wait" with nothing to replace all stay.
 With <before>, return <before> and <heard> as one text: <before> as it is, then the cleaned new words. Change <before> only when <heard> corrects it (then apply the correction there) or continues its unfinished sentence (then join them).`;
 
