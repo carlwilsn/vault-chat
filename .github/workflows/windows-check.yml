@@ -6,10 +6,12 @@ name: windows-check
 #   1. runs it: self-tests in WebView2 (smoke, a vault path with spaces and non-ASCII letters, status, the tour) and
 #      the window as Windows moves it (snap halves, a quarter, small, maximized, minimized and restored), driven over
 #      CDP: preview/tools/windows-app.mjs;
-#   2. replays every preview harness scenario (desktop and phone) in Edge, WebView2's engine: preview/test.mjs.
+#   2. replays every preview harness scenario (desktop and phone) in Edge, WebView2's engine: preview/test.mjs. It
+#      needs no built app, so it runs beside 1, dealt over several runners (preview/tools/parts.mjs); the verdict is
+#      red when a part is missing or a listed scenario ran in none.
 #
 # When: the shell's ship calls it (ship.yml windows_check) and the release is published only when it passes; on its
-# own on a push to main that changes the interface (src/, phone/, preview/), nightly, by hand, and for a pushed tag
+# own on a push to main that changes the interface (src/, phone/, preview/) and that no ship checks, nightly, by hand, and for a pushed tag
 # win-lab-<anything> (checks that commit, unshipped, before it is submitted; a tag with "app-only" in it runs only
 # the real-app part).
 # Cost: the repo is public, so GitHub-hosted runner minutes are free (checked 12-09). A run is never cancelled by a
@@ -42,11 +44,40 @@ permissions:
   contents: read
 
 jobs:
+  # A push to main that also starts a ship is checked there, on the ship's own child of this commit: not twice.
+  # Skipped for everything else (the ship's own call, tags, nightly), and whatever goes wrong here, the check runs.
+  plan:
+    if: ${{ !inputs.sha && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.SHIP_PAUSED != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      shipped: ${{ steps.ship.outputs.shipped }}
+    steps:
+      - id: ship
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RANGE: ${{ github.event.before }}...${{ github.sha }}
+          # ship.yml's own paths (test/harness/windowsCheck.test.ts holds them together).
+          SHIP_PATHS: ^(src-tauri/.*|scripts/download-[^/]*\.mjs|scripts/pack-server-into-app\.mjs|server/deploy/vault-chat-terminal\.mjs|\.github/workflows/ship\.yml)$
+        run: |
+          files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$RANGE" --jq '.files[].filename') || exit 0
+          if grep -qE "$SHIP_PATHS" <<< "$files"; then
+            echo "shipped=yes" >> "$GITHUB_OUTPUT"
+            echo "The ship of this commit runs this check." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # The real app, in two halves at once, each with its own build (a cached build is about a minute and a half).
   windows:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.shipped != 'yes' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [window, programs]
     runs-on: windows-latest
     timeout-minutes: 120
     concurrency:
-      group: windows-check-${{ inputs.sha || github.ref }}
+      group: windows-check-${{ matrix.half }}-${{ inputs.sha || github.ref }}
       cancel-in-progress: false
     env:
       NODE_OPTIONS: --max-old-space-size=4096
@@ -101,52 +132,50 @@ jobs:
 
       - name: The real app on Windows (self-tests, the window)
         id: app
+        if: ${{ matrix.half == 'window' }}
         timeout-minutes: 30
         shell: bash
         run: node preview/tools/windows-app.mjs --exe src-tauri/target/debug/vault-chat.exe --out "$PROOF/app"
 
       - name: No key opens the window's own menu (src-tauri/src/key_menu.rs)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.half == 'programs' }}
         timeout-minutes: 15
         shell: bash
         run: node --experimental-websocket preview/tools/windows-menu.mjs --exe src-tauri/target/debug/vault-chat.exe --out "$PROOF/menu"
 
       # Programs the agent runs on the laptop: started hidden, read, written to, limited and ended with their children.
       - name: Hidden programs (src-tauri/src/laptop_run.rs)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.half == 'programs' }}
         timeout-minutes: 30
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib laptop_run -- --test-threads=1
 
       - name: The vault-chat terminal command
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.half == 'programs' }}
         timeout-minutes: 10
         run: node preview/tools/windows-terminal.mjs
-
-      # Judged against the same scenarios on Linux (the verdict job): a scenario failing only here is a Windows bug.
-      - name: Every harness scenario in Edge
-        id: scenarios
-        if: ${{ !cancelled() && !contains(github.ref_name, 'app-only') }}
-        timeout-minutes: 60
-        shell: bash
-        run: bash preview/tools/scenarios-ci.sh "$PROOF/scenarios"
 
       - name: Keep the proof
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: windows-proof
+          name: windows-proof-${{ matrix.half }}
           path: win-proof
           retention-days: 14
 
-  # The same scenarios in Chromium on Linux, the baseline the verdict compares Windows with.
-  linux_scenarios:
-    if: ${{ !contains(github.ref_name, 'app-only') }}
-    runs-on: ubuntu-latest
+  # Every scenario in Edge, judged against the same ones on Linux (the verdict job): failing only here is a Windows bug.
+  edge_scenarios:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.shipped != 'yes' && !contains(github.ref_name, 'app-only') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/5, 2/5, 3/5, 4/5, 5/5]
+    runs-on: windows-latest
     timeout-minutes: 70
     concurrency:
-      group: windows-check-linux-${{ inputs.sha || github.ref }}
+      group: windows-check-edge-${{ matrix.part }}-${{ inputs.sha || github.ref }}
       cancel-in-progress: false
-    steps:
+    steps: &replay
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.sha || github.sha }}
@@ -154,23 +183,43 @@ jobs:
         with:
           node-version: 20
           cache: npm
-      - run: npm ci && npm ci --prefix preview
+      - run: npm ci
         timeout-minutes: 15
-      - name: Every harness scenario in Chromium (Linux)
+      - run: npm ci --prefix preview
+        timeout-minutes: 10
+      - name: This part of the harness scenarios
         timeout-minutes: 60
-        run: PREVIEW_BROWSER=/usr/bin/google-chrome bash preview/tools/scenarios-ci.sh "$GITHUB_WORKSPACE/linux-proof/scenarios"
+        shell: bash
+        run: bash preview/tools/scenarios-ci.sh proof ${{ matrix.part }}
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: linux-scenarios
-          path: linux-proof
+          name: ${{ runner.os }}-scenarios-${{ strategy.job-index }}
+          path: proof
           retention-days: 14
 
-  # Red when a scenario fails on Windows but passes on Linux (a Windows bug); a scenario failing on both is the
-  # harness's own rot, listed in the summary but not blocking (Linux checks catch it, or nothing does).
+  # The same scenarios in Chromium on Linux, the baseline the verdict compares Windows with.
+  linux_scenarios:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.shipped != 'yes' && !contains(github.ref_name, 'app-only') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/5, 2/5, 3/5, 4/5, 5/5]
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    concurrency:
+      group: windows-check-linux-${{ matrix.part }}-${{ inputs.sha || github.ref }}
+      cancel-in-progress: false
+    env:
+      PREVIEW_BROWSER: /usr/bin/google-chrome
+    steps: *replay
+
+  # Red when a scenario fails on Windows but passes on Linux (a Windows bug), or when a part or a listed scenario has no
+  # result on either; a scenario failing on both is the harness's own rot, listed in the summary but not blocking.
   verdict:
-    needs: [windows, linux_scenarios]
-    if: ${{ !cancelled() && !contains(github.ref_name, 'app-only') }}
+    needs: [plan, windows, edge_scenarios, linux_scenarios]
+    if: ${{ !cancelled() && needs.plan.outputs.shipped != 'yes' && !contains(github.ref_name, 'app-only') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -181,5 +230,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: proofs
+          pattern: "*-scenarios-*"
       - name: Windows against Linux
-        run: node preview/tools/compare-scenarios.mjs proofs/windows-proof/scenarios/results.json proofs/linux-scenarios/scenarios/results.json
+        run: node preview/tools/compare-scenarios.mjs proofs
