@@ -1,34 +1,25 @@
 // windows-check.yml's verdict: a scenario that fails on Windows (Edge) but passes on Linux (Chromium) is a Windows
-// bug and fails the check; failing on both is the harness's own rot, listed but not blocking. No Windows results at
-// all fails too (the run never got there).
-//   node preview/tools/compare-scenarios.mjs <windows results.json> <linux results.json>
-import { readFileSync, existsSync, appendFileSync } from "node:fs";
+// bug and fails the check; failing on both is the harness's own rot, listed but not blocking. A part with no results,
+// or a listed scenario that ran in no part, fails it too, on either system (tools/parts.mjs).
+//   node preview/tools/compare-scenarios.mjs <dir with Windows-scenarios-<n>/ and Linux-scenarios-<n>/>
+import { appendFileSync, existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { judge, runKey } from "./parts.mjs";
 
-const [winPath, linPath] = process.argv.slice(2);
-const load = (p) => (p && existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : null);
-const win = load(winPath), lin = load(linPath);
-const key = (r) => `${r.surface ?? "-"} ${r.id}`;
-const lines = [];
-let red = false;
-if (!win?.length) {
-  lines.push(`no Windows scenario results (${winPath})`);
-  red = true;
-} else {
-  const linBy = new Map((lin ?? []).map((r) => [key(r), r]));
-  const windowsOnly = win.filter((r) => !r.ok && linBy.get(key(r))?.ok);
-  const both = win.filter((r) => !r.ok && !linBy.get(key(r))?.ok);
-  const unjudged = win.filter((r) => !r.ok && !linBy.has(key(r)));
-  lines.push(`${win.filter((r) => r.ok).length}/${win.length} scenarios pass on Windows; ${lin ? `${lin.filter((r) => r.ok).length}/${lin.length} on Linux` : "no Linux results"}.`);
-  if (windowsOnly.length) {
-    red = true;
-    lines.push("", "**Fails only on Windows** (passes on Linux):");
-    for (const r of windowsOnly) lines.push(`- ${key(r)}: ${r.problems.join("; ").slice(0, 300)}`);
-  }
-  if (both.length) {
-    lines.push("", `Fails on both (harness rot, not blocking): ${both.filter((r) => !unjudged.includes(r)).map(key).join(", ")}`);
-  }
-}
-const md = `## Verdict: ${red ? "RED" : "green"}\n\n${lines.join("\n")}\n`;
+const dir = process.argv[2];
+const load = (os) =>
+  (existsSync(dir) ? readdirSync(dir) : [])
+    .filter((d) => d.startsWith(`${os}-scenarios-`))
+    .map((d) => join(dir, d, "results.json"))
+    .filter((p) => existsSync(p))
+    .map((p) => JSON.parse(readFileSync(p, "utf8")));
+const v = judge(load("Windows"), load("Linux"));
+const passed = (rs) => `${rs.filter((r) => r.ok).length}/${rs.length}`;
+const lines = [`${passed(v.win)} scenarios pass on Windows; ${passed(v.lin)} on Linux.`];
+if (v.missing.length) lines.push("", "**Not checked**:", ...v.missing.map((m) => `- ${m}`));
+if (v.windowsOnly.length) lines.push("", "**Fails only on Windows** (passes on Linux):", ...v.windowsOnly.map((r) => `- ${runKey(r)}: ${r.problems.join("; ").slice(0, 300)}`));
+if (v.both.length) lines.push("", `Fails on both (harness rot, not blocking): ${v.both.map(runKey).join(", ")}`);
+const md = `## Verdict: ${v.red ? "RED" : "green"}\n\n${lines.join("\n")}\n`;
 console.log(md);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
-process.exit(red ? 1 : 0);
+process.exit(v.red ? 1 : 0);
