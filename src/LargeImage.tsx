@@ -8,8 +8,8 @@ import { useStore } from "./store";
 
 // A chat's image, large over the app (Carl 12-31): its "Larger" button or a click on it (src/plugins/chat-rows/rows.tsx
 // ChatImage), or the agent's app/chat-rows inline {action: "larger"}. A panel over the dimmed app (Carl's pick, "Window"; its
-// look: src/App.css .large-image): the picture grows from its place in the chat, the wheel, a pinch or the bar zooms it,
-// a drag pans it. Esc, "Smaller" or a click beside the picture closes it, and the focus goes back where it was.
+// look: src/App.css .large-image): the picture grows from its place in the chat, a pinch or the bar zooms it, a
+// two-finger scroll or a drag pans it. Esc, "Smaller" or a click beside the picture closes it, and the focus goes back where it was.
 
 type Shown = {
   /** The image's id among the chat's inline things (src/inlineFrames.ts). */
@@ -101,8 +101,15 @@ function Viewer({ at }: { at: Shown }) {
   const [shape, setShape] = useState(() => (at.img?.naturalWidth && at.img.naturalHeight ? at.img.naturalWidth / at.img.naturalHeight : 1));
   const [inked, setInked] = useState(false);
   const dark = useStore((s) => s.theme !== "light");
-  const zoom = useImageZoom(at.id, stage, pic, { zoomable: true, min: 1, wheelZooms: true });
+  const zoom = useImageZoom(at.id, stage, pic, { zoomable: true, min: 1 });
   useEffect(() => inlineChanged(), [zoom.scale]);
+  // Beside the picture too, the wheel neither zooms the page nor scrolls the chat behind.
+  useEffect(() => {
+    const el = root.current!;
+    const keep = (e: WheelEvent) => e.preventDefault();
+    el.addEventListener("wheel", keep, { passive: false });
+    return () => el.removeEventListener("wheel", keep);
+  }, []);
   useLayoutEffect(() => {
     root.current?.focus({ preventScroll: true });
     if (typeof matchMedia !== "function" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -137,7 +144,7 @@ function Viewer({ at }: { at: Shown }) {
             <Minimize2 className="h-3 w-3" /> Smaller
           </button>
         </div>
-        <div ref={stage} data-el="large-image-stage" className="relative flex-1 min-h-0 overflow-hidden">
+        <div ref={stage} data-el="large-image-stage" className="relative flex-1 min-h-0 overflow-hidden select-none">
           <div className="h-full w-full flex items-center justify-center" style={{ containerType: "size" }}>
             <img
               ref={pic}

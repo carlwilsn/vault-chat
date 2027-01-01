@@ -309,9 +309,8 @@ export function ImageView({ path, rev = 0 }: { path: string; rev?: number }) {
     <div className="flex-1 flex flex-col overflow-hidden bg-muted/20 relative">
       <div
         ref={stageRef}
-        // Double-click to reset zoom: out again when pinched too far in, or the image is lost off-screen.
-        onDoubleClick={zoom.reset}
-        className="flex-1 overflow-hidden flex items-center justify-center p-4 relative"
+        onPointerDown={marqueeOn ? undefined : zoom.onPointerDown}
+        className={`flex-1 overflow-hidden flex items-center justify-center p-4 relative select-none ${zoom.scale > 1 ? "cursor-grab active:cursor-grabbing" : ""}`}
       >
         <img
           ref={imgRef}
