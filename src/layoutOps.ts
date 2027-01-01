@@ -10,7 +10,7 @@ import { useStore } from "./store";
 import { onZoomMoved } from "./plugins/viewer/zoom";
 import { PANE_SIDES, relToVault, sideOf } from "./paneLayout";
 import { isBoxPath, readForPane } from "./boxFiles";
-import { SPOTS, leaveApp, spotName, rectEq, zoomTile, setWebBar, webBarHidden, closeTile, ensureChatTile, ensureTilesStarted, fileTilesInPlace, fillTile, findLeaf, findSlot, focusTile, moveTile, newChatAt, openAt, openBeside, openFilling, placeKeeping, chatsCovered, restoreTiles, restoredFrom, setSplit, takeMigration, tileAtSide, tilesFromLegacy, tileOfPane, tilesForLayout, useTiles, type Rect, type SavedTiles, type TileWhat } from "./tiles";
+import { SPOTS, leaveApp, spotName, rectEq, zoomTile, setWebBar, webBarHidden, closeTile, ensureChatTile, ensureTilesStarted, fileTilesInPlace, fillTile, findLeaf, findSlot, focusTile, moveTile, newChatAt, openAt, openBeside, openFilling, openFree, chatsUnder, placeKeeping, chatsCovered, restoreTiles, restoredFrom, setSplit, takeMigration, tileAtSide, tilesFromLegacy, tileOfPane, tilesForLayout, useTiles, type Rect, type SavedTiles, type TileWhat } from "./tiles";
 import type { HostLayout, LayoutOp, LayoutOpResult, LayoutResult, PaneSide, WebPageSeen } from "./layoutTypes";
 import { isPicking, isWebAddress, navigateWebPane, openWebInPane, paneKey, webPageAct } from "./webPane";
 import { signOutOfSites } from "./webProfile";
@@ -311,6 +311,16 @@ function chatKept(op: LayoutOp & { op: "openInPane" }, io: LayoutIO, what: TileW
   const gone = chatsCovered(what, o.spot === "full" ? null : o.spot ? SPOTS[o.spot as keyof typeof SPOTS] : o.tile!);
   return gone.length ? no(`a chat of his is there (${gone.join(", ")}) and would close: nothing was opened. Leave out spot and tile: it takes a free place and nothing closes. Only when he asked for it in the chat's place: replace: true`) : null;
 }
+/** The same for a tile the agent moves. */
+function chatInTheWay(id: string, to: Rect, io: LayoutIO, asked?: boolean): ReturnType<typeof no> | null {
+  const gone = io.keepChats && !asked ? chatsUnder(id, to) : [];
+  return gone.length ? no(`a chat of his is there (${gone.join(", ")}) and would close: nothing was moved. Move the chat first, or give this another spot. Only when he asked for the chat to go: replace: true`) : null;
+}
+/** Next to a tile. The agent's closes nothing of his for it: a free place, else none. */
+function putBeside(what: TileWhat, from: string, io: LayoutIO): Omit<LayoutOpResult, "op"> {
+  if (!findSlot(useTiles.getState().slots, from)) return no(`no tile "${from}" (see the layout's tiles)`);
+  return (io.keepChats ? openFree(what) : openBeside(what, from)) ? done() : no(io.keepChats ? NO_ROOM : "it can't go there");
+}
 
 async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note?: string; error?: string }> {
   const st = () => useStore.getState();
@@ -378,6 +388,7 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
           if (op.spot === "full") return openFilling(what), done();
           return openAt(what, SPOTS[op.spot]) ? done() : no("it can't go there");
         }
+        if (op.beside) return putBeside({ file: op.url.trim(), text: "" }, op.beside, io);
         if (!op.pane) return placeKeeping({ file: op.url.trim(), text: "" }) ? done() : no(NO_ROOM);
         const r = openWebInPane(op.url.trim(), op.pane);
         return r.error === undefined ? done(r.landed) : no(r.error);
@@ -386,7 +397,6 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
         // a file or a chat in a spot (a half, a quarter or full, as a drag there; or a spot's id: in it);
         // neither: where new things go (an empty spot, else the whole viewer). No stacking: what it covers closes.
         if (op.tile && !findSlot(useTiles.getState().slots, op.tile)) return no(`no tile "${op.tile}" (see the layout's tiles)`);
-        if (op.beside && !findSlot(useTiles.getState().slots, op.beside)) return no(`no tile "${op.beside}" (see the layout's tiles)`);
         if (op.spot && op.spot !== "full" && !(op.spot in SPOTS)) return no(`spot is one of full, ${Object.keys(SPOTS).join(", ")}`);
         let what: TileWhat;
         if (op.chat) {
@@ -400,7 +410,7 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
         } else return no("openInPane needs a path or a chat");
         const kept = chatKept(op, io, what);
         if (kept) return kept;
-        if (op.beside) return openBeside(what, op.beside) ? done() : no("it can't go there");
+        if (op.beside) return putBeside(what, op.beside, io);
         if (op.spot === "full") return openFilling(what), done();
         if (op.spot) return openAt(what, SPOTS[op.spot]) ? done() : no("it can't go there");
         if (op.tile) return openAt(what, op.tile) ? done() : no("it can't go there");
@@ -424,6 +434,8 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
       if (s.panes.length < 2) return done("already not split");
       // Off: the active file's tile fills the viewer (the others close, as a drop in the center).
       const keep = tileOfPane(s.activePaneId ?? s.panes[0]!.id);
+      const kept = keep && chatInTheWay(keep.id, { x: 0, y: 0, w: 2, h: 2 }, io);
+      if (kept) return kept;
       if (keep) fillTile(keep.id);
       return done();
     }
@@ -457,6 +469,8 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
       if (!findLeaf(useTiles.getState().slots, op.tile)) return no(`no tile "${String(op.tile)}" (see the layout's tiles)`);
       if (op.spot !== "full" && !(op.spot in SPOTS)) return no(`spot is one of full, ${Object.keys(SPOTS).join(", ")}`);
       const to = op.spot === "full" ? { x: 0, y: 0, w: 2, h: 2 } : SPOTS[op.spot];
+      const kept = chatInTheWay(op.tile, to, io, op.replace);
+      if (kept) return kept;
       if (moveTile(op.tile, to)) return done();
       return rectEq(findSlot(useTiles.getState().slots, op.tile)!.rect, to) ? done(`it is in ${op.spot} already`) : no(`it can't go to ${op.spot} (three columns come only from two halves, for something new; in three columns, only columns, their halves or full; at most 4 spots)`);
     }

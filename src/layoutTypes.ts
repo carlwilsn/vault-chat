@@ -25,7 +25,7 @@ export type LayoutOp =
    *  view. No place named: beside what is there. */
   | { op: "openInPane"; laptopWindow: string; whole?: boolean; pane?: PaneSide; tile?: string; spot?: TileSpot; beside?: string; url?: undefined }
   /** A web page (url: pane left out puts it in place of the active pane's; spot: in that spot, as a drop there). */
-  | { op: "openInPane"; url: string; pane?: PaneSide; tile?: string; spot?: TileSpot }
+  | { op: "openInPane"; url: string; pane?: PaneSide; tile?: string; spot?: TileSpot; beside?: string }
   /** The web page in a pane (left out: the active one): Back, Forward, Reload, Open in browser (url: another address);
    *  read it again, act in it (src/webDrive.ts WebStep: click, doubleClick, rightClick, hover, drag, type, write, press, scroll,
    *  wait; an element by ref from its read or by text, or a point x, y), several in order (steps), select an element
@@ -33,7 +33,7 @@ export type LayoutOp =
    *  own window instead of a page (src/appDrive.ts). */
   | ({ op: "webPage"; do: "back" | "forward" | "reload" | "browser" | "read" | "click" | "doubleClick" | "rightClick" | "hover" | "drag" | "type" | "write" | "press" | "hold" | "scroll" | "wait" | "routine" | "tell" | "stop" | "select" | "steps"; pane?: PaneSide | "app"; tile?: string; id?: string; url?: string } & Partial<Record<"ref" | "text" | "value" | "enter" | "by" | "x" | "y" | "to" | "key" | "times" | "speed" | "ms" | "steps" | "keys" | "wait" | "code" | "goal" | "look", unknown>>)
   | { op: "page"; page: "settings" | "notes"; open: boolean }
-  | { op: "moveTile"; tile: string; spot: TileSpot }
+  | { op: "moveTile"; tile: string; spot: TileSpot; replace?: boolean }
   /** A tile's content zoomed (left out: the focused tile), as Ctrl+= / Ctrl+- / Ctrl+0: "in" / "out" one step, "reset", or a factor. */
   | { op: "zoom"; tile?: string; zoom: number | "in" | "out" | "reset" }
   /** The title bar auto-hidden (on) or always shown (off): the same setting as its right-click menu. */

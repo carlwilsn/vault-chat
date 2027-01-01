@@ -589,6 +589,24 @@ test("openInPane beside (Carl 12-03, a link clicked in a note): the note stays; 
   assert.equal(r.ok, false);
 });
 
+test("the agent puts a page beside a file and moves tiles: his chat is never what closes for it", async () => {
+  const api = createHostApi(appHostBackend, { add: (_n: string, f: () => void) => f } as any, () => true, (f) => f);
+  const r = await api.layout.apply([{ op: "openInPane", path: "a.md", spot: "full" }, { op: "newChat", spot: "left" }, { op: "openInPane", path: "a.md", spot: "right" }]);
+  const tiles = (l: any) => l.tiles as any[];
+  const chat = tiles(r.layout).find((t) => t.chat), file = tiles(r.layout).find((t) => t.file?.endsWith("a.md"));
+  // (As the speaking chat in the film of 2027-01-01: looked at least recently, it made room for the notebook.)
+  let t = await Layout({ action: "openInPane", url: "https://example.com/three", beside: file.tile });
+  assert.equal(t.ok, true, t.text);
+  let now = tiles(layoutOf(t.text));
+  assert.equal(now.length, 3);
+  assert.ok(now.some((x) => x.tile === chat.tile) && now.some((x) => x.file?.endsWith("a.md")) && now.some((x) => x.file?.endsWith("/three")));
+  t = await Layout({ action: "moveTile", tile: file.tile, spot: "full" });
+  assert.match(t.text, /a chat of his is there .* nothing was moved/);
+  t = await Layout({ action: "moveTile", tile: file.tile, spot: "full", replace: true });
+  now = tiles(layoutOf(t.text));
+  assert.deepEqual(now.map((x) => x.spot), ["full"]);
+});
+
 test("bad input is refused before anything is sent; an offline laptop is said honestly", async () => {
   const n = sent.length;
   // A file with no pane goes where new things go (tiles); a spot that isn't one is refused here.

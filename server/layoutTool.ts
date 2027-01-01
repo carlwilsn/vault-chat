@@ -60,8 +60,8 @@ function parseOps(a: Record<string, unknown>): Op[] | string {
     if ((action === "closePane" || action === "openInPane") && tileArgs) {
       for (const k of ["tile", "spot", "chat", "beside", "replace"]) if (o[k] !== undefined) op[k] = o[k];
       if (typeof o.path === "string" && o.path.trim()) op.path = o.path.trim();
-      // A web tile (tile) to an address (url), as its address bar's Enter; or a page in a spot, as a link dropped there.
-      if (action === "openInPane" && (typeof o.tile === "string" || typeof o.spot === "string") && o.url !== undefined) {
+      // A web tile (tile) to an address (url), as its address bar's Enter; or a page in a spot, as a link dropped there, or beside a tile.
+      if (action === "openInPane" && o.url !== undefined) {
         if (!httpUrl(o.url)) return "openInPane's url is an http(s) address.";
         if (o.path !== undefined || o.chat !== undefined) return "openInPane takes path, chat or url, not two.";
         op.url = String(o.url).trim();
@@ -78,7 +78,7 @@ function parseOps(a: Record<string, unknown>): Op[] | string {
     }
     if (action === "moveTile") {
       if (typeof o.tile !== "string" || typeof o.spot !== "string") return `moveTile needs tile (an id from layout.tiles) and spot (${SPOTS.join(", ")}).`;
-      out.push({ op: action, tile: o.tile, spot: o.spot });
+      out.push({ op: action, tile: o.tile, spot: o.spot, ...(o.replace === true ? { replace: true } : {}) });
       continue;
     }
     if (action === "autoHideTitleBar") {

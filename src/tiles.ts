@@ -489,8 +489,11 @@ export function chatsCovered(what: TileWhat, to: Rect | string | null): string[]
   const all = slots(), have = existingTile(what);
   const rect = typeof to === "string" ? findSlot(all, to)?.rect : to;
   const gone = to === null ? all.flatMap((s) => (s.content && s.id !== have?.id ? [s.content] : [])) : rect ? (snapTo(all, have?.id ?? null, rect, { type: "chat", chatId: "" })?.dropped ?? []) : [];
-  return gone.flatMap((c) => (c.type === "chat" ? [c.chatId] : []));
+  return chatIds(gone);
 }
+const chatIds = (gone: TileContent[]): string[] => gone.flatMap((c) => (c.type === "chat" ? [c.chatId] : []));
+/** The chats that would close if this tile went to `to` (moveTile). */
+export const chatsUnder = (id: string, to: Rect): string[] => chatIds(snapTo(slots(), id, to)?.dropped ?? []);
 
 /** As placeTile, and nothing of his closes for it: where that would replace a tile it takes a free place (openFree).
  *  Null: there is none, nothing changed. */
