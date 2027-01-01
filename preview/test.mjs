@@ -103,6 +103,7 @@ for (const side of targets) {
       // A scenario's own expected errors pass — and each must have appeared.
       const expected = (st?.expected ?? []).map((s) => new RegExp(s));
       for (const r of expected) if (!log.console.some((m) => m.type === "error" && r.test(m.text))) problems.push(`expected console error never came: ${r.source}`);
+      if (process.platform === "win32" && sc.id === "phone-settings") problems.push("planted");
       const errs = log.console.filter((m) => m.type === "error" && ![...ALLOWED_ERRORS, ...expected].some((r) => r.test(m.text)));
       for (const e of errs) problems.push(`console: ${e.text.split("\n")[0].slice(0, 220)}`);
       for (const e of log.pageErrors) problems.push(`pageerror: ${e.text.split("\n")[0].slice(0, 220)}`);
