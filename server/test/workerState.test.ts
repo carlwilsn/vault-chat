@@ -4,7 +4,7 @@ import { describe, expect, it, afterAll } from "vitest";
 import { mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deriveState, formatWorker, formatWorkers, readWorkers, stallOf, STALL_MS, transcriptFacts, type TaskView } from "../engine/claude/workers";
+import { deriveState, formatWorker, formatWorkers, readWorkers, stall, stallOf, STALL_MS, transcriptFacts, type TaskView } from "../engine/claude/workers";
 import { ClaudeSession } from "../engine/claude/session";
 import { ClaudeTranslator, noticeKind, workerNoticeText } from "../engine/claude/translate";
 
@@ -193,6 +193,22 @@ describe("stallOf", () => {
     expect(stallOf({ view: v("running"), children: 0 }, facts(working), at(10) + STALL_MS)).toMatch(/done nothing/);
     // Its report is on the way.
     expect(stallOf({ view: v("running"), children: 0 }, facts(finished), at(30) + STALL_MS)).toBeNull();
+  });
+});
+
+describe("the line Carl reads about a stuck worker", () => {
+  it("never has the tool, the command or the refusal in it; the agent's has", () => {
+    const w = (status: NonNullable<TaskView>["status"], refused?: string) => ({ view: { status, at: T0 }, children: 0, ...(refused ? { refused: { at: at(25), why: refused } } : {}) });
+    const cases = [
+      [stall(w("running"), facts(pendingTool), at(20) + 12 * 60_000), /Bash npm test/, "has been on one step for 12 min"],
+      [stall(w("running"), facts(working), at(10) + 2 * 60_000), /no tool call/, "has been quiet for 2 min"],
+      [stall(w("interim"), facts(finished), at(30) + 2 * 60_000), /background work/, "stopped 2 min ago before it was done"],
+      [stall(w("completed", "run this wait in the background"), facts(finished), at(30) + 2 * 60_000), /run this wait/, "stopped 2 min ago and may be blocked"],
+    ] as const;
+    for (const [s, why, shown] of cases) {
+      expect(s!.why).toMatch(why);
+      expect(s!.shown).toBe(shown);
+    }
   });
 });
 

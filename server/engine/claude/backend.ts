@@ -28,7 +28,7 @@ import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileFacts, modelCallOpen, readWorkers, recentRows, sessionDirs, sessionKept, stallOf, subagentDirs, transcriptFacts, type WorkerRow } from "./workers";
+import { fileFacts, modelCallOpen, readWorkers, recentRows, sessionDirs, sessionKept, stall, subagentDirs, transcriptFacts, type WorkerRow } from "./workers";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   ThreadUnknownError,
@@ -1822,13 +1822,13 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
         if (w.view.status === "completed" && !refused) continue;
         const f = this.workerFile(t.sessionId, w.id, fileFacts);
         if (!f) continue;
-        const why = stallOf({ ...w, refused }, f, now);
+        const st = stall({ ...w, refused }, f, now);
         const key = `${t.sessionId}:${w.id}:${f.lastAt}`;
-        if (!why || this.flagged.has(key)) continue;
+        if (!st || this.flagged.has(key)) continue;
         this.flagged.add(key);
         this.refused.delete(w.id);
-        this.log(`worker ${w.id} of ${threadId} ${why}: waking its chat`);
-        this.ev({ kind: "workerStalled", threadId, worker: { id: w.id, title: w.title }, why });
+        this.log(`worker ${w.id} of ${threadId} ${st.why}: waking its chat`);
+        this.ev({ kind: "workerStalled", threadId, worker: { id: w.id, title: w.title }, ...st });
       }
     }
   }

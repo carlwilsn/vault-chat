@@ -42,6 +42,15 @@ export const isReminder = (text: string, shown: string): boolean => /^Wake:/.tes
  *  wake is taken for one. */
 export const WAKE_LINE = /^(Shipped to main\b|Ship failed: |Ship result |No ship result |Worker )/;
 
+/** A worker's line as the box wrote it until 2027-01, with the command it was on or why it was refused: the plain line. */
+const OLD_WORKER = /^(Worker "[^\n]*?") (?:(stopped after vault-chat refused one of its calls) |(stopped to wait on its own background work), |has been stuck on one (?:tool|model) call(?=[ )])|(has done nothing) for (\d+ min): )/;
+export function plainWorkerLine(text: string): string {
+  const m = OLD_WORKER.exec(text);
+  if (!m) return text;
+  const said = m[2] ? "stopped and may be blocked" : m[3] ? "stopped before it was done" : m[4] ? `has been quiet for ${m[5]}` : `has been on one step${/ for \d+ min$/.exec(text)?.[0] ?? " for a while"}`;
+  return `${m[1]} ${said}`;
+}
+
 /** A user entry with no kind on it that is one of the box's own inputs: how it shows. Null: Carl's (or unknown). */
 export function boxInputOf(text: string): { via: string; shown: string } | null {
   const t = text.trim();

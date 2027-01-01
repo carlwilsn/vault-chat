@@ -49,7 +49,7 @@ export type BackendEvent =
   | { kind: "workCut"; threadId: string; work: CutWork }
   /** A worker of this thread stopped, was refused or went quiet and its chat does not know (claude/workers.ts stallOf):
    *  the engine wakes the conversation so it resumes it. */
-  | { kind: "workerStalled"; threadId: string; worker: { id: string; title: string }; why: string }
+  | { kind: "workerStalled"; threadId: string; worker: { id: string; title: string }; why: string; /** the line Carl reads */ shown: string }
   /** This thread (or its worker `agentId`) queued a ship request: the engine waits for `result` (a durable ship wake)
    *  and wakes the conversation when it lands, so no one sits in a wait loop. */
   | { kind: "shipSubmitted"; threadId: string; name: string; request?: string; mockup?: boolean; result: string; since: number; agentId?: string; title?: string }

@@ -9,7 +9,7 @@ import type { PendingInput, Todo } from "./protocol";
 import { isOpen, pendingOf, planOf, shown, type Item, type Picture } from "./reduce";
 import { isPastAsk } from "../review";
 import { hostToolName } from "../mcpNames";
-import { boxInputOf, WAKE_LINE } from "./boxInputs";
+import { boxInputOf, plainWorkerLine, WAKE_LINE } from "./boxInputs";
 import { hasTranslators, registerBuiltinTranslator, translate, translatorChain, translatorsVersion } from "./translators";
 
 export const DIVIDER_TEXT = "Earlier conversation summarized";
@@ -201,6 +201,10 @@ registerBuiltinTranslator("notice", ({ item: it, retry }) => {
  *  fold: Carl saw "Job … finished: exit 0" as his own bubble on 2026-12-10) but that is the box's own text: drawn as
  *  the box input it is. Carl's words carry the device he sent them from, so they are never taken for one. */
 export function boxItem(it: Item): Item {
+  if (it.kind === "user" && it.via === "wake" && it.text) {
+    const text = plainWorkerLine(it.text);
+    return text === it.text ? it : { ...it, text };
+  }
   if (it.kind !== "user" || it.device || it.images?.length || (it.via && !["chat", "queue", "steer"].includes(it.via))) return it;
   const box = boxInputOf(it.text ?? "");
   return box ? { ...it, via: box.via, text: box.shown } : it;

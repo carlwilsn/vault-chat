@@ -2844,7 +2844,7 @@ export class Engine {
       try {
         if (e.kind === "workerStalled") {
           // Durable and at once: a turn in the chat that resumes the worker, with one line for him.
-          addWake(this.d.vault, { conv: convId, at: Date.now(), reason: stalledText(e.worker, e.why), shown: `Worker "${e.worker.title.slice(0, 80)}" ${e.why}`.slice(0, 300) });
+          addWake(this.d.vault, { conv: convId, at: Date.now(), reason: stalledText(e.worker, e.why), shown: `Worker "${e.worker.title.slice(0, 80)}" ${e.shown}` });
         } else {
           // The box's own wait for the result: one per result file, fired when it lands (tickWakes).
           removeWakes(this.d.vault, (w) => w.ship?.result === e.result);

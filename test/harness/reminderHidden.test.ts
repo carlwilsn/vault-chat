@@ -54,6 +54,22 @@ test("fired: no row, even when its words read like the box's; a ship's and a wor
   assert.match(was, /Shipped to main: The new button/);
 });
 
+test("a worker's line an older box wrote with its command in it is drawn plainly", () => {
+  const was = [
+    ["has been stuck on one tool call (Bash cd /home/x && npm test (all)) for 12 min", "has been on one step for 12 min"],
+    ["has been stuck on one tool call (Bash cd /home/x && a command cut sho", "has been on one step for a while"],
+    ["has been stuck on one model call for 6 min", "has been on one step for 6 min"],
+    ["has done nothing for 2 min: no tool call or model call open, and no report", "has been quiet for 2 min"],
+    ["stopped to wait on its own background work, and that work has ended without it going on (a wait or monitor that died?)", "stopped before it was done"],
+    ["stopped after vault-chat refused one of its calls (vault-chat: run this wait in the background), so it is likely blocked, not done", "stopped and may be blocked"],
+    ["has been on one step for 3 min", "has been on one step for 3 min"],
+  ];
+  for (const [old, plain] of was) {
+    const [m] = messagesOf(fold([wake(1, "Wake: Your worker (a1) needs a look.", `Worker "Fix \"it\"" ${old}`)], "c1"));
+    assert.equal(m.content.replace(/^\W+/, ""), `Worker "Fix \"it\"" ${plain}`);
+  }
+});
+
 test("afterwards, the steps opened: that it set a reminder, not what it says", () => {
   // A static render reads the store's initial state.
   Object.assign(useRowOpen.getInitialState(), { open: { [rowKey(0, "steps", null)!]: true, [rowKey(1, "tools", null)!]: true } });

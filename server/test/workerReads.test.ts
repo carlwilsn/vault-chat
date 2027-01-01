@@ -113,6 +113,6 @@ describe("the box's own looks at workers", () => {
     expect(cost(() => b.watchWorkers(Date.now())).read).toBeLessThan(5_000);
     expect(raised).toEqual([]);
     b.watchWorkers(Date.now() + 6 * 60_000);
-    expect(raised).toMatchObject([{ kind: "workerStalled", worker: { id: "a1" }, why: expect.stringMatching(/one model call for 6 min/) }]);
+    expect(raised).toMatchObject([{ kind: "workerStalled", worker: { id: "a1" }, why: expect.stringMatching(/one model call for 6 min/), shown: "has been on one step for 6 min" }]);
   });
 });
