@@ -1,4 +1,4 @@
-// The vault's apps, to open, drag and look after. What an app's entry is and does is one component (Entries, Menu); where
+// The vault's apps, and Carl's bookmarks under them (src/apps/Bookmarks.tsx), to open, drag and look after. What an app's entry is and does is one component (Entries, Menu); where
 // they stand: a button at the foot of the left panel, and the grid that opens up from it.
 //
 // An entry clicked opens in a tile of its own; dragged, it goes where it is dropped (src/tileDrag.ts, as chats and files
@@ -11,11 +11,13 @@ import { pressToDrag, tileDrag } from "../tileDrag";
 import { appsNow, type AppInfo } from "./client";
 import { AppIcon } from "./AppIcon";
 import { useApps } from "./AppFrame";
+import { BookmarkList, useBookmarks } from "./Bookmarks";
+import { MenuBox, menuItem } from "./MenuBox";
 import { boxApps, openAppTile } from "./open";
 
 /** The apps, in Carl's order. `opened`: one was opened (a popover closes). */
 function Entries({ opened, left }: { opened?: () => void; left?: () => void }) {
-  const apps = useApps();
+  const apps = useApps(), marks = useBookmarks();
   const box = useRef<HTMLDivElement | null>(null);
   const [menu, setMenu] = useState<{ a: AppInfo; x: number; y: number } | null>(null);
   const [note, setNote] = useState("");
@@ -52,8 +54,8 @@ function Entries({ opened, left }: { opened?: () => void; left?: () => void }) {
   const open = (a: AppInfo) => void openAppTile({ app: a.id }).then((ok) => (ok ? opened?.() : setNote(`No room for ${a.name}: four tiles are open. Close one first.`)));
   const mark = (i: number, n: number) => gap === i ? "before:absolute before:-left-px before:inset-y-1.5 before:w-0.5 before:bg-foreground" : gap === n && i === n - 1 ? "after:absolute after:-right-px after:inset-y-1.5 after:w-0.5 after:bg-foreground" : "";
   return (
-    <div data-app-menu className="text-[12.5px] text-foreground">
-      <div ref={box} className="grid gap-[2px]" style={{ gridTemplateColumns: `repeat(${Math.min(3, Math.max(1, apps.length))}, 74px)` }}>
+    <div data-app-menu className="flex min-h-0 flex-col text-[12.5px] text-foreground">
+      <div ref={box} className="grid shrink-0 gap-[2px]" style={{ gridTemplateColumns: `repeat(${Math.min(3, Math.max(1, apps.length))}, 74px)` }}>
         {apps.map((a, i) => (
           <button type="button" key={a.id} data-app-row={a.name} data-offer="box:apps.open" title={a.error ?? a.about}
             onClick={() => open(a)}
@@ -65,6 +67,8 @@ function Entries({ opened, left }: { opened?: () => void; left?: () => void }) {
           </button>
         ))}
       </div>
+      {apps.length > 0 && marks.length > 0 && <div data-el="bookmarks-line" className="mx-1 my-1.5 h-px shrink-0 bg-border" />}
+      <BookmarkList opened={opened} say={setNote} className="min-h-0" />
       {note && <p role="status" className="w-0 min-w-full pt-1.5 px-1 text-[11.5px] text-muted-foreground">{note}</p>}
       {menu && <Menu a={appsNow().find((x) => x.id === menu.a.id) ?? menu.a} x={menu.x} y={menu.y} close={() => setMenu(null)} say={setNote} />}
     </div>
@@ -72,9 +76,9 @@ function Entries({ opened, left }: { opened?: () => void; left?: () => void }) {
 }
 
 /** The four squares at the foot of the left panel, and the grid that opens from them. Only there: with the panel shut
- *  (Ctrl+B), or no apps in the vault, there is nothing. */
+ *  (Ctrl+B), or no apps and no bookmarks in the vault, there is nothing. */
 export function AppsFoot() {
-  const shutPanel = useStore((s) => s.leftCollapsed), any = useApps().length > 0;
+  const shutPanel = useStore((s) => s.leftCollapsed), any = useApps().length + useBookmarks().length > 0;
   const [at, setAt] = useState<{ left: number; bottom: number } | null>(null);
   const [away, setAway] = useState(false); // an app was dragged out of it: out of the way, gone when the drag ends
   const wrap = useRef<HTMLDivElement | null>(null);
@@ -90,7 +94,7 @@ export function AppsFoot() {
     window.addEventListener("resize", shut);
     return () => (off(), window.removeEventListener("pointerdown", down, true), window.removeEventListener("keydown", key), window.removeEventListener("blur", shut), window.removeEventListener("resize", shut));
   }, [at]);
-  useEffect(() => { if (shutPanel) setAt(null); }, [shutPanel]);
+  useEffect(() => { if (shutPanel || !any) setAt(null); }, [shutPanel, any]);
   if (shutPanel || !any) return null;
   const toggle = (e: React.MouseEvent) => {
     // As wide as its apps, three across at most: two are 166 px, which leaves 7 px on each side of a 180 px panel.
@@ -104,7 +108,7 @@ export function AppsFoot() {
         <LayoutGrid className="h-4 w-4" />
       </button>
       {at && (
-        <div data-el="app-grid" role="menu" style={at} className={cn("fixed z-[70] w-max rounded-lg border border-border bg-card p-[7px] shadow-lg", away && "invisible")}>
+        <div data-el="app-grid" role="menu" style={{ ...at, maxHeight: window.innerHeight - at.bottom - 44 /* (below the title bar) */ }} className={cn("fixed z-[70] flex w-max flex-col rounded-lg border border-border bg-card p-[7px] shadow-lg", away && "invisible")}>
           <Entries opened={() => setAt(null)} left={() => setAway(true)} />
         </div>
       )}
@@ -113,33 +117,19 @@ export function AppsFoot() {
 }
 
 function Menu({ a, x, y, close, say }: { a: AppInfo; x: number; y: number; close: () => void; say: (t: string) => void }) {
-  const ref = useRef<HTMLDivElement | null>(null);
   const [vaults, setVaults] = useState<string[]>([]);
   const [to, setTo] = useState<string | null | undefined>(undefined); // undefined: the menu; null: this vault; else a vault's name
-  const [at, setAt] = useState({ left: x, top: y });
   useEffect(() => { void boxApps<{ vaults: string[] }>("vaults").then((r) => setVaults(r.vaults), () => {}); }, []);
-  useEffect(() => {
-    const r = ref.current!.getBoundingClientRect();
-    setAt({ left: Math.min(x, innerWidth - r.width - 8), top: Math.min(y, innerHeight - r.height - 8) });
-  }, [x, y, to, vaults]);
-  useEffect(() => {
-    const down = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && close();
-    const key = (e: KeyboardEvent) => e.key === "Escape" && close();
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key);
-    window.addEventListener("blur", close);
-    return () => (window.removeEventListener("pointerdown", down, true), window.removeEventListener("keydown", key), window.removeEventListener("blur", close));
-  }, [close]);
   const tell = (e: unknown) => say(String((e as Error).message ?? e).replace(/^./, (c) => c.toUpperCase()) + ".");
   const copy = (data: boolean) => {
     close();
     void boxApps<{ name: string }>("copy", { app: a.id, data, ...(to ? { vault: to } : {}) }).then((r) => say(to ? `${r.name} is in ${to} now.` : `${r.name} is in this vault now.`), tell);
   };
-  const item = "block w-full text-left px-3 py-1 hover:bg-accent/60 whitespace-nowrap";
+  const item = menuItem;
   const Line = () => <div className="my-1 h-px bg-border/60" />;
   const owns = a.file?.startsWith(".apps/");
   return (
-    <div ref={ref} role="menu" className="fixed z-50 min-w-44 rounded-md border border-border bg-card py-1 text-[12.5px] text-foreground shadow-lg" style={at}>
+    <MenuBox x={x} y={y} close={close} size={`${to}|${vaults.length}`}>
       {to === undefined ? (
         <>
           <button type="button" data-offer="box:apps.open" className={item} onClick={() => (close(), void openAppTile({ app: a.id }))}>Open</button>
@@ -158,6 +148,6 @@ function Menu({ a, x, y, close, say }: { a: AppInfo; x: number; y: number; close
           <button type="button" data-offer="box:apps.copy" className={item} onClick={() => copy(false)}>Empty</button>
         </>
       )}
-    </div>
+    </MenuBox>
   );
 }

@@ -39,13 +39,13 @@ export function zoomOf(path: string): number | null {
 }
 
 /** Zoom `path`: a factor (1 = fit), or "in" / "out" (one ZOOM_STEP) / "reset". Every view of it follows; answers the
- *  zoom now. Throws when its viewer does not zoom. */
-export function setZoomOf(path: string, want: number | "in" | "out" | "reset"): { zoom: number; min: number; max: number } {
+ *  zoom now. `step`: what "in" / "out" multiply by. Throws when its viewer does not zoom. */
+export function setZoomOf(path: string, want: number | "in" | "out" | "reset", step = ZOOM_STEP): { zoom: number; min: number; max: number } {
   const list = by.get(norm(path));
   if (!list?.length) throw new Error("the viewer drawing this file does not zoom (the PDF and image viewers do)");
   const top = list[list.length - 1]!;
   const now = top.get();
-  const raw = want === "in" ? now * ZOOM_STEP : want === "out" ? now / ZOOM_STEP : want === "reset" ? 1 : Number(want);
+  const raw = want === "in" ? now * step : want === "out" ? now / step : want === "reset" ? 1 : Number(want);
   if (!Number.isFinite(raw) || raw <= 0) throw new Error(`zoom takes a factor > 0 (1 = fit) or "in", "out", "reset", not ${JSON.stringify(want)}`);
   const z = Math.max(top.min, Math.min(top.max, raw));
   for (const x of list) x.set(Math.max(x.min, Math.min(x.max, z)));

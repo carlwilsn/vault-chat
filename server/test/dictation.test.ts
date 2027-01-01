@@ -87,6 +87,35 @@ test("a word he broke off is no lost word, and because for 'cause no new one; th
   for (const [said, cleaned] of lost) await expect(cleanDictation("", said, "k", answers(cleaned)), said).rejects.toThrow(/dropped|added/);
 });
 
+test("a phrase he began again, as the cleaner leaves it, is no lost word; a sentence, or a list that sounds alike, still is", async () => {
+  // Made-up stumbles and the cleaner's own answers to them (12-31): 68% of them were thrown away.
+  const fine: [string, string][] = [
+    ["Did you figure out how to Did you figure out... How to get the, like, recording of the game?", "Did you figure out how to get the recording of the game?"],
+    ["Could you send me the... Could you send me the link to the paper?", "Could you send me the link to the paper?"],
+    ["How do I, how do I get the, uh, how do I get the picture to sit next to the text?", "How do I get the picture to sit next to the text?"],
+    ["It would be nice if the, it would be really nice if the page remembered where I was.", "It would be really nice if the page remembered where I was."],
+    ["I don't know if that's, I don't know if this is the right way.", "I don't know if this is the right way."],
+    ["Go through the notes and, go through the notes from Tuesday.", "Go through the notes from Tuesday."],
+    ["Okay so, um, okay so now I want to, now I want to add a second player.", "Okay, so now I want to add a second player."],
+    ["Is there a way to... Is there any way to see the old version?", "Is there any way to see the old version?"],
+  ];
+  for (const [said, cleaned] of fine) expect(await cleanDictation("", said, "k", answers(cleaned)), said).toBe(cleaned);
+  const lost: [string, string][] = [
+    ["She likes apples, she likes pears.", "She likes pears."],
+    ["Turn the big lamp on, turn the big lamp off again.", "Turn the big lamp off again."],
+    ["I like that, I like the blue one.", "I like the blue one."],
+    ["Call him, call the bank.", "Call the bank."],
+    ["What it was, and what it will be.", "What it will be."],
+    ["It works, it doesn't work.", "It doesn't work."],
+    ["Do we do it, do we leave it?", "Do we leave it?"],
+    ["The more we wait the more we pay and the more we worry.", "The more we pay and the more we worry."],
+    ["I am what I am, you are what you are.", "I am what you are."],
+    ["Can you look at the first page? Can you look at the second page too?", "Can you look at the second page too?"],
+    ["Talk to him and to the boss.", "Talk to the boss."],
+  ];
+  for (const [said, cleaned] of lost) await expect(cleanDictation("", said, "k", answers(cleaned)), said).rejects.toThrow("dropped");
+});
+
 /** The call beside a cleaning, which looks for formulas and code. */
 const looks = (o: RequestInit) => String(JSON.parse(String(o.body)).instructions).startsWith("You find formulas");
 const HANGS = (() => new Promise(() => {})) as unknown as typeof fetch;

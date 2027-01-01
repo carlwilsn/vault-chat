@@ -54,8 +54,15 @@ const safe = (s: string) => s.replace(/[<>{};]/g, "");
 const rootRule = (t: PageTheme) => `:root{${Object.entries(t.vars).map(([k, v]) => `${k}:${safe(v)}`).join(";")};color-scheme:${t.mode}}`;
 // Zero specificity: any rule the page writes for html/body wins.
 const DEFAULTS = `:where(html){background:var(--vc-bg);color:var(--vc-fg)}`;
+// The app's own scroll bars (src/App.css ::-webkit-scrollbar), for the page and every scrolling area in it. In a layer
+// declared before anything of the page's, so any scroll bar rule the page writes wins. Never scrollbar-width or
+// scrollbar-color here: Chromium drops the ::-webkit-scrollbar rules of an element that has either.
+const SCROLLBARS =
+  `@layer vc-scrollbars{::-webkit-scrollbar{width:5px;height:5px}::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}` +
+  `::-webkit-scrollbar-thumb{background:var(--vc-border);border-radius:9999px}` +
+  `::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--vc-muted) 40%,transparent)}}`;
 
-/** Markup for the top of a page's <head>: the variables, the default colours, and the script that follows the app's theme. */
+/** Markup for the top of a page's <head>: the variables, the default colours, the app's scroll bars, and the script that follows the app's theme. */
 export function pageThemeHead(t: PageTheme): string {
   const script =
     `(function(){var M=${JSON.stringify(PAGE_THEME_MSG)},d=document.documentElement;` +
@@ -64,7 +71,7 @@ export function pageThemeHead(t: PageTheme): string {
     `try{dispatchEvent(new CustomEvent("vc-theme",{detail:t}));}catch(e){}}` +
     `addEventListener("message",function(e){var m=e.data;if(e.source===parent&&m&&m[M])apply(m[M]);});` +
     `try{parent.postMessage({${JSON.stringify(PAGE_THEME_HELLO)}:1},"*");}catch(e){}})();`;
-  return `<style data-vc-theme>${rootRule(t)}${DEFAULTS}</style><script>${script}</script>`;
+  return `<style data-vc-theme>${SCROLLBARS}${rootRule(t)}${DEFAULTS}</style><script>${script}</script>`;
 }
 
 /** The host side, once per app window: when the theme changes (or a frame says hello) every page frame gets the new values. */

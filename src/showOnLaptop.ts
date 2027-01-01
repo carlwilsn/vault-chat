@@ -47,6 +47,8 @@ export type ShowDeps = {
   sync?: () => Promise<void>;
   /** The box's copy of a vault-relative file (null: the box did not give it); `vault`: another registered vault's. */
   boxFile?: (rel: string, vault?: string) => Promise<Uint8Array | null>;
+  /** Whether the box has a file that streams (a video, a sound): it plays from there, so its bytes are never fetched. */
+  boxPlays?: (rel: string, vault?: string) => Promise<boolean>;
   /** Open the named vault as the workspace (default: the vault-chat folder's vaults/<name>, as the picker does). */
   openVault?: (name: string) => Promise<{ path: string; switched: boolean } | { error: string }>;
   /** How long the viewer has to say where it landed (a PDF loads first). */
@@ -171,8 +173,9 @@ export async function showOnLaptop(sig: ShowSignal, deps: ShowDeps = {}): Promis
       const here = await exists(want);
       const stale = here && !!sig.sha && (await shaOf(want)) !== sig.sha;
       if (!here || stale) {
+        const plays = fileKind(want).kind === "video" && !!(await deps.boxPlays?.(sig.path, sig.vault).catch(() => false));
         ahead = await boxCopy(deps, sig.path, want, sig.vault);
-        if (ahead) void deps.sync?.().catch(() => {});
+        if (ahead || plays) void deps.sync?.().catch(() => {});
         else if (!here) {
           await deps.sync?.().catch(() => {});
           if (!(await exists(want))) return { ok: false, error: `${sig.path} could not be fetched from the box and is not on the laptop; nothing was opened` };

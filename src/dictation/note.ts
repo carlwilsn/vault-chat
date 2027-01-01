@@ -130,11 +130,18 @@ function noteTarget(view: EditorView, file: string | null, gone: Gone, on: Heard
   };
 }
 
+/** As CodeMirror does with typed text: its input handlers first. */
+function typeIn(view: EditorView, text: string): void {
+  const { from, to } = view.state.selection.main;
+  const insert = () => view.state.update(view.state.replaceSelection(text), { userEvent: "input.type", scrollIntoView: true });
+  if (!view.state.facet(EditorView.inputHandler).some((h) => h(view, from, to, text, insert))) view.dispatch(insert());
+}
+
 /** The editor's part, and its registration as a place. `off` first tells a running dictation the place goes. */
 export const dictationInNote: Extension = spotField;
 export function registerNoteEditor(view: EditorView, file: () => string | null): { gone: () => void; off: () => void } {
   const gone: Gone = { fn: null };
-  const off = registerPlace(() => (view.hasFocus && !view.state.readOnly ? { kind: "note", where: file(), open: (on) => noteTarget(view, file(), gone, on) } : null));
+  const off = registerPlace(() => (view.hasFocus && !view.state.readOnly ? { kind: "note", where: file(), open: (on) => noteTarget(view, file(), gone, on), type: (t) => typeIn(view, t) } : null));
   return {
     gone: () => gone.fn?.(),
     off: () => {

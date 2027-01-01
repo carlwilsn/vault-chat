@@ -39,6 +39,7 @@ import type { AskSurface } from "./surface";
 import { useDictatedBox, useDraftOf } from "../../dictation/composerText";
 import { GreyUnder } from "../../dictation/GreyUnder";
 import { dictatingIn, dropIn, finishIn } from "../../dictation/target";
+import { setTalk } from "../../dictation/talk";
 import { isMod } from "../../shortcuts";
 import { askChanged, emitAskEvent, nextAskId, registerAskBox, type InlineEditAnchor, type InlineEditRequest } from "./view";
 
@@ -401,6 +402,7 @@ export function AskPrompt({ request, file, surface, onCancel }: AskPromptProps) 
   /** Send it, once the words still being dictated are in it. */
   const submitSaid = async () => {
     if (!dictatingIn(dictation)) return live.current.submit();
+    setTalk(false);
     await finishIn(dictation);
     // (Closed meanwhile: nothing is sent.)
     if (popupRef.current && draft.getState().input.trim()) return live.current.submit();
@@ -409,6 +411,7 @@ export function AskPrompt({ request, file, surface, onCancel }: AskPromptProps) 
   const submit = async (waiting?: string) => {
     const currentPrompt = (waiting ?? prompt).trim();
     if (!currentPrompt) return;
+    if (waiting === undefined) setTalk(false);
     clearTimeout(goneRef.current);
     // His word on a file that is not open, or on which tile makes way.
     if (!waiting && !streaming && (closed || full)) {

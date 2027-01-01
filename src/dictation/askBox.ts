@@ -13,14 +13,25 @@ export async function askBox(path: string, body: Record<string, unknown>): Promi
 /** The next stream's address, asked for as each dictation starts: it is good for 15 minutes, and a dictation that has one
  *  hears its first word sooner. */
 const ahead: { dictation?: Ahead; call?: Ahead } = {};
-type Ahead = { url: Promise<string>; at: number };
+type Ahead = { url: Promise<string>; at: number; failed?: boolean };
 const AHEAD_MS = 14 * 60_000;
+/** Kept ahead while he may dictate: asked for again this long after the last, sooner after a refusal. */
+const RENEW_MS = 12 * 60_000;
+const RETRY_MS = 60_000;
 export function address(of: "dictation" | "call"): Promise<string> {
-  const ask = () => askBox("listen", { for: of }).then((r) => String(r.url));
+  const ask = () => listen(of);
   const kept = ahead[of];
   const had = kept && Date.now() - kept.at < AHEAD_MS ? kept.url.catch(ask) : ask();
-  const next = ask();
-  next.catch(() => {});
-  ahead[of] = { url: next, at: Date.now() };
+  keep(of);
   return had;
+}
+const listen = (of: "dictation" | "call"): Promise<string> => askBox("listen", { for: of }).then((r) => String(r.url));
+function keep(of: "dictation" | "call"): void {
+  const a: Ahead = (ahead[of] = { url: listen(of), at: Date.now() });
+  a.url.catch(() => (a.failed = true));
+}
+/** His first dictation has an address ahead too, however long ago the last one was. */
+export function aheadFor(of: "dictation"): void {
+  const a = ahead[of];
+  if (!a || Date.now() - a.at > (a.failed ? RETRY_MS : RENEW_MS)) keep(of);
 }

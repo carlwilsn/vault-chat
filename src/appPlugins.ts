@@ -189,14 +189,14 @@ export const ELEVENLABS_VOICE_PLUGIN: AppPluginInfo = {
 
 export const DICTATION_PLUGIN_ID = "app/dictation";
 
-/** Dictation (src/plugins/dictation): Win+Alt, speech into whatever he is typing in. Draws nothing of its own. */
+/** Dictation (src/plugins/dictation): Alt+Space turns hold to talk on, then Space held is speech into whatever he is typing in. Draws nothing of its own. */
 export const DICTATION_PLUGIN: AppPluginInfo = {
   id: DICTATION_PLUGIN_ID,
   name: "Dictation",
   mount: "panel",
   description:
-    "Dictation (Win+Alt, held or tapped): speech becomes text at the cursor, in a note being edited, a code or text file open in the editor, a chat's composer, the Ctrl+K box, or a note in the Notes panel; spoken formulas become LaTeX, and in code speech becomes code; whether it is on and where, start it, stop it. Heard by ElevenLabs, cleaned by OpenAI, with the keys in Keys. Off: Win+Alt does nothing.",
-  words: ["dictation", "dictate", "speech to text", "win+alt"],
+    "Dictation (Alt+Space turns hold to talk on or off; on, hold Space and talk): speech becomes text at the cursor, in a note being edited, a code or text file open in the editor, a chat's composer, the Ctrl+K box, or a note in the Notes panel; spoken formulas become LaTeX, and in code speech becomes code; whether it is on, whether it hears him and where; turn it on or off, start it, stop it. Heard by ElevenLabs, cleaned by OpenAI, with the keys in Keys. Off: the keys do nothing.",
+  words: ["dictation", "dictate", "speech to text", "hold to talk", "push to talk", "alt+space"],
 };
 
 export const APP_PLUGINS: readonly AppPluginInfo[] = [NOTES_PLUGIN, CHATS_PLUGIN, COMPOSER_PLUGIN, CHAT_ROWS_PLUGIN, VAULTS_PLUGIN, FILETREE_PLUGIN, TITLEBAR_PLUGIN, VIEWER_PLUGIN, CHAT_PLUGIN, SETTINGS_PLUGIN, VOICE_PLUGIN, CONTEXT_PLUGIN, ASK_PLUGIN, ELEVENLABS_VOICE_PLUGIN, DICTATION_PLUGIN];

@@ -1,8 +1,8 @@
-// What a cleaning may leave out (server/dictation.ts): a filler, a word stumbled over twice, and what a correction
-// replaced. Anything else missing is a word he said and would lose, so the heard words are kept instead. And what speech
+// What a cleaning may leave out (server/dictation.ts): a filler, a word stumbled over twice, a phrase he began and then
+// began again, and what a correction replaced. Anything else missing is a word he said and would lose, so the heard words are kept instead. And what speech
 // written as a formula or as code may look like: it stands for the words it is put in the place of, and only those. Pure.
 
-type Word = { w: string; /** Punctuation (or an end) before it, after it. */ pre: boolean; post: boolean; /** First of its sentence. */ first: boolean; sentence: number; /** Broken off, as the transcriber writes it: "produc- uh, just". */ cut: boolean };
+type Word = { w: string; /** Punctuation (or an end) before it, after it. */ pre: boolean; post: boolean; /** First of its sentence. */ first: boolean; sentence: number; /** What is between it and the next word ends a sentence; "..." and a comma do not. */ stop: boolean; /** "..." comes after it. */ broke: boolean; /** Broken off, as the transcriber writes it: "produc- uh, just". */ cut: boolean };
 
 export function spoken(text: string): Word[] {
   const s = text.toLowerCase().replace(/(^|[^\p{L}\p{N}])[’']cause\b/gu, "$1because").replace(/[’']/g, "");
@@ -12,10 +12,10 @@ export function spoken(text: string): Word[] {
     const gap = s.slice(end, m.index);
     const prev = out[out.length - 1];
     const cut = /[^\s]/.test(gap);
-    if (prev) prev.post = cut;
+    if (prev) [prev.post, prev.broke, prev.stop] = [cut, /\.\.|…/.test(gap), /[?!\n]|(^|[^.])\.(?!\.)/.test(gap)];
     const first = !prev || /[.?!…\n]/.test(gap);
     const broken = /^\p{L}+$/u.test(m[0]) && /^-(?!\s*(and|or)\b)(?=[\s,.…]|$)/.test(s.slice(m.index + m[0].length));
-    out.push({ w: m[0] === "an" ? "a" : m[0], cut: broken, pre: !prev || cut, post: true, first, sentence: prev ? prev.sentence + (first ? 1 : 0) : 0 });
+    out.push({ w: m[0] === "an" ? "a" : m[0], cut: broken, pre: !prev || cut, post: true, broke: false, stop: true, first, sentence: prev ? prev.sentence + (first ? 1 : 0) : 0 });
     end = m.index + m[0].length;
   }
   return out;
@@ -57,11 +57,52 @@ const brokenOff = (S: Word[], i: number): boolean => {
   return (w.length <= 2 && !SHORT.has(w)) || S.slice(i + 1).filter((x) => !SOUND.test(x.w)).slice(0, STUMBLE).some((x) => x.w.length > w.length && x.w.startsWith(w));
 };
 
+/** What an unfinished phrase can break off on: nothing ends on these words. */
+const DANGLES = new Set("the a to if whether i we he she they im thats its theres hes shes theyre".split(" "));
+/** These can end one ("turn it on", "I like that"), so only before "...". */
+const MAY_DANGLE = new Set("of for from with at that is are was were".split(" "));
+/** Left behind in the middle of it they say nothing that the new start does not. */
+const EMPTY = new Set([...DANGLES, "of", "for", "from", "with", "at", "that", "it"]);
+const NOT = /^(not|never|no|cannot|(do|does|did|is|are|was|were|ca|wo|could|would|should|have|has|had)nt)$/;
+/** Words he may put in at one place when he says it again ("nice if the, really nice if the page"). */
+const PUT_IN_MAX = 1;
+
+/** `D`, which was left out, is the start of what he then said (`next`): "did you figure out how to, did you figure out how
+ *  to get it". Its first words are said again, and what follows them too, or it is where he broke off. Never a whole
+ *  sentence, and never a word that is not said again and means something ("she likes apples, she likes pears"). */
+function restarts(D: Word[], next: string[]): boolean {
+  const end = D[D.length - 1]!;
+  const words = D.filter((x) => !SOUND.test(x.w)).map((x) => x.w);
+  if (!words.length || words[0] !== next[0] || D.slice(0, -1).some((x) => x.stop)) return false;
+  const final = words[words.length - 1]!;
+  // "The notes and, the notes from Tuesday"; not "what it was, and what it will be".
+  const open = DANGLES.has(final) || (MAY_DANGLE.has(final) && end.broke) || (final === "and" && D.length > 1 && !D[D.length - 2]!.post);
+  if (end.stop && !/^(the|a)$/.test(final)) return false;
+  let j = 0;
+  let whole = true;
+  for (const [i, w] of words.entries()) {
+    const near = next.slice(j, j + 1 + PUT_IN_MAX);
+    const at = near.indexOf(w);
+    if (at >= 0 && !near.slice(0, at).some((x) => NOT.test(x))) j += at + 1;
+    else if (i < words.length - 1 ? EMPTY.has(w) : open) whole = false;
+    else return false;
+  }
+  // (With no pause heard after it: "the right of the right one", "I am what I am".)
+  return end.post ? whole || open : whole && words.length > STUMBLE;
+}
+
 /** The words of `said` that `cleaned` lost for no good reason; empty: nothing lost. */
 export function lostWords(said: string, cleaned: string): string[] {
   const S = spoken(said);
   const C = spoken(cleaned);
-  const kept = align(S, C).map((c) => c >= 0);
+  const lost = lostOf(S, C, cleaned, align(S, C).map((c) => c >= 0), false);
+  if (!lost.length) return lost;
+  // Of what he said twice, the last is the one that stayed.
+  const late = align([...S].reverse(), [...C].reverse()).map((c) => c >= 0).reverse();
+  return lostOf(S, C, cleaned, late, true).length ? lost : [];
+}
+
+function lostOf(S: Word[], C: Word[], cleaned: string, kept: boolean[], again: boolean): string[] {
   // A word moved by a correction ("200 copies, make that 300" to "300 copies") is not lost.
   const spare = new Map<string, number>();
   for (const c of C) spare.set(c.w, (spare.get(c.w) ?? 0) + 1);
@@ -90,10 +131,23 @@ export function lostWords(said: string, cleaned: string): string[] {
     if (SMALL.has(x.w) && between(S, i)) return "fine";
     return turn[i] ? "turn" : null;
   });
+  // Begun again, once or more: each start is one of what stayed.
+  if (again)
+    for (let b = S.length - 2; b >= 0; b--) {
+      if (kept[b] || !kept[b + 1]) continue;
+      const next = S.filter((_, k) => k > b && kept[k]).map((x) => x.w);
+      for (let end = b, a = b; a >= 0 && !kept[a]; a--) {
+        if (restarts(S.slice(a, end + 1), next)) {
+          for (let k = a; k <= end; k++) why[k] = "fine";
+          end = a - 1;
+        } else if (a === end && (SOUND.test(S[a]!.w) || (S[a]!.pre && S[a]!.post && ASIDE.has(S[a]!.w)))) end--;
+      }
+    }
   // A correction: words lost, then its turn ("no, wait") lost, then what replaces them.
   const used = S.map(() => false);
   for (let i = 0; i < S.length; i++) {
-    if (why[i] !== "turn") continue;
+    // (Where more is let go, "the more we wait the more we pay" must not be a "wait".)
+    if (why[i] !== "turn" || (again && !S[i]!.pre)) continue;
     let end = i;
     while (end + 1 < S.length && (why[end + 1] === "turn" || why[end + 1] === "fine")) end++;
     const back: number[] = [];

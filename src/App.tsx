@@ -42,6 +42,7 @@ import type { NoteAnchor } from "./notes";
 import { useStore } from "./store";
 import { gitInitIfNeeded } from "./git";
 import { useGlobalAnchorClickHandler } from "./linkNav";
+import { LargeImage } from "./LargeImage";
 import { LinkChoice } from "./LinkChoice";
 import { OpenAskBoxes } from "./InlineEditPrompt";
 import { toggleVoiceMute } from "./voiceCall";
@@ -717,6 +718,7 @@ export default function App() {
       <ChatsPanel />
       {/* A web link's choice: the browser or a tile (src/LinkChoice.tsx). */}
       <LinkChoice />
+      <LargeImage />
       <PlaceMount place="offers" />
       {/* Voice: a plugin (src/plugins/voice): its text box here, its controls in the title bar and the composer. */}
       {/* Voice, the update notices and the change keeper are the main window's (one call, one card). */}
@@ -765,7 +767,8 @@ export default function App() {
             <div className="flex h-full flex-col">
               <div className="min-h-0 flex-1"><FileTree /></div>
               {look === "soft" ? (
-                <div data-el="files-foot" className="relative z-10 shrink-0 flex items-center">
+                // No z-index: one here holds the menus that open from this row under a tile's or the chat's own layers.
+                <div data-el="files-foot" className="relative shrink-0 flex items-center">
                   <AppsFoot />
                   <div ref={filesFootRef} className="ml-auto" />
                 </div>

@@ -43,6 +43,8 @@ import { NotePageEmbed } from "../../InlineHtmlFrame";
 import { isHtmlSrc } from "../../inlineHtml";
 import { appName } from "../../apps/model";
 import { AppRow } from "../../apps/AppRow";
+import { isWindowTile } from "../../windows/address";
+import { WindowTile } from "../../windows/WindowTile";
 import { appsNow } from "../../apps/client";
 
 function resolveRelative(baseFile: string, rel: string): string {
@@ -260,6 +262,7 @@ export function Pane({ paneId }: Props) {
   const editing = useStore((s) => (paneId ? s.panes.find((p) => p.id === paneId)?.mode : s.mode) === "edit");
   const address = !editing && app?.url ? app.url : null;
   useEffect(() => { if (address && app) (navigateWebPane(paneId, address), queueMicrotask(() => { const t = tileOfPane(paneId ?? null); if (t) ownTile(t.id, app); })); }, [address, paneId]);
+  if (isWindowTile(file)) return <WindowTile key={paneId ?? "main"} paneId={paneId} file={file} />;
   return isWebAddress(file) ? <WebPane paneId={paneId} url={file} /> : <FilePane paneId={paneId} />;
 }
 

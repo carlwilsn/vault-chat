@@ -34,8 +34,8 @@ export type Heard = {
 
 /** Somewhere the cursor is that takes dictation. note: a note being edited; file: a code or text file (where: its path);
  *  composer: a chat's (where: the chat, null: the panel's); ask: the Ctrl+K box (where: the file it was opened on); notes: the
- *  Notes panel's box for a new note, or one being edited (where: that note's id, null: a new one). `key`: its text box. */
-export type Place = { kind: "note" | "file" | "composer" | "ask" | "notes"; where: string | null; key?: string; open(on: Heard): Target };
+ *  Notes panel's box for a new note, or one being edited (where: that note's id, null: a new one). `key`: its text box. `type`: as if typed at the cursor. */
+export type Place = { kind: "note" | "file" | "composer" | "ask" | "notes"; where: string | null; key?: string; open(on: Heard): Target; type(text: string): void };
 
 /** `text` with the space it needs between what is on either side. */
 export function spaced(text: string, before: string, after: string): string {

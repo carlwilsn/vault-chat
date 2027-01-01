@@ -14,10 +14,12 @@
 //   POST /api/v2/apps/ask    {app, text, ui}                   → {text}               Carl's question from inside it
 //   POST /api/v2/apps/copy   {app, data, as?, vault?}          → {app, name}          vault: another one's name
 //   POST /api/v2/apps/vaults {}                                → {vaults}             where a copy may go
+//   POST /api/v2/apps/bookmark   {url, title?}                 → {bookmarks}          Carl's bookmarks (server/bookmarks.ts)
+//   POST /api/v2/apps/unbookmark {url}                         → {bookmarks}
 //   POST /api/v2/apps/order  {apps}                            → {ok}                 the menu's order
 import type { AppHost, Sub } from "./host";
 
-export const APPS_ROUTE = /^\/api\/v2\/apps\/(page|home|act|undo|wait|leave|set|run|good|bad|may|ask|copy|vaults|order)$/;
+export const APPS_ROUTE = /^\/api\/v2\/apps\/(page|home|act|undo|wait|leave|set|run|good|bad|may|ask|copy|vaults|order|bookmark|unbookmark)$/;
 /** `who` in a request only says whose doing the record names ("carl", the agent): nothing is refused by it. */
 export async function appsRoute(host: AppHost, method: string, path: string, body: () => Promise<any>, vaults: Record<string, string> = {}): Promise<{ status: number; body: unknown } | null> {
   const m = APPS_ROUTE.exec(path);
@@ -38,6 +40,8 @@ export async function appsRoute(host: AppHost, method: string, path: string, bod
       case "leave": return host.leave(String(b.client ?? "")), ok({ ok: true });
       case "set": return host.set(app, JSON.parse(JSON.stringify({ on: b.on, memoryMB: b.memoryMB, perHour: b.perHour }))), ok({ apps: host.list() });
       case "order": return host.order((Array.isArray(b.apps) ? b.apps : []).map(String)), ok({ ok: true });
+      case "bookmark": return host.bookmarks.add(b.url, b.title), ok({ bookmarks: host.bookmarks.list() });
+      case "unbookmark": return host.bookmarks.remove(b.url), ok({ bookmarks: host.bookmarks.list() });
       case "vaults": return ok({ vaults: Object.keys(vaults) });
       case "copy": {
         const vault = str(b.vault) ? (Object.hasOwn(vaults, b.vault) ? vaults[b.vault as string] : undefined) : undefined;

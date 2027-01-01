@@ -124,7 +124,10 @@ export function VideoPlayer({
   onError,
   idleMs = VIDEO_IDLE_MS,
   stateId,
+  audio = false,
 }: {
+  /** Sound alone: the bar without a picture or full screen. */
+  audio?: boolean;
   src: string;
   /** Who it is in the videos state (src/videoState.ts): the viewer's vault path; a chat's video: its address. */
   stateId?: string;
@@ -150,7 +153,7 @@ export function VideoPlayer({
   const [full, setFull] = useState(false);
   const dragging = useRef(false);
   // Auto-hiding bar (the viewer and full screen only: a chat's video keeps its bar).
-  const autoHide = fill || full;
+  const autoHide = (fill || full) && !audio;
   const [idle, setIdle] = useState(false);
   const [overBar, setOverBar] = useState(false);
   const [seeking, setSeeking] = useState(false);
@@ -265,7 +268,7 @@ export function VideoPlayer({
 
   const toggleFull = () => {
     const w = wrap.current;
-    if (!w) return;
+    if (!w || audio) return;
     if (document.fullscreenElement === w) void document.exitFullscreen().catch(() => {});
     else void w.requestFullscreen?.().catch(() => {});
   };
@@ -324,7 +327,7 @@ export function VideoPlayer({
       className={cn(
         "flex flex-col overflow-hidden bg-black focus-visible:outline-none",
         hidden && "cursor-none",
-        fill || full ? "relative h-full w-full min-h-0 flex-1" : "inline-flex max-w-full rounded-md border border-border/60 align-top",
+        audio ? "inline-flex w-[420px] max-w-full rounded-md border border-border/60 align-top" : fill || full ? "relative h-full w-full min-h-0 flex-1" : "inline-flex max-w-full rounded-md border border-border/60 align-top",
         className,
       )}
     >
@@ -354,7 +357,7 @@ export function VideoPlayer({
         }}
         onVolumeChange={(e) => setMuted(e.currentTarget.muted)}
         onError={onError}
-        className={cn("block bg-black", hidden ? "cursor-none" : "cursor-pointer", fill || full ? "min-h-0 w-full flex-1 object-contain" : "max-h-[70vh] max-w-full")}
+        className={cn(audio ? "hidden" : "block bg-black", hidden ? "cursor-none" : "cursor-pointer", fill || full ? "min-h-0 w-full flex-1 object-contain" : "max-h-[70vh] max-w-full")}
       />
       <span
         ref={bar}
@@ -406,9 +409,9 @@ export function VideoPlayer({
         <button data-offer="app/viewer.video" type="button" className={barButton} onClick={toggleMute} title={muted ? "Unmute" : "Mute"} aria-label={muted ? "Unmute" : "Mute"} data-el="video-mute">
           {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
         </button>
-        <button data-offer="app/viewer.video" type="button" className={barButton} onClick={toggleFull} title={full ? "Exit full screen" : "Full screen"} aria-label={full ? "Exit full screen" : "Full screen"} data-el="video-full">
+        {!audio && <button data-offer="app/viewer.video" type="button" className={barButton} onClick={toggleFull} title={full ? "Exit full screen" : "Full screen"} aria-label={full ? "Exit full screen" : "Full screen"} data-el="video-full">
           {full ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-        </button>
+        </button>}
       </span>
     </span>
   );

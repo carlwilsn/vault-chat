@@ -14,11 +14,18 @@ ship.post = async (body) => {
 };
 
 /** One dictation, when it ends. From the key: `micMs` until the microphone was open, `soundMs` until its first sound was
- *  in (what he said before that is lost), `firstWordMs` until the first word was on the screen; null: it never came. */
-export type DictationLine = { kind: string; micMs: number | null; soundMs: number | null; firstWordMs: number | null; ms: number; sentences: number; ended: "stopped" | "cancelled" | "failed" };
+ *  in (what he said before that is lost), `streamMs` until the transcriber's stream was open, `firstWordMs` until the first word was on the screen; null: it never
+ *  came. A microphone that was ready (./mic.ts) has 0 for the first two. */
+export type DictationLine = { kind: string; micMs: number | null; soundMs: number | null; streamMs: number | null; firstWordMs: number | null; ms: number; sentences: number; ended: "stopped" | "cancelled" | "failed" };
 export function noteDictation(l: DictationLine): void {
   ship.installPageHide();
   ship.add("dictation", l);
+}
+
+/** Hold to talk was turned on: `ms` until the microphone was ready. */
+export function noteMicReady(ms: number): void {
+  ship.installPageHide();
+  ship.add("dictation ready", { ms });
 }
 
 /** `ask`'s answer; an error when it takes longer than `limit`. `lost` hears of a box that never answered. */

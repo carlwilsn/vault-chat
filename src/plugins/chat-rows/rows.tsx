@@ -4,16 +4,19 @@
 // api.host.chat.row(kind, render)) draws into a plain block element; a renderer that throws falls back, for that row
 // only, to the built-in and then to the plain fallback row, so the chat always stands.
 import { ChangeLine } from "../../ChangeLine";
-import { Component, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ComponentType, type ReactNode } from "react";
-import { ArrowUpRight, Check, ChevronDown, ChevronRight, Clock, Wrench, Mic, AlertCircle, Info, Loader2, FileText, Globe, X } from "lucide-react";
-import { invoke } from "@tauri-apps/api/core";
+import { Component, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ComponentType, type CSSProperties, type ReactNode } from "react";
+import { ArrowUpRight, Check, ChevronDown, ChevronRight, Clock, Wrench, Mic, AlertCircle, Info, Loader2, FileText, Globe, Maximize2, X } from "lucide-react";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { Markdown, StreamingMarkdown } from "../../Markdown";
 import { readChatImage } from "../../chatImage";
 import { InlineHtmlFrame } from "../../InlineHtmlFrame";
+import { registerInlineFrame } from "../../inlineFrames";
+import { closeLargeImage, largeImageGone, largeImageId, largeImageZoom, openLargeImage, zoomLargeImage } from "../../LargeImage";
 import { VideoPlayer } from "../../VideoPlayer";
 import { isHtmlSrc } from "../../inlineHtml";
 import { displayHost, soloWebImages } from "../../inlineWeb";
 import { localPathFromUrl } from "../../mdPipeline";
+import { fileKind, isAudio } from "../../fileKind";
 import { planDone } from "../../planPlace";
 import { splitFilesLine } from "../../filesLine";
 import { FileChip, relInVault, resolveVaultFile } from "../../fileChip";
@@ -25,7 +28,7 @@ import { noticeLook, type NoticeIcon } from "./notice";
 import { COMPACTION_DIVIDER_TEXT, isCompactionDivider, dividerSummary } from "../../chatContext";
 import { useStore, type ChatMessage, type LiveTool, type TodoItem } from "../../store";
 import { cn } from "../../lib/utils";
-import { boxLinkFor, fetchBoxFile } from "../../boxChat";
+import { boxFileWhy, boxLinkFor, boxMediaUrl, fetchBoxFile } from "../../boxChat";
 import { ReplyCost, Thought, isLegacySubagentRecord } from "../../chatExtras";
 import { chainFor, kindOf, noteRowFailure, registerBuiltin, registerRowOptions, rowChain, rowOption, rowsVersion, subscribeRows, toolChain, type RowData, type RowRenderer } from "../../chatRows";
 import { isReminderCall, stepsWords, toolPhrase, workingWords } from "./phrase";
@@ -58,6 +61,11 @@ export const ChatImage = memo(function ChatImage({
   const [media, setMedia] = useState<{ key: string; url: string } | null>(null);
   const url = media?.key === mediaKey ? media.url : null;
   const [failedPath, setFailedPath] = useState<string | null>(null);
+  /** Why it can't be shown, when it is there (or may be). */
+  const [why, setWhy] = useState<string | null>(null);
+  const plays = isPlayable(src);
+  /** The address the player on screen has. */
+  const streaming = useRef<string | null>(null);
 
   // Reuse the retained video-playback-1030 fix: a mount, not a file-index
   // snapshot, owns this URL. Still re-read bytes so replacements are visible.
@@ -68,6 +76,7 @@ export const ChatImage = memo(function ChatImage({
     return () => {
       if (loaded.current) URL.revokeObjectURL(loaded.current.url);
       loaded.current = null;
+      streaming.current = null;
     };
   }, [mediaKey]);
 
@@ -92,8 +101,8 @@ export const ChatImage = memo(function ChatImage({
       if (prev?.path === path && prev.bytes.length === data.length && prev.bytes.every((b, i) => b === data[i])) return;
       const dot = path.lastIndexOf(".");
       const ext = dot > 0 ? path.slice(dot + 1).toLowerCase() : "";
-      const mime = videoMime(path) ??
-        (ext === "svg"
+      const mime =
+        ext === "svg"
           ? "image/svg+xml"
           : ext === "jpg" || ext === "jpeg"
             ? "image/jpeg"
@@ -107,7 +116,7 @@ export const ChatImage = memo(function ChatImage({
                     ? "image/bmp"
                     : ext === "ico"
                       ? "image/x-icon"
-                      : `image/${ext || "png"}`);
+                      : `image/${ext || "png"}`;
       const blob = new Blob([data], { type: mime });
       const url = URL.createObjectURL(blob);
       loaded.current = { path, bytes: data, url };
@@ -119,20 +128,54 @@ export const ChatImage = memo(function ChatImage({
       // A box fetch can fail for a moment (link not up yet, 10 s timeout, conversation not
       // indexed yet): retry a few times before showing "image not found" for good.
       let image = null;
+      let gone: unknown = null;
+      const box = async <T,>(get: (link: NonNullable<Awaited<ReturnType<typeof boxLinkFor>>>, path: string, convId: string) => Promise<T | null>) => {
+        const link = await boxLinkFor(vaultPath);
+        // No local or viewer-root fallback once this is a box conversation.
+        // The existing backend log is the authority for convId's asset root.
+        return link ? (path: string) => (convId ? get(link, path, convId) : Promise.resolve(null)) : null;
+      };
       for (let attempt = 0; attempt < 4 && !image; attempt++) {
         if (attempt) await new Promise((r) => setTimeout(r, [0, 1000, 3000, 8000][attempt]));
         if (cancelled) return;
-        image = await readChatImage(cleaned, vaultPath, files, {
+        gone = null;
+        const failed = (e: unknown) => void (gone = e);
+        if (plays) {
+          // A video or a sound streams from where it is: its bytes never come here whole.
+          const at = await readChatImage<string>(cleaned, vaultPath, files, {
+            local: async (path) => {
+              if (!(await invoke<boolean>("path_exists", { path }))) throw new Error("missing");
+              return convertFileSrc(path);
+            },
+            box: () => box(boxMediaUrl),
+            failed,
+          });
+          if (cancelled) return;
+          if (at) {
+            streaming.current = at.bytes;
+            setFailedPath(null);
+            setMedia({ key: mediaKey, url: at.bytes });
+            return;
+          }
+          // One that plays is left alone while the box is away; else say why now, and keep trying.
+          const reason = gone ? boxFileWhy(gone) : null;
+          if (!(streaming.current && reason)) {
+            streaming.current = null;
+            setMedia(null);
+            setWhy(reason);
+            setFailedPath(primary);
+          }
+          continue;
+        }
+        image = await readChatImage<ArrayLike<number>>(cleaned, vaultPath, files, {
           local: (path) => invoke<number[]>("read_binary_file", { path }),
-          box: async () => {
-            const link = await boxLinkFor(vaultPath);
-            // No local or viewer-root fallback once this is a box conversation.
-            // The existing backend log is the authority for convId's asset root.
-            return link ? (path) => convId ? fetchBoxFile(link, path, convId) : Promise.resolve(null) : null;
-          },
+          box: () => box(fetchBoxFile),
+          failed,
         });
+        // Too large stays too large.
+        if ((gone as { status?: number } | null)?.status === 413) break;
       }
-      if (cancelled) return;
+      if (cancelled || plays) return;
       if (image) {
         show(image.path, image.bytes);
         return;
@@ -142,37 +185,124 @@ export const ChatImage = memo(function ChatImage({
         if (loaded.current) URL.revokeObjectURL(loaded.current.url);
         loaded.current = null;
         setMedia(null);
+        setWhy(gone ? boxFileWhy(gone) : null);
         setFailedPath(primary);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [src, vaultPath, files, convId, mediaKey]);
+  }, [src, vaultPath, files, convId, mediaKey, plays]);
 
   if (!url) {
+    if (plays && !failedPath) return null; // being found
     // Honest fallback: make it obvious this is a failed image load, not
     // intentional bracket text. The old `[alt]` rendering was visually
     // indistinguishable from a literal markdown footnote/reference and
     // gave no signal that anything went wrong.
     return (
       <span className="text-muted-foreground italic text-[11.5px] border border-dashed border-border/60 rounded px-1.5 py-0.5 inline-block">
-        ⚠ image not found: {failedPath ?? src}
+        {why ? `⚠ can't show ${failedPath ?? src}: ${why}` : `⚠ ${!plays ? "image" : isAudio(src!) ? "audio" : "video"} not found: ${failedPath ?? src}`}
         {alt ? ` (${alt})` : ""}
       </span>
     );
   }
   // No autoplay: Carl's own Play starts video AND audio. The app's player, not the webview's controls.
-  if (isVideoSrc(src)) return <VideoPlayer src={url ?? ""} title={alt} dataEl="chat-video" />;
-  return <img src={url} alt={alt} {...rest} />;
+  if (plays)
+    return (
+      <VideoPlayer
+        src={url}
+        title={alt}
+        audio={isAudio(src!)}
+        dataEl="chat-video"
+        onError={() => {
+          streaming.current = null;
+          setMedia(null);
+          setWhy("this app can't play it (its format, or the connection to it)");
+          setFailedPath(localPathFromUrl(src!));
+        }}
+      />
+    );
+  return <ChatPicture src={url} alt={alt} name={src!} {...rest} />;
 });
 
-const VIDEO_EXT: Record<string, string> = { webm: "video/webm", mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime" };
-function videoMime(src: string | undefined): string | null {
-  const m = /\.([a-z0-9]+)(?:[?#].*)?$/i.exec(src ?? "");
-  return m ? (VIDEO_EXT[m[1]!.toLowerCase()] ?? null) : null;
+/** The picture itself, with a "Larger" button in its corner on hover or focus (the look: src/App.css .chat-image): it
+ *  opens over the app (src/LargeImage.tsx), as a click on it and the agent's inline {action: "larger"} do. Inside a link, a
+ *  click on the picture is the link's. `name`: the image as the reply names it. */
+function ChatPicture({ name, node: _n, ...img }: ComponentPropsWithoutRef<"img"> & { name: string; node?: unknown }) {
+  const ref = useRef<HTMLImageElement>(null);
+  const from = useRef<Element | null>(null);
+  const [place, setPlace] = useState<CSSProperties>({ right: 8, top: 8 });
+  const [id] = useState(() => `image:${Math.random().toString(36).slice(2, 9)}`);
+  const title = img.alt || (/^(data|blob):/i.test(name) ? "Image" : (name.split(/[\\/]/).pop()?.split(/[?#]/)[0] ?? name));
+  const live = useRef({ name, title, url: img.src! });
+  live.current = { name, title, url: img.src! };
+  const larger = (on: boolean, focus: Element | null) => {
+    if (on) openLargeImage({ id, url: live.current.url, title: live.current.title, img: ref.current, from: focus });
+    else if (largeImageId() === id) closeLargeImage();
+  };
+  useEffect(() => {
+    const off = registerInlineFrame({
+      id,
+      kind: "image",
+      state: () => {
+        const on = largeImageId() === id;
+        return { image: live.current.name.slice(0, 200), title: live.current.title, larger: on, ...(on ? { zoom: largeImageZoom() } : {}) };
+      },
+      act: {
+        larger: (a) => larger(a.on !== false, document.activeElement),
+        zoom: (a) => {
+          if (largeImageId() !== id) throw new Error("this image is not large: larger first");
+          return zoomLargeImage(a.zoom as number | "in" | "out" | "reset");
+        },
+      },
+    });
+    return () => largeImageGone(id, off);
+  }, [id]);
+  // Where the button goes: the corner; beside a picture it would cover, if there is room; centred on a low one.
+  const measure = () => {
+    const el = ref.current;
+    if (!el) return;
+    const { clientWidth: w, clientHeight: h } = el;
+    const room = (el.closest("p, td, th, li, div")?.clientWidth ?? 0) - w > 34;
+    setPlace(w < 110 || (h < 56 && room) ? { left: "100%", top: Math.min(0, (h - 26) / 2), paddingLeft: 6 } : { right: 8, top: Math.min(8, (h - 26) / 2) });
+  };
+  // A width in % is of the text, not of the box around the picture.
+  const part = [img.style?.width, img.width].find((w) => typeof w === "string" && w.trim().endsWith("%"));
+  return (
+    // (The press takes the focus from the composer, before the click.)
+    <span className="chat-image" style={part ? { width: part } : undefined} onPointerEnter={measure} onFocus={measure} onMouseDown={() => (from.current = document.activeElement)}>
+      <img
+        data-offer="app/chat-rows.inline"
+        {...img}
+        {...(part ? { width: undefined, style: { ...img.style, width: "100%" } } : {})}
+        ref={ref}
+        onLoad={measure}
+        onClick={(e) => !e.currentTarget.closest("a, [role=link]") && getSelection()?.isCollapsed !== false && larger(true, from.current)}
+      />
+      <span className="chat-image-larger" style={place}>
+        <button
+          data-offer="app/chat-rows.inline"
+          type="button"
+          data-el="chat-image-larger"
+          aria-label="Larger"
+          // (In a link or a file chip: not theirs, Enter either.)
+          onKeyDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            larger(true, e.detail ? from.current : e.currentTarget);
+          }}
+        >
+          <Maximize2 className="h-3 w-3" />
+        </button>
+      </span>
+    </span>
+  );
 }
-const isVideoSrc = (src: string | undefined) => !!videoMime(src);
+
+/** A video or a sound: the app's player, whatever its size. */
+const isPlayable = (src: string | undefined) => !!src && !/^data:/i.test(src) && fileKind(src.replace(/[?#].*$/, "")).kind === "video";
 
 /** A vault .html in image syntax renders live in the bubble (InlineHtmlFrame); everything else is ChatImage. */
 function ChatMedia(props: ComponentPropsWithoutRef<"img">) {

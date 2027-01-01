@@ -448,6 +448,25 @@ export const scenarios: Scenario[] = [
     ],
   },
   {
+    id: "window",
+    title: "Another program's window in a tile",
+    group: "Basics",
+    notes: "The agent's openInPane {laptopWindow}: the window plays beside the note. window.__vcpWindows changes the windows (minimized, closed) and says what runs.",
+    build: (c) => world(c, { places: true }),
+    activeConversation: "c-spectral",
+    host: { windows: true },
+    open: [
+      { file: NOTE },
+      {
+        run: async () => {
+          const { openNamedWindow } = await import(/* @vite-ignore */ "/src/windows/open.ts" as string);
+          await openNamedWindow("Game Studio", {});
+        },
+      },
+      { sleep: 200 },
+    ],
+  },
+  {
     id: "light",
     title: "Home in the light theme",
     group: "Basics",

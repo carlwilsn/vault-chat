@@ -262,7 +262,7 @@ async function run(d: ShowDeps, a: Record<string, unknown>): Promise<ShowResult>
   const name = basename(f.rel);
   const t: ViewTarget = { ...target };
   // The laptop opens the box's copy whenever its own is missing or not this one (`sha`): a sync lag is never a failure.
-  const sha = where === "laptop" ? createHash("sha256").update(readFileSync(f.abs)).digest("hex") : undefined;
+  const sha = where === "laptop" && fileKind(f.abs).kind !== "video" ? createHash("sha256").update(readFileSync(f.abs)).digest("hex") : undefined;
   // The laptop has another vault open than the file's: name the file's vault, so the app opens it as its workspace
   // first (as Show {vault} does) instead of a same-named path in the wrong vault, or an "offline" that isn't true.
   let vname = vf.name;

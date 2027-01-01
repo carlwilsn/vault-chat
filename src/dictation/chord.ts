@@ -1,4 +1,4 @@
-// Win+Alt as a push-to-talk key: held, it dictates until either is let go; tapped, it dictates until the next tap. Pure
+// Win+Alt as a push-to-talk key (only where Alt+Space can't be had: ./oldKeys.ts): held, it dictates until either is let go; tapped, it dictates until the next tap. Pure
 // (test/harness/dictation.test.ts); src/dictation/keys.ts feeds it the window's events.
 //
 // What WebView2 really delivers (the real app on Windows, keys injected, 2026-12-25): a registered Win+Alt+K never sends

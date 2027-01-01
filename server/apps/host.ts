@@ -22,6 +22,8 @@ import { Programs, TOOLS, type ProgramsOptions, type RunState } from "./process"
 import { appsBwrap } from "../engine/sandbox-build";
 import { WORKER } from "./worker";
 import { within } from "./within";
+import { BOOKMARKS, Bookmarks, type PageLook } from "../bookmarks";
+import { bookmarkKey } from "../../src/bookmarks";
 
 export const LIMITS = {
   /** Memory one app's actions may take, MB: [default, most]. */
@@ -59,7 +61,7 @@ export type State = { v: number; text: string | null; kind: StateKind; missing: 
 export type Source = { about: string; read: () => unknown; /** What `read` gives comes from elsewhere: it is there once this resolves. */ fresh?: () => Promise<void>; watch: (fn: () => void) => () => void; actions?: Record<string, { about: string; args: Record<string, string>; run: (a: any, who: Who) => unknown }> };
 export type Sub = { app: string; after: number; error?: string; page?: string; /** Not shown: another app on screen reads it. */ peek?: boolean };
 /** `page`: the page's version now, when it is not the one the window has. */
-export type Change = { app: string; state?: State; error?: string; page?: string; /** app "box:open": show this. */ open?: string };
+export type Change = { app: string; state?: State; error?: string; page?: string; /** app "box:open": show this app, or this bookmarked page (its address). */ open?: string };
 export type Act = { at: number; who: Who; action: string; args: string; ok: boolean; said?: string; id: number; changed: boolean };
 
 const sha = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 12);
@@ -157,6 +159,8 @@ export type HostOptions = {
   sources?: Record<string, Source>;
   /** Its programs (server/apps/process.ts): their addresses on his devices, and the folders none may be given. */
   programs?: Pick<ProgramsOptions, "expose" | "unexpose" | "protect" | "keepMs">;
+  /** Reads a web page for its title and icon (the bookmarks'). */
+  look?: (url: string) => Promise<PageLook>;
   /** Put a question of Carl's, asked from inside an app, to the agent: what it says when it is done. */
   ask?: (q: { app: string; text: string; ui: string; state: string }) => Promise<string>;
   now?: () => number;
@@ -188,10 +192,12 @@ export class AppHost {
     try { for (const [id, s] of Object.entries(JSON.parse(readFileSync(join(o.stateDir, "switches.json"), "utf8")) as Record<string, Switches>)) this.switches[id] = JSON.parse(JSON.stringify({ on: s.on, memoryMB: s.memoryMB, perHour: s.perHour })); } catch { /* none yet */ }
     this.script = join(o.stateDir, "worker.mjs");
     writeFileSync(this.script, WORKER);
+    this.bookmarks = new Bookmarks({ file: () => this.full(BOOKMARKS), cache: join(o.stateDir, "bookmarks"), wrote: () => o.wrote?.([BOOKMARKS]), look: o.look });
     this.programs = new Programs({ ...o.programs, stateDir: o.stateDir, changed: () => this.listChanged() });
-    this.sources = { ...o.sources, "box:apps": this.own() };
+    this.sources = { ...o.sources, "box:apps": this.own(), "box:bookmarks": { about: "the web pages Carl bookmarked in this vault", read: () => ({ bookmarks: this.bookmarks.list() }), watch: (fn) => this.bookmarks.watch(fn) } };
   }
   private script: string;
+  readonly bookmarks: Bookmarks;
   readonly sources: Record<string, Source>;
   readonly programs: Programs;
   /** A window shows an app that is a program: start it, or say how it stands. */
@@ -448,7 +454,8 @@ export class AppHost {
   /** A file changed on disk, whoever wrote it. */
   changed(rel: string): void {
     const f = norm(rel);
-    if (f === APPS_DIR || f === `${APPS_DIR}/.order.json` || /^\.apps\/[^/]+(\/app\.html)?$/.test(f)) (this.load(f), this.listChanged());
+    if (f === BOOKMARKS) this.bookmarks.changed();
+    else if (f === APPS_DIR || f === `${APPS_DIR}/.order.json` || /^\.apps\/[^/]+(\/app\.html)?$/.test(f)) (this.load(f), this.listChanged());
     else if (this.states.has(f)) this.listChanged();
     this.wake();
     if (this.states.has(f)) this.followers(f);
@@ -496,11 +503,11 @@ export class AppHost {
     const l = this.load(norm(id));
     return l && l.size <= LIMITS.pageBytes ? readFileSync(this.full(l.id), "utf8") : null;
   }
-  /** The agent opens an app on Carl's screen: the window that asks next shows it, beside what is open. Answers whether a
+  /** The agent opens an app, or a bookmarked page, on Carl's screen: the window that asks next shows it, beside what is open. Answers whether a
    *  window did, within 3 s. */
   private toOpen: { app: string; done: () => void }[] = [];
   async show(word: string): Promise<{ shown: boolean }> {
-    const app = this.find(word).id;
+    const app = bookmarkKey(word) ? word : this.find(word).id;
     return new Promise((r) => {
       const x = { app, done: () => (clearTimeout(late), r({ shown: true })) };
       const late = setTimeout(() => { this.toOpen = this.toOpen.filter((y) => y !== x); r({ shown: false }); }, 3000);
@@ -563,7 +570,7 @@ export class AppHost {
       want.add(dirname(norm(app)));
       try { const h = this.home(this.find(app)); if (h?.includes(":")) sources.add(h); else if (h) want.add(dirname(h)); } catch { /* said to the window */ }
     }
-    if ([...this.opened.values()].some((o) => o.list && Date.now() - o.at < 60_000)) sources.add("box:apps");
+    if ([...this.opened.values()].some((o) => o.list && Date.now() - o.at < 60_000)) (sources.add("box:apps"), sources.add("box:bookmarks"));
     // (what an app that is on follows)
     for (const [id, s] of Object.entries(this.switches)) if (s.on) for (const f of this.load(id)?.m?.background.follow ?? []) try { const h = this.home(this.find(f.app)); if (h?.includes(":")) sources.add(h); else if (h) want.add(dirname(h)); } catch { /* no such app */ }
     this.watchSources(sources);

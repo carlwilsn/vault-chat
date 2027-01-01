@@ -9,7 +9,7 @@ import { dedupeIntent } from "./intentDedupe";
 // relayed in-process to phoneApp's `phone:*` handlers (bus.relay), exactly
 // the relay_request pattern the Rust server used.
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import { inProjectFolder } from "./projectFolders";
 import { loadConfig, SERVER_VERSION, SERVER_REV } from "./config";
@@ -39,7 +39,7 @@ import type { BoundTools } from "./mcp/tools";
 import { brainRoute, type BrainDeps } from "./voiceBrain";
 import { relay } from "./bus";
 import { globalFeed, ownerVault, signal } from "./convlog/log";
-import { conversationsSummary, conversationDetail, notificationsFeed, notesFeed, withinVault, mimeFor } from "./phoneData";
+import { conversationsSummary, conversationDetail, notificationsFeed, notesFeed, mimeFor } from "./phoneData";
 import { vapidPublicKey } from "./commands/phone";
 import { isGitPath, handleGitHttp } from "./gitHttp";
 import { isLfsPath, handleLfs } from "./lfs";
@@ -576,6 +576,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
   const folderVault = (p: unknown) => (typeof p === "string" && p.startsWith("/") ? ((hooks.vaultList?.() ?? [scope]).find((v) => inProjectFolder(v.path, p))?.path ?? noteSourceOwner(vault, p) ?? vault) : vault);
   if ((path === "/api/v1/vault/file" || path === "/file") && method === "GET" && (path !== "/file" || url.searchParams.has("convId"))) {
     const convId = url.searchParams.get("convId");
+    const stat = url.searchParams.get("stat") === "1";
     if (convId !== null) {
       // Same provenance as conversation reads/intents: the actual log owner,
       // never a project slug, viewer root, local basename hit or caller-supplied owner.
@@ -586,10 +587,10 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
       if (!owner) return json(res, 404, { error: "conversation not found" });
       if (path === "/file") return serveVaultFile(req, res, owner.path, url);
       // `here`: the owner is the vault the client has open. stat=1: where the file is, without its bytes (a chat's link).
-      return vaultFileRoute(res, owner.path, url.searchParams.get("path"), { here: owner.path === open.path, stat: url.searchParams.get("stat") === "1" });
+      return vaultFileRoute(res, owner.path, url.searchParams.get("path"), { here: owner.path === open.path, stat });
     }
     const have = url.searchParams.get("have");
-    return vaultFileRoute(res, folderVault(url.searchParams.get("path")), url.searchParams.get("path"), undefined, have && /^[0-9a-f]{40}$/.test(have) ? have : undefined);
+    return vaultFileRoute(res, folderVault(url.searchParams.get("path")), url.searchParams.get("path"), { stat }, have && /^[0-9a-f]{40}$/.test(have) ? have : undefined);
   }
   // A project's folder on the box (server/projectFolders.ts): the app's file tree lists it, opens its files
   // through the route above and writes Carl's edits back here. Only inside a folder he chose for a project.
@@ -827,7 +828,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, hooks: ServerHo
       return c ? json(res, 200, c) : json(res, 404, { error: "conversation not found" });
     }
     case "GET /file":
-      return serveVaultFile(req, res, vault, url);
+      return serveVaultFile(req, res, folderVault(q("path")), url);
     case "GET /poll":
       return poll(res, url, open.path);
     case "GET /notifications":
@@ -1005,29 +1006,33 @@ async function pollLog(res: ServerResponse, url: URL, vault: string): Promise<vo
   }
 }
 
+const DENIED_FILE = "File access denied. Choose a file inside the vault or a project folder.";
+/** A file a client may read: inside the vault (never .git), or in a project's folder on the box (an absolute path, which
+ *  is its name). null: refused. */
+function readablePath(vault: string, p: string): { abs: string; rel: string } | null {
+  try {
+    return vaultPath(vault, p, "read");
+  } catch {
+    const hit = inProjectFolder(vault, p);
+    return hit && { abs: hit.abs, rel: hit.abs.split(sep).join("/") };
+  }
+}
+
 /** GET /api/v1/vault/file?path= → {path, size, mtimeMs, base64}: one file's
  * bytes, inside the vault only (realpath; never .git). `have`: the text the laptop's disk has, answered with
  * `news` (server/fileNews.ts). */
 const VAULT_FILE_CAP = 25 * 1024 * 1024;
-async function vaultFileRoute(res: ServerResponse, vault: string, p: string | null, chat?: { here: boolean; stat: boolean }, have?: string): Promise<void> {
-  const at = chat ? { here: chat.here } : {};
+async function vaultFileRoute(res: ServerResponse, vault: string, p: string | null, ask: { here?: boolean; stat: boolean }, have?: string): Promise<void> {
+  const at = ask.here === undefined ? {} : { here: ask.here };
   if (!p || !p.trim()) return json(res, 400, { error: "missing path" });
-  let abs: string;
-  let rel: string;
-  try {
-    ({ abs, rel } = vaultPath(vault, p, "read"));
-  } catch (e) {
-    // A file in a project's folder on the box (an absolute path): its path is its name.
-    const hit = inProjectFolder(vault, p);
-    if (!hit) return json(res, 403, { error: "File access denied. Choose a file inside the vault or a project folder.", ...at });
-    abs = hit.abs;
-    rel = hit.abs.split(sep).join("/");
-  }
+  const file = readablePath(vault, p);
+  if (!file) return json(res, 403, { error: DENIED_FILE, ...at });
+  const { abs, rel } = file;
   try {
     const st = statSync(abs);
     if (!st.isFile()) return json(res, 404, { error: "not a file", ...at });
-    if (chat?.stat) return json(res, 200, { path: rel, size: st.size, mtimeMs: st.mtimeMs, ...at });
-    if (st.size > VAULT_FILE_CAP) return json(res, 413, { error: "file too large", ...at });
+    if (ask.stat) return json(res, 200, { path: rel, size: st.size, mtimeMs: st.mtimeMs, ...at });
+    if (st.size > VAULT_FILE_CAP) return json(res, 413, { error: `Too large to show: ${Math.ceil(st.size / 1048576)} MB, and the most is ${VAULT_FILE_CAP / 1048576} MB.`, ...at });
     const bytes = readFileSync(abs);
     const news = have && !isAbsolute(rel) ? await isNews(vault, rel, bytes, have).catch(() => undefined) : undefined;
     return json(res, 200, { path: rel, size: st.size, mtimeMs: st.mtimeMs, base64: bytes.toString("base64"), ...(news === undefined ? {} : { news }), ...at });
@@ -1061,22 +1066,27 @@ function projectFileWrite(res: ServerResponse, vault: string, b: any): void {
   }
 }
 
-/** voice_server.rs:2256 serve_vault_file. */
+/** The most one open-ended range (`bytes=N-`) answers: a player asks again for more, so a paused film holds no long answer open. */
+const MAX_OPEN_RANGE = 8 * 1024 * 1024;
+
+/** GET /file?path=: a file as itself, streamed from the disk (memory does not grow with its size), with byte ranges so
+ *  video and audio play as they arrive and seek. */
 function serveVaultFile(req: IncomingMessage, res: ServerResponse, vault: string, url: URL): void {
   const p = url.searchParams.get("path");
   if (p === null) return json(res, 400, { error: "missing path" });
-  const full = withinVault(vault, p);
-  if (!full) return json(res, 403, { error: "outside the vault" });
+  const full = readablePath(vault, p)?.abs;
+  if (!full) return json(res, 403, { error: DENIED_FILE });
   let size: number;
   try {
-    size = statSync(full).size;
-  } catch (e) {
-    return json(res, 404, { error: (e as Error).message });
+    const st = statSync(full);
+    if (!st.isFile()) return json(res, 404, { error: "not a file" });
+    size = st.size;
+  } catch {
+    return json(res, 404, { error: "File not found. It may have moved or been removed." });
   }
-  if (size > 50 * 1024 * 1024) return json(res, 413, { error: "file too large (50MB cap)" });
   const html = isHtmlSrc(full);
   // A vault page never runs as the box: always sandboxed (scripts, no same-origin, so no token or API).
-  const sandbox = html ? { "Content-Security-Policy": "sandbox allow-scripts" } : {};
+  const sandbox: Record<string, string> = html ? { "Content-Security-Policy": "sandbox allow-scripts" } : {};
   // A stopped plugin's page is not served (change 1.6): the one "turned off" line stands where it was.
   const desired = html ? pluginDesired(vault, p) : null;
   if (desired?.state === "stopped") return send(res, 200, "text/html; charset=utf-8", offDocument(p, desired), { "Content-Security-Policy": `sandbox allow-scripts; ${HTML_CSP}`, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" });
@@ -1093,25 +1103,39 @@ function serveVaultFile(req: IncomingMessage, res: ServerResponse, vault: string
       return json(res, 500, { error: (e as Error).message });
     }
   }
-  try {
-    const bytes = readFileSync(full);
-    // Byte ranges: Safari plays a video only from a server that answers them (RecordUI's videos in the chat).
-    const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? "").trim());
-    if (range && (range[1] || range[2])) {
-      let start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
-      let end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
-      if (start >= size || start > end) {
-        res.writeHead(416, { "Content-Range": `bytes */${size}` });
-        return void res.end();
-      }
-      res.writeHead(206, { ...sandbox, "Content-Type": mimeFor(full), "Accept-Ranges": "bytes", "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": String(end - start + 1) });
-      return void res.end(bytes.subarray(start, end + 1));
+  const headers: Record<string, string> = { ...sandbox, "Content-Type": mimeFor(full), "Accept-Ranges": "bytes" };
+  const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? "").trim());
+  let status = 200;
+  let start = 0;
+  let end = size - 1;
+  if (range && (range[1] || range[2])) {
+    start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+    if (range[1]) end = Math.min(range[2] ? Number(range[2]) : start + MAX_OPEN_RANGE - 1, size - 1);
+    if (start >= size || start > end) {
+      res.writeHead(416, { "Content-Range": `bytes */${size}` });
+      return void res.end();
     }
-    res.writeHead(200, { ...sandbox, "Content-Type": mimeFor(full), "Accept-Ranges": "bytes", "Content-Length": String(size) });
-    res.end(bytes);
-  } catch (e) {
-    json(res, 500, { error: (e as Error).message });
+    status = 206;
+    headers["Content-Range"] = `bytes ${start}-${end}/${size}`;
   }
+  headers["Content-Length"] = String(size ? end - start + 1 : 0);
+  if (!size) {
+    res.writeHead(status, headers);
+    return void res.end();
+  }
+  const file = createReadStream(full, { start, end });
+  // The headers go once the file is open: one that can't be read says so.
+  file.once("open", () => {
+    res.writeHead(status, headers);
+    file.pipe(res);
+  });
+  file.on("error", (e: NodeJS.ErrnoException) => {
+    if (res.headersSent) return void res.destroy();
+    const denied = e.code === "EACCES" || e.code === "EPERM";
+    json(res, denied ? 403 : 500, { error: denied ? "File access denied. Check its permissions." : "File could not be read." });
+  });
+  // The player went away (a seek, a closed chat): the file closes with it.
+  res.on("close", () => file.destroy());
 }
 
 export { SERVER_VERSION, SERVER_REV };

@@ -12,6 +12,7 @@
 //    panel, New chat, Ctrl+T, the agent) focuses its tile, or opens one where new things go (placeTile).
 //  - The actions below change the spots and the store together (the UI and the agent's box:workspace call the same
 //    ones, src/layoutOps.ts); changes the store makes on its own (a click in the file tree, a file deleted) are reconciled into the spots.
+import { isNoFile, isWindowTile, windowOf } from "./windows/address";
 import { create } from "zustand";
 import { appByName } from "./apps/client";
 import { appName } from "./apps/model";
@@ -730,7 +731,7 @@ export function setWebBar(id: string | null, hidden: boolean): string | null {
   const c = s.content;
   const st = useStore.getState();
   const f = c?.type === "file" ? ((c.paneId ? st.panes.find((p) => p.id === c.paneId)?.file : st.currentFile) ?? null) : null;
-  if (!f || !(isUrl(f) || appName(f))) return "that tile shows no web page and no app (webBar is theirs)";
+  if (!f || !(isNoFile(f) || appName(f))) return "that tile shows no web page and no app (webBar is theirs)";
   if (webBarHidden(s) === hidden) return null;
   useTiles.setState((t) => ({ slots: t.slots.map((x) => (x.id === s.id ? { ...x, barHidden: hidden ? undefined : false } : x)) }));
   return null;
@@ -754,7 +755,7 @@ export function snapshotTiles(rel: (p: string) => string): SavedTiles {
     const file = c?.type === "file" ? ((c.paneId ? st.panes.find((p) => p.id === c.paneId)?.file : st.currentFile) ?? null) : null;
     return {
       spot: spotName(n.rect),
-      ...(c?.type === "chat" ? { chat: c.chatId } : file ? { file: isUrl(file) ? file : rel(file) } : { empty: true }),
+      ...(c?.type === "chat" ? { chat: c.chatId } : file ? { file: isNoFile(file) ? file : rel(file) } : { empty: true }),
       ...(t.focused === n.id ? { focused: true } : {}),
       ...(c?.type === "file" && c.paneId && c.paneId === st.activePaneId && t.focused !== n.id ? { active: true } : {}),
       ...(c?.type === "file" && c.paneId && st.panes.find((p) => p.id === c.paneId)?.mode === "edit" ? { mode: "edit" as const } : {}),
@@ -808,7 +809,7 @@ export async function restoreTiles(saved: SavedTiles, d: { vault: string; read: 
   const cells = rects.flatMap((r) => cellsOf(r!));
   if (cells.length !== 12 || new Set(cells).size !== 12) return false;
   const st0 = useStore.getState();
-  const abs = (f: string) => (isUrl(f) || f.startsWith("box:") || /^([a-zA-Z]:)?[\\/]/.test(f) ? f : `${d.vault.replace(/[\\/]+$/, "")}/${f}`);
+  const abs = (f: string) => (isNoFile(f) || f.startsWith("box:") || /^([a-zA-Z]:)?[\\/]/.test(f) ? f : `${d.vault.replace(/[\\/]+$/, "")}/${f}`);
   const chats = new Set(st0.conversations.map((c) => c.id));
   // Each spot's content, read first (nothing changes until all is in hand).
   const got: ({ file: string; text: string } | { chat: string } | null)[] = [];
@@ -819,7 +820,7 @@ export async function restoreTiles(saved: SavedTiles, d: { vault: string; read: 
     else if (r.file) {
       const f = abs(r.file);
       try {
-        got.push({ file: f, text: isUrl(f) ? "" : await d.read(f) });
+        got.push({ file: f, text: isNoFile(f) ? "" : await d.read(f) });
       } catch {
         got.push(null);
       }
@@ -898,7 +899,7 @@ export function tileTitle(c: TileContent): string {
   if (c.type === "chat") return c.chatId === "main" ? "Main" : s.conversations.find((x) => x.id === c.chatId)?.title || "New chat";
   const file = c.paneId ? s.panes.find((p) => p.id === c.paneId)?.file : s.currentFile;
   // (an address app: its name, never its address)
-  return appName(useTiles.getState().slots.find((x) => x.content === c)?.app) ?? appName(file) ?? ((file ?? "").split(/[\\/]/).pop() || "Empty");
+  return appName(useTiles.getState().slots.find((x) => x.content === c)?.app) ?? appName(file) ?? windowOf(file)?.title ?? ((file ?? "").split(/[\\/]/).pop() || "Empty");
 }
 
 // ------------------------------------------------------------------ reconcile: the store changed by another path
@@ -1037,11 +1038,11 @@ export function tilesForLayout(rel: (p: string) => string): unknown {
     return {
       tile: n.id,
       spot: spotName(n.rect),
-      ...(!c ? { empty: true } : c.type === "file" ? { file: rel(file) } : { chat: c.chatId }),
+      ...(!c ? { empty: true } : c.type === "file" ? { file: rel(file), ...(isWindowTile(file) ? { window: windowOf(file)?.title } : {}) } : { chat: c.chatId }),
       ...(t.focused === n.id ? { focused: true } : {}),
       ...(c && zoomOfTile(n) !== 1 ? { zoom: zoomOfTile(n) } : {}),
       // This is what the box keeps (restoreTiles): a shown row is said too, or Show bar would be forgotten.
-      ...(c && (isUrl(file) || appName(file) || !webBarHidden(n)) ? { barHidden: webBarHidden(n) } : {}),
+      ...(c && (isNoFile(file) || appName(file) || !webBarHidden(n)) ? { barHidden: webBarHidden(n) } : {}),
       ...(c && n.app ? { app: n.app } : {}),
     };
   });

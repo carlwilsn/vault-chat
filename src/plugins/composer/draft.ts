@@ -6,6 +6,7 @@
 //
 // The send itself (sendDraft) is the composer's old send, unchanged: @-references resolved, outside-vault paths read
 // and uploaded, the viewport context, then the box's send intent through dispatchChatAction.
+import { isNoFile } from "../../windows/address";
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { useStore, type FileUpload } from "../../store";
@@ -22,6 +23,7 @@ import { splitFilesLine } from "../../filesLine";
 import { finishDictationIn } from "../../dictation/session";
 import { aloud } from "../../speakAloud";
 import { change, puttingWords } from "../../dictation/composerText";
+import { setTalk } from "../../dictation/talk";
 import { pickContext, type WebPick } from "../../webDrive";
 
 export type PendingImage = { imageDataUrl: string; sourcePath?: string; sourceAnchor?: string | null; capturedFilePath?: string };
@@ -93,7 +95,7 @@ export const focusHandoff = { at: 0 };
 const RECENT_MAX = 30;
 let opened: string[] = [];
 export function noteRecentFile(path: string | null | undefined): void {
-  if (!path || /^https?:/i.test(path)) return;
+  if (!path || isNoFile(path)) return;
   opened = [path, ...opened.filter((p) => p !== path)].slice(0, RECENT_MAX);
 }
 useStore.subscribe((s, prev) => {
@@ -104,7 +106,7 @@ noteRecentFile(useStore.getState().currentFile);
 export function recentFiles(): string[] {
   const s = useStore.getState();
   const active = s.panes.find((p) => p.id === s.activePaneId)?.file ?? s.currentFile;
-  const open = [active, ...s.panes.map((p) => p.file)].filter((p): p is string => !!p && !/^https?:/i.test(p));
+  const open = [active, ...s.panes.map((p) => p.file)].filter((p): p is string => !!p && !isNoFile(p));
   return [...new Set([...open, ...opened])];
 }
 
@@ -309,6 +311,10 @@ function createDraft(convId: string | null) {
   async function sendDraft(): Promise<string | null> {
     if (aiBlockedNow()) return "signed out of Claude";
     if (!chatGateOf(scopedState(useStore.getState(), convId)).ready) return "the chat can't take a message now (no box, the box out of reach, or a read-only chat)";
+    // In a chat read aloud he waits for an answer: it goes at once, the last words as heard if they are not tidied yet.
+    const within = aloud().chat === (convId ?? useStore.getState().activeConversationId ?? "main") ? ALOUD_TIDY_MS : undefined;
+    // The message goes: nothing more is listened to, wherever the words were going.
+    setTalk(false, within);
     // A second Enter while the first is still on its way is the same send, unless he has typed the next message meanwhile.
     if (sendingNow) return next.trim() ? sendingNow.then(() => sendDraft()) : sendingNow;
     // What he types at the end while his last words are still coming in is the next message.
@@ -321,8 +327,7 @@ function createDraft(convId: string | null) {
     });
     const run = (async () => {
       // Words still being dictated here are finished first (at most a few seconds).
-      // In a chat read aloud he waits for an answer: it goes at once, the last words as heard if they are not tidied yet.
-      const spoken = await finishDictationIn(convId, aloud().chat === (convId ?? useStore.getState().activeConversationId ?? "main") ? ALOUD_TIDY_MS : undefined);
+      const spoken = await finishDictationIn(convId, within);
       if (typeof spoken === "string") {
         setAttachError(spoken);
         return spoken;

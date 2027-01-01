@@ -33,6 +33,7 @@ import { lookAtView, viewPicture } from "../../viewPicture";
 import { TileHeadActions, useFileTile } from "../../TileTitle";
 import { useAddressAsk, useTiles, webBarHidden } from "../../tiles";
 import { TileBar } from "../../TileBar";
+import { BookmarkButton } from "../../apps/Bookmarks";
 import { AppDown, appButton, AppRow, useTileApp } from "../../apps/AppRow";
 
 const iconBtn = "inline-flex items-center gap-1 hover:text-foreground disabled:opacity-40";
@@ -100,6 +101,7 @@ function PaneShell(p: { paneId?: string; url: string; failed: string | null; loa
             <button data-offer="box:workspace.webPage" type="button" className={iconBtn} onClick={() => void act("back")} title="Back" data-el="web-pane-back"><ArrowLeft className="h-3.5 w-3.5" /></button>
             <button data-offer="box:workspace.webPage" type="button" className={iconBtn} onClick={() => void act("forward")} title="Forward" data-el="web-pane-forward"><ArrowRight className="h-3.5 w-3.5" /></button>
             <button data-offer="box:workspace.webPage" type="button" className={iconBtn} onClick={() => void act("reload")} title="Reload" data-el="web-pane-reload" disabled={!!failed}><RotateCw className={`h-3.5 w-3.5 ${loading && !failed ? "animate-spin" : ""}`} /></button>
+            <BookmarkButton url={url} className={iconBtn} />
             <AddressBar paneId={paneId} url={url} />
           </div>
           <TileHeadActions right={8} />

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect } from "react";
 import { FullscreenChat } from "./FullscreenChat";
+import { LargeImage } from "./LargeImage";
 import { useStore } from "./store";
 import { showLook } from "./firstTheme";
 import { applyHljsTheme } from "./hljsTheme";
@@ -62,6 +63,7 @@ export function ChatWindow() {
   return (
     <>
       <FullscreenChat />
+      <LargeImage />
     </>
   );
 }

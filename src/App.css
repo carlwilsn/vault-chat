@@ -956,6 +956,9 @@ textarea.dictated-into::selection { background: hsl(var(--foreground) / 0.2); co
 .vc-ask-word { border-radius: 4px; }
 .vc-ask-accept { background: hsl(var(--primary) / 0.9); color: hsl(var(--primary-foreground)); }
 .vc-ask-accept:hover { background: hsl(var(--primary)); }
+/* A site's own icon (src/apps/Bookmarks.tsx): a black one is lost on a dark menu, so there each has a hair of light. */
+:root:not([data-theme="light"]) .site-icon { filter: drop-shadow(0 0 0.5px #fffc) drop-shadow(0 0 0.5px #fff8); }
+
 /* In Soft (data-look="soft" on <html>): a sheet lifted off the page, no lines. */
 [data-look="soft"] .vc-ask { border: 0; border-radius: 11px; background: hsl(var(--popover)); box-shadow: 0 0 0 1px hsl(var(--border)), 0 2px 6px #0004, 0 14px 36px #0008; }
 [data-look="soft"][data-theme="light"] .vc-ask { box-shadow: 0 0 0 1px #00000014, 0 2px 6px #0000000f, 0 14px 36px #00000024; }
@@ -978,3 +981,26 @@ textarea.dictated-into::selection { background: hsl(var(--foreground) / 0.2); co
 .vc-grip::before { content: ""; width: 34px; height: 3px; border-radius: 2px; background: hsl(var(--muted-foreground) / 0.35); }
 .vc-grip:hover::before { background: hsl(var(--muted-foreground)); }
 @media (prefers-reduced-motion: reduce) { .vc-in, .vc-settle, .vc-ask { animation: none !important; transition: none !important; } }
+
+/* An image in a chat (src/plugins/chat-rows/rows.tsx ChatPicture): Carl's pick "Clean", 12-31. The button's colours are
+   its own, to read over any picture. */
+.chat-image { position: relative; display: block; width: fit-content; max-width: 100%; margin: 12px 0; }
+.chat-image img { margin: 0; border-radius: var(--s-r-sheet, 6px); box-shadow: 0 0 0 1px hsl(var(--foreground) / 0.08), 0 2px 8px rgb(0 0 0 / 0.33); }
+[data-theme="light"] .chat-image img { box-shadow: 0 0 0 1px hsl(var(--foreground) / 0.1), 0 2px 8px rgb(0 0 0 / 0.12); }
+.prose-user .chat-image { margin: 6px 0; }
+:is(td, th, .file-chip) .chat-image { margin: 0; }
+.chat-image-larger { position: absolute; opacity: 0; transition: opacity 0.15s; user-select: none; }
+.chat-image:hover .chat-image-larger, .chat-image-larger:focus-within { opacity: 1; }
+@media (hover: none) { .chat-image-larger { opacity: 1; } }
+.chat-image-larger button { display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--s-r-row, 5px); background: rgb(28 28 28 / 0.88); color: #eee; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.12); }
+.chat-image-larger button:hover { background: #333; }
+
+/* That image large (src/LargeImage.tsx): his pick "Window". */
+.large-image { background: rgb(21 21 21 / 0.77); animation: large-image-in 0.18s; --well: var(--s-ground, var(--background)); }
+[data-theme="light"] .large-image { background: rgb(21 21 21 / 0.45); --well: var(--muted); }
+@keyframes large-image-in { from { background-color: transparent; } }
+.large-image-panel { position: absolute; inset: 28px; display: flex; flex-direction: column; overflow: hidden; border-radius: 7px; background: hsl(var(--well)); box-shadow: var(--s-lift, 0 0 0 1px hsl(var(--border)), 0 2px 6px rgb(0 0 0 / 0.25), 0 14px 36px rgb(0 0 0 / 0.5)); }
+.large-image-bar { display: flex; align-items: center; gap: 2px; flex: none; padding: 4px 6px; background: hsl(var(--popover)); border-bottom: 1px solid hsl(var(--border)); font-size: 11.5px; color: hsl(var(--muted-foreground)); }
+.large-image-bar button { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 7px; border-radius: var(--s-r-chip, 4px); }
+.large-image-bar button:hover { background: hsl(var(--accent)); color: hsl(var(--foreground)); }
+@media (prefers-reduced-motion: reduce) { .large-image { animation: none; } .chat-image-larger { transition: none; } }

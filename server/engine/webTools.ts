@@ -42,13 +42,13 @@ export const publicLookup: typeof lookup = ((host: string, options: any, callbac
   });
 }) as typeof lookup;
 
-function bounded(client: Got, url: string | URL, options: OptionsInit, textOnly = false) {
+function bounded(client: Got, url: string | URL, options: OptionsInit, textOnly = false, max = MAX_BYTES) {
   const request = client(url, { ...options, isStream: false, responseType: "text" });
   request.on("downloadProgress", ({ transferred }) => {
-    if (transferred > MAX_BYTES) request.cancel();
+    if (transferred > max) request.cancel();
   });
   request.on("request", native => native.on("response", response => {
-    if (Number(response.headers["content-length"]) > MAX_BYTES) request.cancel();
+    if (Number(response.headers["content-length"]) > max) request.cancel();
     if (textOnly && (response.statusCode ?? 500) < 300 && !/^(text\/(html|plain|markdown)|application\/(xhtml\+xml|json))(?:;|$)/i.test(String(response.headers['content-type'] ?? ''))) {
       request.cancel();
     }
@@ -67,13 +67,58 @@ function failure(tool: string, error: any): string {
 
 /** Injectable transport/clock limits for owned offline fixtures only; no production
  * environment variable can relax the public-network guard or change provider. */
+/** The data: address of an icon a site sent, by its bytes, whatever it was called; null: no picture. Foreign: for an <img>
+ *  only (an SVG in one runs no script and loads nothing). */
+const ICON_BYTES = 100 * 1024;
+export function iconData(b: Buffer): string | null {
+  if (!b.length || b.length > ICON_BYTES) return null;
+  const hex = b.subarray(0, 12).toString("hex"), head = b.subarray(0, 1000).toString("utf8").trimStart();
+  const type = hex.startsWith("89504e47") ? "png" : hex.startsWith("47494638") ? "gif" : hex.startsWith("ffd8ff") ? "jpeg" : hex.startsWith("52494646") && hex.endsWith("57454250") ? "webp"
+    : hex.startsWith("00000100") ? "x-icon" : /^(<\?xml|<!--|<!doctype svg|<svg)/i.test(head) && /<svg[\s>]/i.test(head) ? "svg+xml" : null;
+  return type && `data:image/${type};base64,${b.toString("base64")}`;
+}
+
 export function createWebTools(client: Got = got, options: { deadline?: number } = {}) {
   // Shared by all foreground/voice/worker calls in this server process, not per
   // conversation.
   const reads = new PQueue({ concurrency: 4 });
   const deadline = (signal?: AbortSignal) => AbortSignal.any([AbortSignal.timeout(options.deadline ?? 20000), ...(signal ? [signal] : [])]);
   const retry: Partial<RetryOptions> = { limit: 2, methods: ['GET', 'POST'], statusCodes: [429, 502, 503, 504], errorCodes: [], maxRetryAfter: 5000, backoffLimit: 2000, noise: 100 };
+  const guarded = (abort: AbortSignal, accept: string): OptionsInit => ({
+    signal: abort, timeout: { request: 12000 }, retry: { limit: 0 }, maxRedirects: 5, dnsLookup: publicLookup, enableUnixSockets: false,
+    headers: { 'user-agent': 'vault-chat/1.0 (source reader)', accept }, hooks: { beforeRedirect: [next => { publicUrl(next.url!.href); }] },
+  });
   return {
+    /** A public page's title and its icon (for a bookmark). Throws when the page's site could not be asked. */
+    async look(raw: string): Promise<{ title: string; icon: string | null }> {
+      const url = publicUrl(raw), abort = deadline();
+      return (await reads.add(async () => {
+        let title = '', at = url.href;
+        const icons: string[] = [];
+        try {
+          const r = await bounded(client, url, guarded(abort, 'text/html,application/xhtml+xml'), true);
+          at = publicUrl(r.url).href;
+          const { document } = parseHTML(r.body);
+          title = (document.querySelector('title')?.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+          const size = (e: Element) => (/svg/i.test(`${e.getAttribute('type')}${e.getAttribute('href')}`) ? 32 : parseInt(e.getAttribute('sizes') ?? '') || 16);
+          // (drawn at 16 px: the one nearest twice that; a phone's large one last)
+          const links = [...document.querySelectorAll('link[href]')].filter(e => /(^|\s)(icon|apple-touch-icon)(\s|$)/i.test(e.getAttribute('rel') ?? ''));
+          const far = (e: Element) => (/apple/i.test(e.getAttribute('rel')!) ? 1000 : 0) + Math.abs(size(e) - 32);
+          for (const e of links.sort((a, b) => far(a) - far(b)).slice(0, 3)) icons.push(e.getAttribute('href')!);
+        } catch (e) { if (abort.aborted) throw e; /* a page that refuses may still have its icon */ }
+        for (const href of [...icons, '/favicon.ico']) {
+          try {
+            const inline = /^data:image\/[^,]*?(;base64)?,(.*)$/is.exec(href);
+            const bytes = inline ? Buffer.from(inline[1] ? inline[2]! : decodeURIComponent(inline[2]!), inline[1] ? 'base64' : 'utf8')
+              : Buffer.from((await bounded(client, publicUrl(new URL(href, at).href), { ...guarded(abort, 'image/*'), encoding: 'latin1' }, false, ICON_BYTES)).body, 'latin1');
+            const icon = iconData(bytes);
+            if (icon) return { title, icon };
+          } catch { /* the next one */ }
+        }
+        if (!title) throw Error('nothing to be had there');
+        return { title, icon: null };
+      }, { signal: abort }))!;
+    },
     async fetch(args: { url?: string; offset?: number; maxChars?: number }, signal?: AbortSignal): Promise<string> {
       const abort = deadline(signal);
       try {
@@ -114,3 +159,4 @@ export function createWebTools(client: Got = got, options: { deadline?: number }
 }
 const web = createWebTools();
 export const webFetch = web.fetch;
+export const webLook = web.look;

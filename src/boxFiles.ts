@@ -2,12 +2,13 @@
 // memory (<folder>/.vault-chat/project-memory.md, which no sync brings here) opens in the viewer through the same route Show
 // uses for the box's copy of a file (GET /api/v1/vault/file); Carl's edits go back the same way (POST). In the app such
 // a file's path is `box:` + its path on the box, so nothing that writes the laptop's disk can mistake it for one.
-import { invoke } from "@tauri-apps/api/core";
+import { isWindowTile } from "./windows/address";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { useStore } from "./store";
-import { boxLinkFor, boxPost, fetchBoxFile } from "./boxChat";
+import { boxLinkFor, boxMediaUrl, boxPost, fetchBoxFile } from "./boxChat";
 import { boxSyncNow } from "./vaultSync";
 import { holdBoxCopy } from "./liveReload";
-import { isUnreadableAsText } from "./fileKind";
+import { fileKind, isUnreadableAsText } from "./fileKind";
 
 export const BOX_PREFIX = "box:";
 
@@ -43,6 +44,17 @@ async function boxBytesOf(path: string): Promise<Uint8Array> {
   const bytes = await (c ? fetchBoxFile(await link(), c.rel, c.convId) : fetchBoxFile(await link(), boxAbs(path)));
   if (!bytes) throw new Error(`${c?.rel ?? boxAbs(path)} could not be read from the box`);
   return bytes;
+}
+
+/** The address a video or a sound plays from: this disk's file, else the box's, streamed (never read whole). */
+export async function mediaUrlAt(path: string): Promise<string> {
+  if (!isBoxPath(path)) {
+    const rel = relInVault(path, useStore.getState().vaultPath);
+    if (rel === null || (await onDisk(path))) return convertFileSrc(path);
+    return boxMediaUrl(await link(), rel);
+  }
+  const c = chatFileOf(path);
+  return c ? boxMediaUrl(await link(), c.rel, c.convId) : boxMediaUrl(await link(), boxAbs(path));
 }
 
 async function link() {
@@ -119,6 +131,9 @@ export async function awaitFromBox(path: string, ms = 8_000): Promise<"here" | "
  * (liveReload.holdBoxCopy), so a PDF or image draws from it too. Text comes back; "" for what the viewer draws from bytes.
  */
 export async function readForPane(path: string): Promise<string> {
+  if (isWindowTile(path)) return "";
+  // A video or a sound streams (src/VideoView.tsx): only that it is there is asked.
+  if (fileKind(path).kind === "video") return await mediaUrlAt(path), "";
   // What the viewer draws from bytes (a PDF, an image) is held for it (liveReload.readShownBytes).
   if (isBoxPath(path)) return isUnreadableAsText(path) ? (holdBoxCopy(path, await boxBytesOf(path)) ?? "") : readTextAt(path);
   const vault = useStore.getState().vaultPath;

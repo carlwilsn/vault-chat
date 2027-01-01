@@ -16,6 +16,7 @@ import { foldPluginState, logSignal, stateQuery, stateSignal, type PluginState }
 import { budgetSignal, desiredSignal, Supervisor } from "../../../src/pluginSupervisor";
 import { BUILT_IN, changeSignal, landing } from "../../../src/pluginDrafts";
 import { autoUndoText, changeLineId, plainWhat, plainWhy } from "../../../src/changeFlow";
+import { setPreviewWindows, windowCommands } from "./windows";
 import { coreBoxGet, coreChange, coreCommands, coreSignals, setCoreConfig, type CoreConfig } from "./core";
 import { fsCommands } from "../../../server/commands/fs";
 import { converseAfter, converseIntent } from "../../../src/pluginConverse";
@@ -156,6 +157,8 @@ export type HostConfig = {
   dialogOpen?: string | string[] | null;
   /** The hot core (./core.ts): bundles the box built; the fake loader runs the one the records keep. */
   core?: CoreConfig;
+  /** Open windows on the laptop, for the window tile (./windows.ts). */
+  windows?: boolean;
 };
 
 let cfg: HostConfig = {};
@@ -373,6 +376,7 @@ export function setHostConfig(c: HostConfig, now: () => number): void {
   for (const [k, v] of Object.entries({ ...defaults, ...(cfg.keys ?? {}) })) if (v && !gone.has(canonicalKeyName(k) ?? "")) keys.set(k, v);
   // The hot core: its records outlive a core swap's load, as the box's log does.
   setCoreConfig(c?.core);
+  setPreviewWindows(c?.windows);
   for (const sig of coreSignals()) box.emit(null, { type: "signal", signal: sig } as any);
   void now;
 }
@@ -460,6 +464,7 @@ const withMirror = (cmd: string) => async (a: Record<string, any>) => {
 
 export const hostCommands: Record<string, (a: Record<string, any>) => unknown> = {
   ...coreCommands,
+  ...windowCommands,
   read_text_file: withMirror("read_text_file"),
   read_binary_file: withMirror("read_binary_file"),
   // ---- sync ----

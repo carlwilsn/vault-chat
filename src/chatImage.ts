@@ -46,14 +46,17 @@ export async function blobDataUrls(blobs: readonly Blob[]): Promise<string[]> {
 
 /** File-backed chat media. The supplied box reader is bound to this conversation's log owner;
  * proof paths already contain their original proof/call identity. */
-export async function readChatImage(
+export async function readChatImage<T = ArrayLike<number>>(
   path: string, vault: string | null,
   files: readonly { name: string; path: string; is_dir: boolean }[],
   io: {
-    local: (path: string) => Promise<ArrayLike<number>>;
-    box: () => Promise<((path: string) => Promise<ArrayLike<number> | null>) | null>;
+    /** What the picture is here: its bytes, or (a video, a sound) an address that streams it. */
+    local: (path: string) => Promise<T>;
+    box: () => Promise<((path: string) => Promise<T | null>) | null>;
+    /** Why the box gave nothing. */
+    failed?: (e: unknown) => void;
   },
-): Promise<{ path: string; bytes: ArrayLike<number> } | null> {
+): Promise<{ path: string; bytes: T } | null> {
   // An explicit Windows path names a client asset, never a Linux server path.
   // Keep the existing native read guard; never remap it to a box/private path.
   if (/^[a-zA-Z]:[\\/]/.test(path)) {
@@ -67,7 +70,7 @@ export async function readChatImage(
       const bytes = await box(path.replace(/^\.\/+/, ""));
       return bytes ? { path, bytes } : null;
     }
-  } catch { return null; }
+  } catch (e) { io.failed?.(e); return null; }
   const absolute = /^([a-zA-Z]:[\/\\]|[\/\\])/.test(path);
   if (!absolute && !vault) return null;
   const primary = absolute ? path : `${vault}${vault?.includes("\\") ? "\\" : "/"}${path.replace(/^\.\/+/, "")}`;

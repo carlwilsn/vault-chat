@@ -1,6 +1,10 @@
 // The mic, and the live transcription it goes to (ElevenLabs Scribe v3 Live, opened with a single-use address from the box:
-// server/dictation.ts). The mic is opened first and what it hears waits for the stream, so the first word is not lost.
+// server/dictation.ts). What the mic (./mic.ts) hears waits for the stream, so the first word is not lost.
+import { Ear, RATE, takeMic, type Taken } from "./mic";
+
 export type HearingOn = {
+  /** Its sound comes in: his voice (`voice`), or quiet. Told at the first sound, and at each change. */
+  heard?(voice: boolean): void;
   /** The words so far of the sentence being said. */
   partial(text: string): void;
   /** The sentence ended (a pause, or `finish`): its words. */
@@ -17,7 +21,6 @@ export type KeepOn = {
   opened?(again: boolean): void;
 };
 
-const RATE = 16000;
 /** What the mic still takes in after a stop: the end of the last word. */
 const TAIL_MS = 150;
 /** Silent this long, that end is in already. */
@@ -39,6 +42,8 @@ const KEEP_MAX = 12_000;
 /** A piece above this level (0..1) may be his voice. Only for waiting less: with nothing since the last answer, there is
  *  nothing to wait for. */
 const SOUND_RMS = 0.008;
+/** Between two words he is still talking. */
+const VOICE_MS = 400;
 /** Asked for the words so far while he talks: they are parted at the next gap between two words (30 ms of quiet), or at the
  *  quietest place of this many pieces (0.5 s). By the sound itself, not by when it came: on a busy laptop the pieces come
  *  late, in bunches. */
@@ -53,21 +58,8 @@ const SECOND_MS = 800;
 const DEAF = 4;
 /** This long after, an answer with no words may still be to such an end. */
 const STALE_MS = 3000;
-const LOADS = 3;
 /** A microphone open this long that gave no sound at all, not even silence, was not working. */
 const MUTE_MS = 1000;
-
-const WORKLET = `registerProcessor("vc-dictation", class extends AudioWorkletProcessor {
-  constructor() { super(); this.b = new Int16Array(${RATE / 20}); this.n = 0; }
-  process(inputs) {
-    const x = inputs[0][0];
-    if (x) for (let i = 0; i < x.length; i++) {
-      this.b[this.n++] = Math.max(-1, Math.min(1, x[i])) * 32767;
-      if (this.n === this.b.length) { this.port.postMessage(this.b.slice().buffer); this.n = 0; }
-    }
-    return true;
-  }
-});`;
 
 const base64 = (b: ArrayBuffer): string => {
   let s = "";
@@ -106,10 +98,10 @@ export function withoutRepeat(prev: string, next: string): string {
 type Kept = { b: ArrayBuffer; at: number; quiet: boolean; end?: boolean };
 
 export class Hearing {
+  /** A dictation's microphone; a call's, and what hears it. */
+  private taken: Taken | null = null;
   private stream: MediaStream | null = null;
-  private audio: AudioContext | null = null;
-  private node: AudioWorkletNode | null = null;
-  private source: MediaStreamAudioSourceNode | null = null;
+  private ear: Ear | null = null;
   private ws: WebSocket | null = null;
   private waiting: ArrayBuffer[] = [];
   private dead = false;
@@ -124,6 +116,9 @@ export class Hearing {
   private fails = 0;
   private everUp = false;
   private sounding = false;
+  /** How loud the last piece was: 0 a quiet room, 1 a clear voice. */
+  level = 0;
+  private voice: boolean | null = null;
   private soundAt = -Infinity;
   /** It has words of a sentence it has not ended. */
   private midway = false;
@@ -136,8 +131,8 @@ export class Hearing {
   private again = "";
   /** Until then an empty answer may be to an end asked for before. */
   private staleTill = 0;
-  /** From the start: until the microphone was open, until its first sound was in. */
-  readonly took: { micMs: number | null; soundMs: number | null } = { micMs: null, soundMs: null };
+  /** From the start: until the microphone was open, until its first sound was in, until the stream was open. */
+  readonly took: { micMs: number | null; soundMs: number | null; streamMs: number | null } = { micMs: null, soundMs: null, streamMs: null };
   private readonly began = performance.now();
   private silentLooks = 0;
   private watching: ReturnType<typeof setInterval> | undefined;
@@ -151,7 +146,7 @@ export class Hearing {
     this.opened = keep ? Promise.resolve() : this.open();
     if (keep) void this.openAgain();
     this.opened.catch((e) => this.fail(e));
-    this.hears = this.mic(keep?.stream).catch((e) => this.fail(e, true));
+    this.hears = (keep ? this.callMic(keep.stream) : this.mic()).catch((e) => this.fail(e, true));
     if (keep) this.watch();
   }
 
@@ -161,54 +156,30 @@ export class Hearing {
     this.watching = setInterval(() => {
       if (!this.stream || ++this.silentLooks < DEAF) return;
       this.silentLooks = 0;
-      void this.audio?.close().catch(() => {});
-      this.audio = this.node = this.source = null;
-      this.mic(this.stream).catch(() => {});
+      this.ear?.close();
+      this.callMic(this.stream).catch(() => {});
     }, 500);
   }
 
-  private async mic(given?: MediaStream): Promise<void> {
-    if (!given && !navigator.mediaDevices?.getUserMedia) throw new Error("this device has no microphone");
+  private async mic(): Promise<void> {
     // Once the key is dealt with: making it can hold the page for half a second, and a voice that is speaking stops first.
-    if (!given) await null;
-    // What hears the sound is made ready while the microphone opens: what an open microphone gives before it is lost.
-    const audio = (this.audio = new AudioContext({ sampleRate: RATE }));
-    const ready = this.listener(audio);
-    ready.catch(() => {});
-    const stream = given ?? (await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }));
-    if (this.dead) return given ? undefined : stream.getTracks().forEach((t) => t.stop());
-    this.stream = stream;
-    this.took.micMs ??= Math.round(performance.now() - this.began);
-    if (!given) stream.getAudioTracks()[0]!.onended = () => this.fail(new Error("the microphone went away"), true);
-    await ready.catch((e) => this.audio === audio && this.fail(e));
-    if (this.dead || this.audio !== audio) return;
-    const node = (this.node = new AudioWorkletNode(audio, "vc-dictation", { numberOfOutputs: 0 }));
-    node.port.onmessage = (e: MessageEvent<ArrayBuffer>) => this.sound(e.data);
-    this.listenTo(this.stream);
+    await null;
+    if (this.dead) return;
+    const taken = (this.taken = takeMic({ sound: (b) => this.sound(b), failed: (e) => this.fail(e, true) }));
+    await taken.open;
+    this.took.micMs = Math.round(performance.now() - this.began);
   }
 
-  /** What hears the sound, loaded into `audio`. The browser fails to load it now and then ("Unable to load a worklet's
-   *  module", twice on a busy box on 2026-12-28): asked again, up to LOADS times. */
-  private async listener(audio: AudioContext): Promise<void> {
-    for (let n = 1; ; n++) {
-      const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
-      try {
-        return await audio.audioWorklet.addModule(url);
-      } catch (e) {
-        if (n === LOADS || this.dead || this.audio !== audio) throw e;
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    }
+  private async callMic(stream: MediaStream): Promise<void> {
+    const ear = (this.ear = new Ear((b) => this.sound(b)));
+    this.listenTo(stream);
+    await ear.ready;
   }
 
   /** The call took another microphone. */
   listenTo(stream: MediaStream): void {
     this.stream = stream;
-    if (!this.audio || !this.node) return;
-    this.source?.disconnect();
-    this.source = this.audio.createMediaStreamSource(stream);
-    this.source.connect(this.node);
+    this.ear?.hear(stream);
   }
 
   /** Something that may be his voice was heard in the last `ms`. */
@@ -220,8 +191,12 @@ export class Hearing {
   sound(b: ArrayBuffer): void {
     this.silentLooks = 0;
     this.took.soundMs ??= Math.round(performance.now() - this.began);
-    this.sounding = level(b) > SOUND_RMS;
+    const rms = level(b);
+    this.level = Math.max(0, Math.min(1, (Math.sqrt(rms) - 0.09) / 0.3));
+    this.sounding = rms > SOUND_RMS;
     if (this.sounding) this.soundAt = performance.now();
+    const voice = this.heardWithin(VOICE_MS);
+    if (voice !== this.voice) this.on.heard?.((this.voice = voice));
     if (!this.held) return this.send(b);
     const all = new Int16Array(this.held.length + b.byteLength / 2);
     all.set(this.held);
@@ -240,6 +215,7 @@ export class Hearing {
       ws.onopen = () => (clearTimeout(t), ok());
       ws.onclose = () => (clearTimeout(t), no(new Error("the transcriber hung up")), ws === this.ws && this.lost(new Error("the transcriber hung up")));
     });
+    this.took.streamMs ??= Math.round(performance.now() - this.began);
     if (this.keep) {
       this.up = true;
       this.keep.opened?.(this.everUp);
@@ -425,14 +401,10 @@ export class Hearing {
 
   private micOff(): void {
     // A call's microphone is the call's.
-    if (!this.keep) this.stream?.getTracks().forEach((t) => {
-      t.onended = null;
-      t.stop();
-    });
-    this.stream = null;
-    void this.audio?.close().catch(() => {});
-    this.audio = null;
-    this.node = null;
+    this.taken?.release();
+    this.taken = this.stream = null;
+    this.ear?.close();
+    this.ear = null;
   }
 
   close(): void {
