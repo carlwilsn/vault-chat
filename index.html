@@ -5,15 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>vault-chat</title>
     <script>
-      // A pinch, or the wheel with Ctrl, never zooms the whole app: what is under it zooms, or nothing does. (From the
-      // first moment; a page in a frame has its own, src/pageSnap.ts. `vcFree`: nothing took it, src/gestureLog.ts.)
-      addEventListener("wheel", function (e) {
-        if (!e.ctrlKey) return;
-        e.vcFree = !e.defaultPrevented;
-        e.preventDefault();
-      }, { passive: false });
-    </script>
-    <script>
       // Set theme synchronously before any paint, so the first frame matches
       // the user's chosen theme: a core swap's own (src/coreSwap.ts), this
       // window's copy, then the laptop's (src/firstTheme.ts: keep in step).
@@ -39,6 +30,15 @@
         } catch (e) {}
         if (l === "soft") document.documentElement.dataset.look = l;
       })();
+    </script>
+    <script>
+      // A pinch, or the wheel with Ctrl, never zooms the whole app: what is under it zooms, or nothing does. (From the
+      // first moment; a page in a frame has its own, src/pageSnap.ts. `vcFree`: nothing took it, src/gestureLog.ts.)
+      addEventListener("wheel", function (e) {
+        if (!e.ctrlKey) return;
+        e.vcFree = !e.defaultPrevented;
+        e.preventDefault();
+      }, { passive: false });
     </script>
     <style>
       /* Critical CSS — applied on the first WebView paint, before Vite

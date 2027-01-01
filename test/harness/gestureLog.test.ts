@@ -44,7 +44,7 @@ test("a pinch over a picture that is taken, a scroll over it that is not: one li
 
 test("a wheel with Ctrl never zooms the whole app: kept by the page's first script and in every page of ours in a frame", async () => {
   const html = fs.readFileSync("index.html", "utf8");
-  const first = /<script>([\s\S]*?)<\/script>/.exec(html)![1]!;
+  const first = [...html.slice(0, html.indexOf("<style>")).matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!).find((x) => x.includes("wheel"))!;
   for (const js of [first, PAGE_SNAP_BRIDGE.replace(/^<script>|<\/script>$/g, "")]) {
     const on: [string, (e: any) => void, any][] = [];
     try {
