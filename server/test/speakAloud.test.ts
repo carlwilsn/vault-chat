@@ -107,6 +107,19 @@ it("a reply is said as it is written, sentence by sentence; the switch alone hol
   expect(activeVoiceSessions()).toBe(0);
 });
 
+it("a sentence he stops writing after is said at once, not held until more comes; a number or a short form is no end, and nothing is said twice", async () => {
+  const p = await pipeline(await on());
+  reply("main", "m1", "I am opening it now.", false);
+  await until(() => p.text() === "I am opening it now.");
+  const more = (t: string) => ev("main", { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: t } });
+  more(" It is page 3.");
+  await new Promise((r) => setTimeout(r, 300));
+  expect(p.text()).toBe("I am opening it now.");
+  more("5 of them. Done");
+  finish("main", "I am opening it now. It is page 3.5 of them. Done");
+  await until(() => p.text() === "I am opening it now. It is page 3.5 of them. Done");
+});
+
 it("all the prose, also before a tool call; no table, code, equation on its own line, image or address", async () => {
   const p = await pipeline(await on());
   running.add("main");

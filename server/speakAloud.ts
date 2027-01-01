@@ -122,6 +122,8 @@ type Aloud = {
   written: ((json: string) => void) | null;
   /** The words of the voice, and the seconds it took over them, while it spoke on. */
   pace: { words: number; ms: number };
+  /** Waits for what comes after the words written last (STILL_MS). */
+  still: ReturnType<typeof setTimeout> | null;
   /** Where the time to the first sound of this answer went: ms from his message on (logged once). */
   first: { t0: number; word: number; [step: string]: number } | null;
   /** How often it broke off: his page connects again (the service it had is of no more use). */
@@ -366,7 +368,7 @@ export async function startAloud(d: BrainDeps, b: { convId?: unknown; resume?: u
   const a: Aloud = {
     id: `aloud-${randomBytes(9).toString("hex")}`, deps: d, engine, convId, token: null, channel: null, untap: null,
     utt: 0, speakable: new Speakable(false), wrote: false, reply: 0, line: null, silent: false, pieces: [], total: 0, played: 0, base: 0, given: 0,
-    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], src: null, attached: [], placing: [], placed: {}, unread: null, call: "", written: null, pace: { words: 0, ms: 0 }, first: null, broken: 0, gone: false, v: 0, waits: new Set(),
+    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], src: null, attached: [], placing: [], placed: {}, unread: null, call: "", written: null, pace: { words: 0, ms: 0 }, still: null, first: null, broken: 0, gone: false, v: 0, waits: new Set(),
   };
   now = a;
   attach(a);
@@ -478,10 +480,16 @@ function onEvent(a: Aloud, ev: any): void {
   }
 }
 
+/** Written words with nothing after them for this long: the sentence they end is said, not held until more comes (before a
+ *  call that was up to a second). */
+const STILL_MS = 150;
 const SENTENCE = /(?<=[.!?]["'\u2019\u201d)\]]*)\s+(?=\S)/;
 
 /** What is written next of the reply (null: its message ends here), given to say. `aside`: it is no part of the text he sees grow. */
-function say(a: Aloud, delta: string | null, aside = false): void {
+function say(a: Aloud, delta: string | null, aside = false, still = false): void {
+  clearTimeout(a.still ?? undefined);
+  const line = a.speakable;
+  a.still = delta && !aside ? setTimeout(() => a.speakable === line && !a.silent && say(a, "", false, true), STILL_MS) : null;
   const text = (delta ?? "").replace(/\r\n?/g, "\n");
   a.raw += text;
   const r = aside ? undefined : a.along.find((x) => x.n === a.reply);
@@ -494,7 +502,7 @@ function say(a: Aloud, delta: string | null, aside = false): void {
     for (const x of a.placing) x.words += text;
     settle(a, delta === null);
   }
-  const list = delta === null ? a.speakable.flush() : a.speakable.push(text);
+  const list = delta === null ? a.speakable.flush() : a.speakable.push(text, still);
   const taken = a.raw.slice(0, a.raw.length - a.speakable.unread().length);
   a.raw = a.raw.slice(taken.length);
   if (r && taken) {

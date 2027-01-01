@@ -219,7 +219,8 @@ export class Speakable {
     return this.buf.slice(this.spokenInLine);
   }
 
-  push(delta: string): string[] {
+  /** `still`: nothing has come after it for a moment, so a sentence that stands complete at its end is one. */
+  push(delta: string, still = false): string[] {
     this.buf = this.buf + delta.replace(/\r\n?/g, "\n");
     const out: string[] = [];
     const nl = this.buf.lastIndexOf("\n");
@@ -241,7 +242,7 @@ export class Speakable {
       // The reply's very first piece may end at a clause (", " "; " ": " "—") once it has some length: the voice starts
       // on it instead of waiting for the whole first sentence. Not in a heading or a list item (they end as sentences).
       const clause = !this.said && !/^\s{0,3}#|^\s*(?:[-*+]|\d{1,3}[.)])\s/.test(cur);
-      const re = clause ? /[.!?,;:—–](?=\s)/g : /[.!?](?=\s)/g;
+      const re = still ? /(?<=\p{L}{2})[.!?](?=\s|$)/gu : clause ? /[.!?,;:—–](?=\s)/g : /[.!?](?=\s)/g;
       let m: RegExpExecArray | null;
       let cut = -1;
       while ((m = re.exec(cur))) {
