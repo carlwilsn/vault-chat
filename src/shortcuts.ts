@@ -113,6 +113,7 @@ export const SHORTCUTS = [
       "src/tileDrag.ts",
       "src/ui.tsx",
       "src/apps/AppMenu.tsx",
+      "src/apps/MenuBox.tsx",
       "src/apps/base.ts",
     ],
   },
