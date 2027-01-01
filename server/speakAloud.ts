@@ -29,6 +29,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Speakable, isCuePiece, toSpeech } from "./speakable";
 import { cutText } from "../src/convlog/cutText";
 import { inked, places } from "./readAlong";
+import { WORDS_PER_S } from "./engine/saying";
 import type { Sentence } from "./sourceText";
 import { speakMath, speechReady } from "./speakMath";
 import { connectPipeline, spokenWords, type BrainDeps, type BrainEngine } from "./voiceBrain";
@@ -546,11 +547,11 @@ function speaking(convId: string): Aloud {
 export function answering(convId: string): number | null {
   return now?.convId === convId && !now.quiet && now.channel ? now.reply : null;
 }
-/** Seconds it still has to say, at the pace it has had (0: that is not known yet); null: he cut in, or it is off. */
+/** Seconds it still has to say, at the pace it has had (an ordinary one until that is known); null: he cut in, or it is off. */
 export function voiceLeftFor(convId: string): number | null {
   const a = now;
   if (a?.convId !== convId || a.quiet || !a.channel) return null;
-  return a.pace.words ? ((a.total - a.played) * a.pace.ms) / a.pace.words / 1000 : 0;
+  return (a.total - a.played) / (a.pace.words ? (a.pace.words / a.pace.ms) * 1000 : WORDS_PER_S);
 }
 /** A file is being read: what is said if the turn ends before it is (null: it is read). */
 export function whenUnread(convId: string, f: (() => string | null) | null): void {

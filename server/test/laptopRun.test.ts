@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runOnLaptop, type LaptopRunDeps } from "../../src/laptopRun";
 import { laptopByVoice, talkOnly } from "../engine/claude/filePolicy";
+import { quietSoon } from "../engine/engine";
 import { _resetLaptopRuns, forRecord, laptopIo, laptopLog, laptopMcp, laptopRun, laptopRunRoute, laptopRuns, powershell, secretReach, stopLaptopRun, type LaptopDeps } from "../laptopRun";
 import { jobsNoun, type JobsCtl } from "../model/jobs";
 import { feedOpened, resetPresence } from "../show";
@@ -336,6 +337,10 @@ describe("in the engine", () => {
     expect(rig.backend.h.speaking(tid)).toBe(true);
     // The voice's own turn is refused; the worker it sent does the work there (both of a tool call's checks: backend.ts).
     expect(rig.backend.h.readAloud(tid)).toBe(true);
+    // Between two of its steps it is told when he is about to hear nothing; not while it still has much to say, nor when off.
+    expect(quietSoon(0)).toMatch(/^\[He has heard all you wrote, then silence until you write again\. /);
+    expect(quietSoon(3.2)).toMatch(/^\[He has about 3 s of your words left to hear, then silence/);
+    expect([quietSoon(5), quietSoon(null), rig.backend.h.quietSoon(tid)]).toEqual([null, null, null]);
     for (const action of ["laptopRun", "laptopIo", "laptopMcp"]) {
       const call = ["mcp__vault_chat__PluginAct", { plugin: "box:jobs", action }] as const;
       expect(laptopByVoice(...call, undefined, rig.backend.h.speaking(tid))).toMatch(/Not while you are speaking/);

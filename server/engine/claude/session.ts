@@ -94,6 +94,8 @@ export type SessionOptions = {
   onWrote?: (w: { tool: string; file?: string; command?: string; ms?: number; cwd?: string; agentId?: string }) => Promise<string | void>;
   /** After a Bash call (the chat's or a worker's, `agentId`): text to hand back to the caller (additionalContext), or null. */
   onToolDone?: (tool: string, input: Record<string, unknown>, response: unknown, agentId?: string) => string | null;
+  /** The calls of one step are done, before the next step (the chat's own, not a worker's): text for the model, or null. */
+  onStepDone?: () => string | null;
   /** A Bash call failed: what the host knows about why, for the model. */
   onToolFailed?: () => Promise<string>;
   /** The kernel ended one of the session's commands: the chat's memory was used up (relay.ts). */
@@ -175,7 +177,7 @@ export class ClaudeSession {
       settingSources: this.o.settingSources ?? [],
       settings: JSON.stringify({ autoMemoryEnabled: false }),
       ...SPARES_WORKERS,
-      ...(this.o.onCompacted || this.o.onPrompt || this.o.onToolUse || this.o.onWrote || this.o.onToolDone || this.o.onToolFailed ? { hooks: this.hooks() } : {}),
+      ...(this.o.onCompacted || this.o.onPrompt || this.o.onToolUse || this.o.onWrote || this.o.onToolDone || this.o.onToolFailed || this.o.onStepDone ? { hooks: this.hooks() } : {}),
       ...this.spawner(),
     };
   }
@@ -309,7 +311,7 @@ export class ClaudeSession {
       ...SPARES_WORKERS,
       // Two hooks, both for context the session would otherwise miss: what a
       // summary dropped, and memory that changed after the session read it.
-      ...(this.o.onCompacted || this.o.onPrompt || this.o.onToolUse || this.o.onWrote || this.o.onToolDone || this.o.onToolFailed ? { hooks: this.hooks() } : {}),
+      ...(this.o.onCompacted || this.o.onPrompt || this.o.onToolUse || this.o.onWrote || this.o.onToolDone || this.o.onToolFailed || this.o.onStepDone ? { hooks: this.hooks() } : {}),
       ...this.spawner(),
     };
     const q = (this.q = query({ prompt: this.input(), options }));
@@ -405,6 +407,18 @@ export class ClaudeSession {
           ],
         },
       );
+    }
+    if (this.o.onStepDone) {
+      out.PostToolBatch = [
+        {
+          hooks: [
+            async (input) => {
+              const additionalContext = (input as { agent_id?: string }).agent_id ? null : this.o.onStepDone?.();
+              return additionalContext ? { hookSpecificOutput: { hookEventName: "PostToolBatch" as const, additionalContext } } : {};
+            },
+          ],
+        },
+      ];
     }
     if (this.o.onToolFailed) {
       out.PostToolUseFailure = [

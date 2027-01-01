@@ -12,6 +12,7 @@ import { globalCutover } from '../convlog/globalCutover';
 // feed with one reducer. vault-chat's tools reach pi through its extension as
 // host calls.
 import { vaultPath } from "../vaultPath";
+import { voiceLeftFor } from "../speakAloud";
 import { conversationRoot } from "../context/config";
 import { chatVaults, convLog, ownerVault } from "../convlog/log";
 import { all, folded, watchDir } from "../model/watch";
@@ -498,6 +499,9 @@ export const ALOUD_NOTE = `[Speak out loud is on in this chat: what you write to
 /** The last thing a turn read aloud says (after his words: above them it changes nothing): what the note asks for made it
  *  think 3 to 10 s before its first word on "explain it properly" (12-28), where the same question in writing took 1 s. */
 export const ALOUD_LAST = "[He hears nothing until you write. When you know the answer, write its first sentence now, short and true, with no thinking and no call before it (what you attach to your words comes after it too), however full an answer he asks for: plan the rest while he listens. Think first only where you could be wrong without it (a calculation, a proof, a trick), or must read or look at something (what he has open, when its text is not given here: not from memory), and only as far as the question needs; then say first, in a few true words, what you are doing and, when it is more than one quick look, two or three sentences he can use of what you already know of it. Asked to open or show something, or for work a worker does: your one line and the calls at once, with no thinking before them.]";
+/** A chat read aloud, between two steps: he is about to hear nothing (`left`: seconds of its words still to be said). */
+export const quietSoon = (left: number | null): string | null =>
+  left === null || left >= 5 ? null : `[${left < 1 ? "He has heard all you wrote" : `He has about ${Math.round(left)} s of your words left to hear`}, then silence until you write again. If you go on to another call, write first: two or three true sentences he can use, about what he asked, from what you have read by now or know yourself (never about his screen, the files or your calls).]`;
 /** With his words once more: between the file on his screen and the rest, a short question was taken for the file's (12-28). */
 export const aloudLast = (his: string): string => `[Carl's message, from above: "${his.length > 600 ? `${his.slice(0, 600)}…` : his}"]\n${ALOUD_LAST}`;
 export const SPOKEN_NOTE = "[This chat is read aloud as you write: begin your reply with its first words at once, then think as you go.]";
@@ -732,6 +736,7 @@ export class Engine {
           : cwd !== undefined ? resolve(parentCwd, cwd) : parentCwd;
       }),
       readAloud: (threadId) => this.aloud.has(this.byThread.get(threadId) ?? ""),
+      quietSoon: (threadId) => quietSoon(voiceLeftFor(this.byThread.get(threadId) ?? "")),
       fileWrite: async (threadId) => !this.talkers.has(this.byThread.get(threadId) ?? ""),
       speaking: (threadId) => this.speaking(this.byThread.get(threadId)),
       notifyScope: (threadId) => {

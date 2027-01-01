@@ -1351,6 +1351,8 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       // A ship request queued by this chat or one of its workers: the box waits for its result (engine.ts ship wakes).
       onToolDone: (tool, input, response, agentId) => [this.shipSubmitted(threadId, tool, input, response, agentId), this.endedNote(threadId)].filter(Boolean).join("\n\n") || null,
       onToolFailed: async () => this.endedNote(threadId),
+      // Read aloud, and what he is hearing is about to run out: it knows that before its next step.
+      onStepDone: () => this.h?.quietSoon?.(threadId) ?? null,
       onWorkerCompacting: (agentId) => translator.compactionStarted(agentId),
       onCommandEnded: (c) => {
         const live = this.live.get(threadId);
@@ -1462,6 +1464,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
       ...(own ? { onToolUse: async () => null } : {}),
       onPrompt: async () => "",
       onCompacted: async () => "",
+      onStepDone: () => null,
       onWrote: async () => {},
       onMessage: () => {},
       onClosed: () => {},

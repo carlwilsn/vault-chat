@@ -123,6 +123,8 @@ export type Handlers = {
   speaking?: (threadId: string) => boolean | null;
   /** This thread's chat is read aloud now (server/speakAloud.ts): its agent talks, workers do the work. */
   readAloud?: (threadId: string) => boolean;
+  /** Read aloud, and he is about to hear nothing: what its agent is told between two steps; else null. */
+  quietSoon?: (threadId: string) => string | null;
   /** What waits to be told with his next message (he cut in): a turn he did not start is told it too. */
   untold?: (threadId: string) => Promise<string>;
   /** A worker (a parent thread's child) wrote a file: its write/edit input (the screens showing it refresh). */
