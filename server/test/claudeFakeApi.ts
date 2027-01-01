@@ -227,6 +227,8 @@ export async function fakeAnthropic(opts: string | { delayMs?: number; reply?: s
         return res.end(step.body ?? "{}");
       }
       if (step?.delayMs) await new Promise((r) => setTimeout(r, step.delayMs));
+      // Whoever asked has gone: an answer nobody hears must not become the next test's.
+      if (res.destroyed) return;
       if (step?.text !== undefined) state.reply = step.text;
       const tool = step?.toolCall ?? (step?.call ? { name: step.call.name, args: step.call.args } : undefined);
       const d = tool
