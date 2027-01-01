@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { pdfjs } from "./pdfjsSetup";
 import { FileText, ZoomIn, ZoomOut, BoxSelect, X } from "lucide-react";
 import { cn } from "./lib/utils";
@@ -8,7 +8,7 @@ import { cropsRegions, type Cropper } from "./regionCapture";
 import { readShownBytes } from "./liveReload";
 import { reportScroll } from "./scrollTarget";
 import { decodeTarget, landPdf } from "./viewTarget";
-import { registerZoom, setZoomOf, zoomMoved } from "./plugins/viewer/zoom";
+import { pinchStep, registerZoom, setZoomOf, zoomMoved } from "./plugins/viewer/zoom";
 import { TileHeadActions, useFileTile } from "./TileTitle";
 
 
@@ -147,6 +147,29 @@ export function PdfView({
   zoomNowRef.current = zoom;
   useEffect(() => registerZoom(path, { get: () => zoomNowRef.current, set: (z) => setZoom(clampZoom(z)), min: MIN_ZOOM, max: MAX_ZOOM }), [path]);
   useEffect(() => zoomMoved(), [zoom]);
+  // A pinch (a wheel with ctrlKey) zooms about the fingers: the page's point under them stays there.
+  const pinchAt = useRef<{ x: number; y: number; u: number; v: number } | null>(null);
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      const r = hostRef.current!.getBoundingClientRect();
+      const z = zoomNowRef.current;
+      pinchAt.current = { x: e.clientX, y: e.clientY, u: (e.clientX - r.left) / z, v: (e.clientY - r.top) / z };
+      setZoom((was) => clampZoom(was * pinchStep(e)));
+    };
+    scroller.addEventListener("wheel", onWheel, { passive: false });
+    return () => scroller.removeEventListener("wheel", onWheel);
+  }, []);
+  useLayoutEffect(() => {
+    const p = pinchAt.current;
+    pinchAt.current = null;
+    if (!p) return;
+    const r = hostRef.current!.getBoundingClientRect();
+    scrollRef.current!.scrollBy(r.left + p.u * zoom - p.x, r.top + p.v * zoom - p.y);
+  }, [zoom]);
   const [inlineAsk, setInlineAsk] = useState<InlineEditRequest | null>(null);
   const [marqueeOn, setMarqueeOn] = useState(false);
   // Current drag state for the marquee rectangle. Stored as client-space
