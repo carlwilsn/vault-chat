@@ -105,11 +105,13 @@ type Aloud = {
   missed: string | null;
   /** The written text of the message that is not given to say yet. */
   raw: string;
+  /** What it wrote between calls this turn that came as a thought, in other words than its own, and was said so. */
+  aside: string;
   along: Along[];
   /** The sentence of a file the voice is at. */
   src: Piece | null;
-  /** Attached and not done yet; word: where its words begin (null: not written yet). */
-  attached: (Attached & { word: number | null })[];
+  /** Attached and not done yet; word: where its words begin (null: not written yet); kept: he cut in before them, in that reply. */
+  attached: (Attached & { word: number | null; kept?: number })[];
   /** What is said when the turn ends with a file not read to where it was to be (./reading.ts). */
   unread: (() => string | null) | null;
   /** The input of the tool call it writes, so far, and who follows it (a file read aloud). */
@@ -313,7 +315,9 @@ function cut(a: Aloud, by: "stop" | "dictation" | "send"): void {
   for (const r of cuts) Object.assign(r, { cut: true, done: true, marks: [] });
   a.along = a.along.filter((r) => r.cut);
   const file = fileLeft(a);
-  notDone(a, a.attached, "he cut in before those words");
+  // What goes with words he has not heard waits for them: after his question it goes on with no long call first.
+  a.attached = a.attached.map((x) => ({ ...x, word: null, kept: a.reply }));
+  if (a.attached.length) a.engine.tellNext?.(a.convId, `[Kept, though he cut in before those words: what you attached at ${a.attached.map((x) => `"${x.at.slice(0, 120)}"`).join(", ")}. Say those words as they stand here and it is done: attach nothing to them again, only what is new.]`);
   a.silent = running;
   silence(a);
   a.quiet = { cut: cuts.length > 0 || running || !!file || !!a.quiet?.cut };
@@ -355,7 +359,7 @@ export async function startAloud(d: BrainDeps, b: { convId?: unknown; resume?: u
   const a: Aloud = {
     id: `aloud-${randomBytes(9).toString("hex")}`, deps: d, engine, convId, token: null, channel: null, untap: null,
     utt: 0, speakable: new Speakable(false), wrote: false, reply: 0, line: null, silent: false, pieces: [], total: 0, played: 0, base: 0, given: 0,
-    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], src: null, attached: [], unread: null, call: "", written: null, pace: { words: 0, ms: 0 }, broken: 0, gone: false, v: 0, waits: new Set(),
+    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", aside: "", along: [], src: null, attached: [], unread: null, call: "", written: null, pace: { words: 0, ms: 0 }, broken: 0, gone: false, v: 0, waits: new Set(),
   };
   now = a;
   attach(a);
@@ -412,7 +416,7 @@ function onEvent(a: Aloud, ev: any): void {
     if (line && a.gone) (a.gone = false), a.broken++;
     a.reply++;
     a.line = line;
-    a.raw = "";
+    a.raw = a.aside = "";
     a.silent = !!a.quiet;
     if (a.quiet) a.missed ??= "";
     // Known before its first word is written.
@@ -426,7 +430,9 @@ function onEvent(a: Aloud, ev: any): void {
     a.unread = a.written = null;
     if (stopped) say(a, stopped, true), say(a, null, true);
     written(a);
-    notDone(a, a.attached.filter((x) => x.word === null), "those words were never said");
+    // Kept, and his next question led elsewhere: gone without a word.
+    a.attached = a.attached.filter((x) => x.word !== null || x.kept === undefined || x.kept === a.reply);
+    notDone(a, a.attached.filter((x) => x.word === null && x.kept === undefined), a.aside ? `what you wrote between calls was said to him in other, shorter words: "${a.aside.trim().slice(0, 300)}"` : "those words were never said");
   }
   if (a.silent) {
     if (a.missed !== null && ev?.type === "message_update" && ev.assistantMessageEvent?.type === "text_delta") a.missed += String(ev.assistantMessageEvent.delta ?? "");
@@ -443,7 +449,7 @@ function onEvent(a: Aloud, ev: any): void {
     if (more.includes("{")) a.written?.(a.call);
   }
   // What it writes to him before a call can come as a thought (his chat shows it with the steps); a real one has no words.
-  else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "thinking_delta" && ev.assistantMessageEvent.delta) say(a, String(ev.assistantMessageEvent.delta), true);
+  else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "thinking_delta" && ev.assistantMessageEvent.delta) (a.aside += String(ev.assistantMessageEvent.delta)), say(a, String(ev.assistantMessageEvent.delta), true);
   else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "thinking_end") say(a, null, true);
   else if (ev?.type === "message_end" && ev.message?.role === "assistant") {
     const c = ev.message.content;
@@ -532,6 +538,7 @@ export function whenWritten(convId: string, f: ((json: string) => void) | null):
 /** Done when the voice gets to those words, now waiting or not written yet. */
 export function attachAt(convId: string, list: Attached[]): number {
   const a = speaking(convId);
+  a.attached = a.attached.filter((x) => x.kept === undefined || !list.some((y) => y.at === x.at));
   a.attached.push(...list.map((x) => ({ ...x, word: null })));
   place(a);
   return list.length;

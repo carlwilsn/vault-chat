@@ -6,6 +6,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { activeVoiceSessions, brainRoute, resetBrainForTests, type BrainDeps } from "../voiceBrain";
 import { AWAY_MS, DICTATING_MS, aloudNow, attachAt, sayFile } from "../speakAloud";
+import { voiceNoun } from "../model/voice";
 import { heardText } from "../engine/engine";
 import { speechReady } from "../speakMath";
 
@@ -224,6 +225,33 @@ it("he cuts in: silent, the turn over, what he heard is kept of it, and nothing 
   }
 });
 
+it("he cuts in before words something is attached to: it is kept, done when they are said again, and gone when they are not", async () => {
+  const p = await pipeline(await on());
+  const did: string[] = [];
+  const act = (at: string) => ({ at, run: async () => (did.push(at), { ok: true, text: "" }) });
+  running.add("main");
+  ev("main", { type: "vc_turn_start", clientId: "m1" });
+  attachAt("main", [act("stage two"), act("stage three"), act("stage four")]);
+  reply("main", "m1", "First of all. Then stage two. Then stage three. Then stage four.");
+  await until(() => p.text().endsWith("four."));
+  await p.words(2);
+  told.length = 0;
+  let n = p.got.length;
+  sends("m2", "An answer. Then stage two again, and stage three.");
+  expect(told.join()).toMatch(/Kept.*"stage two", "stage three", "stage four"/s);
+  await until(() => p.text(n).endsWith("three."));
+  await p.cut();
+  await p.words(5);
+  expect(did).toEqual(["stage two"]);
+  n = p.got.length;
+  sends("m3", "Now stage four, and stage three.");
+  await until(() => p.text(n).endsWith("three."));
+  await p.cut();
+  await p.words(99);
+  expect(did).toEqual(["stage two", "stage three"]);
+  expect(told.join()).not.toMatch(/never said/);
+});
+
 it("a message sent while only the voice goes on: the rest is not said, its answer is next", async () => {
   const p = await pipeline(await on());
   reply("main", "m1", LONG);
@@ -440,6 +468,29 @@ it("a file is said after what is written, in its own words; cut in on, he is tol
   await until(() => p.text(n) === "Because of the moon. Then it falls. The end.");
   await p.words(99);
   expect(await at()).toMatchObject({ file: null, more: false });
+});
+
+it("words that came as a thought, shorter: the agent is told what he heard of them, and a place names its file once", async () => {
+  const id = await on();
+  const p = await pipeline(id);
+  running.add("main");
+  ev("main", { type: "vc_turn_start", clientId: "m1" });
+  const shows: unknown[] = [];
+  const act = { refused: (_t: string, i: any) => (i.path ? null : "no path"), run: async (_t: string, i: unknown) => (shows.push(i), { ok: true, text: "" }) };
+  const at = voiceNoun({ vault: "/v", conv: "main", act }).actions.at!;
+  expect(await at.run({ path: "a.pdf", do: [{ at: "Stage two", page: 2 }, { at: "Stage three", tool: "Show", input: { page: 3 } }, { at: "never so", page: 4 }] })).toMatchObject({ ok: true });
+  expect(() => at.run({ do: [{ at: "x", page: 3 }] })).toThrow(/no path/);
+  const up = (e: object) => ev("main", { type: "message_update", assistantMessageEvent: e });
+  ev("main", { type: "message_start" });
+  up({ type: "thinking_start" }), up({ type: "thinking_delta", delta: "Two, then three, in short." }), up({ type: "thinking_end", content: "" });
+  up({ type: "text_delta", delta: "Stage two is here. Stage three is there." });
+  ev("main", { type: "message_end", message: { role: "assistant", content: [] } });
+  await until(() => p.text().endsWith("is there."));
+  await p.words(99);
+  expect(shows).toEqual([{ path: "a.pdf", page: 2 }, { path: "a.pdf", page: 3 }]);
+  running.delete("main");
+  ev("main", { type: "vc_turn_end" });
+  expect(told.join("\n")).toMatch(/"never so": what you wrote between calls was said to him in other, shorter words: "Two, then three, in short\."/);
 });
 
 it("what is attached to words is done when the voice gets there: in a file, in what is written later; never late", async () => {

@@ -276,16 +276,16 @@ async function show(p: BackgroundPage, side: PaneSide | undefined): Promise<Done
   offWindow.delete(cur.id);
   holdView(cur.id); // until its pane is on screen
   drop(cur.id);
-  const landed = openWebInPane(cur.url, side).landed;
+  const r = openWebInPane(cur.url, side);
   if (cur.title) useStore.getState().setWebTitle(cur.url, cur.title);
   // The pane takes it as it mounts; one that never does leaves it in the background.
-  for (let i = 0; i < 40 && adoptions.get(cur.url) === cur.id; i++) await wait(50);
+  for (let i = 0; i < 40 && r.error === undefined && adoptions.get(cur.url) === cur.id; i++) await wait(50);
   if (adoptions.get(cur.url) === cur.id) {
     adoptions.delete(cur.url);
     save([...list(), cur]);
-    return { ok: false, error: "no pane took it: it stays in the background" };
+    return { ok: false, error: r.error ?? "no pane took it: it stays in the background" };
   }
-  return { ok: true, note: landed };
+  return { ok: true, note: "landed" in r ? r.landed : "" };
 }
 
 /** The workspace noun's background action (src/layoutOps.ts op background). */

@@ -26,6 +26,9 @@ const RENDER_SCALE_CAP = 3;
 const MAX_PAGE_PIXELS = 4096 * 4096;
 /** The pane's width the pages fit (the scroller's box less its padding and the pages' margin; no scrollbar in it). */
 const fitWidthOf = (scroller: HTMLElement) => scroller.getBoundingClientRect().width - 64;
+/** The scale at which a page fits `w`. A narrow pane keeps a letter page at 0.8 (its text stays readable, he scrolls
+ *  sideways); a wider page (a slide, its print larger) comes down to that same width on screen. */
+const fitTo = (w: number, page: number) => Math.max(Math.min(0.8, 490 / page), w / page);
 
 /** A page pdf.js finished drawing into `work`, as a canvas holding a static bitmap (its "bitmaprenderer" context):
  *  same size, still a canvas (drawImage / toDataURL / the marquee read it as before), but never re-copied by the
@@ -465,7 +468,7 @@ export function PdfView({
         for (let i = 0; i < proxies.length; i++) {
           const page = proxies[i];
           const unscaled = page.getViewport({ scale: 1 });
-          const fitScale = Math.max(0.8, fittedWidth / unscaled.width);
+          const fitScale = fitTo(fittedWidth, unscaled.width);
           const displayViewport = page.getViewport({ scale: fitScale });
           const renderViewport = page.getViewport({
             scale: fitScale * BASE_RENDER_SCALE,
@@ -597,7 +600,7 @@ export function PdfView({
             for (let i = 0; i < pageStates.length; i++) {
               const st = pageStates[i]!;
               const unscaled = st.page.getViewport({ scale: 1 });
-              st.fitScale = Math.max(0.8, w / unscaled.width);
+              st.fitScale = fitTo(w, unscaled.width);
               st.displayViewport = st.page.getViewport({ scale: st.fitScale });
               wrappers[i]!.style.width = `${st.displayViewport.width}px`;
               wrappers[i]!.style.height = `${st.displayViewport.height}px`;

@@ -11,7 +11,7 @@
 // Forward, Reload, Open in browser) as one action the layout op `webPage` and the pane's own title row both call.
 import { useStore } from "./store";
 import { placeInPane, type PaneSide } from "./paneLayout";
-import { fileTilesInPlace, leaveApp, sideOfPane, tileAtSide } from "./tiles";
+import { fileTilesInPlace, findSlot, leaveApp, placeKeeping, sideOfPane, tileAtSide, useTiles } from "./tiles";
 import { publicWebUrl } from "./inlineWeb";
 import type { Look } from "./pageSnap";
 import { pickOf, RUN_MAX, stepText, webStepOf, webStepsOf, WEB_STEP_DO, type DriveOp, type Spot, type WebStep } from "./webDrive";
@@ -132,7 +132,7 @@ export function navigateWebPane(paneId: string | null | undefined, to: string): 
 
 /** Put a web page in the viewer: in the `pane` side (turning the split on when one other thing is open, as a file
  *  does), or in place of what the active pane shows. A page already there only becomes the active pane. */
-export function openWebInPane(url: string, pane?: PaneSide): { landed: string } {
+export function openWebInPane(url: string, pane?: PaneSide): { landed: string; error?: undefined } | { error: string } {
   const st = useStore.getState();
   // The viewer must be on screen: the full-screen chat has none.
   if (st.chatFullscreen) st.toggleChatFullscreen();
@@ -144,7 +144,11 @@ export function openWebInPane(url: string, pane?: PaneSide): { landed: string } 
   const s = useStore.getState();
   const active = s.panes.length >= 2 ? s.panes.find((p) => p.id === s.activePaneId)?.file : s.currentFile;
   if (active === url) return { landed: `${url} is open (it already was)` };
-  s.setCurrentFile(url, "");
+  // Asked for in a chat tile: beside it, as a file (src/showOnLaptop.ts).
+  const t = useTiles.getState();
+  if (findSlot(t.slots, t.focused)?.content?.type === "chat") {
+    if (!placeKeeping({ file: url, text: "" })) return { error: "no free place on screen: nothing was opened, nothing of his was closed. Give pane (left or right) for the place it may take, or ask him which" };
+  } else s.setCurrentFile(url, "");
   return { landed: `opened ${url} in the viewer` };
 }
 

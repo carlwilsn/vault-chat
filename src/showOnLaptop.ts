@@ -140,7 +140,9 @@ export async function showOnLaptop(sig: ShowSignal, deps: ShowDeps = {}): Promis
       if (sig.pane !== undefined && !pane) return { ok: false, error: `pane is "left" or "right", not "${sig.pane}"` };
       const beside = sig.beside && !pane;
       if (beside && !openFree({ file: sig.url, text: "" })) return viewerFull({ file: sig.url, text: "" });
-      const landed = beside ? `opened ${sig.url}` : openWebInPane(sig.url, pane).landed;
+      const r = beside ? { landed: `opened ${sig.url}` } : openWebInPane(sig.url, pane);
+      if ("error" in r && r.error !== undefined) return { ok: false, error: r.error };
+      const landed = r.landed;
       const after = useStore.getState();
       const layout = after.panes.length >= 2 ? layoutLine(after, after.vaultPath) : "";
       return { ok: true, landed: `${landed}${layout ? `. ${layout}` : ""} (its title row has Open in browser)`, ...(pane ? { pane } : {}), ...(layout ? { layout } : {}) };

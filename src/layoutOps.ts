@@ -299,6 +299,8 @@ const sideOk = (v: unknown): v is PaneSide => PANE_SIDES.includes(v as PaneSide)
 const done = (note?: string) => ({ ok: true, ...(note ? { note } : {}) });
 const no = (error: string) => ({ ok: false, error });
 
+const NO_ROOM = "no free place on screen: nothing was opened, nothing of his was closed. Give the tile it may replace (tile: a file he is done with, never a chat), or ask him which";
+
 /** His chat would close under what the agent opens: refused, and what to do instead. */
 function chatKept(op: LayoutOp & { op: "openInPane" }, io: LayoutIO, what: TileWhat): Omit<LayoutOpResult, "op"> | null {
   const o = op as { spot?: string; tile?: string; replace?: boolean };
@@ -349,12 +351,12 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
       if (op.pane !== undefined && !sideOk(op.pane)) return no(`pane is "left" or "right", not "${String((op as { pane?: unknown }).pane)}"`);
       if ("url" in op && op.url !== undefined) {
         if (!isWebAddress(op.url)) return no("openInPane's url is an http(s) address");
-        // a web tile (its id) goes to the url, as its address bar's Enter.
+        // a web tile (its id) goes to the url, as its address bar's Enter; a file's closes for it.
         if (op.tile) {
           const c = findSlot(useTiles.getState().slots, op.tile)?.content;
-          if (c?.type !== "file") return no(`no web tile "${op.tile}" (see the layout's tiles)`);
+          if (c?.type !== "file") return no(`no file or web tile "${op.tile}" (see the layout's tiles)`);
           const cur = c.paneId ? st().panes.find((p) => p.id === c.paneId)?.file : st().currentFile;
-          if (!cur || !isWebAddress(cur)) return no(`tile "${op.tile}" shows a file, not a web page`);
+          if (!cur || !isWebAddress(cur)) return openAt({ file: op.url.trim(), text: "" }, op.tile) ? done() : no("it can't go there");
           leaveApp(c.paneId, op.url.trim());
           navigateWebPane(c.paneId, op.url.trim());
           return done();
@@ -368,7 +370,9 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
           if (op.spot === "full") return openFilling(what), done();
           return openAt(what, SPOTS[op.spot]) ? done() : no("it can't go there");
         }
-        return done(openWebInPane(op.url.trim(), op.pane).landed);
+        if (!op.pane) return placeKeeping({ file: op.url.trim(), text: "" }) ? done() : no(NO_ROOM);
+        const r = openWebInPane(op.url.trim(), op.pane);
+        return r.error === undefined ? done(r.landed) : no(r.error);
       }
       if (op.chat || op.tile || op.spot || op.beside || (!op.pane && op.path)) {
         // a file or a chat in a spot (a half, a quarter or full, as a drag there; or a spot's id: in it);
@@ -392,7 +396,7 @@ async function applyOne(op: LayoutOp, io: LayoutIO): Promise<{ ok: boolean; note
         if (op.spot === "full") return openFilling(what), done();
         if (op.spot) return openAt(what, SPOTS[op.spot]) ? done() : no("it can't go there");
         if (op.tile) return openAt(what, op.tile) ? done() : no("it can't go there");
-        return placeKeeping(what) ? done() : no("no free place on screen: nothing was opened, nothing of his was closed. Give the tile it may replace (tile: a file he is done with, never a chat), or ask him which");
+        return placeKeeping(what) ? done() : no(NO_ROOM);
       }
       const path = (op as { path?: unknown }).path;
       if (typeof path !== "string" || !path) return no("openInPane needs a path (a vault file) or a url (a web page)");

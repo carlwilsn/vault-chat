@@ -542,7 +542,7 @@ test("a web tile beside a chat (its only file tile): Enter in its bar keeps both
   const api = createHostApi(appHostBackend, fx, () => true, (f) => f);
   const tilesOf = (l: any) => (l.tiles as any[]).map((t) => `${t.tile}@${t.spot}=${t.empty ? "-" : /^https?:/.test(t.file ?? "") ? t.file : (t.file ?? t.chat).split("/").pop()}`);
   await api.layout.apply({ op: "openInPane", path: "ok.md", spot: "full" });
-  await api.layout.apply({ op: "openInPane", url: "https://example.com/start" });
+  await api.layout.apply({ op: "openInPane", url: "https://example.com/start", spot: "full" });
   const chat = S().activeConversationId!;
   const r = await api.layout.apply({ op: "openInPane", chat, spot: "bottom" });
   const before = tilesOf(r.layout);
@@ -780,3 +780,23 @@ test("the docked chat panel (Carl 11-26): the list overlay alone, a closed tile'
   }
 });
 
+test("a web page with no place named takes a free one: the chat and the files on screen stay, and with no room it is refused; a tile named gives it its place", async () => {
+  const api = createHostApi(appHostBackend, { add: (_n: string, f: () => void) => f } as any, () => true, (f) => f);
+  const files = (l: any) => (l.tiles as any[]).map((t) => t.file ?? t.url ?? t.chat);
+  let r = await api.layout.apply([{ op: "openInPane", path: "a.md", spot: "full" }, { op: "newChat", spot: "right" }]);
+  const was = files(r.layout);
+  r = await api.layout.apply({ op: "openInPane", url: "https://example.com/one" });
+  assert.equal(r.ok, true);
+  for (const f of was) assert.ok(files(r.layout).includes(f), `${f} stays`);
+  r = await api.layout.apply({ op: "openInPane", path: "b.md" });
+  assert.equal(files(r.layout).length, 4);
+  const full = files(r.layout);
+  r = await api.layout.apply({ op: "openInPane", url: "https://example.com/two" });
+  assert.equal(r.ok, false);
+  assert.deepEqual(files(r.layout), full);
+  const b = (r.layout as any).tiles.find((t: any) => t.file?.endsWith("b.md")).tile;
+  r = await api.layout.apply({ op: "openInPane", url: "https://example.com/two", tile: b });
+  assert.equal(r.ok, true);
+  assert.equal(files(r.layout).length, 4);
+  assert.ok(!files(r.layout).some((f) => f.endsWith("b.md")));
+});
