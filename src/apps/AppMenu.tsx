@@ -14,12 +14,10 @@ import { useApps } from "./AppFrame";
 import { BookmarkList, useBookmarks } from "./Bookmarks";
 import { MenuBox, menuItem } from "./MenuBox";
 import { boxApps, openAppTile } from "./open";
-import { useCanShowWindows, WindowPick } from "../windows/WindowPick";
 
 /** The apps, in Carl's order. `opened`: one was opened (a popover closes). */
 function Entries({ opened, left }: { opened?: () => void; left?: () => void }) {
-  const apps = useApps(), marks = useBookmarks(), windows = useCanShowWindows();
-  const [picking, setPicking] = useState(false);
+  const apps = useApps(), marks = useBookmarks();
   const box = useRef<HTMLDivElement | null>(null);
   const [menu, setMenu] = useState<{ a: AppInfo; x: number; y: number } | null>(null);
   const [note, setNote] = useState("");
@@ -55,10 +53,9 @@ function Entries({ opened, left }: { opened?: () => void; left?: () => void }) {
   }, [left]);
   const open = (a: AppInfo) => void openAppTile({ app: a.id }).then((ok) => (ok ? opened?.() : setNote(`No room for ${a.name}: four tiles are open. Close one first.`)));
   const mark = (i: number, n: number) => gap === i ? "before:absolute before:-left-px before:inset-y-1.5 before:w-0.5 before:bg-foreground" : gap === n && i === n - 1 ? "after:absolute after:-right-px after:inset-y-1.5 after:w-0.5 after:bg-foreground" : "";
-  if (picking) return <WindowPick opened={opened} />;
   return (
     <div data-app-menu className="flex min-h-0 flex-col text-[12.5px] text-foreground">
-      <div ref={box} className="grid shrink-0 gap-[2px]" style={{ gridTemplateColumns: `repeat(${Math.min(3, Math.max(1, apps.length + (windows ? 1 : 0)))}, 74px)` }}>
+      <div ref={box} className="grid shrink-0 gap-[2px]" style={{ gridTemplateColumns: `repeat(${Math.min(3, Math.max(1, apps.length))}, 74px)` }}>
         {apps.map((a, i) => (
           <button type="button" key={a.id} data-app-row={a.name} data-offer="box:apps.open" title={a.error ?? a.about}
             onClick={() => open(a)}
@@ -69,13 +66,6 @@ function Entries({ opened, left }: { opened?: () => void; left?: () => void }) {
             <span className="truncate max-w-full text-[12px]">{a.name}</span>
           </button>
         ))}
-        {windows && (
-          <button type="button" data-offer="box:workspace.openInPane" data-el="app-window" onClick={() => setPicking(true)}
-            className="select-none hover:bg-accent/60 flex flex-col items-center gap-1.5 rounded-md px-1 pt-2.5 pb-2 min-w-0">
-            <AppIcon className="shrink-0 h-6 w-6 opacity-80" />
-            <span className="text-[12px]">Window</span>
-          </button>
-        )}
       </div>
       {apps.length > 0 && marks.length > 0 && <div data-el="bookmarks-line" className="mx-1 my-1.5 h-px shrink-0 bg-border" />}
       <BookmarkList opened={opened} say={setNote} className="min-h-0" />

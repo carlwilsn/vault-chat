@@ -16,7 +16,7 @@ import { foldPluginState, logSignal, stateQuery, stateSignal, type PluginState }
 import { budgetSignal, desiredSignal, Supervisor } from "../../../src/pluginSupervisor";
 import { BUILT_IN, changeSignal, landing } from "../../../src/pluginDrafts";
 import { autoUndoText, changeLineId, plainWhat, plainWhy } from "../../../src/changeFlow";
-import { previewShell, setPreviewWindows, windowCommands } from "./windows";
+import { setPreviewWindows, windowCommands } from "./windows";
 import { coreBoxGet, coreChange, coreCommands, coreSignals, setCoreConfig, type CoreConfig } from "./core";
 import { fsCommands } from "../../../server/commands/fs";
 import { converseAfter, converseIntent } from "../../../src/pluginConverse";
@@ -465,7 +465,6 @@ const withMirror = (cmd: string) => async (a: Record<string, any>) => {
 export const hostCommands: Record<string, (a: Record<string, any>) => unknown> = {
   ...coreCommands,
   ...windowCommands,
-  core_status: (a) => previewShell() ?? coreCommands.core_status!(a),
   read_text_file: withMirror("read_text_file"),
   read_binary_file: withMirror("read_binary_file"),
   // ---- sync ----

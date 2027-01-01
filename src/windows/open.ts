@@ -1,5 +1,4 @@
-// Opening a window's tile: Carl's pick (./WindowPick.tsx) and the agent's openInPane {laptopWindow} (src/layoutOps.ts).
-import { invoke } from "@tauri-apps/api/core";
+// Opening a window's tile: the agent's openInPane {laptopWindow} (src/layoutOps.ts). It is no app: nothing in the UI opens one.
 import type { PaneSide, TileSpot } from "../layoutTypes";
 import { useStore } from "../store";
 import { focusTile, openAt, openBeside, openFilling, openFree, placeAtSide, SPOTS, useTiles } from "../tiles";
@@ -11,7 +10,7 @@ import { windowsOnce } from "./list";
 type At = { whole?: boolean; pane?: PaneSide; tile?: string; spot?: TileSpot; beside?: string };
 
 /** False: there is no room (four tiles are open). A window is in one tile: it has one already, that one is focused. */
-export function openWindow(w: OpenWindow, at: At = {}): boolean {
+function openWindow(w: OpenWindow, at: At): boolean {
   const s = useStore.getState();
   if (s.chatFullscreen) s.toggleChatFullscreen();
   for (const t of useTiles.getState().slots) {
@@ -39,8 +38,3 @@ export async function openNamedWindow(said: string, at: At): Promise<string> {
   if (!openWindow(w, at)) throw new Error(at.tile || at.beside ? "no such tile, or it can't go there" : "it can't go there: four tiles are open, or the spot does not fit");
   return w.title;
 }
-
-let can: Promise<boolean> | undefined;
-/** The installed app can run what this needs. */
-export const canShowWindows = (): Promise<boolean> =>
-  (can ??= invoke<{ commands?: unknown }>("core_status").then((s) => Array.isArray(s?.commands) && s.commands.includes("laptop_start"), () => false));

@@ -1,6 +1,6 @@
 // A tile can show another program's window, live (./WindowTile.tsx). The tile's `file` (as a web page's is its address)
 // then names that window: its program, its handle, whether all of it is wanted or only its view, and its title. Only a
-// window Carl or the agent named gets one.
+// window the agent named gets one.
 import type { OpenWindow } from "./lister";
 
 export type WindowRef = { program: string; id: string; whole: boolean; title: string };

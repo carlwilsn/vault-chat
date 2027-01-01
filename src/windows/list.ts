@@ -1,4 +1,4 @@
-// The windows open on this laptop, known only while something wants them (a window tile, the list to pick one from): one
+// The windows open on this laptop, known only while something wants them (a window tile, the agent naming one): one
 // program tells them for all (./lister.ts), and ends a moment after the last one stopped asking.
 import { listerCommand, type OpenWindow } from "./lister";
 import { runHere } from "./run";

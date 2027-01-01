@@ -36,7 +36,6 @@ export function setPreviewWindows(on: boolean | undefined): void {
   };
   (window as unknown as { __vcpWindows: typeof api }).__vcpWindows = api;
 }
-export const previewShell = () => (wins ? { commands: ["laptop_start", "laptop_poll", "laptop_stop"] } : null);
 
 function stream(r: Run): void {
   const b = Uint8Array.from(atob(STREAM.trim()), (c) => c.charCodeAt(0));

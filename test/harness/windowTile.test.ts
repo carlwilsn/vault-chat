@@ -29,7 +29,6 @@ fake.setHandler("laptop_poll", async ({ id }: any) => {
 });
 const kill = (r: Run) => ((r.running = false), r.wake());
 fake.setHandler("laptop_stop", ({ id }: any) => runs.filter((r) => r.id === id).forEach(kill));
-fake.setHandler("core_status", () => ({ commands: ["laptop_start"] }));
 
 const doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
 g.document ??= doc;
@@ -62,7 +61,7 @@ test("a tile's address keeps the window, whatever its title has in it", () => {
   assert.equal(windowOf("C:/notes/window.md"), null);
 });
 
-test("a tile never moves to a window nobody picked", () => {
+test("a tile never moves to a window nobody named", () => {
   const ref = windowOf(windowTile(studio() as any))!;
   const find = (list: Win[]) => findWindow(list as any, ref)?.id ?? null;
   assert.equal(find([studio({ title: "renamed" }), studio({ id: "9.9" })]), "101.7", "the same window, whatever its title");

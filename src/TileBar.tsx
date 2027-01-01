@@ -5,7 +5,6 @@ import { PanelTopClose, PanelTopOpen } from "lucide-react";
 import { ContextMenu, menuItemClass } from "./ui";
 import { applyLayoutOps } from "./layoutOps";
 import { appName } from "./apps/model";
-import { isWindowTile } from "./windows/address";
 import { cn } from "./lib/utils";
 import { useStore } from "./store";
 import { useTiles, webBarHidden } from "./tiles";
@@ -32,7 +31,7 @@ export function TileBar({ tile, native, children }: { tile: string; native: bool
   const slot = useTiles((t) => t.slots.find((s) => s.id === tile));
   const file = useStore((s) => (slot?.content?.type !== "file" ? null : slot.content.paneId ? s.panes.find((p) => p.id === (slot.content as { paneId: string }).paneId)?.file : s.currentFile));
   const hidden = webBarHidden(slot);
-  const handle = !slot?.app && !appName(file) && !isWindowTile(file);
+  const handle = !slot?.app && !appName(file);
   const [peek, setPeek] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const hold = useRef<ReturnType<typeof setTimeout> | null>(null);
