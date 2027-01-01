@@ -4,18 +4,16 @@
 //! any other program it does what it does there. In use: Windows' own foreground window, so a web page or another view
 //! laid over the app's window counts as the app.
 //!
-//! To the page: "alt-space", pressed, with the label of the window in use; "alt-space-key", "ready" or why it could not be claimed (another program has it).
-//! The page asks for that with "alt-space-ask"; an app without this file never answers.
-use std::sync::{Mutex, OnceLock};
+//! To the page: "alt-space", pressed, with the label of the window in use; "alt-space-key", "ready", why it could not be
+//! claimed (another program has it), or "waiting" when it was not claimed yet. The page asks for that with
+//! "alt-space-ask"; an app without this file never answers.
+use std::sync::Mutex;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Listener, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcut, Modifiers, Shortcut, ShortcutState};
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, IsIconic, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, WINEVENT_OUTOFCONTEXT,
-};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, IsIconic};
 
-static APP: OnceLock<AppHandle> = OnceLock::new();
 /// How the last claim went.
 static KEY: Mutex<Option<String>> = Mutex::new(None);
 
@@ -66,29 +64,41 @@ pub fn look(app: &AppHandle) {
     }
 }
 
-unsafe extern "system" fn front_changed(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
-    if let Some(app) = APP.get() {
-        look(app);
+/// How often the window in front is looked at. Events alone are not enough: started while another window was in front (an
+/// update's restart), the page has its focus before the app's window comes to the front, and nothing is told when it
+/// does, so the key stayed unclaimed (v0.10.24, seen on the laptop and again on a test machine, 2027-01-01).
+const EVERY: Duration = Duration::from_millis(500);
+
+fn watch(app: AppHandle) {
+    let mut last = (0usize, false);
+    loop {
+        std::thread::sleep(EVERY);
+        let front = unsafe { GetForegroundWindow() };
+        let now = (front as usize, unsafe { IsIconic(front) } != 0);
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(front, &mut pid) };
+        let ours = pid == std::process::id() && !now.1;
+        let claimed = app.try_state::<GlobalShortcut<tauri::Wry>>().is_some_and(|k| k.is_registered(key()));
+        if now != last || ours != claimed {
+            let to = app.clone();
+            let _ = app.run_on_main_thread(move || look(&to));
+        }
+        last = now;
     }
 }
 
 /// From the app's setup, once, after the hotkey plugin (safety.rs).
 pub fn start(app: &AppHandle) {
-    if APP.set(app.clone()).is_err() {
-        return;
-    }
     let to = app.clone();
     app.listen_any("alt-space-ask", move |_| {
-        let last = KEY.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        if let Some(went) = last {
-            let _ = to.emit("alt-space-key", went);
-        }
+        let app = to.clone();
+        let _ = to.run_on_main_thread(move || {
+            look(&app);
+            let last = KEY.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            let _ = app.emit("alt-space-key", last.unwrap_or_else(|| "waiting".to_string()));
+        });
     });
-    // Told on this thread, by its message loop, whichever program the window belongs to.
-    for (from, till) in [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND)] {
-        if unsafe { SetWinEventHook(from, till, std::ptr::null_mut(), Some(front_changed), 0, 0, WINEVENT_OUTOFCONTEXT) }.is_null() {
-            eprintln!("[alt-space] not told which window is in use");
-        }
-    }
+    let to = app.clone();
+    std::thread::spawn(move || watch(to));
     look(app);
 }

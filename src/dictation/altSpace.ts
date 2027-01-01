@@ -5,13 +5,20 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { windowNo } from "../windowKind";
 
 const WINDOWS = typeof navigator !== "undefined" && /Windows NT/.test(navigator.userAgent);
-/** ready; why it could not be claimed (another program has it); null: an app from before this, or not known yet. */
+/** ready; waiting: not claimed yet; why it could not be claimed (another program has it); null: no answer, an app from before this. */
 let said: string | null = WINDOWS ? null : "ready";
 const watchers = new Set<() => void>();
 
 export const altSpaceReady = (): boolean => said === "ready";
 /** For the agent: app/dictation's holdToTalk.key. */
-export const altSpaceState = (): string => (said === "ready" ? "ready" : said === null ? "not in this version of the native app: until it updates, Win+Alt dictates" : `taken by another program (${said}): meanwhile Win+Alt dictates`);
+export const altSpaceState = (): string =>
+  said === "ready"
+    ? "ready"
+    : said === null
+      ? "no answer from the native app (one from before Alt+Space): until it updates, Win+Alt dictates"
+      : said === "waiting"
+        ? "the native app has not claimed Alt+Space yet (it does when a vault-chat window is in use): until then, Win+Alt dictates"
+        : `taken by another program (${said}): meanwhile Win+Alt dictates`;
 export function watchAltSpace(fn: () => void): () => void {
   watchers.add(fn);
   return () => void watchers.delete(fn);
