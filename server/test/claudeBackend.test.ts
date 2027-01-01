@@ -30,6 +30,9 @@ process.env.VC_PUSH_SUBS = join(root, "subs.json");
 process.env.VC_TOKEN_FILE = join(root, "token");
 process.env.VC_SECRETS_DIR = join(root, "secrets");
 
+/** His effort for every chat (none chosen). */
+let effort: "high" | undefined;
+
 /** A policy host for the backend's optional `policy` hook (the host's own file
  *  tools were pi's; this is the test's stand-in for one). */
 class StubPolicy extends EventEmitter implements EngineBackend {
@@ -195,6 +198,7 @@ beforeAll(async () => {
     ledger: { settle: async () => ({ calls: 0, usd: 0, missing: 0, byId: {} }), has: () => false } as any,
     jobEnv: { logDir: join(root, "jobs"), wrap: null, env: {} } as any,
     model: () => "haiku",
+    effort: () => effort,
     webSearchModel: "x",
     apiKey: () => null,
     notify: async () => "sent",
@@ -592,6 +596,27 @@ describe("a conversation on Claude Code", () => {
     const all = await shown(convId);
     expect(all.filter(([r]: any) => r === "user").map(([, c]: any) => c)).toEqual(["why is the sea salty", "count my files", "and now"]);
     expect(all.filter(([r, c]: any) => r === "assistant" && String(c).trim() && !String(c).includes("and now")).length).toBe(1);
+  }, 240_000);
+
+  it("read aloud, a turn is quick (it speaks sooner), a worker it starts is as he set it; off again, its turns are too", async () => {
+    const convId = "cc-quick";
+    const efforts = (text: string) => api.requests.filter((q: any) => q?.tools?.length && JSON.stringify(q.messages).includes(text)).map((q: any) => q.output_config?.effort);
+    effort = "high";
+    engine.setAloud(convId, () => {});
+    api.script.push({ call: { name: "Agent", args: { description: "A note", prompt: "QUICK-WORKER-5 write it", subagent_type: "general-purpose", run_in_background: true } } });
+    await engine.intent({ type: "send", convId, clientId: "q1", text: "have a note written" });
+    await answered(convId, "have a note written");
+    // (His turn's requests hold the call, the worker's are told only the job.)
+    await until(() => efforts("QUICK-WORKER-5 write it").length > 2);
+    const worker = api.requests.filter((q: any) => JSON.stringify(q.messages).includes("QUICK-WORKER-5") && !JSON.stringify(q.messages).includes("have a note written")).map((q: any) => q.output_config?.effort);
+    expect(worker.length).toBeGreaterThan(0);
+    expect(new Set(worker)).toEqual(new Set(["high"]));
+    expect(efforts("have a note written")[0]).toBe("low");
+    engine.setAloud(convId, null);
+    await engine.intent({ type: "send", convId, clientId: "q2", text: "and the sea in writing" });
+    await answered(convId, "and the sea in writing");
+    expect(efforts("and the sea in writing")).toEqual(["high"]);
+    effort = undefined;
   }, 240_000);
 
   it("he cuts in on a chat read aloud: it keeps the words he heard, Claude is told, his message is answered next", async () => {
