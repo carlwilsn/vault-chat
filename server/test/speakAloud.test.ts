@@ -392,7 +392,7 @@ it("one chat at a time: another takes it, a window that lost it is told so, movi
   reply("a", "m1", LONG);
   await post(`/aloud/${id}/move`, { convId: "b" });
   // Each chat's session is up before he asks there.
-  expect(opened).toEqual(["main", "b"]);
+  expect(opened).toEqual(["a", "b"]);
   expect([[...taps.keys()], [...aloud.keys()]]).toEqual([["b"], ["b"]]);
   await until(() => p.got.at(-1).interrupt);
   const other = await on("c");
