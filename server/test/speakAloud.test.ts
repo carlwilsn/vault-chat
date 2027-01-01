@@ -18,8 +18,10 @@ let heard: { cuts: any[]; missed: string | null; read?: any }[];
 let offers: any[];
 let left: any[];
 let told: string[];
+let opened: string[];
 // Anything but listening to the chat is recorded.
 const own: Record<string, unknown> = {
+  prepare: async (c: string) => void opened.push(c),
   setAloud: (c: string, cut: ((by: string) => void) | null) => void (cut ? aloud.set(c, cut) : aloud.delete(c)),
   // As the engine does: the voice first, then the turn ends.
   cutIn: async (c: string, by: string) => (aloud.get(c)?.(by), running.delete(c) && ev(c, { type: "vc_turn_end", status: "interrupted" })),
@@ -48,7 +50,7 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${await listen(server)}/api/v1/brain`;
 });
 afterAll(() => (server.closeAllConnections(), server.close(), bot.close()));
-beforeEach(() => void ((taps = new Map()), (running = new Set()), (touched = []), (aloud = new Map()), (heard = []), (offers = []), (left = []), (told = [])));
+beforeEach(() => void ((taps = new Map()), (running = new Set()), (touched = []), (aloud = new Map()), (heard = []), (offers = []), (left = []), (told = []), (opened = [])));
 afterEach(() => (expect(touched).toEqual([]), vi.useRealTimers(), resetBrainForTests()));
 
 const post = async (path: string, b: unknown = {}, token?: string) => {
@@ -389,6 +391,8 @@ it("one chat at a time: another takes it, a window that lost it is told so, movi
   const p = await pipeline(id);
   reply("a", "m1", LONG);
   await post(`/aloud/${id}/move`, { convId: "b" });
+  // Each chat's session is up before he asks there.
+  expect(opened).toEqual(["main", "b"]);
   expect([[...taps.keys()], [...aloud.keys()]]).toEqual([["b"], ["b"]]);
   await until(() => p.got.at(-1).interrupt);
   const other = await on("c");

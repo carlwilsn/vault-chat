@@ -370,6 +370,8 @@ export async function startAloud(d: BrainDeps, b: { convId?: unknown; resume?: u
   attach(a);
   away(a); // until its sound connects
   log(d, { ev: "aloud.start", call: a.id, convId });
+  // Its session comes up now, not on the first thing he asks.
+  void engine.prepare?.(convId);
   return { status: 200, body: { ok: true, callId: a.id, convId } };
 }
 
@@ -392,6 +394,7 @@ function moveAloud(a: Aloud, convId: string): void {
   a.convId = convId;
   attach(a);
   log(a.deps, { ev: "aloud.move", call: a.id, convId });
+  void a.engine.prepare?.(convId);
 }
 
 /** His page is gone (a reload, a lost connection). `lost`: the voice's service is, for good, also for what is still being written. */
