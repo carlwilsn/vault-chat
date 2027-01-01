@@ -333,7 +333,7 @@ export function PdfView({
     if (t?.text && !t.page) {
       const at = landPdf(t, pages, pageTextsRef.current, path);
       if ("error" in at) return at.error;
-      t = { ...t, page: at.page };
+      marked.current = { t: (t = { ...t, page: at.page }), mark };
     }
     const wrap = t?.page && host.querySelector<HTMLElement>(`.pdf-page-wrap[data-page="${t.page}"]`);
     // Its page is drawn before the view and the mark go there; the mark leaves the words before at once.
@@ -501,6 +501,9 @@ export function PdfView({
 
       const textContent = await state.page.getTextContent();
       if (cancelled || textLayerDiv.parentNode !== wrap) return;
+      // Laid out off the page: each of its words is measured, and in the page each measuring had all of the app styled again
+      // (a paper opened beside a long chat held it still for seconds).
+      const words = textLayerDiv.cloneNode() as HTMLDivElement;
 
       const TL = (pdfjs as unknown as {
         TextLayer?: new (o: {
@@ -512,7 +515,7 @@ export function PdfView({
       if (TL) {
         const layer = new TL({
           textContentSource: textContent,
-          container: textLayerDiv,
+          container: words,
           viewport: state.displayViewport,
         });
         try {
@@ -532,7 +535,7 @@ export function PdfView({
           try {
             await legacy({
               textContentSource: textContent,
-              container: textLayerDiv,
+              container: words,
               viewport: state.displayViewport,
             }).promise;
           } catch {
@@ -540,7 +543,10 @@ export function PdfView({
           }
         }
       }
-      if (textLayerDiv.parentNode === wrap) state.worded = true;
+      if (textLayerDiv.parentNode === wrap) textLayerDiv.replaceWith(words), (state.worded = true);
+      // The page was put away and is drawn anew while the voice is on it.
+      const voice = marked.current;
+      if (state.worded && voice?.t.page === idx + 1 && !wrap.querySelector(".vc-voice-box")) voice.mark(voice.t);
     };
 
     const tearDownPage = (idx: number) => {
