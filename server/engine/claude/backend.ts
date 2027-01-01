@@ -1265,7 +1265,7 @@ export class ClaudeCodeBackend extends EventEmitter implements EngineBackend {
     // Rewritten at each session start, so a near-cap reminder and the import are current.
     const memory = writeClaudeMd(this.o.paths.configDir, this.o.vault);
     this.keepChats();
-    const translator = new ClaudeTranslator();
+    const translator = new ClaudeTranslator(undefined, () => !!this.h?.readAloud?.(threadId));
     const openedAt = Date.now();
     // A session the last server handed over: what it knew of the process's background work.
     if (attach) translator.restore(attach.translator);

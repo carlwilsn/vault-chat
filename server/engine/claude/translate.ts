@@ -238,7 +238,9 @@ export class ClaudeTranslator {
   /** Claude Code said it is summarizing the session (status "compacting"; it repeats that every 30 s). */
   private compacting = false;
 
-  constructor(private readonly now: () => number = () => Date.now()) {}
+  /** `aloud`: this chat is read aloud now. What the model writes to him between its calls can come as a thinking block, in
+   *  other words than its own (a real thought comes with none): there it is text as any other, said and shown. */
+  constructor(private readonly now: () => number = () => Date.now(), private readonly aloud: () => boolean = () => false) {}
 
   private stamp(): number {
     return (this.clock = Math.max(this.now(), this.clock + 1));
@@ -392,8 +394,13 @@ export class ClaudeTranslator {
     const piType = d.type === "text_delta" ? "text_delta" : d.type === "thinking_delta" ? "thinking_delta" : d.type === "input_json_delta" ? "toolcall_delta" : null;
     if (!piType) return []; // signature_delta and citations: nothing a client draws
     const delta = String(d.text ?? d.thinking ?? d.partial_json ?? "");
+    const now: Emit[] = [];
+    if (blk.kind === "thinking" && delta && !blk.acc && this.aloud()) {
+      Object.assign(blk, { kind: "text", places: new PlaceStream() });
+      now.push({ kind: "live", ev: { type: "message_update", assistantMessageEvent: { type: "text_start", contentIndex: blk.index } } });
+    }
     blk.acc += delta;
-    if (blk.places) return this.textLive(blk, blk.places.push(delta));
+    if (blk.places) return [...now, ...this.textLive(blk, blk.places.push(delta))];
     return [{ kind: "live", ev: { type: "message_update", assistantMessageEvent: { type: piType, contentIndex: blk.index, delta } } }];
   }
 

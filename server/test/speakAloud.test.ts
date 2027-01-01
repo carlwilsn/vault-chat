@@ -123,22 +123,6 @@ it("all the prose, also before a tool call; no table, code, equation on its own 
   expect(p.text().replace(/\s+/g, " ")).toBe("Let me look. Here is the table: That is all, see the notes.");
 });
 
-it("a line before a tool call that comes as a thought is said, a real thought (no words) is not", async () => {
-  const p = await pipeline(await on());
-  running.add("main");
-  const up = (e: any) => ev("main", { type: "message_update", assistantMessageEvent: e });
-  ev("main", { type: "vc_turn_start", kind: "user", clientId: "m1" });
-  ev("main", { type: "message_start", message: { role: "assistant" } });
-  up({ type: "thinking_start" }), up({ type: "thinking_delta", delta: "" }), up({ type: "thinking_end", content: "" });
-  up({ type: "thinking_start" }), up({ type: "thinking_delta", delta: "I am looking at " }), up({ type: "thinking_delta", delta: "the slides." }), up({ type: "thinking_end", content: "I am looking at the slides." });
-  up({ type: "toolcall_start" });
-  await until(() => p.text() === "I am looking at the slides.");
-  ev("main", { type: "message_start", message: { role: "assistant" } });
-  up({ type: "text_delta", delta: "They show three waves." });
-  finish("main", "They show three waves.");
-  await until(() => p.text() === "I am looking at the slides. They show three waves.");
-});
-
 it("no credits left while he is still answered: one line, and his next message tries again", async () => {
   const id = await on();
   const p = await pipeline(id);
@@ -499,7 +483,7 @@ it("a file is said after what is written, in its own words; cut in on, he is tol
   expect(await at()).toMatchObject({ file: null, more: false });
 });
 
-it("words that came as a thought, shorter: the agent is told what he heard of them, and a place names its file once", async () => {
+it("words attached to that never came so: the agent is told, and a place names its file once", async () => {
   const id = await on();
   const p = await pipeline(id);
   running.add("main");
@@ -511,7 +495,6 @@ it("words that came as a thought, shorter: the agent is told what he heard of th
   expect(() => at.run({ do: [{ at: "x", page: 3 }] })).toThrow(/no path/);
   const up = (e: object) => ev("main", { type: "message_update", assistantMessageEvent: e });
   ev("main", { type: "message_start" });
-  up({ type: "thinking_start" }), up({ type: "thinking_delta", delta: "Two, then three, in short." }), up({ type: "thinking_end", content: "" });
   up({ type: "text_delta", delta: "Stage two is here. Stage three is there." });
   ev("main", { type: "message_end", message: { role: "assistant", content: [] } });
   await until(() => p.text().endsWith("is there."));
@@ -519,7 +502,7 @@ it("words that came as a thought, shorter: the agent is told what he heard of th
   expect(shows).toEqual([{ path: "a.pdf", page: 2 }, { path: "a.pdf", page: 3 }]);
   running.delete("main");
   ev("main", { type: "vc_turn_end" });
-  expect(told.join("\n")).toMatch(/"never so": what you wrote between calls was said to him in other, shorter words: "Two, then three, in short\."/);
+  expect(told.join("\n")).toMatch(/"never so": those words were never said \(what you write between calls can reach him in other, shorter words/);
 });
 
 it("what is attached to words is done when the voice gets there: in a file, in what is written later; never late", async () => {

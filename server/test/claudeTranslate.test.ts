@@ -29,14 +29,14 @@ const stream = (name: string): any[] =>
     .map((l) => JSON.parse(l));
 
 /** The translator's output, and the picture the clients fold from it. */
-function replay(messages: any[], conv = "claude-1"): { emits: Emit[]; picture: Picture; file: string; sessionIds: string[] } {
+function replay(messages: any[], conv = "claude-1", aloud = false): { emits: Emit[]; picture: Picture; file: string; sessionIds: string[] } {
   const root = tmp("vcct-");
   const dir = join(root, "sessions");
   mkdirSync(dir, { recursive: true });
   const file = newSessionFile(join(dir, "claude.jsonl"), root);
   // A fixed clock, so the ids in the expectations are the ids the fold produces.
   let clock = 1_700_000_000_000;
-  const t = new ClaudeTranslator(() => (clock += 1000));
+  const t = new ClaudeTranslator(() => (clock += 1000), () => aloud);
   const emits: Emit[] = [];
   const records: StoredRecord[] = [];
   const sessionIds: string[] = [];
@@ -81,6 +81,15 @@ describe("a Claude Code turn said in pi's words", () => {
 
     // The turn ended once, and cleanly.
     expect(emits.filter((e) => e.kind === "done")).toEqual([{ kind: "done", status: "completed", error: null }]);
+  });
+
+  it("read aloud: what it wrote to him between calls that came as a thinking block is text, said and shown", () => {
+    const { picture, emits } = replay(messages, "claude-1", true);
+    const said = emits.flatMap((e: any) => (e.kind === "live" && e.ev.assistantMessageEvent?.type === "text_delta" ? [e.ev.assistantMessageEvent.delta] : [])).join("|");
+    expect(said).toContain("The note lives");
+    expect(emits.some((e: any) => e.kind === "live" && e.ev.assistantMessageEvent?.type === "thinking_delta")).toBe(false);
+    expect(picture.items.slice(0, 2).map((i) => i.text)).toEqual(["The note lives in the vault, so read it first.", "Reading the note now."]);
+    expect(picture.commentary).toEqual(["1700000001000:0", "1700000001000:1"]);
   });
 
   it("the ids a client draws while streaming are the ids the entry keeps", () => {

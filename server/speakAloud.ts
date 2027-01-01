@@ -105,8 +105,6 @@ type Aloud = {
   missed: string | null;
   /** The written text of the message that is not given to say yet. */
   raw: string;
-  /** What it wrote between calls this turn that came as a thought, in other words than its own, and was said so. */
-  aside: string;
   along: Along[];
   /** The sentence of a file the voice is at. */
   src: Piece | null;
@@ -364,7 +362,7 @@ export async function startAloud(d: BrainDeps, b: { convId?: unknown; resume?: u
   const a: Aloud = {
     id: `aloud-${randomBytes(9).toString("hex")}`, deps: d, engine, convId, token: null, channel: null, untap: null,
     utt: 0, speakable: new Speakable(false), wrote: false, reply: 0, line: null, silent: false, pieces: [], total: 0, played: 0, base: 0, given: 0,
-    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", aside: "", along: [], src: null, attached: [], placing: [], placed: {}, unread: null, call: "", written: null, pace: { words: 0, ms: 0 }, broken: 0, gone: false, v: 0, waits: new Set(),
+    stops: 0, stoppedAt: 0, movedAt: Date.now(), dictating: null, quiet: null, missed: null, awayTimer: null, raw: "", along: [], src: null, attached: [], placing: [], placed: {}, unread: null, call: "", written: null, pace: { words: 0, ms: 0 }, broken: 0, gone: false, v: 0, waits: new Set(),
   };
   now = a;
   attach(a);
@@ -424,7 +422,7 @@ function onEvent(a: Aloud, ev: any): void {
     if (line && a.gone) (a.gone = false), a.broken++;
     a.reply++;
     a.line = line;
-    a.raw = a.aside = "";
+    a.raw = "";
     a.silent = !!a.quiet;
     if (a.quiet) a.missed ??= "";
     // Known before its first word is written.
@@ -440,7 +438,7 @@ function onEvent(a: Aloud, ev: any): void {
     written(a);
     // Kept, and his next question led elsewhere: gone without a word.
     a.attached = a.attached.filter((x) => x.word !== null || x.kept === undefined || x.kept === a.reply);
-    notDone(a, a.attached.filter((x) => x.word === null && x.kept === undefined), a.aside ? `what you wrote between calls was said to him in other, shorter words: "${a.aside.trim().slice(0, 300)}"` : "those words were never said");
+    notDone(a, a.attached.filter((x) => x.word === null && x.kept === undefined), "those words were never said (what you write between calls can reach him in other, shorter words: the chat has them)");
   }
   if (a.silent) {
     if (a.missed !== null && ev?.type === "message_update" && ev.assistantMessageEvent?.type === "text_delta") a.missed += String(ev.assistantMessageEvent.delta ?? "");
@@ -463,9 +461,6 @@ function onEvent(a: Aloud, ev: any): void {
     a.call += more;
     if (more.includes("{")) a.written?.(a.call);
   }
-  // What it writes to him before a call can come as a thought (his chat shows it with the steps); a real one has no words.
-  else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "thinking_delta" && ev.assistantMessageEvent.delta) (a.aside += String(ev.assistantMessageEvent.delta)), say(a, String(ev.assistantMessageEvent.delta), true);
-  else if (ev?.type === "message_update" && ev.assistantMessageEvent?.type === "thinking_end") say(a, null, true);
   else if (ev?.type === "message_end" && ev.message?.role === "assistant") {
     const c = ev.message.content;
     // A provider that sent no deltas: the final text.
