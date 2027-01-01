@@ -42,6 +42,7 @@ import type { NoteAnchor } from "./notes";
 import { useStore } from "./store";
 import { gitInitIfNeeded } from "./git";
 import { useGlobalAnchorClickHandler } from "./linkNav";
+import { LargeImage } from "./LargeImage";
 import { LinkChoice } from "./LinkChoice";
 import { OpenAskBoxes } from "./InlineEditPrompt";
 import { toggleVoice, toggleVoiceMute } from "./voiceCall";
@@ -710,6 +711,7 @@ export default function App() {
       <ChatsPanel />
       {/* A web link's choice: the browser or a tile (src/LinkChoice.tsx). */}
       <LinkChoice />
+      <LargeImage />
       <PlaceMount place="offers" />
       {/* Voice: a plugin (src/plugins/voice): its text box here, its controls in the title bar and the composer. */}
       {/* Voice, the update notices and the change keeper are the main window's (one call, one card). */}

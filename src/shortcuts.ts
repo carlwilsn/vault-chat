@@ -86,6 +86,7 @@ export const SHORTCUTS = [
       "src/regionCapture.ts",
       "src/fileChip.tsx",
       "src/LinkChoice.tsx",
+      "src/LargeImage.tsx",
       "src/App.tsx",
       "src/ChatsPanel.tsx",
       "src/plugins/chats/ChatsList.tsx",

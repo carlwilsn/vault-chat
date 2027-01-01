@@ -144,7 +144,7 @@ export function chatRowsOffers(doc: Document = document) {
         read: () => describeTranslators(),
       },
       inline: {
-        description: "What the chat shows inline: vault pages (kind html: id, page, title, larger, height, inViewer). Change one with inline.",
+        description: "What the chat shows inline: vault pages (kind html: id, page, title, larger, height, inViewer) and images (kind image: id, image, title, larger = open over the whole window). Change one with inline.",
         read: () => inlineFramesNow(),
       },
       rows: {
@@ -265,7 +265,7 @@ export function chatRowsOffers(doc: Document = document) {
         },
       },
       inline: {
-        description: "Act on an inline page (id from inline; left out: the newest): larger {on}, resize {height}, openInViewer.",
+        description: "Act on an inline page or image (id from inline; left out: the newest): larger {on} (an image: over the whole window, on false closes it), and for a page resize {height}, openInViewer.",
         args: { type: "object", properties: { id: { type: "string" }, action: { type: "string", enum: ["resize", "larger", "openInViewer"] }, on: { type: "boolean" }, height: { type: "number", minimum: 80 } }, required: ["action"], additionalProperties: false },
         run: async (a: Record<string, unknown>) => {
           await inlineAct(String(a.id ?? ""), String(a.action), a);

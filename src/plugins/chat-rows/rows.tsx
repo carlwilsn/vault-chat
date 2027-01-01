@@ -10,6 +10,8 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { Markdown } from "../../Markdown";
 import { readChatImage } from "../../chatImage";
 import { InlineHtmlFrame } from "../../InlineHtmlFrame";
+import { registerInlineFrame } from "../../inlineFrames";
+import { closeLargeImage, largeImageGone, largeImageId, openLargeImage } from "../../LargeImage";
 import { VideoPlayer } from "../../VideoPlayer";
 import { isHtmlSrc } from "../../inlineHtml";
 import { displayHost, soloWebImages } from "../../inlineWeb";
@@ -221,8 +223,44 @@ export const ChatImage = memo(function ChatImage({
         }}
       />
     );
-  return <img src={url} alt={alt} {...rest} />;
+  return <ChatPicture src={url} alt={alt} name={src!} {...rest} />;
 });
+
+/** The picture itself: a click opens it over the whole window (src/LargeImage.tsx), as the agent's inline {action:
+ *  "larger"} does. One inside a link is the link's. `name`: the image as the reply names it. */
+function ChatPicture({ name, node: _n, ...img }: ComponentPropsWithoutRef<"img"> & { name: string; node?: unknown }) {
+  const ref = useRef<HTMLImageElement>(null);
+  const from = useRef<Element | null>(null);
+  const [id] = useState(() => `image:${Math.random().toString(36).slice(2, 9)}`);
+  const live = useRef({ name, img });
+  live.current = { name, img };
+  const larger = (on: boolean, focus: Element | null) => {
+    const { src, alt } = live.current.img;
+    if (on) openLargeImage({ id, url: src!, alt, from: focus });
+    else if (largeImageId() === id) closeLargeImage();
+  };
+  useEffect(() => {
+    if (ref.current?.closest("a, button")) return;
+    const off = registerInlineFrame({
+      id,
+      kind: "image",
+      state: () => ({ image: live.current.name.slice(0, 200), title: live.current.img.alt ?? "", larger: largeImageId() === id }),
+      act: { larger: (a) => larger(a.on !== false, document.activeElement) },
+    });
+    return () => largeImageGone(id, off);
+  }, [id]);
+  return (
+    <img
+      data-offer="app/chat-rows.inline"
+      {...img}
+      ref={ref}
+      className={`cursor-zoom-in [:is(a,button)_&]:cursor-[inherit] ${img.className ?? ""}`}
+      // (The press takes the focus from the composer, before the click.)
+      onMouseDown={() => (from.current = document.activeElement)}
+      onClick={(e) => !e.currentTarget.closest("a, button") && getSelection()?.isCollapsed !== false && larger(true, from.current)}
+    />
+  );
+}
 
 /** A video or a sound: the app's player, whatever its size. */
 const isPlayable = (src: string | undefined) => !!src && !/^data:/i.test(src) && fileKind(src.replace(/[?#].*$/, "")).kind === "video";
