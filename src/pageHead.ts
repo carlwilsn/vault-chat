@@ -217,32 +217,13 @@ const SCROLL_BRIDGE = `<script>(function(){
   });
 })();</script>`;
 
-const SCROLLBAR_INJECT = `<style id="__vc_scrollbar_base">
-  ::-webkit-scrollbar { width: 5px; height: 5px; background: transparent; }
-  ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-corner { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: rgba(128,128,128,0.3); border-radius: 9999px; }
-  ::-webkit-scrollbar-thumb:hover { background: rgba(128,128,128,0.5); }
-  html { scrollbar-width: thin; scrollbar-color: rgba(128,128,128,0.3) transparent; }
-</style>
-<script>(function(){
+// The page's own background behind all of it (a body shorter than the pane, and under its scroll bar).
+const PAGE_BACKGROUND = `<script>(function(){
   function apply(){
     var bg = getComputedStyle(document.body).backgroundColor;
     var m = bg && bg.match(/\\d+(?:\\.\\d+)?/g);
     if (!m || m.length < 3) return;
     document.documentElement.style.background = bg;
-    var lum = (+m[0]*0.299 + +m[1]*0.587 + +m[2]*0.114);
-    var dark = lum < 128;
-    var thumb = dark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.22)';
-    var hover = dark ? 'rgba(255,255,255,0.32)' : 'rgba(0,0,0,0.38)';
-    var s = document.getElementById('__vc_scrollbar_tint') || document.createElement('style');
-    s.id = '__vc_scrollbar_tint';
-    s.textContent = '::-webkit-scrollbar{background:'+bg+'}'
-      + '::-webkit-scrollbar-track{background:'+bg+'}'
-      + '::-webkit-scrollbar-thumb{background:'+thumb+'}'
-      + '::-webkit-scrollbar-thumb:hover{background:'+hover+'}'
-      + 'html{scrollbar-color:'+thumb+' '+bg+'}';
-    document.head.appendChild(s);
   }
   function run(){ apply(); setTimeout(apply, 100); setTimeout(apply, 500); }
   // The app's theme changed (src/pageTheme.ts): the page's own colours moved with it.
@@ -264,7 +245,7 @@ const scrollKeeper = (y: number) => `<script>(function(){
 })();</script>`;
 
 export function injectHeadScripts(html: string, theme: PageTheme, scrollY = 0, live = false): string {
-  const payload = pageThemeHead(theme) + PAGE_COMPAT + (live ? liveScript() : "") + SCROLLBAR_INJECT + LINK_INTERCEPT + MARQUEE_BRIDGE + SCROLL_BRIDGE + PAGE_SNAP_BRIDGE + PAGE_DRIVE_BRIDGE + scrollKeeper(scrollY);
+  const payload = pageThemeHead(theme) + PAGE_COMPAT + (live ? liveScript() : "") + PAGE_BACKGROUND + LINK_INTERCEPT + MARQUEE_BRIDGE + SCROLL_BRIDGE + PAGE_SNAP_BRIDGE + PAGE_DRIVE_BRIDGE + scrollKeeper(scrollY);
   const head = /<head[^>]*>/i.exec(html);
   // Last: the mark that says how many lines went in above the page's own (src/pageReport.ts).
   if (head) return html.slice(0, head.index + head[0].length) + payload + pageLineMark(html.slice(0, head.index)) + html.slice(head.index + head[0].length);

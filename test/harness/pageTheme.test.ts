@@ -3,7 +3,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { PAGE_THEME_HELLO, PAGE_THEME_MSG, pageThemeFor, pageThemeHead } from "../../src/pageTheme.ts";
+import { readFileSync } from "node:fs";
 import { inlineHtmlDocument } from "../../src/inlineHtml.ts";
+import { injectHeadScripts } from "../../src/pageHead.ts";
 
 test("both modes define every --vc variable; reads from the app's CSS win over the table", () => {
   for (const mode of ["dark", "light"] as const) {
@@ -38,4 +40,14 @@ test("the page script applies a theme message from its parent only, and says hel
   listeners.message!({ source: parent, data: { [PAGE_THEME_MSG]: light } });
   assert.equal(set["--vc-bg"], light.vars["--vc-bg"]);
   assert.equal(d.style.colorScheme, "light");
+});
+
+test("every page, inline and in the viewer, gets the app's scroll bars under its own rules, and never the standard properties that switch them off", () => {
+  const app = readFileSync(new URL("../../src/App.css", import.meta.url), "utf8");
+  const size = /::-webkit-scrollbar \{ (width: \d+px; height: \d+px);/.exec(app)![1]!.replace(/\s/g, "");
+  for (const doc of [inlineHtmlDocument("<p>x</p>", { css: "" }), injectHeadScripts("<p>x</p>", pageThemeFor("light"))]) {
+    assert.ok(doc.includes(`@layer vc-scrollbars{::-webkit-scrollbar{${size}}`), "the app's size, in a layer below the page's rules");
+    assert.ok(doc.includes("::-webkit-scrollbar-thumb{background:var(--vc-border)"), "the theme's border colour, live");
+    assert.doesNotMatch(doc, /scrollbar-(width|color)\s*:/);
+  }
 });
