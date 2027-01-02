@@ -45,7 +45,8 @@ import { workerWorktree } from "../workerWorktree";
 import { chatAsText } from "./sidePast";
 import type { JobsCtl } from "../model/jobs";
 import { MAIN_ID, projectOfThread, projectThreadId, threadKindOf } from "../../src/threads";
-import { addWake, readWakes, removeWakes, nextWakeFor, parseDelay, type ShipWait, type Wake } from "./wakes";
+import { addWake, readWakes, removeWakes, nextWakeFor, parseDelay, type ShipLandingWait, type ShipWait, type Wake } from "./wakes";
+import { parseAccepted } from "../landing";
 import { pdfPagesAnswer, pdfPagesSpec, pdfRead, webFetch, webFetchSpec } from "./extraTools";
 import { show, SHOW_DESCRIPTION, SHOW_SCHEMA, showInputError } from "../show";
 import { pluginOfferTool, pluginOfferToolSpecs } from "../pluginOffersTool";
@@ -268,18 +269,38 @@ export function shipText(s: ShipWait, body: string | null): string {
   if (s.mockup) return `The Mockup: ${(body ?? "").slice(0, 1500)}\n${s.agent ? `Your worker "${s.agent.title.slice(0, 80)}" owns that change. Pass this on: SendMessage {to: "${s.agent.id}"} (load it with ToolSearch {query: "select:SendMessage"} if you do not have it). Then end your turn with at most one short line.` : "Handle it now, on the branch: the Mockup takes the new commit up by itself. Tell Carl only if it changes what he is trying."}`;
   const first = (body ?? "").split("\n").find((l) => l.trim())?.trim().slice(0, 200) ?? "";
   const head = body === null ? `No ship result for ${s.name} after ${Math.round(SHIP_WAIT_MS / 3_600_000)} h (${s.result} is not there). Check the ship queue and its log.` : `Ship result for ${s.name} is in (${s.result}):\n${body.slice(0, 1500)}`;
-  if (!s.agent) return `${head}\nYou submitted it: handle it now (on a failure read its .log, fix and submit again; on acceptance finish the change and tell Carl in one line).`;
+  const accepted = body !== null && /^exit=0$/m.test(body) ? " Accepted means it is on main, not that Carl has it: say what still has to happen on the laptop, if anything (box:jobs ships). The chat says \"Shipped\" by itself once it runs there." : "";
+  if (!s.agent) return `${head}\nYou submitted it: handle it now (on a failure read its .log, fix and submit again; on acceptance finish the change and tell Carl in one line).${accepted}`;
   const msg = `Your ship result for ${s.name} is in: ${first || "(empty)"}. Read ${s.result} (on a failure its .log too), then go on: on a failure fix and submit again; on acceptance finish and report.`;
-  return `${head}\nYour worker "${s.agent.title.slice(0, 80)}" submitted it and is not waiting for it. Resume it now: SendMessage {to: "${s.agent.id}", message: ${JSON.stringify(msg)}} (load SendMessage with ToolSearch {query: "select:SendMessage"} if you do not have it). Its report arrives as usual: do not wait for it. Then end your turn with at most one short line.`;
+  return `${head}\nYour worker "${s.agent.title.slice(0, 80)}" submitted it and is not waiting for it. Resume it now: SendMessage {to: "${s.agent.id}", message: ${JSON.stringify(msg)}} (load SendMessage with ToolSearch {query: "select:SendMessage"} if you do not have it). Its report arrives as usual: do not wait for it. Then end your turn with at most one short line.${accepted}`;
 }
 
-/** The line Carl sees for it: how the ship ended, by its title (its name, when the title is not known). */
+/** What goes with it in the chat: how the ship ended, by its title (its name, when the title is not known). An accepted one
+ *  has no line for Carl yet (boxInputs.ts WAKE_LINE): it is not where he uses it (shipLandingOf). */
 export function shipShown(s: ShipWait, body: string | null): string {
   const what = s.request || s.name;
   if (s.mockup) return `Needs a fix before it can ship: ${what}`;
   if (body === null) return `No ship result after ${Math.round(SHIP_WAIT_MS / 3_600_000)} h: ${what}`;
   if (!/^exit=0$/m.test(body)) return `Ship failed: ${what}`;
-  return /SLOW CHECKS FAILED AFTER ACCEPTANCE/.test(body) ? `Shipped to main, but its slow checks failed: ${what}` : `Shipped to main: ${what}`;
+  return /SLOW CHECKS FAILED AFTER ACCEPTANCE/.test(body) ? `Ship failed its later checks: ${what}` : `Accepted: ${what}`;
+}
+
+/** How long an accepted ship's landing is waited for (server/landing.ts follows a ship as long). */
+const LANDING_WAIT_MS = 3 * 86_400_000;
+
+/** The wait for an accepted ship to run where Carl uses it; null when it was not accepted. */
+export function shipLandingOf(s: ShipWait, body: string | null): ShipLandingWait | null {
+  const accepted = !s.mockup && body && !/SLOW CHECKS FAILED AFTER ACCEPTANCE/.test(body) ? parseAccepted(body) : null;
+  return accepted && { file: s.result.replace(/\.result$/, ".landed"), sha: accepted.sha, what: s.request || s.name };
+}
+
+/** It landed: server/landing.ts wrote the file, for this commit (a name is used again by a later ship). */
+export function hasLanded(l: ShipLandingWait): boolean {
+  try {
+    return /^sha=(\w+)$/m.exec(readFileSync(l.file, "utf8"))?.[1] === l.sha;
+  } catch {
+    return false;
+  }
 }
 
 /** What the chat is told when one of its workers stopped, was refused or went quiet (claude/workers.ts stallOf). */
@@ -2462,7 +2483,7 @@ export class Engine {
 
   async interrupt(convId: string, byUser: boolean): Promise<boolean> {
     if (byUser) {
-      const gone = removeWakes(this.d.vault, (w) => w.conv === convId);
+      const gone = removeWakes(this.d.vault, (w) => w.conv === convId && !w.landing);
       await patchMeta(this.d.vault, convId, { nextWakeAt: undefined });
       // Stop on work held for the usage limit: it is not picked up at the reset.
       if (gone.some((w) => w.limit) && !this.live.get(convId)) {
@@ -3644,8 +3665,21 @@ export class Engine {
 
   // ---------------------------------------------------------------- wakes and jobs
 
+  /** "Shipped: …" in the chat of each ship that now runs where Carl uses it. A line only, no turn. */
+  private tickLandings(): void {
+    for (const w of readWakes(this.d.vault)) {
+      if (!w.landing) continue;
+      const landed = hasLanded(w.landing);
+      if (!landed && w.at > Date.now()) continue;
+      removeWakes(this.d.vault, (x) => x.id === w.id);
+      if (landed) void this.notice(w.conv, `Shipped: ${w.landing.what}`);
+      else this.log(`ship ${w.landing.what} of ${w.conv} never landed: no line`);
+    }
+  }
+
   private async tickWakes(): Promise<void> {
     if (shuttingDown) return;
+    this.tickLandings();
     // Out of headroom on Carl's subscription: a wake is work the host starts by
     // itself, so it waits for the reset rather than burning a rejected call. The
     // wake is left where it is, so it fires once there is room again.
@@ -3658,7 +3692,7 @@ export class Engine {
       return;
     }
     const now = Date.now();
-    const due = readWakes(this.d.vault).filter((w) => (w.at <= now || (w.ship && shipLanded(w.ship))) && !this.firing.has(w.id));
+    const due = readWakes(this.d.vault).filter((w) => !w.landing && (w.at <= now || (w.ship && shipLanded(w.ship))) && !this.firing.has(w.id));
     for (const w of due) {
       if (w.ship && w.at > now && w.ship.agent && !this.shipReady(w)) continue;
       const l = this.live.get(w.conv);
@@ -3730,6 +3764,8 @@ export class Engine {
           body = "";
         }
       }
+      const landing = shipLandingOf(w.ship, body);
+      if (landing) addWake(this.d.vault, { conv: w.conv, at: Date.now() + LANDING_WAIT_MS, reason: `landing of ${w.ship.name}`, landing });
       await this.run(w.conv, shipText(w.ship, body), "wake", { byCarl: !!w.byCarl, shown: shipShown(w.ship, body), ownTurn: true }).catch((e) => this.log(`ship wake failed: ${e}`));
       return;
     }

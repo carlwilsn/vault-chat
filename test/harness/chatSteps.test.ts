@@ -93,6 +93,8 @@ test("a line from the box: one icon by what it is, its words, no emoji, old line
     return `${l.icon}: ${l.text}`;
   };
   assert.equal(look("⏰ Shipped to main: The New chat button drags out"), "check: Shipped to main: The New chat button drags out");
+  assert.equal(look("Shipped: The New chat button drags out", { role: "assistant" }), "check: Shipped: The New chat button drags out");
+  assert.equal(look("⏰ Ship failed its later checks: The New chat button"), "x: Ship failed its later checks: The New chat button");
   assert.equal(look("⏰ Ship failed: The New chat button drags out"), "x: Ship failed: The New chat button drags out");
   assert.equal(look("⏰ Ship result for newchat-drag is in"), "clock: Ship result: newchat-drag");
   assert.equal(look("⏰ Wake: check the run"), "clock: check the run");

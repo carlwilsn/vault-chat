@@ -21,7 +21,10 @@ import type { CutWork } from "./backend";
  *  stays until the change is out of the Mockup (a result that starts with "gone"). */
 /** `request`: the ship's one-line title (absent: not found when it was queued). */
 export type ShipWait = { name: string; request?: string; mockup?: boolean; result: string; since: number; thread: string; agent?: { id: string; title: string } };
-export type Wake = { conv: string; at: number; reason: string; /** The line he sees for it (left out: the reason). */ shown?: string; id: string; byCarl?: boolean; limit?: { tries: number }; retry?: { tries: number }; cut?: CutWork; ship?: ShipWait };
+/** `landing`: not a wake: an accepted ship whose line ("Shipped: …") goes into the chat once every part it changed runs
+ *  where Carl uses it: server/landing.ts wrote `file` (<name>.landed) for this `sha`. No turn; dropped at `at`. */
+export type ShipLandingWait = { file: string; sha: string; what: string };
+export type Wake = { conv: string; at: number; reason: string; /** The line he sees for it (left out: the reason). */ shown?: string; id: string; byCarl?: boolean; limit?: { tries: number }; retry?: { tries: number }; cut?: CutWork; ship?: ShipWait; landing?: ShipLandingWait };
 
 export function wakesPath(vault: string): string {
   return join(vault, ".vault-chat", "local", "wakes.json");
@@ -57,7 +60,7 @@ export function removeWakes(vault: string, pred: (w: Wake) => boolean): Wake[] {
 }
 
 export function nextWakeFor(vault: string, conv: string): number | undefined {
-  const mine = readWakes(vault).filter((w) => w.conv === conv).map((w) => w.at);
+  const mine = readWakes(vault).filter((w) => w.conv === conv && !w.landing).map((w) => w.at);
   return mine.length ? Math.min(...mine) : undefined;
 }
 

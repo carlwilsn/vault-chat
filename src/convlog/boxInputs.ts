@@ -40,7 +40,7 @@ export const isReminder = (text: string, shown: string): boolean => /^Wake:/.tes
 
 /** The lines a wake may show Carl (a ship's end, a worker's). In a picture folded before reminders were marked, any other
  *  wake is taken for one. */
-export const WAKE_LINE = /^(Shipped to main\b|Ship failed: |Ship result |No ship result |Worker )/;
+export const WAKE_LINE = /^(Shipped to main\b|Ship failed\b|Ship result |No ship result |Worker )/;
 
 /** What Carl reads when the kernel ended a command for memory (the agent gets which one, and how big). */
 export const ENDED_SHOWN = "Something the agent was running used too much memory and was stopped. The chat and its other work kept running.";

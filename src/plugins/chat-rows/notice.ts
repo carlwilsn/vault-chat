@@ -11,6 +11,8 @@ const MARK = /^\s*(⏰|↻|↗|⚠|❌|✅)\uFE0F?\s*/u;
 export function noticeLook(m: Pick<ChatMessage, "role" | "content" | "failed">): { icon: NoticeIcon | null; text: string } {
   const mark = MARK.exec(m.content)?.[1] ?? "";
   const text = m.content.replace(MARK, "").replace(/^Wake: /, "").trim();
+  // A ship that runs where Carl uses it now (server/engine/engine.ts tickLandings).
+  if (/^Shipped: /.test(text)) return { icon: "check", text };
   if (m.role !== "user" && mark !== "⏰" && mark !== "↻") return { icon: null, text };
   if (mark === "↗") return { icon: "handoff", text };
   if (/^Shipped to main: /.test(text)) return { icon: "check", text };
