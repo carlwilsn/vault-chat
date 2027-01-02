@@ -67,7 +67,10 @@ test("CI pins accepted input, pushes ONLY the metadata child tag and builds that
       assert.equal(job.with.sha, "${{ needs.prepare.outputs.sha }}");
       const called = yaml.load(read(job.uses.replace(/^\.\//, "")));
       for (const [, j] of Object.entries<any>(called.jobs)) {
-        assert.equal(j.steps.find((s: any) => s.uses?.startsWith("actions/checkout@")).with.ref, "${{ inputs.sha || github.sha }}");
+        // (A job with no code of its own, only if it never runs for a caller.)
+        const checkout = j.steps.find((s: any) => s.uses?.startsWith("actions/checkout@"));
+        if (checkout) assert.equal(checkout.with.ref, "${{ inputs.sha || github.sha }}");
+        else assert.match(j.if, /^\$\{\{ !inputs\.sha && /);
         for (const step of j.steps) if (step.run) assert.doesNotMatch(step.run, /git\s+push/);
       }
       continue;
