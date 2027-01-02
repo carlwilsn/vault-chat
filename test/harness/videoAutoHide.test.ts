@@ -182,6 +182,35 @@ test("a scrub let go over the picture, then a rest: the bar hides (the drag's mo
   await p.unmount();
 });
 
+test("full screen: a mouse pushed past the bottom edge keeps the bar; back on the picture and still, it hides", async () => {
+  // With the taskbar set to auto-hide, the window's page ends one pixel above the screen's bottom (Carl's laptop,
+  // 2027-01-01: 1199 of 1200): a mouse pushed down to the bar lands below the page, which hears it leave.
+  const p = await mountViewer();
+  (p.wrap as any).getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 700, width: 800, height: 700 });
+  (p.bar as any).getBoundingClientRect = () => ({ left: 0, top: 664, right: 800, bottom: 700, width: 800, height: 36 });
+  const leave = (clientX: number, clientY: number) => fire(p.video, "pointerout", { clientX, clientY, pointerType: "mouse", relatedTarget: null });
+  await p.play();
+  await leave(400, 701);
+  assert.equal(p.chrome(), "hidden", "in a pane, leaving the window hides it at once");
+  (document as any).fullscreenElement = p.wrap;
+  try {
+    await fire(p.video, "pointermove", { clientX: 400, clientY: 300, pointerType: "mouse" });
+    await leave(400, 701);
+    assert.equal(p.chrome(), "shown", "pushed past the bottom edge: shown");
+    await tick(IDLE * 2.5);
+    assert.equal(p.chrome(), "shown", "and it stays while the mouse is down there, as on the bar");
+    await fire(p.video, "pointermove", { clientX: 400, clientY: 300, pointerType: "mouse" });
+    await tick(IDLE * 2.5);
+    assert.equal(p.chrome(), "hidden", "back on the picture and still: hidden");
+    await leave(-1, 300);
+    await tick(IDLE * 2.5);
+    assert.equal(p.chrome(), "hidden", "gone to another screen: hidden once its time is up");
+  } finally {
+    delete (document as any).fullscreenElement;
+  }
+  await p.unmount();
+});
+
 test("pointerPlace judges by the target first, then by the player's box", () => {
   const inside = {};
   const player = { contains: (n: unknown) => n === inside, getBoundingClientRect: () => ({ left: 10, top: 10, right: 110, bottom: 60, width: 100, height: 50 }) };

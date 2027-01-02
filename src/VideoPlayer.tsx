@@ -198,6 +198,15 @@ export function VideoPlayer({
       // The mouse left the window itself.
       const p = e as Event & { pointerType?: string; relatedTarget?: unknown };
       if (!p.relatedTarget && p.pointerType === "mouse" && w.contains(p.target as Node)) {
+        if (doc.fullscreenElement === w) {
+          // In full screen the page can end a pixel above the screen's bottom (Windows, a taskbar that hides itself), so
+          // a mouse pushed down to the bar lands below it: that is on the bar. Past another edge the idle time hides it.
+          const m = e as MouseEvent;
+          const r = bar.current?.getBoundingClientRect();
+          wake();
+          setOverBar(!!r && inBox(m.clientX, Math.min(m.clientY, r.bottom - 1), r));
+          return;
+        }
         setOverBar(false);
         watch.current?.sleep();
       }
