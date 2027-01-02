@@ -13,6 +13,10 @@ export const GITHUB_DEBOUNCE_MS = 600_000;
 export const PUSH_VERIFY_EVERY_MS = 300_000;
 /** Network ops (fetch/push) get a longer leash than local git, but bounded. */
 export const NET_TIMEOUT_SECS = 120;
+/** The most a fetch or push gets after running out of time (cycle.ts NET_LEASH doubles it each time, up to this). */
+export const NET_TIMEOUT_MAX_SECS = 960;
+/** One push to the box carries at most about this much of a backlog. */
+export const BOX_STEP_BYTES = 32 * 1024 * 1024;
 /** lib.rs GIT_TIMEOUT_SECS: every other git call. */
 export const GIT_TIMEOUT_SECS = 90;
 export const EXCLUDE_BEGIN = "# >>> vault-chat: files over 50 MB, kept out of git";
@@ -83,9 +87,10 @@ const NET_WORDS = [
   "network is unreachable",
   "no route to host",
   "could not read from remote",
-  "502",
-  "503",
-  "504",
+  "connection was reset",
+  "connection reset",
+  "early eof",
+  "remote end hung up",
   "does not appear to be a git repository",
   "unable to access",
 ];
@@ -93,10 +98,21 @@ const NET_WORDS = [
 /** Network failure (box asleep, off the tailnet, DNS) vs. a real git problem. */
 export function classifyError(stderr: string): "unreachable" | "git" {
   const e = stderr.toLowerCase();
-  return NET_WORDS.some((n) => e.includes(n)) ? "unreachable" : "git";
+  // A gateway's 502/503/504 only where git says it is one: a file called IMG_5040.png is no outage.
+  return NET_WORDS.some((n) => e.includes(n)) || /(?:returned error:|http) 50[234]\b/.test(e) ? "unreachable" : "git";
 }
 
-export type GithubProblem = "too_big" | "offline" | "auth" | "rejected" | "other";
+export type GithubProblem = "too_big" | "offline" | "auth" | "rejected" | "no_remote" | "other";
+
+/** The words a vault with no `github` remote reports when its `origin` is on GitHub: a backup set up before the box
+ *  (summer, 2026-09-13 to 2026-11-29: origin pointed at GitHub, nothing named `github`, so nothing was backed up and
+ *  nothing said so). The cycle never adds or renames a remote itself. A login in the address stays out of the words: they
+ *  go to the log. */
+export function githubNoRemoteWarning(origin: string | undefined): string | null {
+  if (!origin || !/github\.com[:/]/i.test(origin)) return null;
+  origin = origin.replace(/^(https?:\/\/)[^/@]*@/i, "$1");
+  return `No GitHub backup: this vault has no git remote named "github", only origin (${origin}). The box cycle backs up only to "github". To back up there: git remote add github ${origin}`;
+}
 
 /** What a failed push to GitHub means, for the plain-words status. */
 export function githubProblem(stderr: string): GithubProblem {

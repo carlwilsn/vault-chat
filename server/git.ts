@@ -3,7 +3,7 @@
 // hard timeout that kills the whole child tree (lib.rs:3528 run_git_timeout),
 // never-prompt env, and the "no file over 50 MB" staging rule.
 import { spawn } from "node:child_process";
-import { realpathSync, statSync, rmSync, readFileSync, appendFileSync, mkdirSync, existsSync } from "node:fs";
+import { realpathSync, statSync, rmSync, readFileSync, readdirSync, appendFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { killTree } from "./commands/proc";
 import { LFS_MIN_BYTES, lfsFilterConfig, releaseExcludedBig, syncLfsAttributes, writeLfsFilterScript } from "./lfsAttrs";
@@ -44,9 +44,14 @@ export function runGit(
     const cleanup = () => opts.signal?.removeEventListener("abort", stop);
     let stdout = "";
     let stderr = "";
-    child.stdout!.on("data", (d) => (stdout += d));
-    child.stderr!.on("data", (d) => (stderr += d));
-    if (opts.input !== undefined) child.stdin!.end(opts.input);
+    // Decoded as streams: a character split between two reads stays whole (a file name with an accent in a long status).
+    child.stdout!.setEncoding("utf8").on("data", (d) => (stdout += d));
+    child.stderr!.setEncoding("utf8").on("data", (d) => (stderr += d));
+    if (opts.input !== undefined) {
+      // git may end before it reads all of it: its exit code says so, never an unhandled EPIPE that ends the server.
+      child.stdin!.on("error", () => {});
+      child.stdin!.end(opts.input);
+    }
     const t = opts.timeoutMs ?? GIT_TIMEOUT_MS;
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -96,6 +101,23 @@ function clearStaleIndexLock(repo: string): void {
   } catch {
     /* no lock */
   }
+}
+
+/** git holds a ref's lock for milliseconds; one this old was left by a git that was killed. */
+const STALE_REF_LOCK_MS = 60_000;
+/** Clear the locks a killed git (a timeout, a crash, power loss) left on `refs`: git never does, so every later commit,
+ * push or fetch on that ref would fail. Returns the refs cleared. */
+export function clearStaleRefLocks(gitDir: string, refs: string[]): string[] {
+  return refs.filter((ref) => {
+    const lock = join(gitDir, `${ref}.lock`);
+    try {
+      if (Date.now() - statSync(lock).mtimeMs < STALE_REF_LOCK_MS) return false;
+      rmSync(lock, { force: true });
+      return true;
+    } catch {
+      return false; // no lock
+    }
+  });
 }
 
 /** Serialize every mutating git sequence on `repo` in this process — the app's
@@ -232,6 +254,45 @@ export async function stageForCommit(repo: string, gitArgs: string[] = [], opts:
   // Unstaged again, whatever ignore rules say about them (a pathspec naming an ignored path makes `add` fail).
   await runGit(repo, ["reset", "-q", "--", ...NEVER_STAGED]);
   return res;
+}
+
+/** A hook Git LFS installs (every command line is `command -v git-lfs …` or `git lfs …`): the rule of
+ * src-tauri/src/box_sync.rs is_lfs_hook. */
+export function isLfsHook(body: string): boolean {
+  return body
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"))
+    .every((l) => l.startsWith("command -v git-lfs") || l.startsWith("git lfs ") || l.startsWith("git-lfs "));
+}
+
+/** `-c core.hooksPath=<empty>` when every hook in `<repo>/.git/hooks` is Git LFS's and no core.hooksPath is set:
+ * a real git-lfs that once ran in a box repo (a system-wide `git lfs install`) leaves a pre-push hook that fails
+ * on every push to the hub, a local path ("batch request: missing protocol"); the box's LFS objects travel by
+ * its own /git LFS endpoint, never by that hook. Otherwise nothing (a hook of Carl's runs). */
+export async function lfsHooksOffArgs(repo: string): Promise<string[]> {
+  const dir = join(repo, ".git", "hooks");
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  let any = false;
+  for (const n of names) {
+    if (n.endsWith(".sample")) continue;
+    const p = join(dir, n);
+    try {
+      if (!statSync(p).isFile()) continue;
+      if (!isLfsHook(readFileSync(p, "utf8"))) return [];
+    } catch {
+      return [];
+    }
+    any = true;
+  }
+  if (!any) return [];
+  if ((await runGit(repo, ["config", "--get", "core.hooksPath"])).stdout.trim()) return [];
+  return ["-c", `core.hooksPath=${join(repo, ".git", "vault-chat-no-hooks").replace(/\\/g, "/")}`];
 }
 
 const lfsConfigured = new Map<string, string>();

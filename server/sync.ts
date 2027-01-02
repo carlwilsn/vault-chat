@@ -17,11 +17,12 @@ import { basename, dirname, join } from "node:path";
 import { loadConfig } from "./config";
 import { releaseExcludedBig } from "./lfsAttrs";
 import { masterDir, masterRepoNames, repoPaths, startMasterProjects, triggerProject, flushProject } from "./master";
-import { COMMIT_MAX_BYTES, runGit, git, withRepoLock, abortStuckMergeOrRebase, stageForCommit, onStageResult, sameRepo, ensureLfsFilter, ARCHIVE_RE, AGENT_IDENTITY_ARGS, type StageResult } from "./git";
+import { COMMIT_MAX_BYTES, runGit, git, withRepoLock, abortStuckMergeOrRebase, clearStaleRefLocks, stageForCommit, onStageResult, sameRepo, ensureLfsFilter, lfsHooksOffArgs, ARCHIVE_RE, AGENT_IDENTITY_ARGS, type StageResult } from "./git";
 
 /** The box's branch in the hub, written only by the box. */
 const BOX_BRANCH = "box";
 const ALERT_AFTER_MS = 10 * 60_000;
+const NO_REMOTE_REF = /couldn't find remote ref|could not find remote ref/i;
 
 /** The branches one synced repo uses. A vault: the working copy on `box`, the laptop's `master`. A project under
  * the vault-chat folder (server/master.ts): the working copy on its own main branch (Keep merges there), pushed to
@@ -249,6 +250,12 @@ exit 0
         // 0. Still on box?
         const head = (await runGit(vault, ["symbolic-ref", "--short", "HEAD"])).stdout.trim();
         if (head !== this.BRANCH) throw new Error(`working copy is on "${head || "(detached)"}", not "${this.BRANCH}"`);
+        // The hub's `box` is written only here; its other branch is the laptop's push's to lock.
+        const cleared = [
+          ...clearStaleRefLocks(join(vault, ".git"), ["HEAD", `refs/heads/${this.BRANCH}`, this.HUB_REF]),
+          ...clearStaleRefLocks(bare, [`refs/heads/${BOX_BRANCH}`]).map((r) => `hub ${r}`),
+        ];
+        if (cleared.length) console.warn(`[sync] ${basename(vault)}: cleared a lock left by a killed git: ${cleared.join(", ")}`);
         await abortStuckMergeOrRebase(vault);
         // Files over 50 MB: the working copy gets their real bytes on checkout (the fast-forward below).
         await ensureLfsFilter(vault);
@@ -267,6 +274,12 @@ exit 0
           // pushed master, box starts from it.
           const f = await runGit(vault, ["fetch", "-q", bare, `+refs/heads/${this.HUB}:${this.HUB_REF}`]);
           if (f.code !== 0) {
+            // Only "the laptop has not pushed yet" is fine; a hub that can't be read is a failure like any other.
+            if (!NO_REMOTE_REF.test(f.stderr)) {
+              const error = `git fetch ${this.HUB} (exit ${f.code}): ${f.stderr.trim()}`;
+              s.steps.fetch = { ok: false, at: Date.now(), error };
+              throw new Error(error);
+            }
             s.steps.push = { ok: true, at: Date.now(), detail: "no commits yet" };
             return;
           }
@@ -281,7 +294,7 @@ exit 0
         try {
           const r = await runGit(vault, ["fetch", "-q", bare, `+refs/heads/${this.HUB}:${this.HUB_REF}`]);
           if (r.code !== 0) {
-            if (/couldn't find remote ref|could not find remote ref/i.test(r.stderr)) {
+            if (NO_REMOTE_REF.test(r.stderr)) {
               s.steps.fetch = { ok: true, at: Date.now(), detail: `no ${this.HUB} in the bare repo yet` };
               s.steps.fastForward = { ok: true, at: Date.now(), detail: "nothing to fast-forward to" };
               return;
@@ -320,13 +333,14 @@ exit 0
       if (s.failingSince !== null && this.alertedFailure) {
         void this.alert("Box sync recovered", `Sync is working again after ${Math.round((Date.now() - s.failingSince) / 60_000)} min.`, "vault-chat-sync", false).catch(() => {});
       }
+      if (s.failingSince !== null) console.log(`[sync] ${basename(vault)}: recovered after ${Math.round((Date.now() - s.failingSince) / 1000)} s`);
       s.failingSince = null;
       this.alertedFailure = false;
     } catch (e) {
       s.ok = false;
       s.lastError = errText(e);
       if (s.failingSince === null) s.failingSince = Date.now();
-      console.warn("[sync] cycle failed:", s.lastError);
+      console.warn(`[sync] ${basename(vault)}: cycle failed:`, s.lastError);
       if (!this.alertedFailure && Date.now() - s.failingSince >= this.alertAfterMs) {
         this.alertedFailure = true;
         void this.alert("Needs you: box sync is failing", `For ${Math.round((Date.now() - s.failingSince) / 60_000)} min, the box and the laptop are not syncing: ${s.lastError.slice(0, 300)}`, "vault-chat-sync").catch(() => {});
@@ -388,7 +402,7 @@ exit 0
         s.steps.push = { ok: true, at: Date.now(), detail };
         return;
       }
-      const r = await runGit(this.vault, ["push", "-q", this.bare, `${sha}:refs/heads/${BOX_BRANCH}`], {
+      const r = await runGit(this.vault, [...(await lfsHooksOffArgs(this.vault)), "push", "-q", this.bare, `${sha}:refs/heads/${BOX_BRANCH}`], {
         env: { VC_PUSHER: "box" },
       });
       if (r.code !== 0) throw new Error(`git push ${this.BRANCH === BOX_BRANCH ? BOX_BRANCH : `${this.BRANCH} → ${BOX_BRANCH}`} (exit ${r.code}): ${r.stderr.trim()}`);
@@ -515,7 +529,27 @@ export async function addVault(name: string): Promise<{ name: string; created: b
   return { name, created };
 }
 
-export async function startBoxSync(alert: Alert): Promise<BoxSync | null> {
+const SETUP_RETRY_MS = 60_000;
+
+/** A repo whose sync could not start (on another branch, a config lock left by a cut-off git): tried again until it
+ * can, then `up`. A failure at boot was final before: that vault did not sync until the next server start. */
+function retrySetup(name: string, s: BoxSync, init: boolean, up: () => void, said: string, everyMs: number): void {
+  setTimeout(() => {
+    s.ensure(init).then(
+      () => {
+        console.log(`[sync] ${name}: set up on a retry; syncing`);
+        up();
+      },
+      (e) => {
+        const why = errText(e);
+        if (why !== said) console.error(`[sync] ${name}:`, why);
+        retrySetup(name, s, init, up, why, everyMs);
+      },
+    );
+  }, everyMs).unref();
+}
+
+export async function startBoxSync(alert: Alert, retryMs = SETUP_RETRY_MS): Promise<BoxSync | null> {
   alertFn = alert;
   const cfg = loadConfig();
   if (!cfg.syncEnabled) {
@@ -529,12 +563,20 @@ export async function startBoxSync(alert: Alert): Promise<BoxSync | null> {
     if (v.main) continue;
     const { vault, bare } = vaultPaths(v.name);
     const s = new BoxSync(vault, bare, cfg.syncIntervalMs, alert);
-    try {
-      await s.ensure(false);
+    const up = () => {
+      // Added again from Settings meanwhile: that one syncs it.
+      if (added.has(v.name)) return;
       added.set(v.name, s);
       s.start();
+    };
+    try {
+      await s.ensure(false);
+      up();
     } catch (e) {
-      console.error(`[sync] ${v.name}:`, errText(e));
+      const why = errText(e);
+      console.error(`[sync] ${v.name}:`, why);
+      void alert(`Box sync not running (${v.name})`, why.slice(0, 300), "vault-chat-sync").catch(() => {});
+      retrySetup(v.name, s, false, up, why, retryMs);
     }
   }
   const s = new BoxSync(cfg.vault, cfg.bareRepo, cfg.syncIntervalMs, alert);
@@ -544,6 +586,11 @@ export async function startBoxSync(alert: Alert): Promise<BoxSync | null> {
     setupError = errText(e);
     console.error("[sync]", setupError);
     void alert("Box sync not running", setupError.slice(0, 300), "vault-chat-sync").catch(() => {});
+    retrySetup(cfg.vaultName, s, cfg.init, () => {
+      instance = s;
+      setupError = null;
+      s.start();
+    }, setupError, retryMs);
     return null;
   }
   instance = s;

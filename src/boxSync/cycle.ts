@@ -13,6 +13,7 @@ import {
   BOX_MAX_FILE_BYTES,
   BOX_REF,
   BOX_REMOTE,
+  BOX_STEP_BYTES,
   GIT_TIMEOUT_SECS,
   GITHUB_DEBOUNCE_MS,
   GITHUB_REMOTE,
@@ -22,6 +23,7 @@ import {
   HOOK_NAMES,
   LFS_BLOCK_BEGIN,
   LFS_MERGE_TIMEOUT_SECS,
+  NET_TIMEOUT_MAX_SECS,
   NET_TIMEOUT_SECS,
   NEVER_STAGED,
   PUSH_VERIFY_EVERY_MS,
@@ -32,6 +34,7 @@ import {
   excludeWithBlock,
   fnv,
   fullErr,
+  githubNoRemoteWarning,
   githubProblem,
   githubSteps,
   isLfsHook,
@@ -114,6 +117,9 @@ const UNTRACK_SEEN = new Map<string, string>();
 const UP_TO_DATE = new Map<string, string>();
 /** When this process last pushed master to the box (per vault). */
 const LAST_PUSH = new Map<string, number>();
+/** Seconds the next fetch / push may take, when the last one ran out of time (`<vault>\0<fetch|push|origin>`). A
+ *  transfer cut off starts over, so at a fixed limit a backlog bigger than the link carries in it never gets through. */
+const NET_LEASH = new Map<string, number>();
 
 // ---------- the repo, and git as the sync runs it ----------
 
@@ -219,7 +225,7 @@ export class Repo {
   /** `args` with the hooks switched off when they are Git LFS's alone. */
   syncArgs(args: string[]): string[] {
     if (!this.hooksOff) return args;
-    return ["-c", `core.hooksPath=${this.inGitDir("vault-chat-no-hooks").replace(/\\/g, "/")}`, ...args];
+    return ["-c", `core.hooksPath=${this.inGitDir(HOOKS_OFF).replace(/\\/g, "/")}`, ...args];
   }
   sg(args: string[]) {
     return this.run(this.syncArgs(args));
@@ -230,8 +236,19 @@ export class Repo {
   sgAs(name: string, email: string, args: string[]) {
     return this.mut(["-c", `user.name=${name}`, "-c", `user.email=${email}`, ...this.syncArgs(args)]);
   }
-  sgNet(args: string[]) {
-    return this.run(this.syncArgs(args), NET_TIMEOUT_SECS);
+  /** A network step: twice as long after one that ran out of time (up to NET_TIMEOUT_MAX_SECS), the ordinary leash
+   *  again once it works or the other side turns out not to be there at all. */
+  async sgNet(op: "fetch" | "push" | "origin", args: string[]): Promise<GitOut> {
+    const key = `${this.vault}\0${op}`;
+    const secs = NET_LEASH.get(key) ?? NET_TIMEOUT_SECS;
+    try {
+      const r = await this.run(this.syncArgs(args), secs);
+      if (r.code === 0 || /could not resolve host|failed to connect|couldn't connect/i.test(r.err)) NET_LEASH.delete(key);
+      return r;
+    } catch (e) {
+      if (/git timed out after/.test(errText(e))) NET_LEASH.set(key, Math.min(secs * 2, NET_TIMEOUT_MAX_SECS));
+      throw e;
+    }
   }
   sgAsLong(name: string, email: string, args: string[], secs: number) {
     return this.run(this.syncArgs(["-c", `user.name=${name}`, "-c", `user.email=${email}`, ...args]), secs);
@@ -254,6 +271,20 @@ export class Repo {
 const isBig = (sizes: Map<string, number | null>, p: string) => (sizes.get(p) ?? 0) > BOX_MAX_FILE_BYTES;
 
 // ---------- hooks ----------
+
+/** core.hooksPath for the sync's own git while the hooks are skipped: a FILE in .git, never a folder. git finds no hook
+ *  under a file, and git-lfs cannot install into it: its clean filter installs its hooks into whatever core.hooksPath
+ *  names, so the old empty folder (.git/vault-chat-no-hooks) filled with git-lfs's four hooks on the first file over
+ *  50 MB and every "hooks off" commit, merge, checkout and push ran them again (the GitHub backup's push too). */
+export const HOOKS_OFF = "vault-chat-hooks-off";
+
+/** The HOOKS_OFF file exists (written when missing); false when it can't be (the hooks then simply run). */
+async function ensureHooksOffFile(repo: Repo): Promise<boolean> {
+  const has = async () => ((await repo.git.sizes(repo.gitDir, [HOOKS_OFF]))[0] ?? null) !== null;
+  if (await has()) return true;
+  await repo.writeText(repo.inGitDir(HOOKS_OFF), "vault-chat: core.hooksPath for the sync's own git (a file, so no hook is found or installed here)\n");
+  return has();
+}
 
 /** The vault's hooks may be skipped for the sync's own git: no core.hooksPath anywhere (known from this process's
  *  config read) and every hook in .git/hooks is Git LFS's. A few file reads. */
@@ -423,15 +454,14 @@ async function ensureVaultGitignore(repo: Repo): Promise<void> {
 async function untrackIgnoredFiles(repo: Repo): Promise<number> {
   let listed: GitOut;
   try {
-    listed = await repo.run(["ls-files", "-i", "-c", "--exclude-standard"]);
+    // -z: without it git quotes a name with an accent, and `rm` would look for the quoted one.
+    listed = await repo.run(["ls-files", "-z", "-i", "-c", "--exclude-standard"]);
   } catch {
     return 0;
   }
   if (listed.code !== 0) return 0;
-  const paths = lines(listed.out)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  for (let i = 0; i < paths.length; i += 64) await repo.mut(["rm", "--cached", "--quiet", "--ignore-unmatch", "--", ...paths.slice(i, i + 64)]).catch(() => null);
+  const paths = listed.out.split("\0").filter(Boolean);
+  for (let i = 0; i < paths.length; i += 64) await repo.mut(["--literal-pathspecs", "rm", "--cached", "--quiet", "--ignore-unmatch", "--", ...paths.slice(i, i + 64)]).catch(() => null);
   return paths.length;
 }
 
@@ -569,6 +599,22 @@ async function stageFromStatus(repo: Repo, st: WorkStatus, name: string, email: 
 
 const mergeInProgress = (repo: Repo) => repo.git.exists(repo.inGitDir("MERGE_HEAD"));
 
+/** The message of the merge this cycle makes: also how one it left behind is told from a person's. */
+const MERGE_MESSAGE = "vault-chat: merge box";
+
+/** A merge of ours that was cut off (the app closed or git timed out in the middle of it) is taken back, so the next
+ *  gate does it again. Without this it looked like someone resolving by hand, and the box's changes waited for ever.
+ *  Only ours by its message, and only when no file outside the box's own zone is unmerged: anything else may hold
+ *  a person's work and is left alone. Under the lock. Returns whether it is gone. */
+async function abortOwnMerge(repo: Repo): Promise<boolean> {
+  const first = ((await repo.readText(repo.inGitDir("MERGE_MSG"))) ?? "").split(/\r?\n/, 1)[0];
+  if (first !== MERGE_MESSAGE) return false;
+  const u = await repo.sg(["diff", "-z", "--name-only", "--diff-filter=U"]);
+  if (u.code !== 0 || !u.out.split("\0").filter(Boolean).every(isZonePath)) return false;
+  const a = await repo.sgMut(["merge", "--abort"]);
+  return a.code === 0 && !(await mergeInProgress(repo));
+}
+
 async function worktreeDirty(repo: Repo): Promise<boolean> {
   try {
     return (await repo.sg(["status", "--porcelain", "--ignore-submodules=dirty"])).out.trim() !== "";
@@ -634,20 +680,18 @@ async function mergeGate(repo: Repo, rc: RepoConfig, refs: Refs, project: boolea
   }
   const join = (await firstJoin(repo)) ? ["--allow-unrelated-histories"] : [];
   // Dry run first: merge-tree merges in memory and touches neither the index nor the working tree.
-  const dry = await repo.sg(["merge-tree", "--write-tree", ...join, "--name-only", "--no-messages", "HEAD", BOX_REF]);
+  const dry = await repo.sg(["merge-tree", "--write-tree", ...join, "-z", "--name-only", "--no-messages", "HEAD", BOX_REF]);
   let conflicted: string[] = [];
   if (dry.code === 1) {
-    for (const l of lines(dry.out).slice(1)) {
-      const t = l.trim();
-      if (t && conflicted[conflicted.length - 1] !== t) conflicted.push(t);
-    }
+    // "<tree>\0<file>\0<file>\0": the real names (unquoted), as the zone rule and the resolver need them.
+    conflicted = [...new Set(dry.out.split("\0").slice(1).filter(Boolean))];
   } else if (dry.code !== 0) throw new Error(fullErr(dry.out, dry.err, dry.code, "git merge-tree"));
   const zoneOnly = conflicted.length > 0 && !project && conflicted.every(isZonePath);
   if (conflicted.length && !zoneOnly) return { kind: "conflict", files: conflicted };
   // Clean (or only the box's own zone): merge for real, in place. A file edited since our commit would block it.
   if (await worktreeDirty(repo)) await commitLocal(repo, rc, project);
   const [hn, he] = rc.identity();
-  const mergeArgs = ["merge", ...join, "--no-edit", "--no-verify", "-m", "vault-chat: merge box", BOX_REF];
+  const mergeArgs = ["merge", ...join, "--no-edit", "--no-verify", "-m", MERGE_MESSAGE, BOX_REF];
   let m = (await lfsInUse(repo)) ? await repo.sgAsLong(hn, he, mergeArgs, LFS_MERGE_TIMEOUT_SECS) : await repo.sgAs(hn, he, mergeArgs);
   if (m.code !== 0 && !(await lfsInUse(repo)) && (await boxUsesLfs(repo))) {
     // The box's first file over 50 MB: its download may have outrun the short leash. Once more, long.
@@ -690,12 +734,8 @@ async function mergeGate(repo: Repo, rc: RepoConfig, refs: Refs, project: boolea
 /** What the merge just made changed: `git merge` left the pre-merge HEAD in ORIG_HEAD. */
 async function mergedPaths(repo: Repo): Promise<string[]> {
   try {
-    const r = await repo.run(["-c", "core.quotePath=false", "diff", "--name-only", "ORIG_HEAD", "HEAD"]);
-    return r.code === 0
-      ? lines(r.out)
-          .map((l) => l.trim())
-          .filter(Boolean)
-      : [];
+    const r = await repo.run(["diff", "-z", "--name-only", "ORIG_HEAD", "HEAD"]);
+    return r.code === 0 ? r.out.split("\0").filter(Boolean) : [];
   } catch {
     return [];
   }
@@ -741,6 +781,11 @@ async function githubMissing(repo: Repo, withBox: boolean): Promise<[string, num
   const commits = lines(r.out)
     .map((l) => l.trim())
     .filter(Boolean);
+  return withAddedBytes(repo, commits);
+}
+
+/** `commits` (oldest first), each with the bytes of the files it adds. */
+async function withAddedBytes(repo: Repo, commits: string[]): Promise<[string, number][]> {
   if (!commits.length) return [];
   // The blobs each commit adds (a merge adds none of its own: its sides come first).
   const raw = await gitWithInput(repo, ["diff-tree", "--stdin", "-r", "--root", "--no-renames", "--no-abbrev"], commits.join("\n") + "\n");
@@ -777,6 +822,24 @@ async function githubMissing(repo: Repo, withBox: boolean): Promise<[string, num
     }
     return [c, bytes];
   });
+}
+
+/** What to push to the box, in order, ending with `to`: a push is cut at 120 s and the box keeps nothing of a cut one, so
+ *  a backlog (days offline) over the budget goes a few commits at a time, each step kept. */
+async function boxPushSteps(repo: Repo, from: string | undefined, to: string): Promise<string[]> {
+  if (!from || from === to) return [to];
+  try {
+    const r = await repo.run(["rev-list", "--reverse", "--first-parent", `${from}..${to}`]);
+    const commits = r.code === 0 ? lines(r.out).filter(Boolean) : [];
+    if (commits.length < 2) return [to];
+    const steps = githubSteps(await withAddedBytes(repo, commits), BOX_STEP_BYTES);
+    if (steps.length < 2) return [to];
+    // Only a line that grows from what the box has: anything else is the one push's to decide.
+    const grows = await repo.run(["merge-base", "--is-ancestor", from, steps[0]!]);
+    return grows.code === 0 ? steps : [to];
+  } catch {
+    return [to];
+  }
 }
 
 /** Push to GitHub, bounded: null, or the full error. */
@@ -861,8 +924,16 @@ async function githubUpload(repo: Repo, first: boolean, budget0: number, pending
 /** Back up master + the box branch to the `github` remote, off the critical path: in the background, at most every 10
  *  minutes (attempts too), a push only when GitHub's refs are behind (the first backup in a session always pushes).
  *  Every cycle reports the last outcome. */
-function githubBackup(repo: Repo, rc: RepoConfig, report: BoxSyncReport): void {
-  if (rc.get("remote.github.url") === undefined) return;
+function githubBackup(repo: Repo, rc: RepoConfig, report: BoxSyncReport, project: boolean): void {
+  if (rc.get("remote.github.url") === undefined) {
+    // A project's `origin` is where its changes go (step 6): no backup is missing there.
+    const warning = project ? null : githubNoRemoteWarning(rc.get("remote.origin.url"));
+    if (warning !== null) {
+      report.github_warning = warning;
+      report.github_problem = "no_remote";
+    }
+    return;
+  }
   const vault = repo.vault;
   let st = GITHUB_LAST.get(vault);
   if (!st) GITHUB_LAST.set(vault, (st = { attempted: null, pushedAt: null, warning: null, problem: null, pending: null, running: false, stepBudget: GITHUB_STEP_BYTES }));
@@ -954,11 +1025,11 @@ async function cycle(git: Git, vault: string, push: boolean, force = false): Pro
       }
       rc = await readRepoConfig(repo);
       HOOKS_PATH_SET.set(vault, rc.get("core.hookspath") !== undefined);
-      repo.hooksOff = await syncHooksSkippable(git, vault, repo);
+      repo.hooksOff = (await syncHooksSkippable(git, vault, repo)) && (await ensureHooksOffFile(repo));
       await ensureBoxRemote(repo, cfg, rc);
       await ensureLfsConfig(repo, cfg, rc);
       // Someone is resolving by hand: never abort their merge, never commit over it.
-      if (await mergeInProgress(repo)) return true;
+      if ((await mergeInProgress(repo)) && !(await abortOwnMerge(repo))) return true;
       await prepareBoxRepo(repo, rc, project);
       const [committed] = await commitLocal(repo, rc, project);
       // Our own `add -A` never stages an ignored file: the sweep that just ran still holds for this index.
@@ -980,7 +1051,7 @@ async function cycle(git: Git, vault: string, push: boolean, force = false): Pro
     return r;
   };
   try {
-    const f = await repo.sgNet(["fetch", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--no-recurse-submodules", "--prune", BOX_REMOTE]);
+    const f = await repo.sgNet("fetch", ["fetch", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--no-recurse-submodules", "--prune", BOX_REMOTE]);
     // The box has not created its branch yet: nothing to merge, still push.
     if (f.code !== 0 && !f.err.includes("couldn't find remote ref refs/heads/box")) return fetchFailed(fullErr(f.out, f.err, f.code, "git fetch box"));
   } catch (e) {
@@ -1017,6 +1088,9 @@ async function cycle(git: Git, vault: string, push: boolean, force = false): Pro
       masterMoved = true;
       fail(gate.error);
     }
+    // The gate may have committed again (a file edited since step 1) and recorded a new file over 50 MB in lfs_owed:
+    // keep that list, or 4a would push commits whose LFS objects never reach the box (the hooks are off).
+    st.lfs_owed = (await loadState(repo)).lfs_owed;
     await saveState(repo, st);
   }
   r.conflict = st.conflict;
@@ -1078,9 +1152,13 @@ async function cycle(git: Git, vault: string, push: boolean, force = false): Pro
     try {
       // An empty source would delete the box's branch.
       if (!sending) throw new Error(`git push box ${cfg.branch}: no commit to send`);
-      const p = await repo.sgNet(["push", "--porcelain", BOX_REMOTE, `${sending}:${head}`]);
+      let p: GitOut = { out: "", err: "", code: 0 };
+      for (const step of await boxPushSteps(repo, refs.box_master, sending)) {
+        p = await repo.sgNet("push", ["push", "--porcelain", BOX_REMOTE, `${step}:${head}`]);
+        if (p.code !== 0) break;
+        await repo.run(["update-ref", `refs/remotes/box/${cfg.branch}`, step]).catch(() => null);
+      }
       if (p.code === 0) {
-        await repo.run(["update-ref", `refs/remotes/box/${cfg.branch}`, sending]).catch(() => null);
         if (r.error === null) r.ok = true;
         // Not always 0: an edit committed during the push waits for the next cycle.
         r.changes_waiting = await changesWaiting(repo);
@@ -1095,7 +1173,7 @@ async function cycle(git: Git, vault: string, push: boolean, force = false): Pro
   }
 
   // 5. GitHub backup, after a good cycle only, in the background.
-  if (r.ok) githubBackup(repo, rc, r);
+  if (r.ok) githubBackup(repo, rc, r, cfg.project);
   // 6. A project with its own remote: the box has no credentials, so after this laptop pulls a change from the box it
   // pushes the branch to `origin` itself. Owed until it succeeds.
   if (cfg.project && rc.get("remote.origin.url") !== undefined) {
@@ -1108,7 +1186,7 @@ async function cycle(git: Git, vault: string, push: boolean, force = false): Pro
     if (st.origin_owed && r.error === null && r.conflict === null) {
       const spec = `refs/heads/${cfg.branch}:refs/heads/${cfg.branch}`;
       try {
-        const p = await repo.sgNet(["push", "--porcelain", "origin", spec]);
+        const p = await repo.sgNet("origin", ["push", "--porcelain", "origin", spec]);
         if (p.code === 0) {
           st.origin_owed = false;
           await saveState(repo, st);

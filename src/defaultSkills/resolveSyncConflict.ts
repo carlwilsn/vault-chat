@@ -19,7 +19,7 @@ Work in the vault root with Bash. Never \`git stash\`, \`git reset --hard\`, \`g
 
 1. \`git fetch box\` to get the box's latest.
 2. \`git diff --stat master...box/box\`: everything the box changed since the two last met.
-3. List the conflicting files without touching anything: \`git merge-tree --write-tree --name-only --no-messages master box/box\` (the lines after the first are the files).
+3. List the conflicting files without touching anything: \`git -c core.quotePath=false merge-tree --write-tree --name-only --no-messages master box/box\` (the lines after the first are the files).
 4. For each conflicting file, show the three versions:
    - base: \`git show $(git merge-base master box/box):<file>\`
    - laptop: \`git show master:<file>\`
