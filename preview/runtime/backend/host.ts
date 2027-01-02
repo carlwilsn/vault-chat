@@ -1017,7 +1017,8 @@ export const hostCommands: Record<string, (a: Record<string, any>) => unknown> =
     cfg.updater
       ? { rid: 1, currentVersion: cfg.appVersion ?? "0.6.32", version: cfg.updater.version, date: "2026-10-09T18:00:00Z", body: cfg.updater.notes ?? "", rawJson: {} }
       : null,
-  "plugin:updater|download_and_install": () => {
+  "plugin:updater|download": () => 2,
+  "plugin:updater|install": () => {
     report("info", "update install is not run in the preview");
     return null;
   },
