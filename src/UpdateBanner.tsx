@@ -9,6 +9,7 @@ import { Button } from "./ui";
 import { isRunInBackground } from "./background";
 import { activeRuns } from "./runRegistry";
 import { useStore } from "./store";
+import { keepForRestart } from "./restartScreen";
 import { isSelfTestLaunch } from "./selfTestLaunch";
 
 type Phase =
@@ -75,7 +76,9 @@ export function UpdateBanner() {
     const applyUnattended = async (update: Update) => {
       try {
         if (!unattendedStaged) {
-          await update.downloadAndInstall();
+          await update.download();
+          await keepForRestart();
+          await update.install();
           unattendedStaged = true;
         }
         // Staged but busy → leave it; a later idle check (or any restart)
@@ -159,7 +162,7 @@ export function UpdateBanner() {
     try {
       let total: number | null = null;
       let downloaded = 0;
-      await update.downloadAndInstall((event) => {
+      await update.download((event) => {
         if (event.event === "Started") {
           total = event.data.contentLength ?? null;
           setPhase({ kind: "downloading", downloaded: 0, total });
@@ -170,6 +173,9 @@ export function UpdateBanner() {
           setPhase({ kind: "installing" });
         }
       });
+      // On Windows the installer ends this process: what is on screen is kept first, and the next launch has it back.
+      await keepForRestart();
+      await update.install();
       await relaunch();
     } catch (e) {
       console.error("[updater] install failed:", e);

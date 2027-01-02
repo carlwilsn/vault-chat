@@ -11,6 +11,8 @@
 //     Then a web page in its own view (src-tauri/src/web_embed.rs): one that lays itself out by script must read its
 //     view's true size and hear of every change of it (made, moved while it loads, resized, hidden, zoomed, reloaded).
 //     And the frames inside a page, another site's (windows-frames.mjs).
+//  3. "Install & restart" (src/restartScreen.ts): the prompt pressed in the real app, its process ended where the
+//     installer ends it, and the app started again: the window and the screen are as they were.
 //
 //   node preview/tools/windows-app.mjs --exe src-tauri/target/debug/vault-chat.exe --out <dir>
 // Writes <out>/summary.md (a table, also the job summary) and <out>/results.json; exits 1 when anything failed.
@@ -378,6 +380,109 @@ async function windowChecks() {
   }
 }
 
+// ── 3. Install & restart ─────────────────────────────────────────────────────
+/** The app started as Carl starts it (no self-test), its page over CDP. */
+async function startApp(log) {
+  const { child, done } = launch({}, log, 240_000);
+  let browser = null, hwnd = null;
+  for (let i = 0; i < 60 && !(browser && hwnd); i++) {
+    await sleep(1000);
+    hwnd ??= hwndOf(child.pid);
+    browser ??= await chromium.connectOverCDP("http://127.0.0.1:9333", { timeout: 5000 }).catch(() => null);
+  }
+  const page = browser?.contexts().flatMap((c) => c.pages()).find((p) => /tauri\.localhost|^tauri:/.test(p.url()));
+  if (!page || !hwnd) throw new Error(`${log}: no ${page ? "window" : "page"} in 60 s`);
+  return { child, done, browser, page, hwnd };
+}
+/** What Carl would see changed: the window, the columns' widths, the file and whether it is being edited. */
+const screenOf = async ({ page, hwnd }) => {
+  const r = rect(hwnd);
+  const p = await page.evaluate(() => {
+    const views = [...(document.querySelector(".split-view-horizontal, .split-view")?.querySelectorAll(":scope > .split-view-container > .split-view-view") ?? [])];
+    return { widths: views.map((v) => Math.round(v.getBoundingClientRect().width)), file: !!document.querySelector("[data-file$='/Welcome.md']"), editing: !!document.querySelector(".cm-content") };
+  });
+  return { maximized: r.maximized, window: [r.w, r.h], left: p.widths[0], chat: p.widths.at(-1), file: p.file, editing: p.editing };
+};
+
+async function restartChecks() {
+  if (only?.length && !only.includes("restart")) return;
+  await freshAppData();
+  const vault = join(tmpdir(), "Restart Vault");
+  cpSync(join(ROOT, "test/selftest/tour-vault"), vault, { recursive: true });
+  // A first launch opens the vault, which the app then keeps.
+  const steps = join(OUT, "restart-vault.steps.json");
+  writeFileSync(steps, JSON.stringify({ vault, steps: [{ expect: { health: "server", timeout: 120000 } }, { waitFor: "[data-tree-path$='/Welcome.md']", timeout: 30000 }, { wait: 7000 }] }));
+  const opened = await launch({ VC_SELFTEST: steps, VC_SELFTEST_OUT: join(OUT, "restart-vault.result.json"), VC_SELFTEST_TIMEOUT: "200" }, "restart-vault", 230_000).done;
+  if (opened !== 0) return row("restart", "the vault opens", false, `exit ${opened}`);
+
+  let app = await startApp("restart-before");
+  try {
+    const { page, hwnd, child, done } = app;
+    // The updater's answers, given by the page's own transport: a version is offered and downloads; its installer "runs"
+    // (said to this script, which ends the process as the installer does, and never answered).
+    await page.addInitScript(() => {
+      const real = window.fetch;
+      const answer = (v) => new Response(JSON.stringify(v), { headers: { "content-type": "application/json", "Tauri-Response": "ok" } });
+      window.fetch = (u, o) => {
+        const cmd = /plugin%3Aupdater%7C(\w+)|plugin:updater\|(\w+)/.exec(String(u));
+        const what = cmd?.[1] ?? cmd?.[2];
+        if (what === "check") return Promise.resolve(answer({ rid: 1, version: "99.0.0", currentVersion: "0.0.1", body: "", rawJson: {} }));
+        if (what === "download") return Promise.resolve(answer(2));
+        if (what === "install") return (window.__installing = true), new Promise(() => {});
+        return real(u, o);
+      };
+    });
+    await page.reload();
+    await page.getByText("Install & restart").first().waitFor({ timeout: 60_000 });
+    show(hwnd, SW.MAXIMIZE);
+    await page.locator("[data-tree-path$='/Welcome.md']").first().click();
+    await page.waitForSelector("[data-file$='/Welcome.md']", { timeout: 20_000 });
+    await sleep(1500);
+    if (!(await page.locator(".cm-content").count())) await page.keyboard.press("Control+e");
+    await page.waitForSelector(".cm-content", { timeout: 20_000 });
+    await page.locator('[data-offer="box:workspace.openLeftPanel"]').first().click();
+    if (!(await screenOf(app)).chat) await page.locator('[data-offer="box:workspace.openRightPanel"]').first().click();
+    await sleep(1000);
+    const chatWas = (await screenOf(app)).chat;
+    // The line between the file and the chat, dragged 120 px to the left.
+    const s = await page.evaluate(() => [...document.querySelectorAll(".sash")].map((e) => e.getBoundingClientRect()).filter((r) => r.height > 200).map((r) => [r.left + r.width / 2, r.top + r.height / 2]).sort((a, b) => b[0] - a[0])[0]);
+    if (s) {
+      await page.mouse.move(s[0], s[1]);
+      await page.mouse.down();
+      await page.mouse.move(s[0] - 120, s[1], { steps: 8 });
+      await page.mouse.up();
+    }
+    await sleep(1500);
+    const was = await screenOf(app);
+    await page.screenshot({ path: join(OUT, "restart-1-before.png") }).catch(() => {});
+    row("restart", "set up: maximized, the file list closed, a wider chat, a file in edit", was.maximized && was.left === 0 && was.chat > chatWas + 50 && chatWas > 0 && was.file && was.editing, `${JSON.stringify(was)}, the chat first ${chatWas}`);
+    await page.getByText("Install & restart").first().click();
+    await page.waitForFunction(() => window.__installing === true, null, { timeout: 20_000 });
+    // The installer's end of the app: its own process, at once. WebView2's go by themselves.
+    execFileSync("taskkill", ["/PID", String(child.pid), "/F"], { stdio: "ignore" });
+    await app.browser.close().catch(() => {});
+    await done;
+    for (let i = 0; i < 20; i++) {
+      await sleep(500);
+      if (!/msedgewebview2/i.test(execFileSync("tasklist", ["/FI", "IMAGENAME eq msedgewebview2.exe"], { encoding: "utf8" }))) break;
+    }
+    app = null;
+    app = await startApp("restart-after");
+    // As it first shows: the window already maximized, never the default size first.
+    const first = rect(app.hwnd);
+    await app.page.waitForFunction(() => !document.getElementById("vault-splash"), null, { timeout: 30_000 });
+    await sleep(500);
+    const now = await screenOf(app);
+    await app.page.screenshot({ path: join(OUT, "restart-2-after.png") }).catch(() => {});
+    const same = now.maximized === was.maximized && now.left === was.left && Math.abs(now.chat - was.chat) <= 3 && now.file === was.file && now.editing === was.editing;
+    row("restart", "after the install the window and the screen are as they were", same, `${JSON.stringify(now)}; first seen ${first.w}x${first.h}${first.maximized ? " maximized" : ""}`);
+  } finally {
+    await app?.browser.close().catch(() => {});
+    if (app) kill(app.child.pid);
+    await app?.done;
+  }
+}
+
 if (!existsSync(EXE)) {
   console.error(`no app at ${EXE}`);
   process.exit(2);
@@ -399,6 +504,7 @@ await guard("selftest", "smoke-unicode-path", () => selftest("smoke-unicode-path
 await guard("selftest", "status", () => selftest("status", "status.json"));
 await guard("selftest", "tour", () => selftest("tour", "tour.json", tourVault, MODEL_ENV()));
 await guard("window", "checks", windowChecks);
+await guard("restart", "checks", restartChecks);
 
 fake?.kill();
 const failed = rows.filter((r) => !r.ok);

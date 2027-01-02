@@ -25,7 +25,8 @@ let checks = 0;
 let installs = 0;
 tauri.setHandler("selftest_config", () => null);
 tauri.setHandler("plugin:updater|check", () => (checks++, { rid: 1, version: offered, currentVersion: "0.9.0", body: "", rawJson: {} }));
-tauri.setHandler("plugin:updater|download_and_install", () => (installs++, null));
+tauri.setHandler("plugin:updater|install", () => (installs++, null));
+tauri.setHandler("plugin:updater|download", () => 2);
 tauri.setHandler("plugin:process|restart", () => null);
 
 const settle = () => act(async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); });
@@ -173,7 +174,7 @@ scene("Check for update with the updater out of reach: a prompt put off is back;
 
 scene("Check for update during a download leaves it alone", async () => {
   let done!: () => void;
-  tauri.setHandler("plugin:updater|download_and_install", () => (installs++, new Promise<null>((ok) => (done = () => ok(null)))));
+  tauri.setHandler("plugin:updater|install", () => (installs++, new Promise<null>((ok) => (done = () => ok(null)))));
   try {
     const p = await load();
     await click(p.el, (b) => /Install/.test(b.textContent));
@@ -187,7 +188,7 @@ scene("Check for update during a download leaves it alone", async () => {
     await settle();
     await p.close();
   } finally {
-    tauri.setHandler("plugin:updater|download_and_install", () => (installs++, null));
+    tauri.setHandler("plugin:updater|install", () => (installs++, null));
   }
 });
 
@@ -196,14 +197,14 @@ scene("a background install that failed raises no prompt for a silenced version"
   await press("dismissUpdate");
   await a.close();
   g.localStorage.setItem("vault_chat_run_in_background", "true");
-  tauri.setHandler("plugin:updater|download_and_install", () => { throw "no self-replace"; });
+  tauri.setHandler("plugin:updater|install", () => { throw "no self-replace"; });
   const quiet = mock.method(console, "error", () => {});
   const b = await load();
   assert.equal(quiet.mock.callCount(), 1, "the install was tried and failed");
   assert.equal(b.shown(), false);
   await b.close();
   quiet.mock.restore();
-  tauri.setHandler("plugin:updater|download_and_install", () => (installs++, null));
+  tauri.setHandler("plugin:updater|install", () => (installs++, null));
 });
 
 scene("broken storage: a garbled record shows the prompt; one that refuses writes still honours Later in this page", async () => {

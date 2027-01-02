@@ -35,6 +35,7 @@ import { installDiagShortcut } from "./diag";
 import { installLaptopPerf } from "./laptopPerf";
 import { isSecondWindow } from "./windowKind";
 import { startSecondWindow } from "./newWindow";
+import { takeRestart, type Restarting } from "./restartScreen";
 
 // Install the freeze diagnostic logger before anything else runs, so a
 // crash during boot still leaves a trail.
@@ -69,6 +70,9 @@ const view = new URLSearchParams(window.location.search).get("view");
 const isPopout = view === "chat";
 // Every native webview has its own document, listeners and delivery queue.
 installLaptopPerf({ popout: isPopout });
+
+// An install and restart just ended the last run: its window and screen are put back before they show.
+let restarting: Restarting | null = null;
 
 if (isSecondWindow) {
   // A New window (src/newWindow.ts): the app with its own tiles. The vault's sync, the autosave, the core and server
@@ -108,7 +112,8 @@ if (isSecondWindow) {
   // A core swap just loaded this bundle (src/coreSwap.ts): put the chat, its scroll, the draft and the panes back, then
   // show the screen (index.html kept it hidden). Nothing is loaded for it on an ordinary launch.
   try {
-    if (sessionStorage.getItem("vc.coreSwap")) void import("./coreSwap").then((m) => m.restoreAfterSwap());
+    if (!sessionStorage.getItem("vc.coreSwap")) restarting = takeRestart();
+    else void import("./coreSwap").then((m) => m.restoreAfterSwap());
     // Web pages playing in the background before the swap (src/webBackground.ts): their views lived on; this run takes them.
     if (sessionStorage.getItem("vc.webBackground")) void import("./webBackground").then((m) => m.restoreBackground());
   } catch {
@@ -182,18 +187,19 @@ function reveal(via: string) {
   revealed = true;
   vlog("reveal", { via });
   bootMark("first paint", { via });
-  invoke("app_ready").catch((e) => console.warn("[boot] app_ready:", e));
+  void Promise.resolve(restarting?.placed).then(() => invoke("app_ready")).catch((e) => console.warn("[boot] app_ready:", e));
   // The core loader's ready handshake (src-tauri/src/core_loader.rs, src/coreFollow.ts): this bundle came up. A box-built
   // bundle that never says it within 30 s is replaced by the previous one, then the installed app's own.
   (window as { __vcCoreReady?: boolean }).__vcCoreReady = true;
   invoke("core_ready").catch(() => {});
-  setTimeout(() => {
+  const splashTime = new Promise((r) => setTimeout(r, 400));
+  void Promise.all([splashTime, restarting?.restored]).then(() => {
     const splash = document.getElementById("vault-splash");
     if (splash) {
       splash.classList.add("hidden");
       setTimeout(() => splash.remove(), 250);
     }
-  }, 400);
+  });
 }
 requestAnimationFrame(() => {
   requestAnimationFrame(() => reveal("raf"));
