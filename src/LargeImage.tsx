@@ -3,11 +3,11 @@ import { Minimize2, Minus, Plus } from "lucide-react";
 import { create } from "zustand";
 import { useImageZoom } from "./imageZoom";
 import { inlineChanged } from "./inlineFrames";
-import { setZoomOf, zoomOf } from "./plugins/viewer/zoom";
+import { setZoomOf } from "./plugins/viewer/zoom";
 import { useStore } from "./store";
 
-// A chat's image, large over the app (Carl 12-31): its "Larger" button or a click on it (src/plugins/chat-rows/rows.tsx
-// ChatImage), a pinch outward on it, which goes on zooming here, or the agent's app/chat-rows inline {action: "larger"}. A panel over the dimmed app (Carl's pick, "Window"; its
+// A chat's image, large over the app (Carl 12-31): its "Larger" button (src/plugins/chat-rows/rows.tsx ChatPicture) or the
+// agent's app/chat-rows inline {action: "larger"}, never a click or a pinch on it (Carl 2027-01-01). A panel over the dimmed app (Carl's pick, "Window"; its
 // look: src/App.css .large-image): the picture grows from its place in the chat, a pinch or the bar zooms it, a
 // two-finger scroll or a drag pans it. Esc, "Smaller" or a click beside the picture closes it, and the focus goes back where it was.
 
@@ -26,19 +26,13 @@ type Shown = {
 const useLarge = create<{ at: Shown | null }>(() => ({ at: null }));
 
 export const largeImageId = () => useLarge.getState().at?.id ?? null;
-/** How far the large image is zoomed (1 = fitted). */
-export const largeImageZoom = () => zoomOf(largeImageId() ?? "") ?? 1;
-/** Zoom it: its bar's buttons and the agent alike. */
-export const zoomLargeImage = (want: number | "in" | "out" | "reset") => setZoomOf(largeImageId() ?? "", want, 1.4);
+/** Zoom it: its bar's buttons (the agent: ChatPicture's zoom). */
+export const zoomLargeImage = (want: "in" | "out") => setZoomOf(largeImageId() ?? "", want, 1.4);
 export function openLargeImage(image: Omit<Shown, "gone">): void {
   closeLargeImage();
   useLarge.setState({ at: image });
   inlineChanged();
 }
-/** A pinch on an image in the chat goes on in the large view: `u`, `v`: the picture's point under the fingers. */
-type Pinch = (e: WheelEvent, from: { u: number; v: number }) => void;
-let pinchOn: Pinch | null = null;
-export const pinchLargeImage: Pinch = (e, from) => pinchOn?.(e, from);
 export function closeLargeImage(): void {
   const at = useLarge.getState().at;
   if (!at) return;
@@ -106,9 +100,7 @@ function Viewer({ at }: { at: Shown }) {
   const [inked, setInked] = useState(false);
   const dark = useStore((s) => s.theme !== "light");
   const zoom = useImageZoom(at.id, stage, pic, { zoomable: true, min: 1 });
-  useEffect(() => inlineChanged(), [zoom.scale]);
-  useLayoutEffect(() => void (pinchOn = zoom.pinch));
-  useLayoutEffect(() => () => void (pinchOn = null), []);
+  useEffect(() => inlineChanged(), [zoom.scale, zoom.tx, zoom.ty]);
   // Beside the picture too, the wheel neither zooms the page nor scrolls the chat behind.
   useEffect(() => {
     const el = root.current!;
@@ -119,9 +111,10 @@ function Viewer({ at }: { at: Shown }) {
   useLayoutEffect(() => {
     root.current?.focus({ preventScroll: true });
     if (typeof matchMedia !== "function" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const a = at.img?.isConnected && at.img.getBoundingClientRect();
+    // (From its frame: the picture may be zoomed in there.)
+    const a = at.img?.isConnected && (at.img.closest(".chat-image") ?? at.img).getBoundingClientRect();
     const b = pic.current?.getBoundingClientRect();
-    // (Its box moves, not the picture: a pinch may already be zooming that.)
+    // (Its box moves, not the picture: that one's transform is its zoom.)
     const box = pic.current?.parentElement;
     const o = box?.getBoundingClientRect();
     if (!a || !b || !o || !a.width || !b.width) return;

@@ -1,4 +1,4 @@
-// Zoom and pan of a picture (src/imageZoom.ts), in the image viewer and a chat image's large view alike: a pinch (a wheel
+// Zoom and pan of a picture (src/imageZoom.ts), in the image viewer and a chat image's large view alike (in the chat itself: largeImage.test.ts): a pinch (a wheel
 // with ctrlKey) zooms about the fingers, a two-finger scroll pans, never zooms (Carl, 2027-01-01).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";

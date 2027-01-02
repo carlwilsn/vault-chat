@@ -6,6 +6,7 @@ import { openChatLink, sayLink } from "./chatLink";
 import { isWebAddress } from "./webPane";
 import { openUrl, isExternalHref } from "./opener";
 import { askLinkChoice } from "./LinkChoice";
+import { pictureDropped } from "./imageZoom";
 import { localPathFromUrl } from "./mdPipeline";
 import { holdForSwap, releaseSwapHold, swapHeld } from "./swapHold";
 
@@ -147,6 +148,7 @@ export function useGlobalAnchorClickHandler(): void {
       if (!anchor) return;
       // A button on a linked picture ("Larger", rows.tsx ChatPicture) is no click on the link.
       if (target?.closest("button")?.closest("a")) return;
+      if (pictureDropped()) return;
       const href = anchor.getAttribute("data-href") ?? anchor.getAttribute("href");
       if (!href) return;
       if (href.startsWith("#")) return;

@@ -144,7 +144,7 @@ export function chatRowsOffers(doc: Document = document) {
         read: () => describeTranslators(),
       },
       inline: {
-        description: "What the chat shows inline: vault pages (kind html: id, page, title, larger, height, inViewer) and images (kind image: id, image, title, larger = open over the whole window, zoom then: 1 = fitted). Change one with inline.",
+        description: "What the chat shows inline: vault pages (kind html: id, page, title, larger, height, inViewer) and images (kind image: id, image, title, larger = open over the whole window, zoom: 1 = fitted, in its frame in the chat or, while larger, there; zoomed in: middle {x, y} = the point of the picture in the middle of it, 0..1 across and down). Change one with inline.",
         read: () => inlineFramesNow(),
       },
       rows: {
@@ -265,8 +265,8 @@ export function chatRowsOffers(doc: Document = document) {
         },
       },
       inline: {
-        description: "Act on an inline page or image (id from inline; left out: the newest): larger {on} (an image: over the whole window, on false closes it); for a large image zoom {zoom: a factor 1..8, 1 = fitted, or in / out / reset, as its bar's buttons}; for a page resize {height}, openInViewer.",
-        args: { type: "object", properties: { id: { type: "string" }, action: { type: "string", enum: ["resize", "larger", "zoom", "openInViewer"] }, on: { type: "boolean" }, zoom: { type: ["number", "string"] }, height: { type: "number", minimum: 80 } }, required: ["action"], additionalProperties: false },
+        description: "Act on an inline page or image (id from inline; left out: the newest): larger {on} (an image: over the whole window, on false closes it); for an image, in place in the chat or in its large view while that is open, zoom {zoom: a factor 1..8, 1 = fitted, or in / out / reset} as a pinch does, and when zoomed in move {x, y: the point of the picture to bring to the middle, 0..1 across and down} as a two-finger slide or a drag does; for a page resize {height}, openInViewer.",
+        args: { type: "object", properties: { id: { type: "string" }, action: { type: "string", enum: ["resize", "larger", "zoom", "move", "openInViewer"] }, on: { type: "boolean" }, zoom: { type: ["number", "string"] }, x: { type: "number", minimum: 0, maximum: 1 }, y: { type: "number", minimum: 0, maximum: 1 }, height: { type: "number", minimum: 80 } }, required: ["action"], additionalProperties: false },
         run: async (a: Record<string, unknown>) => {
           const did = await inlineAct(String(a.id ?? ""), String(a.action), a);
           return { ...(inlineFramesNow().find((f) => f.id === a.id) ?? { done: a.action }), ...(did as object | undefined) };

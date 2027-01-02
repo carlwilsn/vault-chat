@@ -990,8 +990,10 @@ textarea.dictated-into::selection { background: hsl(var(--foreground) / 0.2); co
 /* An image in a chat (src/plugins/chat-rows/rows.tsx ChatPicture): Carl's pick "Clean", 12-31. The button's colours are
    its own, to read over any picture. */
 .chat-image { position: relative; display: block; width: fit-content; max-width: 100%; margin: 12px 0; }
-.chat-image img { margin: 0; border-radius: var(--s-r-sheet, 6px); box-shadow: 0 0 0 1px hsl(var(--foreground) / 0.08), 0 2px 8px rgb(0 0 0 / 0.33); }
-[data-theme="light"] .chat-image img { box-shadow: 0 0 0 1px hsl(var(--foreground) / 0.1), 0 2px 8px rgb(0 0 0 / 0.12); }
+/* (Its frame: a zoomed picture stays inside. Clip, not hidden: nothing may scroll it.) */
+.chat-image-frame { display: block; overflow: clip; border-radius: var(--s-r-sheet, 6px); box-shadow: 0 0 0 1px hsl(var(--foreground) / 0.08), 0 2px 8px rgb(0 0 0 / 0.33); }
+[data-theme="light"] .chat-image-frame { box-shadow: 0 0 0 1px hsl(var(--foreground) / 0.1), 0 2px 8px rgb(0 0 0 / 0.12); }
+.chat-image img { margin: 0; border-radius: inherit; }
 .prose-user .chat-image { margin: 6px 0; }
 :is(td, th, .file-chip) .chat-image { margin: 0; }
 .chat-image-larger { position: absolute; opacity: 0; transition: opacity 0.15s; user-select: none; }

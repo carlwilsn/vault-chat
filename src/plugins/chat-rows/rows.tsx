@@ -11,9 +11,10 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { Markdown, StreamingMarkdown } from "../../Markdown";
 import { readChatImage } from "../../chatImage";
 import { InlineHtmlFrame } from "../../InlineHtmlFrame";
-import { registerInlineFrame } from "../../inlineFrames";
-import { closeLargeImage, largeImageGone, largeImageId, largeImageZoom, openLargeImage, pinchLargeImage, zoomLargeImage } from "../../LargeImage";
-import { PINCH_QUIET_MS } from "../../imageZoom";
+import { inlineChanged, registerInlineFrame } from "../../inlineFrames";
+import { closeLargeImage, largeImageGone, largeImageId, openLargeImage } from "../../LargeImage";
+import { useImageZoom } from "../../imageZoom";
+import { middleOf, moveOf, setZoomOf, zoomOf } from "../viewer/zoom";
 import { VideoPlayer } from "../../VideoPlayer";
 import { isHtmlSrc } from "../../inlineHtml";
 import { displayHost, soloWebImages } from "../../inlineWeb";
@@ -228,11 +229,10 @@ export const ChatImage = memo(function ChatImage({
   return <ChatPicture src={url} alt={alt} name={src!} {...rest} />;
 });
 
-const part01 = (x: number) => Math.max(0, Math.min(1, x || 0));
-
-/** The picture itself, with a "Larger" button in its corner on hover or focus (the look: src/App.css .chat-image): it
- *  opens over the app (src/LargeImage.tsx), as a click on it and the agent's inline {action: "larger"} do. Inside a link, a
- *  click on the picture is the link's. `name`: the image as the reply names it. */
+/** The picture itself (the look: src/App.css .chat-image). A click on it does nothing (inside a link it is the link's); a
+ *  pinch zooms it in its own frame, where a two-finger slide or a drag then moves it (src/imageZoom.ts); the "Larger"
+ *  button in its corner, on hover or focus, opens it over the app (src/LargeImage.tsx). The agent's inline actions zoom,
+ *  move and larger do the same. `name`: the image as the reply names it. */
 function ChatPicture({ name, node: _n, ...img }: ComponentPropsWithoutRef<"img"> & { name: string; node?: unknown }) {
   const ref = useRef<HTMLImageElement>(null);
   const from = useRef<Element | null>(null);
@@ -241,49 +241,33 @@ function ChatPicture({ name, node: _n, ...img }: ComponentPropsWithoutRef<"img">
   const title = img.alt || (/^(data|blob):/i.test(name) ? "Image" : (name.split(/[\\/]/).pop()?.split(/[?#]/)[0] ?? name));
   const live = useRef({ name, title, url: img.src! });
   live.current = { name, title, url: img.src! };
+  const box = useRef<HTMLSpanElement>(null);
+  const inChat = `chat:${id}`;
+  const zoom = useImageZoom(inChat, box, ref, { zoomable: true, min: 1, inPlace: `${useContext(RowChat)}|${name}` });
+  const zoomed = zoom.scale > 1;
+  useEffect(() => inlineChanged(), [zoom.scale, zoom.tx, zoom.ty]);
   const larger = (on: boolean, focus: Element | null) => {
     if (on) openLargeImage({ id, url: live.current.url, title: live.current.title, img: ref.current, from: focus });
     else if (largeImageId() === id) closeLargeImage();
   };
   useEffect(() => {
+    /** Where its zoom is now: the large view while it is open, else its frame in the chat. */
+    const view = () => (largeImageId() === id ? id : inChat);
     const off = registerInlineFrame({
       id,
       kind: "image",
       state: () => {
-        const on = largeImageId() === id;
-        return { image: live.current.name.slice(0, 200), title: live.current.title, larger: on, ...(on ? { zoom: largeImageZoom() } : {}) };
+        const middle = middleOf(view());
+        return { image: live.current.name.slice(0, 200), title: live.current.title, larger: largeImageId() === id, zoom: zoomOf(view()) ?? 1, ...(middle ? { middle } : {}) };
       },
       act: {
         larger: (a) => larger(a.on !== false, document.activeElement),
-        zoom: (a) => {
-          if (largeImageId() !== id) throw new Error("this image is not large: larger first");
-          return zoomLargeImage(a.zoom as number | "in" | "out" | "reset");
-        },
+        // (Drawn at once, so that what the action answers is how it is now.)
+        zoom: (a) => flushSync(() => setZoomOf(view(), a.zoom as number | "in" | "out" | "reset", 1.4)),
+        move: (a) => flushSync(() => moveOf(view(), a)),
       },
     });
     return () => largeImageGone(id, off);
-  }, [id]);
-  // A pinch outward on it opens it large and goes on there (its later events still come here: a gesture's wheels go to where
-  // it began). Past a few percent, so that a scroll with uneven fingers is none. A plain scroll is the chat's.
-  const box = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const el = box.current!;
-    let spread = 0, at = 0;
-    const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey) return;
-      e.preventDefault();
-      const r = ref.current!.getBoundingClientRect();
-      const from = { u: part01((e.clientX - r.left) / r.width), v: part01((e.clientY - r.top) / r.height) };
-      if (largeImageId() === id) return pinchLargeImage(e, from);
-      spread = (Date.now() - at < PINCH_QUIET_MS ? spread : 0) - e.deltaY;
-      at = Date.now();
-      if (spread < 4) return;
-      spread = 0;
-      flushSync(() => larger(true, document.activeElement));
-      pinchLargeImage(e, from);
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
   }, [id]);
   // Where the button goes: the corner; beside a picture it would cover, if there is room; centred on a low one.
   const measure = () => {
@@ -298,14 +282,15 @@ function ChatPicture({ name, node: _n, ...img }: ComponentPropsWithoutRef<"img">
   return (
     // (The press takes the focus from the composer, before the click.)
     <span ref={box} className="chat-image" style={part ? { width: part } : undefined} onPointerEnter={measure} onFocus={measure} onMouseDown={() => (from.current = document.activeElement)}>
-      <img
-        data-offer="app/chat-rows.inline"
-        {...img}
-        {...(part ? { width: undefined, style: { ...img.style, width: "100%" } } : {})}
-        ref={ref}
-        onLoad={measure}
-        onClick={(e) => !e.currentTarget.closest("a, [role=link]") && getSelection()?.isCollapsed !== false && larger(true, from.current)}
-      />
+      <span data-offer="app/chat-rows.inline" data-el="chat-image-frame" className={cn("chat-image-frame", zoomed && "select-none touch-none cursor-grab active:cursor-grabbing")} onPointerDown={zoom.onPointerDown}>
+        <img
+          {...img}
+          {...(part ? { width: undefined } : {})}
+          ref={ref}
+          onLoad={measure}
+          style={{ ...img.style, ...(part ? { width: "100%" } : {}), ...(zoomed ? { ...zoom.style, borderRadius: 0 } : {}) }}
+        />
+      </span>
       <span className="chat-image-larger" style={place}>
         <button
           data-offer="app/chat-rows.inline"

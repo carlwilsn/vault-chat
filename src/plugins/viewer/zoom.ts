@@ -2,7 +2,15 @@
 // viewer, the image viewer; a plugin's viewer through file.zoomable) says so here with its file, how far it is zoomed
 // and how to set it; the registry holds one entry per mounted viewer, gone when it unmounts. No React here.
 
-export type Zoomable = { get(): number; set(z: number): void; min: number; max: number };
+export type Zoomable = {
+  get(): number;
+  set(z: number): void;
+  /** The point of it in the middle of its view, as parts of its width and height, and bringing one there (a picture's). */
+  middle?(): { x: number; y: number };
+  moveTo?(x: number, y: number): void;
+  min: number;
+  max: number;
+};
 
 const norm = (p: string) => p.replace(/\\/g, "/");
 const by = new Map<string, Zoomable[]>();
@@ -40,6 +48,26 @@ export function zoomOf(path: string): number | null {
   const l = by.get(norm(path));
   const z = l ? l[l.length - 1] : undefined;
   return z ? Math.round(z.get() * 100) / 100 : null;
+}
+
+const round = (n: number) => Math.round(n * 1000) / 1000;
+/** The point of `path` in the middle of its view while it is zoomed in, or null. */
+export function middleOf(path: string): { x: number; y: number } | null {
+  const z = by.get(norm(path))?.slice(-1)[0];
+  const m = z && z.get() > 1 ? z.middle?.() : null;
+  return m ? { x: round(m.x), y: round(m.y) } : null;
+}
+/** Bring a point of it (parts of its width and height; one left out stays) to the middle, as far as its edges let it. */
+export function moveOf(path: string, to: { x?: unknown; y?: unknown }): void {
+  const now = middleOf(path);
+  if (!now) throw new Error("it is not zoomed in, so there is nothing to move: zoom first");
+  const part = (v: unknown, d: number) => {
+    const n = v === undefined ? d : Number(v);
+    if (!(n >= 0 && n <= 1)) throw new Error(`move takes x and y from 0 to 1 (parts of the picture's width and height), not ${JSON.stringify(v)}`);
+    return n;
+  };
+  const x = part(to.x, now.x), y = part(to.y, now.y);
+  for (const z of by.get(norm(path)) ?? []) z.moveTo?.(x, y);
 }
 
 /** Zoom `path`: a factor (1 = fit), or "in" / "out" (one ZOOM_STEP) / "reset". Every view of it follows; answers the
