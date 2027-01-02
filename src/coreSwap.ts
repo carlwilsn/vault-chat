@@ -179,6 +179,25 @@ let treeModel: typeof import("./plugins/filetree/model") | null = null;
 const treeOpen = (): string[] => (treeModel ? [...treeModel.useTree.getState().expanded] : []);
 void import("./plugins/filetree/model").then((m) => (treeModel = m)).catch(() => {});
 
+/** The same record for a restart (src/restartScreen.ts): no picture, and nothing of this window is held or told. The open
+ *  files' edits are saved first and their text read again after: a minute goes by, and a sync may have changed them. */
+export async function restartState(): Promise<SwapState> {
+  let st = swapStateNow(null);
+  try {
+    if (st.vault) await (await import("./saveBeforeSend")).editorWrites.flush(st.vault);
+    st = { ...st, panes: st.panes.map((p) => ({ ...p, content: null })), currentContent: null };
+  } catch {
+    /* an edit that could not be saved is carried as it is */
+  }
+  try {
+    const U = await import("./unsentChats");
+    const { useDraft } = await import("./plugins/composer/draft");
+    return { ...st, draft: U.keptDraft(useDraft.getState()), unsent: U.unsentNow() };
+  } catch {
+    return st; // no composer here
+  }
+}
+
 /** Before the loader swaps the bundle (main window): keep the screen's state. Never throws. */
 export async function saveSwapState(okAt?: number): Promise<SwapState | null> {
   const store = ss();
@@ -469,11 +488,12 @@ export async function restoreSwapState(st: SwapState, d: RestoreDeps): Promise<s
   return done;
 }
 
-/** Main window, at start: a swap just happened here, so put the screen back, then show it. */
-export async function restoreAfterSwap(): Promise<void> {
+/** Main window, at start: a swap just happened here, so put the screen back, then show it. `restart`: the record an
+ *  install and restart kept instead (src/restartScreen.ts). */
+export async function restoreAfterSwap(restart?: SwapState): Promise<void> {
   const mark = (v: string) => typeof document !== "undefined" && document.documentElement.setAttribute("data-vc-core-swap", v);
   const raw = ss()?.getItem(SWAP_KEY);
-  let st = takeSwapState();
+  let st = restart ?? takeSwapState();
   if (!st) {
     mark("none");
     void revealAfterSwap();
@@ -554,7 +574,7 @@ export async function restoreAfterSwap(): Promise<void> {
       const { vlog } = await import("./debugLog");
       const { viewportSize } = await import("./screenCapture");
       const v = viewportSize();
-      vlog("app.coreSwap", { ms: t, dpr: window.devicePixelRatio, w: v.width, h: v.height, put: document.documentElement.getAttribute("data-vc-core-swap") });
+      vlog("app.coreSwap", { ...(restart ? { restart: true } : {}), ms: t, dpr: window.devicePixelRatio, w: v.width, h: v.height, put: document.documentElement.getAttribute("data-vc-core-swap") });
     } catch {
       /* the log is best effort */
     }
@@ -566,6 +586,6 @@ export async function restoreAfterSwap(): Promise<void> {
       void import("./laptopPerf").then((m) => m.notePerf("core-swap", ms)).catch(() => {});
     }
     // The card's place says "Updated" for a moment (src/coreReady.ts showUpdated).
-    void import("./coreReady").then((m) => m.showUpdated()).catch(() => {});
+    if (!restart) void import("./coreReady").then((m) => m.showUpdated()).catch(() => {});
   }
 }
