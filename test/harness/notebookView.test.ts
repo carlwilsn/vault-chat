@@ -14,7 +14,7 @@ installFakeTauri(vault);
 after(() => fs.rmSync(vault, { recursive: true, force: true }));
 (globalThis as any).React = React;
 const { NotebookView } = await import("../../src/NotebookView.tsx");
-const { codeOf, endOf, foldLines, joinStreams, lastWritten, langOf, notebookLang, pickMime, readNotebook } = await import("../../src/notebookCells.ts");
+const { codeOf, endOf, foldLines, joinStreams, lastWritten, langOf, notebookLang, onPaper, pickMime, readNotebook } = await import("../../src/notebookCells.ts");
 const { inkOnDark } = await import("../../src/plotInk.ts");
 
 const draw = (cells: unknown[]) =>
@@ -62,6 +62,17 @@ test("the old format reads the same; what is no notebook says so", () => {
 test("a formula is drawn, a live widget is named and never dumped", () => {
   assert.deepEqual(pickMime({ "text/plain": "x**2", "text/latex": "$x^2$" }), { mime: "text/markdown", value: "$x^2$" });
   assert.deepEqual(pickMime({ "application/vnd.plotly.v1+json": { data: [1] } as never }), { mime: "text/plain", value: "[application/vnd.plotly.v1+json]" });
+});
+
+test("a drawing inside HTML stands on white, however deep; icons and the page's own ink stay as they are", () => {
+  const paper = (s: string) => (onPaper(s).match(/nb-paper/g) ?? []).length;
+  assert.equal(onPaper('<div><svg width="480" height="300"><line stroke="#000"/></svg></div>'), '<div><svg class="nb-paper" width="480" height="300"><line stroke="#000"/></svg></div>');
+  assert.equal(onPaper('<svg class="a" viewBox="0 0 640 480"></svg>'), '<svg class="nb-paper a" viewBox="0 0 640 480"></svg>');
+  assert.equal(paper('<style>p{}</style><table><tr><td><svg width="400pt" height="200pt"></svg></td><td><svg style="width: 300px; height:90px"></svg></td></tr></table>'), 2);
+  assert.equal(paper('<svg width="100%" viewBox="0 0 600 200"></svg>'), 1);
+  for (const icon of ['<svg class="icon"><use xlink:href="#i"/></svg>', '<svg height="24px" viewBox="0 -960 960 960" width="24px"></svg>', '<svg style="position: absolute; width: 0; height: 0"></svg>', '<svg width="640" height="400" fill="currentColor"></svg>'])
+    assert.equal(onPaper(icon), icon);
+  assert.ok(draw([code("x", [{ output_type: "display_data", data: { "text/html": '<p>t</p><svg width="90" height="90"></svg>' } }])]).querySelector(".nb-html svg.nb-paper"));
 });
 
 test("a long print keeps its first and last lines; the rest is one fold away, in order", () => {

@@ -5,7 +5,7 @@ import { Markdown } from "./Markdown";
 import "katex/dist/katex.min.css";
 import "./notebook.css";
 import { plotOnDark } from "./plotInk";
-import { codeOf, endOf, foldLines, joinSource, joinStreams, lastWritten, notebookLang, pickMime, readNotebook, stripAnsi, type Lang, type NbCell, type NbOutput, type Notebook } from "./notebookCells";
+import { codeOf, endOf, foldLines, joinSource, joinStreams, lastWritten, notebookLang, onPaper, pickMime, readNotebook, stripAnsi, type Lang, type NbCell, type NbOutput, type Notebook } from "./notebookCells";
 import { foldsMoved, registerFolds } from "./plugins/viewer/folds";
 import { useStore } from "./store";
 import { reportScroll } from "./scrollTarget";
@@ -209,7 +209,7 @@ function renderMime(mime: string, value: string, n: number) {
   if (mime === "image/png") return <Plot src={src} />;
   if (mime === "image/jpeg") return <img src={src} alt="output" className="nb-plot" />;
   if (mime === "image/svg+xml") return <div className="nb-paper w-fit max-w-full overflow-x-auto" dangerouslySetInnerHTML={{ __html: value }} />;
-  if (mime === "text/html") return <div className={TABLE.test(value) ? "nb-html nb-table" : "nb-html"} dangerouslySetInnerHTML={{ __html: value }} />;
+  if (mime === "text/html") return <div className={TABLE.test(value) ? "nb-html nb-table" : "nb-html"} dangerouslySetInnerHTML={{ __html: onPaper(value) }} />;
   if (mime === "text/markdown") {
     return (
       <div className="prose-md">

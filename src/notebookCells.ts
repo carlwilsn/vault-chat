@@ -92,6 +92,17 @@ export const pickMime = (data: Record<string, string | string[]>): { mime: strin
   return keys.length > 0 ? { mime: "text/plain", value: `[${keys[0]}]` } : null;
 };
 
+/** Drawings inside HTML (Rust's and Go's charts, a graph in a table) are drawn for a light page: each gets a white one. Not an
+ *  icon (small, or with no size of its own), nor one that takes the page's own ink. */
+export const onPaper = (html: string): string =>
+  html.replace(/(<svg\b)([^>]*)(>[^]*?<\/svg>)/gi, (all, open: string, attrs: string, rest: string) => {
+    const box = /\sviewBox\s*=\s*["']?\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(attrs);
+    const side = (name: string, of?: string) => parseFloat(new RegExp(`(?:\\s${name}\\s*=\\s*["']?|[\\s;"']${name}\\s*:)\\s*([\\d.]+(?!\\d*\\.?\\d*%))`, "i").exec(attrs)?.[1] ?? of ?? "0");
+    if (Math.max(side("width", box?.[1]), side("height", box?.[2])) <= 48 || /currentColor|var\(--/i.test(attrs + rest)) return all;
+    const named = attrs.replace(/(\sclass\s*=\s*["'])/i, "$1nb-paper ");
+    return open + (named === attrs ? ` class="nb-paper"${attrs}` : named) + rest;
+  });
+
 export const stripAnsi = (s: string): string =>
   s.replace(/\x1B\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1B\][^\x07]*\x07/g, "");
 
