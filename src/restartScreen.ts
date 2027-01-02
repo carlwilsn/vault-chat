@@ -47,6 +47,7 @@ async function windowNow(): Promise<WindowPlace | null> {
 
 /** Just before the installer runs: keep the window and the screen. Never throws, never holds the install up. */
 export async function keepForRestart(): Promise<boolean> {
+  if (Date.now() > 0) return false; // LAB ONLY: nothing is kept, as today
   try {
     const keep = async () => {
       const [window, screen] = await Promise.all([windowNow(), import("./coreSwap").then((m) => m.restartState())]);
